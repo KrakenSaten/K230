@@ -11,7 +11,7 @@
 
 const char *ppc_open_err_code(enum ppc_open_err e)
 {
-    static const char *const codes[] = { "ok",        "nodev",  "down",   "perm",  "notether",
+    static const char *const codes[] = { "ok",       "nodev",     "down",   "perm",   "notether", "notradio",
                                          "nobackend", "filter", "badarg", "nomem", "source" };
 
     return (unsigned)e < sizeof(codes) / sizeof(codes[0]) ? codes[e] : "source";
@@ -30,6 +30,9 @@ enum ppc_open_err ppc_source_open(struct ppc_source *s, const char *spec,
     }
     if (strncmp(spec, "synth:", 6) == 0) {
         return ppc_source_open_synth(s, spec + 6);
+    }
+    if (strncmp(spec, "synthair:", 9) == 0) {
+        return ppc_source_open_synthair(s, spec + 9);
     }
     if (!ppc_iface_ok(spec)) {
         snprintf(s->err, sizeof(s->err), "not an interface name");

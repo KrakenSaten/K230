@@ -7,6 +7,7 @@
 #include "ppc_format.h"
 
 #include "ppc_decode.h"
+#include "ppc_air.h"
 #include "ppc_proto.h"
 
 #include <arpa/inet.h>
@@ -533,6 +534,148 @@ static void info_text(const struct ppc_record *r, const uint8_t *bytes, uint32_t
     }
 }
 
+/* ---- AIR rows (ppc_air.h; ADR-016 amendment 4) ----------------------------------------- */
+
+/* The SSID of a stored beacon or probe response, sanitised, into out; 0
+ * when the bytes do not carry one. */
+static int air_ssid(const uint8_t *b, uint32_t n, char *out, size_t outlen)
+{
+    uint32_t rtl;
+    uint32_t hl;
+    uint32_t o;
+    unsigned k;
+
+    out[0] = '\0';
+    if (n < 4) {
+        return 0;
+    }
+    rtl = (uint32_t)(b[2] | b[3] << 8);
+    if (rtl + 24 > n) {
+        return 0;
+    }
+    hl = 24 + ((b[rtl + 1] & 0x80u) ? 4u : 0u);
+    o = rtl + hl + 12;
+    for (k = 0; k < 64 && o + 2 <= n; k++) {
+        uint32_t l = b[o + 1];
+
+        if (o + 2 + l > n) {
+            return 0;
+        }
+        if (b[o] == 0) {
+            uint32_t i;
+            size_t w = 0;
+
+            for (i = 0; i < l && w + 1 < outlen; i++) {
+                uint8_t c = b[o + 2 + i];
+
+                out[w++] = (char)(c >= 0x20 && c < 0x7f ? c : '.');
+            }
+            out[w] = '\0';
+            return l > 0;
+        }
+        o += 2 + l;
+    }
+    return 0;
+}
+
+static void air_row(const struct ppc_record *r, const uint8_t *bytes, uint32_t n, struct ppc_row_text *out)
+{
+    unsigned type = (unsigned)r->app >> 4;
+    unsigned sub = (unsigned)r->app & 0x0fu;
+    int rssi = (int8_t)(r->a >> 24);
+    unsigned chan = (r->a >> 16) & 0xffu;
+    unsigned code = r->b >> 16;
+    char radio[48];
+    char rate[16];
+    char ssid[PPC_AIR_SSID + 1];
+    size_t len;
+
+    snprintf(out->dir, sizeof(out->dir), "%s",
+             (r->dst[0] & 1u) ? (memcmp(r->dst, "\xff\xff\xff\xff\xff\xff", 6) == 0 ? "bcast" : "mcast") : "in");
+    snprintf(out->word, sizeof(out->word), "%s", ppc_air_word(r));
+    if ((r->flags & PPC_F_MALFORMED) && r->cls == 7 && !r->app) {
+        snprintf(out->src, sizeof(out->src), "-");
+        snprintf(out->dst, sizeof(out->dst), "-");
+        snprintf(out->info, sizeof(out->info), "802.11 frame cut short or without radiotap");
+        return;
+    }
+    if (type == PPC_AIR_T_CTRL && (sub == 12 || sub == 13)) {
+        snprintf(out->src, sizeof(out->src), "-"); /* CTS and ACK name no transmitter */
+    } else {
+        ppc_air_addr_text(r->src, out->src, sizeof(out->src));
+    }
+    ppc_air_addr_text(r->dst, out->dst, sizeof(out->dst));
+    ppc_air_rate_text(r->a, rate, sizeof(rate));
+    radio[0] = '\0';
+    if (chan) {
+        snprintf(radio, sizeof(radio), "ch %u", chan);
+    }
+    if (rssi) {
+        len = strlen(radio);
+        snprintf(radio + len, sizeof(radio) - len, "%s%d dBm", len ? ", " : "", rssi);
+    }
+    if (rate[0]) {
+        len = strlen(radio);
+        snprintf(radio + len, sizeof(radio) - len, "%s%s", len ? ", " : "", rate);
+    }
+    switch (type) {
+    case PPC_AIR_T_MGMT:
+        switch (sub) {
+        case PPC_AIR_ST_BEACON:
+        case PPC_AIR_ST_PROBE_RESP:
+            if (r->b & PPC_AIRF_HIDDEN) {
+                snprintf(ssid, sizeof(ssid), "(hidden network)");
+            } else if (!air_ssid(bytes, n, ssid, sizeof(ssid))) {
+                snprintf(ssid, sizeof(ssid), "(name not stored)");
+            }
+            snprintf(out->info, sizeof(out->info), "%s %s, %s, %s",
+                     sub == PPC_AIR_ST_BEACON ? "Beacon" : "Probe response", ssid,
+                     ppc_air_sec_name((r->b >> PPC_AIR_SEC_SHIFT) & 0x0fu), radio);
+            break;
+        case PPC_AIR_ST_PROBE_REQ:
+            snprintf(out->info, sizeof(out->info), "Probe request%s, %s",
+                     (r->b & PPC_AIRF_TA_RANDOM) ? " from a randomised address" : "", radio);
+            break;
+        case PPC_AIR_ST_DEAUTH:
+        case PPC_AIR_ST_DISASSOC:
+            if (r->b & PPC_AIRF_PROTECTED) {
+                snprintf(out->info, sizeof(out->info), "%s (protected), %s", ppc_air_subtype_name(type, sub),
+                         radio);
+            } else {
+                snprintf(out->info, sizeof(out->info), "%s, reason %u: %s, %s", ppc_air_subtype_name(type, sub),
+                         code, ppc_air_reason_text(code), radio);
+            }
+            break;
+        case PPC_AIR_ST_AUTH:
+        case PPC_AIR_ST_ASSOC_RESP:
+        case PPC_AIR_ST_REASSOC_RESP:
+            snprintf(out->info, sizeof(out->info), "%s, status %u%s, %s", ppc_air_subtype_name(type, sub), code,
+                     code == 0 ? " (success)" : "", radio);
+            break;
+        default:
+            snprintf(out->info, sizeof(out->info), "%s, %s", ppc_air_subtype_name(type, sub), radio);
+            break;
+        }
+        break;
+    case PPC_AIR_T_DATA:
+        snprintf(out->info, sizeof(out->info), "%s%s, %s", ppc_air_subtype_name(type, sub),
+                 (r->b & PPC_AIRF_PROTECTED) ? ", encrypted" : "", radio);
+        break;
+    default:
+        snprintf(out->info, sizeof(out->info), "%s, %s", ppc_air_subtype_name(type, sub), radio);
+        break;
+    }
+    len = strlen(out->info);
+    if ((r->b & PPC_AIRF_RETRY) && len + 8 < sizeof(out->info)) {
+        snprintf(out->info + len, sizeof(out->info) - len, " [retry]");
+        len = strlen(out->info);
+    }
+    if ((r->flags & PPC_F_MALFORMED) && len + 12 < sizeof(out->info)) {
+        snprintf(out->info + len, sizeof(out->info) - len, " [malformed]");
+    }
+    ppc_sanitize(out->info);
+}
+
 void ppc_format_row(const struct ppc_record *r, const uint8_t *bytes, uint32_t n,
                     struct ppc_row_text *out)
 {
@@ -541,6 +684,10 @@ void ppc_format_row(const struct ppc_record *r, const uint8_t *bytes, uint32_t n
     memset(out, 0, sizeof(*out));
     if (!bytes) {
         n = 0;
+    }
+    if (r->flags & PPC_F_AIR) {
+        air_row(r, bytes, n, out);
+        return;
     }
     snprintf(out->dir, sizeof(out->dir), "%s",
              (r->flags & PPC_F_OUT)         ? "out"

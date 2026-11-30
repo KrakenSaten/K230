@@ -266,6 +266,7 @@ cp platforms/k230/configs/k230_pocketos.fragment "$GUARD/repo/platforms/k230/con
 cp platforms/k230/vendor_lvgl_commit.txt "$GUARD/repo/platforms/k230/"
 cp platforms/k230/package/pocketos/Config.in platforms/k230/package/pocketos/pocketos.mk \
    platforms/k230/package/pocketos/pocketos.hash "$GUARD/repo/platforms/k230/package/pocketos/"
+cp -R platforms/k230/package/doors-rtw88 "$GUARD/repo/platforms/k230/package/"
 # The kernel patches (ADR-011) come out of the same snapshot, and git archive
 # fails on a pathspec that matches nothing - so without them the run dies
 # before "[1/5]" and every "gets past the guard" case below fails.
@@ -535,7 +536,8 @@ check "no first-party build input is installed from the working tree" \
       $([ -z "$wt" ] && echo 1 || echo 0)
 [ -n "$wt" ] && printf '%s\n' "$wt" | head -5
 
-for f in package/pocketos/Config.in package/pocketos/pocketos.mk package/pocketos/pocketos.hash; do
+for f in package/pocketos/Config.in package/pocketos/pocketos.mk package/pocketos/pocketos.hash \
+         package/doors-rtw88/Config.in package/doors-rtw88/doors-rtw88.mk; do
     check "$(basename "$f") is installed from the snapshot" \
           $(grep -qF "install -m 0644 \"\${SNAPSHOT_DIR}/platforms/k230/$f\"" "$APPLY" \
             && echo 1 || echo 0)

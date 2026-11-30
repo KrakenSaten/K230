@@ -1,0 +1,62 @@
+/*
+ * The AIR tuner (ADR-016 amendment 4, rule 27): the one process that may
+ * change a monitor radio's channel.
+ *
+ *   pos-capture tune <iface> <plan>
+ *
+ * Started by pos-capture for an AIR capture, before pos-capture's own
+ * privilege drop, with its stdin a pipe from the helper (end of file: stop)
+ * and its stdout a pipe to it (status lines). It never reads a frame.
+ *
+ * As root it checks the adapter (a driver verified for monitor mode, the
+ * interface down: not in use), deletes the adapter's interface, adds the
+ * monitor interface psk-mon0 and brings it up. Then it keeps CAP_NET_ADMIN
+ * alone, sets no_new_privs and installs its own system call filter, and
+ * runs the plan: one channel, or a list hopped in order. When its input
+ * ends, it is told to stop (SIGTERM) or its parent dies, it deletes
+ * psk-mon0, puts the adapter's interface back under its old name (down)
+ * and ends.
+ *
+ * It sends nl80211 commands of four kinds only: family lookup, new
+ * interface (monitor, or the station put back), delete interface, set
+ * channel. Never a frame, a scan, an association (tests/packetshark_lint.sh).
+ *
+ * Lines it writes:
+ *   ready <ifname>
+ *   ch <freq_mhz> <width> <prev_freq_mhz> <prev_dwell_ms>
+ *   err <code> <text>
+ *   restored
+ *
+ * Copyright (c) 2026 PocketOS authors.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#ifndef CAPTURE_TUNE_H
+#define CAPTURE_TUNE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define TUNE_MON_IFNAME "psk-mon0"
+
+/* The drivers whose monitor mode has been verified on hardware
+ * (docs/hardware/USB_WIFI_MONITOR_GATE.md). 1 when listed. */
+int tune_driver_ok(const char *driver);
+
+/* The frequency to tune and the centre of its block for a channel and a
+ * width (20, 40, 80 MHz). 0, or -1 when that width has no block there. */
+int tune_chan_freqs(unsigned chan, unsigned width, uint32_t *freq, uint32_t *center1);
+
+/* Generic netlink messages, built into buf (max bytes); each returns the
+ * length, or 0 when it does not fit. Exposed for tests/capture_tune_test.c. */
+size_t tune_msg_get_family(uint8_t *buf, size_t max, uint32_t seq);
+size_t tune_msg_new_monitor(uint8_t *buf, size_t max, uint16_t family, uint32_t seq, uint32_t wiphy, const char *ifname);
+size_t tune_msg_new_station(uint8_t *buf, size_t max, uint16_t family, uint32_t seq, uint32_t wiphy, const char *ifname);
+size_t tune_msg_del_iface(uint8_t *buf, size_t max, uint16_t family, uint32_t seq, uint32_t ifindex);
+size_t tune_msg_set_channel(uint8_t *buf, size_t max, uint16_t family, uint32_t seq, uint32_t ifindex, uint32_t freq,
+                            unsigned width, uint32_t center1);
+
+/* The command: never returns to the caller's main loop. Exit codes: 0 done
+ * and restored, 1 failure (the err line says what), 2 usage. */
+int capture_tune_main(int argc, char **argv);
+
+#endif

@@ -68,7 +68,41 @@ check "the saved captures are listed and deleted, never opened or read (M8)" \
 hits=$(code $A/psk_app.c | grep -nE 'case (LV_KEY_ENTER|. .|.s.):' -A3 | grep -E 'PSK_ACT_START|psk_sheet_answer|psk_saves_delete')
 check "no key starts a capture, answers a sheet or deletes a file (ADR-016 rule 1)" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(grep -rlE '\bfork\(' $A $C tools/capture --include='*.c' | sort | tr '\n' ' ')
-check "only the session starts a process ($hits)" "$([ "$hits" = "$A/psk_session.c " ] && echo 1 || echo 0)"
+check "only the session starts a process, and the helper its AIR tuner ($hits)" \
+    "$([ "$hits" = "$A/psk_session.c $H " ] && echo 1 || echo 0)"
+# AIR (ADR-016 amendment 4, rule 27): the helper's one fork is the tuner's,
+# in tuner_start, before the privilege drop; it runs this same program's
+# `tune` command and nothing else.
+tbody() { sed -n -E '/^static int tuner_start\(/,/^}/p' $H; }
+check "AIR: the helper forks once, in tuner_start, and executes only itself as the tuner" \
+    "$([ "$(code $H | grep -cE '\bfork\(')" = "1" ] && [ "$(tbody | grep -cE '\bfork\(')" = "1" ] &&
+       [ "$(code $H | grep -cE '\bexec[lv]p?e?\(')" = "1" ] &&
+       tbody | grep -q 'execl("/proc/self/exe", "pos-capture", "tune", iface, pl, (char \*)NULL);' && echo 1 || echo 0)"
+TU=tools/capture/capture_tune.c
+check "AIR: the tuner sends four kinds of nl80211 message only (rule 23): family, new and delete interface, channel" \
+    "$([ "$(code $TU | grep -oE 'NL80211_CMD_[A-Z_]+' | sort -u | tr '\n' ' ')" = \
+        "NL80211_CMD_DEL_INTERFACE NL80211_CMD_NEW_INTERFACE NL80211_CMD_SET_WIPHY " ] &&
+       [ "$(code $TU | grep -oE 'CTRL_CMD_[A-Z_]+' | sort -u | tr '\n' ' ')" = "CTRL_CMD_GETFAMILY " ] && echo 1 || echo 0)"
+check "AIR: the tuner never transmits, scans or associates (no frame, scan, connect, auth, join or AP command)" \
+    "$(! grep -qE 'NL80211_CMD_(FRAME|ACTION|TRIGGER_SCAN|START_SCHED_SCAN|CONNECT|AUTHENTICATE|ASSOCIATE|DEAUTHENTICATE|DISASSOCIATE|JOIN_IBSS|JOIN_MESH|START_AP|NEW_BEACON|SET_BEACON|REMAIN_ON_CHANNEL|PROBE_CLIENT|TDLS_MGMT|EXTERNAL_AUTH|CONTROL_PORT_FRAME)\b' $TU &&
+       ! grep -qE '\b(pcap_inject|pcap_sendpacket)\(' $TU $H && echo 1 || echo 0)"
+check "AIR: the tuner keeps CAP_NET_ADMIN alone, sets no_new_privs and installs its filter before it runs the plan" \
+    "$(code $TU | grep -q 'data\[0\].effective = data\[0\].permitted = 1u << CAP_NET_ADMIN;' &&
+       code $TU | grep -q 'PR_SET_NO_NEW_PRIVS' && code $TU | grep -q 'SECCOMP_SET_MODE_FILTER' &&
+       sed -n -E '/^int capture_tune_main\(/,/^}/p' $TU | grep -n 'confine()\|say("ready' | cut -d: -f2- | tr '\n' ' ' |
+         grep -q 'confine().*say("ready' && echo 1 || echo 0)"
+check "AIR: a verified driver only (rule 22): rtw_8822bu, the one the gate validated" \
+    "$(sed -n -E '/^int tune_driver_ok\(/,/^}/p' $TU | grep -q 'static const char \*const verified\[\] = { "rtw_8822bu" };' &&
+       echo 1 || echo 0)"
+check "AIR: the station pseudonyms are made before anything reads the copy, from a key drawn at START and never logged" \
+    "$(sed -n -E '/^void ppc_air_decode\(/,/^}/p' $C/ppc_air.c | grep -q 'ppc_air_pseudonym(key, m, m);' &&
+       code $H | grep -q 'getrandom(key, sizeof(key), 0)' && code $H | grep -q 'memset(key, 0, sizeof(key));' &&
+       ! code $H | grep -E 'LOG_[A-Z]+\(' | grep -qiE 'ssid|bssid|mac|key' && echo 1 || echo 0)"
+check "AIR: the fake tuner exists in the test build alone" \
+    "$([ "$(cat $H $TU | grep -c 'getenv("POS_CAPTURE_TEST_TUNER")')" = "2" ] &&
+       sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'getenv("POS_CAPTURE_TEST_TUNER")' &&
+       sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $TU | grep -q 'getenv("POS_CAPTURE_TEST_TUNER")' &&
+       grep -q '^#define POS_CAPTURE_TEST_HOOKS 0$' $TU && echo 1 || echo 0)"
 
 # ---- nothing written (D10, ADR-016 rules 8-9) -------------------------------------
 hits=$(code $H $C/*.c | grep -nE 'O_CREAT|fopen\([^)]*"[wa]')
@@ -291,7 +325,8 @@ check "the window after's count of lost frames is kept as readings are told, nev
 check "the analysis-off switch is in the test build alone: read once, inside #if POS_CAPTURE_TEST_HOOKS, which is 0 unless the test object sets it"     "$([ "$(code $H | grep -c 'getenv("POS_CAPTURE_TEST_NO_ANALYZER")')" = "1" ] &&
        sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'getenv("POS_CAPTURE_TEST_NO_ANALYZER")' &&
        grep -q '^#define POS_CAPTURE_TEST_HOOKS 0$' $H && grep -q '^#define POS_CAPTURE_TEST_HOOKS 0$' tools/capture/capture_priv.h &&
-       [ "$(grep -c 'DPOS_CAPTURE_TEST_HOOKS=1' Makefile)" = "4" ] &&
+       [ "$(grep -c 'DPOS_CAPTURE_TEST_HOOKS=1' Makefile)" = "5" ] &&
+       grep -q '^tests/capture_tune_hooks.o: tools/capture/capture_tune.c' Makefile &&
        grep -q '^tests/pos_capture_hooks.o: tools/capture/pos_capture.c$' Makefile &&
        grep -q '^tests/capture_priv_hooks.o: tools/capture/capture_priv.c' Makefile &&
        ! grep -rq 'POS_CAPTURE_TEST_HOOKS' platforms ui/shell/CMakeLists.txt && echo 1 || echo 0)"

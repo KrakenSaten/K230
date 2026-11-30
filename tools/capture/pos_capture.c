@@ -25,6 +25,17 @@
  *       packet dissected for the inspector. No network.
  *   pos-capture backend
  *       "pcap" when this build captures live interfaces, "none" when not.
+ *   pos-capture tune <iface> <plan>
+ *       AIR's tuner (capture_tune.h; ADR-016 amendment 4, rule 27): started by
+ *       a session for an AIR capture, never by hand.
+ *
+ * AIR (protocol 8): a `start ... air <plan>` on a USB adapter makes this an
+ * 802.11 monitor capture. The tuner, a child started before the privilege
+ * drop, turns the adapter into the monitor interface and runs the channel
+ * plan; this helper reads radiotap frames from it, pseudonymises every
+ * station address before anything else reads the frame (rule 24), keeps
+ * what rule 25 allows, and keeps the access points, stations and channels
+ * (ppc_air.h). The Ethernet analysers do not run on AIR frames.
  *
  * Receive only: nothing in this program or the library it links can send a
  * frame (tests/packetshark_lint.sh). It runs at nice 5 (DESIGN_DECISIONS D5,
@@ -42,6 +53,7 @@
 #define _GNU_SOURCE
 #include "pocketlog/pocketlog.h"
 #include "pocketpaths.h"
+#include "pocketpcap/ppc_air.h"
 #include "pocketpcap/ppc_decode.h"
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_evid.h"
@@ -56,6 +68,7 @@
 #include "pocketpcap/ppc_store.h"
 #include "pocketpcap/ppc_view.h"
 #include "capture_priv.h"
+#include "capture_tune.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -67,6 +80,7 @@
 #include <string.h>
 #include <sys/file.h>
 #include <sys/prctl.h>
+#include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -103,6 +117,8 @@
 #define SAVE_BATCH 1024u
 #define SAVE_SNAPLEN 65535u
 #define SAVE_MARGIN (4u * 1024u * 1024u)
+#define TUNER_READY_MS 6000
+#define AIR_EVERY_MS 1000
 
 static volatile sig_atomic_t stop_flag;
 
@@ -175,6 +191,17 @@ struct helper {
 #endif
     uint8_t self_mac[6];
     int self_known;
+    /* AIR (protocol 8): the tables, the plan, and the tuner child */
+    int air;                  /* this capture is AIR: radiotap 802.11 frames */
+    int air_ready;
+    struct ppc_air airt;
+    struct ppc_air_plan plan; /* n 0: a replay, no plan */
+    char src_iface[PPC_IFACE_MAX]; /* the interface the source reads (the tuner's psk-mon0) */
+    pid_t tune_pid;
+    int tune_w;               /* the tuner's input: closing it stops the tuner */
+    int tune_r;               /* its status lines */
+    char tune_buf[512];
+    size_t tune_len;
     /* SAVE (M8): one file, written a batch a turn so the helper keeps answering */
     int save_fd;              /* -1: none being written */
     char save_name[PPC_SAVE_NAME];
@@ -183,6 +210,7 @@ struct helper {
     int cap_dirfd;            /* the captures folder, opened before the privilege drop; -1: none */
     int conf_fd;              /* the source descriptor the system call filter keeps receive-only; -1: none */
     pid_t parent;             /* the shell that started this helper */
+    pid_t self_pid;           /* this helper: the tuner checks it is still its parent */
     uint32_t save_next;       /* the next seq to write */
     uint32_t save_last;
     uint32_t save_done;
@@ -439,6 +467,223 @@ static void release_lock(struct helper *h)
     }
 }
 
+/* ---- AIR: the tuner (capture_tune.h) ----------------------------------------------------- */
+
+static void close_inherited(void);
+static void stop_capture(struct helper *h, enum ppc_reason why, const char *detail);
+
+/* One status line from the tuner. Its lines carry no address or name, and
+ * none is logged (ADR-016 amendment 4, rule 30). */
+static void tuner_line(struct helper *h, char *line)
+{
+    unsigned f = 0;
+    unsigned w = 0;
+    unsigned prev = 0;
+    unsigned long long dwell = 0;
+
+    if (sscanf(line, "ch %u %u %u %llu", &f, &w, &prev, &dwell) == 4) {
+        if (h->air_ready) {
+            ppc_air_tuned(&h->airt, prev, dwell, f);
+            h->airt.t.tuner = PPC_AIR_TUNER_READY;
+        }
+    } else if (strncmp(line, "err ", 4) == 0) {
+        char code[16] = "";
+
+        sscanf(line + 4, "%15s", code);
+        LOG_WARN("capture: tuner: %s", code);
+        if (h->air_ready) {
+            h->airt.t.tuner = PPC_AIR_TUNER_FAILED;
+        }
+        say_note(h, "tuner", code);
+    } else if (strcmp(line, "restored") == 0) {
+        LOG_INFO("capture: tuner: the adapter is back as it was");
+        say_note(h, "tuner", "restored");
+    }
+}
+
+/* Read what the tuner said, after poll() said there is something. At its
+ * end of output the tuner is gone: a capture still running ends. */
+static void tuner_read(struct helper *h)
+{
+    for (;;) {
+        ssize_t n;
+        char *nl;
+
+        if (h->tune_r < 0) {
+            return;
+        }
+        if (h->tune_len + 1 >= sizeof(h->tune_buf)) {
+            h->tune_len = 0; /* a line longer than any the tuner writes */
+        }
+        n = read(h->tune_r, h->tune_buf + h->tune_len, sizeof(h->tune_buf) - 1 - h->tune_len);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            return;
+        }
+        if (n <= 0) {
+            close(h->tune_r);
+            h->tune_r = -1;
+            if (h->air_ready && h->airt.t.tuner != PPC_AIR_TUNER_FAILED) {
+                h->airt.t.tuner = PPC_AIR_TUNER_GONE;
+            }
+            if (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) {
+                stop_capture(h, PPC_REASON_LINK, "the tuner ended");
+            }
+            return;
+        }
+        h->tune_len += (size_t)n;
+        h->tune_buf[h->tune_len] = '\0';
+        while ((nl = strchr(h->tune_buf, '\n')) != NULL) {
+            size_t used = (size_t)(nl - h->tune_buf) + 1;
+
+            *nl = '\0';
+            tuner_line(h, h->tune_buf);
+            memmove(h->tune_buf, nl + 1, h->tune_len - used);
+            h->tune_len -= used;
+            h->tune_buf[h->tune_len] = '\0';
+        }
+    }
+}
+
+/* Stop the tuner: the end of its input. It puts the adapter back and ends;
+ * its last lines are read while the helper lives. */
+static void tuner_stop(struct helper *h)
+{
+    if (h->tune_w >= 0) {
+        close(h->tune_w);
+        h->tune_w = -1;
+    }
+}
+
+/* Start the tuner for iface and wait for it to be listening (rule 27). 0
+ * with the monitor interface's name in ifname, or -1 with why: the tuner
+ * has then put the adapter back, or never changed it. Before the drop: it
+ * forks and executes this program again. */
+static int tuner_start(struct helper *h, const char *iface, const struct ppc_air_plan *plan, char *ifname,
+                       size_t ifn, char *why, size_t whylen)
+{
+    int to[2];
+    int from[2];
+    char pl[PPC_AIR_PLAN_TEXT];
+    uint64_t until;
+    pid_t pid;
+
+    ifname[0] = '\0';
+    if (ppc_air_plan_format(plan, pl, sizeof(pl)) < 0) {
+        snprintf(why, whylen, "the channel plan cannot be used");
+        return -1;
+    }
+    if (pipe2(to, O_CLOEXEC) != 0) {
+        snprintf(why, whylen, "no pipe for the tuner");
+        return -1;
+    }
+    if (pipe2(from, O_CLOEXEC) != 0) {
+        close(to[0]);
+        close(to[1]);
+        snprintf(why, whylen, "no pipe for the tuner");
+        return -1;
+    }
+    pid = fork();
+    if (pid < 0) {
+        close(to[0]);
+        close(to[1]);
+        close(from[0]);
+        close(from[1]);
+        snprintf(why, whylen, "the tuner could not be started");
+        return -1;
+    }
+    if (pid == 0) {
+        int null = open("/dev/null", O_WRONLY | O_CLOEXEC);
+
+        if (dup2(to[0], STDIN_FILENO) < 0 || dup2(from[1], STDOUT_FILENO) < 0 ||
+            (null >= 0 && dup2(null, STDERR_FILENO) < 0)) {
+            _exit(127);
+        }
+        close_inherited();
+        prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
+        if (getppid() != h->self_pid) {
+            _exit(127);
+        }
+        execl("/proc/self/exe", "pos-capture", "tune", iface, pl, (char *)NULL);
+        _exit(127);
+    }
+    close(to[0]);
+    close(from[1]);
+    h->tune_pid = pid;
+    h->tune_w = to[1];
+    h->tune_r = from[0];
+    h->tune_len = 0;
+    fcntl(h->tune_r, F_SETFL, fcntl(h->tune_r, F_GETFL) | O_NONBLOCK);
+    until = mono_ms() + TUNER_READY_MS;
+    for (;;) {
+        struct pollfd p = { h->tune_r, POLLIN, 0 };
+        uint64_t now = mono_ms();
+        char *nl;
+        ssize_t n;
+
+        if (now >= until) {
+            snprintf(why, whylen, "the tuner did not get ready");
+            break;
+        }
+        if (poll(&p, 1, (int)(until - now)) <= 0) {
+            continue;
+        }
+        n = read(h->tune_r, h->tune_buf + h->tune_len, sizeof(h->tune_buf) - 1 - h->tune_len);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
+            continue;
+        }
+        if (n <= 0) {
+            snprintf(why, whylen, "the tuner ended before it was ready");
+            break;
+        }
+        h->tune_len += (size_t)n;
+        h->tune_buf[h->tune_len] = '\0';
+        nl = strchr(h->tune_buf, '\n');
+        if (!nl) {
+            if (h->tune_len + 1 >= sizeof(h->tune_buf)) {
+                snprintf(why, whylen, "the tuner said something unreadable");
+                break;
+            }
+            continue;
+        }
+        *nl = '\0';
+        if (strncmp(h->tune_buf, "ready ", 6) == 0 && ppc_iface_ok(h->tune_buf + 6)) {
+            size_t used = (size_t)(nl - h->tune_buf) + 1;
+
+            snprintf(ifname, ifn, "%.15s", h->tune_buf + 6);
+            memmove(h->tune_buf, nl + 1, h->tune_len - used);
+            h->tune_len -= used;
+            h->tune_buf[h->tune_len] = '\0';
+            return 0;
+        }
+        if (strncmp(h->tune_buf, "err ", 4) == 0) {
+            const char *text = strchr(h->tune_buf + 4, ' ');
+
+            snprintf(why, whylen, "%s", text ? text + 1 : "the tuner failed");
+            break;
+        }
+        snprintf(why, whylen, "the tuner said something unreadable");
+        break;
+    }
+    tuner_stop(h);
+    close(h->tune_r);
+    h->tune_r = -1;
+    return -1;
+}
+
+/* An AIR frame's event, as the evidence history keeps it (rule 29). */
+static void on_air_said(void *ctx, const struct ppc_air_said *s)
+{
+    struct helper *h = ctx;
+    struct ppc_ev_obs o;
+
+    if (h->ev_ready && ppc_evid_from_air(s, h->ev_lead_ms, &o)) {
+        ppc_evid_note(&h->ev, &o);
+    }
+}
+
 /* ---- the interface ------------------------------------------------------------------- */
 
 /* 1 carrier, 0 none (or the interface is down: the kernel answers EINVAL),
@@ -565,7 +810,27 @@ static int say_figures(struct helper *h)
         k = ppc_evt_format_net(line + len, PPC_LINE_MAX, &t);
         len += k > 0 ? k : 0;
     }
+    if (h->air_ready && len == 0) {
+        struct ppc_air_totals at;
+
+        ppc_air_totals(&h->airt, &at);
+        k = ppc_evt_format_air(line, PPC_LINE_MAX, &at);
+        len = k > 0 ? k : 0;
+    }
     return len ? out_line(h, line, len, 1) : 0;
+}
+
+/* The AIR totals (protocol 8), as a snapshot or queued. */
+static int say_air(struct helper *h, int snapshot)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_air_totals t;
+
+    if (!h->air_ready) {
+        return 0;
+    }
+    ppc_air_totals(&h->airt, &t);
+    return out_line(h, line, ppc_evt_format_air(line, sizeof(line), &t), snapshot);
 }
 
 /* The view as it is now. A finding added to a packet the view had already
@@ -707,6 +972,37 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
             clock_check(h);
         }
     }
+    if (h->air) {
+        struct ppc_air_frame af;
+        uint32_t keep;
+
+        /* Decoding pseudonymises the frame's stations in the copy it
+         * stores (rule 24): nothing below sees a real station address. */
+        ppc_air_decode(&h->airt, f->data, f->cap_len, f->wire_len, &r, &af);
+        r.rel_ns = ppc_timebase_rel(&h->tb, f->ts_ns);
+        if (h->ev_ready && !h->ev_lead_set) {
+            h->ev_lead_set = 1;
+            h->ev_lead_ms = h->src.live ? (uint32_t)(mono_ms() - h->start_ms) : 0;
+        }
+        if (h->ev_ready) {
+            t_ms = h->ev_lead_ms + (uint32_t)(r.rel_ns / 1000000u);
+            if (t_ms > h->ev_last_ms) {
+                h->ev_last_ms = t_ms;
+            }
+        }
+        if (h->shed) {
+            if (h->ev_ready) {
+                ppc_evid_bypass(&h->ev, t_ms);
+            }
+            ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_SHED);
+            return;
+        }
+        ppc_air_account(&h->airt, &r, &af, h->store.last_seq + 1u, r.rel_ns);
+        keep = h->keep == PPC_KEEP_FULL ? af.len : af.keep_headers;
+        ppc_store_add(&h->store, &r, af.bytes, keep);
+        ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_STORED);
+        return;
+    }
     pay = ppc_decode(f, &r);
     r.rel_ns = ppc_timebase_rel(&h->tb, f->ts_ns);
     if (h->ev_ready) {
@@ -779,6 +1075,7 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
         }
         ppc_source_close(&h->src);
         h->src_open = 0;
+        tuner_stop(h); /* the radio goes back once nothing reads it */
         /* The filter refuses writes to the socket's number for good: keep
          * the number taken, so the save does not get it. */
         if (capture_reserve_fd(h->conf_fd) != 0) {
@@ -799,6 +1096,7 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
         say_stats(h, 0);
         say_diag(h, 0);
         say_net(h, 0);
+        say_air(h, 0);
     }
 }
 
@@ -847,6 +1145,9 @@ static void ingest(struct helper *h)
             if (h->net_ready) {
                 ppc_net_blind(&h->net);
             }
+            if (h->air_ready) {
+                ppc_air_blind(&h->airt);
+            }
             LOG_WARN("capture: falling behind, counting without storing");
             say_note(h, "shed", "1");
         }
@@ -882,6 +1183,11 @@ static void start_undo(struct helper *h)
         ppc_intel_free(&h->intl);
         h->in_ready = 0;
     }
+    if (h->air_ready) {
+        ppc_air_free(&h->airt);
+        h->air_ready = 0;
+    }
+    tuner_stop(h);
     ppc_store_free(&h->store);
     h->store_ready = 0;
     release_lock(h);
@@ -954,12 +1260,23 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         }
     }
 #endif
+    if (c->air) {
+        /* AIR: the Ethernet analysers have nothing to read (rule 29) */
+        if (h->sig_ready) {
+            ppc_signals_free(&h->sig);
+            h->sig_ready = 0;
+        }
+        if (h->net_ready) {
+            ppc_net_free(&h->net);
+            h->net_ready = 0;
+        }
+    }
     /* Marks and their evidence (N1.0), fed by the two above. */
     h->ev_ready = ppc_evid_init(&h->ev) == 0;
     /* The comparisons (N1.2): one allocation, here, before the privilege
      * drop and the system call filter; a capture without them still
      * captures, and `intel` says so. */
-    h->in_ready = h->ev_ready && ppc_intel_init(&h->intl) == 0;
+    h->in_ready = !c->air && h->ev_ready && ppc_intel_init(&h->intl) == 0;
     if (h->ev_ready && h->net_ready) {
         ppc_net_listen(&h->net, on_said, h);
     }
@@ -968,11 +1285,93 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     o.keep = (enum ppc_keep)c->keep;
     o.promisc = c->promisc;
     o.cfilter = (enum ppc_cfilter)c->cfilter;
+    o.air = c->air;
     spec = h->source_spec && *h->source_spec ? h->source_spec : c->iface;
+    snprintf(h->src_iface, sizeof(h->src_iface), "%s", c->iface);
+    if (c->air) {
+        static char air_spec[160];
+        int tune = !(h->source_spec && *h->source_spec);
+        uint8_t key[PPC_AIR_KEY];
+
+#if POS_CAPTURE_TEST_HOOKS
+        {
+            const char *fake = getenv("POS_CAPTURE_TEST_TUNER");
+
+            tune = tune || (fake && strcmp(fake, "fake") == 0);
+        }
+#endif
+        h->plan = c->plan;
+        if (ppc_air_init(&h->airt) != 0) {
+            say_error(h, "nomem", "not enough memory for the nearby tables");
+            start_undo(h);
+            return;
+        }
+        h->air_ready = 1;
+        /* the session's pseudonym key: drawn now, never sent or kept (rule 24) */
+        if (getrandom(key, sizeof(key), 0) != (ssize_t)sizeof(key)) {
+            say_error(h, "privilege", "no random key for the pseudonyms");
+            start_undo(h);
+            return;
+        }
+        ppc_air_set_key(&h->airt, key);
+        memset(key, 0, sizeof(key));
+        ppc_air_listen(&h->airt, on_air_said, h);
+        if (tune) {
+            char why[96];
+
+            if (tuner_start(h, c->iface, &c->plan, h->src_iface, sizeof(h->src_iface), why, sizeof(why)) != 0) {
+                LOG_WARN("capture: the tuner could not make a monitor interface");
+                say_error(h, "tuner", why);
+                start_undo(h);
+                return;
+            }
+            if (!(h->source_spec && *h->source_spec)) {
+                spec = h->src_iface;
+            }
+        }
+        if (strncmp(spec, "synth:", 6) == 0) {
+            /* the synthetic source, its AIR form (the simulator, the tests) */
+            snprintf(air_spec, sizeof(air_spec), "synthair:%s", spec + 6);
+            spec = air_spec;
+        }
+        o.iface = h->src_iface;
+    }
     e = ppc_source_open(&h->src, spec, &o);
+    if (e == PPC_OPEN_OK && c->air && h->src.linktype != 127u) {
+        ppc_source_close(&h->src);
+        snprintf(h->src.err, sizeof(h->src.err), "the source is not radiotap 802.11");
+        e = PPC_OPEN_NOTRADIO;
+    }
+    if (e == PPC_OPEN_OK && !c->air && h->src.linktype == 127u) {
+        /* a radiotap file replayed without the word: it is AIR all the same */
+        if (h->sig_ready) {
+            ppc_signals_free(&h->sig);
+            h->sig_ready = 0;
+        }
+        if (h->net_ready) {
+            ppc_net_free(&h->net);
+            h->net_ready = 0;
+        }
+        if (h->in_ready) {
+            ppc_intel_free(&h->intl);
+            h->in_ready = 0;
+        }
+        if (ppc_air_init(&h->airt) == 0) {
+            h->air_ready = 1;
+            ppc_air_listen(&h->airt, on_air_said, h);
+        }
+        memset(&h->plan, 0, sizeof(h->plan));
+    }
     if (e != PPC_OPEN_OK) {
         LOG_WARN("capture: could not open the source (%s)", ppc_open_err_code(e));
         say_error(h, ppc_open_err_code(e), h->src.err);
+        start_undo(h);
+        return;
+    }
+    h->air = h->src.linktype == 127u;
+    if (h->air && !h->air_ready) {
+        ppc_source_close(&h->src);
+        say_error(h, "nomem", "not enough memory for the nearby tables");
         start_undo(h);
         return;
     }
@@ -990,7 +1389,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         out_flush(h);
         _exit(3);
     }
-    if (h->ev_ready) {
+    if (h->ev_ready && h->air) {
+        /* AIR: no capture filter; DNS, DHCP and ARP are not seen at all */
+        ppc_evid_coverage(&h->ev, PPC_CFILTER_ALL, PPC_EV_CLASSES);
+    } else if (h->ev_ready) {
         /* What the evidence can observe: the capture filter only a live
          * source applies, and the analyses that could not start. */
         ppc_evid_coverage(&h->ev, h->src.live ? c->cfilter : PPC_CFILTER_ALL,
@@ -1001,7 +1403,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         }
     }
     snprintf(h->iface, sizeof(h->iface), "%s", c->iface);
-    h->speed = h->src.live ? link_speed(c->iface) : 0;
+    h->speed = h->src.live && !h->air ? link_speed(c->iface) : 0;
     h->keep = (enum ppc_keep)c->keep;
     h->limit_s = c->limit_s;
     ppc_stats_init(&h->st);
@@ -1016,9 +1418,17 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->next_ev_ms = h->start_ms;
     h->state = PPC_STATE_CAPTURING;
     h->reason = PPC_REASON_NONE;
-    LOG_INFO("capture: start %s source=%s keep=%s promisc=%d filter=%s limit=%us", c->iface,
+    LOG_INFO("capture: start %s source=%s keep=%s promisc=%d filter=%s limit=%us%s", c->iface,
              h->src.ops->name, h->keep == PPC_KEEP_FULL ? "full" : "headers", c->promisc ? 1 : 0,
-             ppc_cfilter_id((enum ppc_cfilter)c->cfilter), (unsigned)c->limit_s);
+             ppc_cfilter_id((enum ppc_cfilter)c->cfilter), (unsigned)c->limit_s, h->air ? " medium=air" : "");
+    if (h->air) {
+        LOG_INFO("capture: air plan of %u channel(s), dwell %u ms", (unsigned)h->plan.n, (unsigned)h->plan.dwell_ms);
+    }
+    {
+        char line[PPC_LINE_MAX];
+
+        out_line(h, line, ppc_evt_format_medium(line, sizeof(line), h->air, h->plan.n ? &h->plan : NULL), 0);
+    }
     say_state(h);
 }
 
@@ -1032,6 +1442,9 @@ static void cmd_hold(struct helper *h, int on)
         }
         if (h->net_ready) {
             ppc_net_blind(&h->net);
+        }
+        if (h->air_ready) {
+            ppc_air_blind(&h->airt);
         }
     } else if (!on && h->state == PPC_STATE_HOLD) {
         ev_tick(h);
@@ -1952,7 +2365,9 @@ static void cmd_save(struct helper *h)
         return;
     }
     h->save_fd = openat(h->cap_dirfd, h->save_part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    if (h->save_fd < 0 || ppc_pcap_write_header(h->save_fd, SAVE_SNAPLEN) != 0) {
+    if (h->save_fd < 0 ||
+        ppc_pcap_write_header_linktype(h->save_fd, SAVE_SNAPLEN,
+                                       h->air ? PPC_PCAP_LINKTYPE_RADIOTAP : PPC_PCAP_LINKTYPE_ETHERNET) != 0) {
         save_abort(h, "io");
         return;
     }
@@ -2140,6 +2555,151 @@ static void cmd_net(struct helper *h, const struct ppc_cmd *c)
         return;
     }
     say_net(h, 0);
+    memcpy(h->out + h->out_len, buf, len);
+    h->out_len += len;
+    out_flush(h);
+}
+
+/* The access points, stations and channels as they stand (protocol 8),
+ * after the totals, queued whole like `net`: strongest access points first,
+ * the stations with most frames first, every channel by frequency.
+ * Stations go by pseudonym only (rule 24). */
+static void cmd_air(struct helper *h, const struct ppc_cmd *c)
+{
+    static char buf[24 * 1024];
+    static const struct ppc_air_bss *bss[PPC_AIR_BSS];
+    static const struct ppc_air_sta *sta[PPC_AIR_STA];
+    const struct ppc_air_chan *ch[PPC_AIR_CHANS];
+    struct ppc_evt_air_head hd;
+    char line[PPC_LINE_MAX];
+    size_t len = 0;
+    unsigned nb = 0;
+    unsigned ns = 0;
+    unsigned nc = 0;
+    unsigned i;
+    unsigned j;
+    int k;
+
+    if (!h->air_ready) {
+        say_error(h, "state", "not an AIR capture");
+        return;
+    }
+#define AIR_ADD(expr)                                                                                                  \
+    do {                                                                                                               \
+        k = (expr);                                                                                                    \
+        if (k > 0 && len + (size_t)k <= sizeof(buf)) {                                                                 \
+            memcpy(buf + len, line, (size_t)k);                                                                        \
+            len += (size_t)k;                                                                                          \
+        }                                                                                                              \
+    } while (0)
+    for (i = 0; i < h->airt.nbss; i++) {
+        const struct ppc_air_bss *b = &h->airt.bss[i];
+        int8_t key = b->rssi_last ? b->rssi_last : -127;
+
+        for (j = nb; j > 0; j--) {
+            int8_t other = bss[j - 1]->rssi_last ? bss[j - 1]->rssi_last : -127;
+
+            if (other >= key) {
+                break;
+            }
+            bss[j] = bss[j - 1];
+        }
+        bss[j] = b;
+        nb++;
+    }
+    for (i = 0; i < h->airt.nsta; i++) {
+        const struct ppc_air_sta *t = &h->airt.sta[i];
+
+        for (j = ns; j > 0 && sta[j - 1]->frames < t->frames; j--) {
+            sta[j] = sta[j - 1];
+        }
+        sta[j] = t;
+        ns++;
+    }
+    for (i = 0; i < PPC_AIR_CHANS; i++) {
+        const struct ppc_air_chan *x = &h->airt.chans[i];
+
+        if (!x->used) {
+            continue;
+        }
+        for (j = nc; j > 0 && ch[j - 1]->freq > x->freq; j--) {
+            ch[j] = ch[j - 1];
+        }
+        ch[j] = x;
+        nc++;
+    }
+    memset(&hd, 0, sizeof(hd));
+    hd.req = c->req;
+    hd.bss = nb < PPC_AIR_WIRE_BSS ? nb : PPC_AIR_WIRE_BSS;
+    hd.sta = ns < PPC_AIR_WIRE_STA ? ns : PPC_AIR_WIRE_STA;
+    hd.chans = nc;
+    AIR_ADD(ppc_evt_format_air_begin(line, sizeof(line), &hd));
+    for (i = 0; i < hd.bss; i++) {
+        struct ppc_evt_air_bss e;
+        unsigned m;
+
+        memset(&e, 0, sizeof(e));
+        mac_text(bss[i]->bssid, e.bssid, sizeof(e.bssid));
+        e.freq = bss[i]->freq;
+        e.chan = bss[i]->chan;
+        e.sec = bss[i]->sec;
+        e.rssi = bss[i]->rssi_last;
+        e.rssi_max = bss[i]->rssi_max > -128 ? bss[i]->rssi_max : 0;
+        e.beacons = bss[i]->beacons;
+        e.frames = bss[i]->frames + bss[i]->beacons + bss[i]->probe_resps;
+        for (m = 0; m < h->airt.nsta; m++) {
+            e.stations += h->airt.sta[m].has_bssid && memcmp(h->airt.sta[m].bssid, bss[i]->bssid, 6) == 0;
+        }
+        e.leaves = bss[i]->leaves;
+        e.first_us = bss[i]->first_us;
+        e.last_us = bss[i]->last_us;
+        e.flags = (uint8_t)((bss[i]->hidden || !bss[i]->ssid_len ? PPC_AB_HIDDEN : 0u) | (bss[i]->ht ? PPC_AB_HT : 0u) |
+                            (bss[i]->vht ? PPC_AB_VHT : 0u));
+        snprintf(e.ssid, sizeof(e.ssid), "%s", bss[i]->ssid);
+        AIR_ADD(ppc_evt_format_air_bss(line, sizeof(line), &e));
+    }
+    for (i = 0; i < hd.sta; i++) {
+        struct ppc_evt_air_sta e;
+
+        memset(&e, 0, sizeof(e));
+        mac_text(sta[i]->mac, e.mac, sizeof(e.mac));
+        if (sta[i]->has_bssid) {
+            mac_text(sta[i]->bssid, e.bssid, sizeof(e.bssid));
+        }
+        e.freq = sta[i]->freq;
+        e.rssi = sta[i]->rssi_last;
+        e.frames = sta[i]->frames;
+        e.bytes = sta[i]->bytes;
+        e.probes = sta[i]->probes;
+        e.joins = sta[i]->joins;
+        e.leaves = sta[i]->leaves;
+        e.first_us = sta[i]->first_us;
+        e.last_us = sta[i]->last_us;
+        e.flags = sta[i]->randomised ? PPC_AS_RANDOM : 0u;
+        AIR_ADD(ppc_evt_format_air_sta(line, sizeof(line), &e));
+    }
+    for (i = 0; i < nc; i++) {
+        struct ppc_evt_air_ch e;
+
+        memset(&e, 0, sizeof(e));
+        e.freq = ch[i]->freq;
+        e.chan = ppc_air_freq_chan(ch[i]->freq);
+        e.frames = ch[i]->frames;
+        e.bytes = ch[i]->bytes;
+        e.beacons = ch[i]->beacons;
+        e.mgmt = ch[i]->mgmt;
+        e.data = ch[i]->data;
+        e.airtime_us = ch[i]->airtime_us;
+        e.dwell_ms = ch[i]->dwell_ms;
+        e.rssi_max = ch[i]->rssi_max > -128 ? ch[i]->rssi_max : 0;
+        AIR_ADD(ppc_evt_format_air_ch(line, sizeof(line), &e));
+    }
+    AIR_ADD(ppc_evt_format_air_end(line, sizeof(line), c->req));
+#undef AIR_ADD
+    if (sizeof(h->out) - h->out_len < len + PPC_LINE_MAX) {
+        return; /* the app asks again */
+    }
+    say_air(h, 0);
     memcpy(h->out + h->out_len, buf, len);
     h->out_len += len;
     out_flush(h);
@@ -2446,9 +3006,13 @@ static int command(struct helper *h, const char *line)
         say_stats(h, 0);
         say_diag(h, 0);
         say_net(h, 0);
+        say_air(h, 0);
         return 0;
     case PPC_CMD_NET:
         cmd_net(h, &c);
+        return 0;
+    case PPC_CMD_AIR:
+        cmd_air(h, &c);
         return 0;
     case PPC_CMD_MARK:
         cmd_mark(h);
@@ -2583,13 +3147,20 @@ static void tick(struct helper *h, uint64_t now)
         h->next_net_ms = now + SIGNAL_EVERY_MS;
         ppc_net_expire(&h->net, ppc_timebase_rel(&h->tb, wall));
     }
-    if ((h->sig_ready || h->net_ready) && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) &&
-        now >= h->next_diag_ms && say_figures(h) == 0) {
-        h->next_diag_ms = now + DIAG_EVERY_MS;
+    if ((h->sig_ready || h->net_ready || h->air_ready) &&
+        (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_diag_ms &&
+        say_figures(h) == 0) {
+        h->next_diag_ms = now + (h->air_ready ? AIR_EVERY_MS : DIAG_EVERY_MS);
     }
     if (h->src_open && h->src.live && now >= h->next_link_ms) {
         h->next_link_ms = now + LINK_EVERY_MS;
-        if (carrier(h->iface) != 1) {
+        if (h->air) {
+            /* a monitor interface has no carrier to lose; it can go away
+             * (the adapter unplugged) */
+            if (carrier(h->src_iface) < 0) {
+                stop_capture(h, PPC_REASON_LINK, "the monitor interface went away");
+            }
+        } else if (carrier(h->iface) != 1) {
             stop_capture(h, PPC_REASON_LINK, "carrier lost");
         }
     }
@@ -2618,7 +3189,10 @@ static int run_session(const char *source_spec)
     h.save_fd = -1;
     h.cap_dirfd = -1;
     h.conf_fd = -1;
+    h.tune_w = -1;
+    h.tune_r = -1;
     h.parent = getppid();
+    h.self_pid = getpid();
     h.out_socket = 1;
     h.in_socket = 1;
     memset(&sa, 0, sizeof(sa));
@@ -2638,8 +3212,9 @@ static int run_session(const char *source_spec)
     say_state(&h);
 
     while (!stop_flag && !leave && !h.peer_gone) {
-        struct pollfd p[2];
+        struct pollfd p[3];
         int np = 1;
+        int ti = -1;
         uint64_t now = mono_ms();
         int wait = (int)(h.next_stats_ms > now ? h.next_stats_ms - now : 0);
         int pr;
@@ -2660,6 +3235,13 @@ static int run_session(const char *source_spec)
             p[1].revents = 0;
             np = 2;
         }
+        if (h.tune_r >= 0) {
+            ti = np;
+            p[ti].fd = h.tune_r;
+            p[ti].events = POLLIN;
+            p[ti].revents = 0;
+            np++;
+        }
         pr = poll(p, (nfds_t)np, wait);
         if (pr < 0 && errno != EINTR) {
             break;
@@ -2667,8 +3249,11 @@ static int run_session(const char *source_spec)
         if (pr > 0 && (p[0].revents & POLLOUT)) {
             out_flush(&h);
         }
-        if (pr > 0 && np == 2 && (p[1].revents & (POLLIN | POLLERR | POLLHUP))) {
+        if (pr > 0 && h.src_open && np >= 2 && ti != 1 && (p[1].revents & (POLLIN | POLLERR | POLLHUP))) {
             ingest(&h);
+        }
+        if (pr > 0 && ti >= 0 && (p[ti].revents & (POLLIN | POLLERR | POLLHUP))) {
+            tuner_read(&h);
         }
         if (pr > 0 && (p[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             leave = read_commands(&h);
@@ -2704,6 +3289,11 @@ static int run_session(const char *source_spec)
         ppc_intel_free(&h.intl);
         h.in_ready = 0;
     }
+    tuner_stop(&h); /* the radio goes back (the tuner also leaves on its own when this helper ends) */
+    if (h.air_ready) {
+        ppc_air_free(&h.airt);
+        h.air_ready = 0;
+    }
     if (h.store_ready) {
         ppc_store_free(&h.store);
         h.store_ready = 0;
@@ -2734,8 +3324,22 @@ static int run_decode(const char *path, enum ppc_keep keep)
     while ((r = ppc_pcap_next(&rd, &f)) == 1) {
         struct ppc_record rec;
         struct ppc_row_text t;
-        uint32_t pay = ppc_decode(&f, &rec);
-        uint32_t keepn = ppc_store_len(&rec, pay, f.cap_len, keep);
+        uint32_t keepn;
+        const uint8_t *bytes = f.data;
+
+        if (rd.linktype == PPC_PCAP_LINKTYPE_RADIOTAP) {
+            /* AIR: pseudonyms under a zero key, as no session drew one;
+             * the row is built from the pseudonymised copy (rule 24) */
+            struct ppc_air_frame af;
+
+            ppc_air_decode(NULL, f.data, f.cap_len, f.wire_len, &rec, &af);
+            keepn = keep == PPC_KEEP_FULL ? af.len : af.keep_headers;
+            bytes = af.bytes;
+        } else {
+            uint32_t pay = ppc_decode(&f, &rec);
+
+            keepn = ppc_store_len(&rec, pay, f.cap_len, keep);
+        }
 
         seq++;
         if (seq == 1) {
@@ -2743,10 +3347,11 @@ static int run_decode(const char *path, enum ppc_keep keep)
         }
         /* The row is built from what would be kept, exactly as the app
          * sees it, not from the whole frame. */
-        ppc_format_row(&rec, f.data, keepn, &t);
+        ppc_format_row(&rec, bytes, keepn, &t);
         printf("%u\t%llu\t%s\t%s\t%s\t%s\t%u\t%u\t%s\t%s\n", seq,
                (unsigned long long)((f.ts_ns >= first ? f.ts_ns - first : 0) / 1000u), t.dir, t.word,
-               t.src, t.dst, (unsigned)rec.wire_len, (unsigned)keepn, ppc_class_name(rec.cls), t.info);
+               t.src, t.dst, (unsigned)rec.wire_len, (unsigned)keepn,
+               (rec.flags & PPC_F_AIR) ? ppc_air_class_name(rec.cls) : ppc_class_name(rec.cls), t.info);
         stored += keepn;
         wire += rec.wire_len;
     }
@@ -3033,7 +3638,8 @@ static int usage(void)
     fprintf(stderr, "usage: pos-capture session [--source SPEC]\n"
                     "       pos-capture decode FILE [--keep headers|full]\n"
                     "       pos-capture bench [FRAMES]\n"
-                    "       pos-capture backend\n");
+                    "       pos-capture backend\n"
+                    "       pos-capture tune IFACE PLAN   (AIR's tuner; started by a session)\n");
     return 2;
 }
 
@@ -3088,6 +3694,12 @@ int main(int argc, char **argv)
             return usage();
         }
         return run_bench(n);
+    }
+    if (strcmp(argv[1], "tune") == 0) {
+        /* AIR's tuner (ADR-016 amendment 4, rule 27): stdin and stdout are
+         * pipes from and to the session that started it */
+        close_inherited();
+        return capture_tune_main(argc, argv);
     }
     if (strcmp(argv[1], "session") == 0) {
         const char *spec = getenv("POCKETOS_CAPTURE_SOURCE");

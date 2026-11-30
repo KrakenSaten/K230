@@ -9,7 +9,7 @@
  * libpcap: this module is host-testable on its own (tests/ppc_pcapfile_test.c).
  *
  * The reader takes microsecond and nanosecond files in either byte order,
- * Ethernet only, and refuses a record longer than PPC_PCAP_RECORD_MAX: it is
+ * Ethernet or radiotap 802.11 (AIR's SAVE writes those), and refuses a record longer than PPC_PCAP_RECORD_MAX: it is
  * what `pos-capture decode` and the replay source read, and its input is a
  * file someone else may have made.
  *
@@ -27,6 +27,7 @@
 #define PPC_PCAP_MAGIC_NS 0xa1b23c4du
 #define PPC_PCAP_MAGIC_US 0xa1b2c3d4u
 #define PPC_PCAP_LINKTYPE_ETHERNET 1u
+#define PPC_PCAP_LINKTYPE_RADIOTAP 127u /* IEEE 802.11 with a radiotap header (AIR, protocol 8) */
 #define PPC_PCAP_HEADER_LEN 24u
 #define PPC_PCAP_RECORD_HEADER_LEN 16u
 /* Longest record the reader accepts (libpcap's own limit for Ethernet). */
@@ -34,6 +35,8 @@
 
 /* 0, or -1 with errno. Writes the whole header or nothing useful. */
 int ppc_pcap_write_header(int fd, uint32_t snaplen);
+/* The same with a link type: Ethernet or radiotap. */
+int ppc_pcap_write_header_linktype(int fd, uint32_t snaplen, uint32_t linktype);
 /* One record: ts_ns is wall time in nanoseconds since 1970. 0 or -1. */
 int ppc_pcap_write_record(int fd, uint64_t ts_ns, const uint8_t *data, uint32_t cap, uint32_t wire);
 

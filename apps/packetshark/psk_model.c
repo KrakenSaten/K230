@@ -16,6 +16,7 @@
 void psk_model_init(struct psk_model *m)
 {
     memset(m, 0, sizeof(*m));
+    psk_class_legend(false);
     m->state = PPC_STATE_IDLE;
     m->in_open = -1;
 }
@@ -32,6 +33,10 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms)
     m->caps[0] = '\0';
     m->err_code[0] = '\0';
     m->err_text[0] = '\0';
+    /* a new helper: Ethernet's words until its medium line says otherwise */
+    m->air = false;
+    memset(&m->plan, 0, sizeof(m->plan));
+    psk_class_legend(false);
     psk_model_clear_packets(m);
 }
 
@@ -137,6 +142,11 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             memset(&m->net, 0, sizeof(m->net));
             m->have_net_lists = false;
             m->net_open = false;
+            memset(&m->at, 0, sizeof(m->at));
+            m->have_air = false;
+            memset(&m->airl, 0, sizeof(m->airl));
+            m->have_air_lists = false;
+            m->air_open = false;
         }
         if (e->u.state.state != PPC_STATE_IDLE) {
             m->had_capture = true;
@@ -308,12 +318,55 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
         m->first_mark = e->u.mark.first;
         m->last_mark_ms = now_ms;
         return PSK_CHANGED_MARK;
+    case PPC_EVT_MEDIUM:
+        /* Before the capture's first state: the legend and the views follow it. */
+        m->air = e->u.medium.air != 0;
+        m->plan = e->u.medium.plan;
+        psk_class_legend(m->air);
+        return PSK_CHANGED_MEDIUM;
+    case PPC_EVT_AIR:
+        m->at = e->u.air;
+        m->have_air = true;
+        return PSK_CHANGED_AIR;
+    case PPC_EVT_AIR_BEGIN:
+        if (e->u.air_head.req != m->want_air || m->want_air == 0) {
+            m->air_open = false;
+            return 0;
+        }
+        memset(&m->air_next, 0, sizeof(m->air_next));
+        m->air_open = true;
+        return 0;
+    case PPC_EVT_AIR_BSS:
+        if (m->air_open && m->air_next.nbss < PPC_AIR_WIRE_BSS) {
+            m->air_next.bss[m->air_next.nbss++] = e->u.air_bss;
+        }
+        return 0;
+    case PPC_EVT_AIR_STA:
+        if (m->air_open && m->air_next.nsta < PPC_AIR_WIRE_STA) {
+            m->air_next.sta[m->air_next.nsta++] = e->u.air_sta;
+        }
+        return 0;
+    case PPC_EVT_AIR_CH:
+        if (m->air_open && m->air_next.nch < PPC_AIR_WIRE_CHANS) {
+            m->air_next.ch[m->air_next.nch++] = e->u.air_ch;
+        }
+        return 0;
+    case PPC_EVT_AIR_END:
+        if (m->air_open && e->u.air_head.req == m->want_air) {
+            m->air_open = false;
+            m->airl = m->air_next;
+            m->have_air_lists = true;
+            return PSK_CHANGED_AIRLIST;
+        }
+        m->air_open = false;
+        return 0;
     case PPC_EVT_EV_BEGIN:
         if (e->u.ev_head.req != m->want_ev || m->want_ev == 0) {
             m->ev_open = false; /* stale: an answer to an older request */
             return 0;
         }
         memset(&m->ev_next, 0, sizeof(m->ev_next));
+        m->ev_next.air = m->air ? 1u : 0u;
         m->ev_next.head = e->u.ev_head;
         m->ev_open = true;
         return 0;
@@ -592,12 +645,30 @@ int psk_class_hue(unsigned cls)
     return cls < PPC_CLASS_COUNT ? hue[cls] : -1;
 }
 
+static bool legend_air;
+
+void psk_class_legend(bool air)
+{
+    legend_air = air;
+}
+
+bool psk_class_legend_air(void)
+{
+    return legend_air;
+}
+
 const char *psk_class_word(unsigned cls)
 {
     static const char *const words[PPC_CLASS_COUNT] = { "TCP", "UDP", "DNS", "DHCP",
                                                         "ARP", "ICMP", "IPV6", "OTHER" };
+    /* AIR's classes (ppc_air.h, enum ppc_air_class) */
+    static const char *const air_words[PPC_CLASS_COUNT] = { "BEACON", "PROBE", "MGMT", "CTRL",
+                                                            "DATA", "ENCRYPTED", "LEAVE", "OTHER" };
 
-    return cls < PPC_CLASS_COUNT ? words[cls] : "OTHER";
+    if (cls >= PPC_CLASS_COUNT) {
+        return "OTHER";
+    }
+    return legend_air ? air_words[cls] : words[cls];
 }
 
 void psk_model_graph(const struct psk_model *m, struct psk_graph_window *w)

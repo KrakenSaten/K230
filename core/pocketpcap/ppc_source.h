@@ -5,6 +5,10 @@
  *                        ppc_source_none.c in a build without libpcap)
  *   file:<path>[:<pps>]  a .pcap replayed through the same pipeline, as fast
  *                        as the loop takes it, or at pps frames a second
+ *   synthair:<pps>[:<seed>]
+ *                        the same for AIR (protocol 8): radiotap 802.11
+ *                        frames from a fixed neighbourhood of access points
+ *                        and stations (ppc_source_synth.c)
  *   synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>]
  *                        a deterministic generator: benchmarks, the simulator,
  *                        UI tests. crash=n makes the helper die by SIGSEGV
@@ -42,6 +46,7 @@ enum ppc_open_err {
     PPC_OPEN_DOWN,      /* the interface is down */
     PPC_OPEN_PERM,      /* not permitted (not root) */
     PPC_OPEN_NOTETHER,  /* not an Ethernet-framed link */
+    PPC_OPEN_NOTRADIO,  /* AIR asked for, and the interface is not a radiotap monitor (protocol 8) */
     PPC_OPEN_NOBACKEND, /* this build has no capture backend */
     PPC_OPEN_FILTER,    /* the capture filter did not compile */
     PPC_OPEN_BADARG,    /* a source spec that does not parse */
@@ -56,6 +61,7 @@ struct ppc_open_opts {
     enum ppc_keep keep;
     int promisc;
     enum ppc_cfilter cfilter;
+    int air;            /* an AIR capture: the link must be radiotap 802.11 (DLT 127) */
 };
 
 typedef void (*ppc_frame_fn)(void *ctx, const struct ppc_frame *f);
@@ -80,6 +86,7 @@ struct ppc_source {
     const struct ppc_source_ops *ops;
     void *impl;
     int live;            /* a real interface (carrier and speed apply) */
+    uint32_t linktype;   /* PPC_PCAP_LINKTYPE_*: 1 Ethernet, 127 radiotap 802.11 */
     char err[128];
 };
 
@@ -96,9 +103,13 @@ void ppc_source_close(struct ppc_source *s);
 enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_open_opts *o);
 enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg);
 enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg);
+enum ppc_open_err ppc_source_open_synthair(struct ppc_source *s, const char *arg);
 
 /* The synthetic generator's frame n (deterministic for a seed), into buf of
  * at least 1600 bytes. Returns its length. For the bench and the tests. */
 uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *buf);
+/* The AIR generator's frame n: radiotap and an 802.11 frame with an FCS,
+ * into buf of at least 1600 bytes. Returns its length. */
+uint32_t ppc_synth_air_frame(uint64_t n, uint32_t seed, uint8_t *buf);
 
 #endif

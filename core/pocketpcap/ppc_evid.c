@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "ppc_evid.h"
+#include "ppc_air.h"
 
 #include "ppc_net.h"
 #include "ppc_record.h"
@@ -756,4 +757,38 @@ int ppc_evid_from_dns(const struct ppc_record *r, unsigned diag, uint32_t rtt_us
         o->flags |= PPC_EVF_V6;
     }
     return 1;
+}
+
+int ppc_evid_from_air(const struct ppc_air_said *s, uint32_t lead_ms, struct ppc_ev_obs *o)
+{
+    memset(o, 0, sizeof(*o));
+    switch (s->ev) {
+    case PPC_AIR_EV_BSS_NEW:
+        o->kind = PPC_EV_AIR_BSS_NEW;
+        memcpy(o->mac, s->bssid, 6);
+        break;
+    case PPC_AIR_EV_STA_NEW:
+        o->kind = PPC_EV_AIR_STA_NEW;
+        o->flags = PPC_EVF_PLAIN; /* a station's first frame is the air's background */
+        memcpy(o->mac, s->mac, 6);
+        break;
+    case PPC_AIR_EV_JOIN:
+        o->kind = PPC_EV_AIR_JOIN;
+        memcpy(o->mac, s->mac, 6);
+        break;
+    case PPC_AIR_EV_LEAVE:
+        o->kind = PPC_EV_AIR_LEAVE;
+        memcpy(o->mac, s->mac, 6); /* zero for a leave sent to every station */
+        break;
+    default:
+        return 0;
+    }
+    if (s->group) {
+        o->flags |= PPC_EVF_BCAST;
+    }
+    o->t_ms = t_of(s->rel_ns, lead_ms);
+    o->seq = s->seq;
+    o->a = (uint32_t)s->freq << 16 | (uint32_t)(uint8_t)s->rssi << 8 | (s->subtype & 0x0fu);
+    o->b = s->code;
+    return o->seq != 0;
 }

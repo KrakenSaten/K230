@@ -83,6 +83,12 @@ static int host_match(const struct ppc_filter *f, const struct ppc_record *r)
         if (r->l3 == PPC_L3_ARP) {
             return memcmp(r->src + 4, f->host, 6) == 0 || memcmp(r->dst + 4, f->host, 6) == 0;
         }
+        if (r->flags & PPC_F_AIR) {
+            /* AIR: the transmitter, the receiver, or the access point the
+             * frame belongs to (ppc_air.h) */
+            return memcmp(r->src, f->host, 6) == 0 || memcmp(r->dst, f->host, 6) == 0 ||
+                   (r->src[14] && memcmp(r->src + 8, f->host, 6) == 0);
+        }
         if (r->l3 == PPC_L3_NONE || r->l3 == PPC_L3_OTHER) {
             return memcmp(r->src, f->host, 6) == 0 || memcmp(r->dst, f->host, 6) == 0;
         }
