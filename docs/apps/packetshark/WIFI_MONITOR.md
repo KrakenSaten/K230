@@ -1,6 +1,24 @@
 # PacketShark: Wi-Fi monitor capture on a USB adapter (proposal)
 
-Status: **proposal**, not accepted. Date: 2026-11-30.
+Status: **W1 implemented on pull request KrakenSaten/K230#198 (draft)**, host-tested; the rules it
+depends on, ADR-016 amendment 4, are **proposed**, and the Unit B gate
+(`docs/hardware/AIR_W1_GATE.md`) has not run. Date: 2026-11-30.
+
+## W1 as built (2026-11-30)
+
+| Part | Where | Host evidence |
+| --- | --- | --- |
+| Driver in the image, no new kernel | `platforms/k230/package/doors-rtw88` (external modules of the kernel tree's rtw88, linux-firmware's rtw88 set, `S42doors-usbwifi` after the onboard Wi-Fi) | Built with Buildroot in the SDK against the pinned tree (vermagic 6.6.36, alias 2357:0138); the image build with linux-firmware not run |
+| Radiotap, 802.11, pseudonyms, keep rule, tables | `core/pocketpcap/ppc_air.[ch]` | `tests/ppc_air_test.c`: 67 checks, the privacy invariant over 20000 frames, every cut length, a 300000-frame mutation fuzz |
+| Rows, INSPECT, view, pcap 127, synthair | `ppc_format.c`, `ppc_dissect.c`, `ppc_view.c`, `ppc_pcapfile.c`, `ppc_source_synth.c` | the same, and the existing suites |
+| Protocol 8 | `ppc_proto.[ch]` | `ppc_air_test`, `ppc_proto_test`, the evidence goldens |
+| Tuner | `tools/capture/capture_tune.[ch]` (`pos-capture tune`) | message builders by test; the netlink path itself only on hardware (G5, G10) |
+| Helper | `tools/capture/pos_capture.c` | an AIR session end to end with the fake tuner (test build) |
+| App | `apps/packetshark/psk_air.[ch]`, `psk_app.c`, `ui/psk_live.c`, `ui/psk_netview.c`, `ui/psk_sheets.c`, `psk_ev.c`; sysd's `wifi_driver` | `tests/psk_air_test.c`; the shell's PacketShark app test |
+| Lint | `tests/packetshark_lint.sh` | rules 22 to 27 as checks |
+
+Not in W1, as planned: suspicious-behaviour signals and NEURAL observers
+(W2), probe-request SSID display, any KPU work.
 Hardware evidence: [USB_WIFI_MONITOR_GATE.md](../../hardware/USB_WIFI_MONITOR_GATE.md).
 Binding context: ADR-002, ADR-016 with amendments 1–3,
 [PACKETSHARK.md](../PACKETSHARK.md) §2a, §3 and §5, and [NEURAL.md](NEURAL.md).

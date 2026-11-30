@@ -353,8 +353,8 @@ static void test_view(void)
             break;
         }
     }
-    check("a protected data frame is ENCRYPTED, QOSDATA", r.cls == PPC_AC_PROTECTED &&
-                                                              strcmp(ppc_air_word(&r), "QOSDATA") == 0);
+    check("a protected data frame is ENCRYPTED, QDATA", r.cls == PPC_AC_PROTECTED &&
+                                                            strcmp(ppc_air_word(&r), "QDATA") == 0);
     memset(&flt, 0, sizeof(flt));
     flt.host_len = 6;
     memcpy(flt.host, r.src + 8, 6);

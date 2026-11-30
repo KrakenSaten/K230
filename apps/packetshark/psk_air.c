@@ -198,7 +198,7 @@ void psk_air_bss_lines(const struct psk_model *m, unsigned i, char *l1, size_t n
     if (b->leaves) {
         size_t n = strlen(l2);
 
-        snprintf(l2 + n, n2 - n, DOT "%u LEAVES", (unsigned)b->leaves);
+        snprintf(l2 + n, n2 - n, DOT "%u LEAVE%s", (unsigned)b->leaves, b->leaves == 1 ? "" : "S");
     }
 }
 
@@ -266,9 +266,8 @@ void psk_air_ch_line(const struct psk_model *m, unsigned i, char *buf, size_t bu
 
         snprintf(buf + n, buflen - n, DOT "~%u%% BUSY" DOT "%.1f S LISTENED", (unsigned)(pm > 1000 ? 100 : (pm + 5) / 10),
                  (double)c->dwell_ms / 1000.0);
-    } else {
-        snprintf(buf + n, buflen - n, DOT "HEARD BESIDE ANOTHER CHANNEL");
     }
+    /* no listening time: a replay, or a channel heard from the one beside it */
 }
 
 const char *psk_air_bss_filter(const struct psk_model *m, unsigned i)

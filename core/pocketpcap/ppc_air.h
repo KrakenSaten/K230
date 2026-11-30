@@ -299,7 +299,7 @@ const struct ppc_air_bss *ppc_air_find_bss(const struct ppc_air *a, const uint8_
  * (an estimate: preamble plus the bits at that rate). */
 uint32_t ppc_air_airtime_us(const struct ppc_record *r, uint32_t len);
 
-/* Words for a frame: "BEACON", "PRBREQ", "QOSDATA" (at most 7 letters). */
+/* Words for a frame: "BEACON", "PRBREQ", "QDATA" (at most 6 letters). */
 const char *ppc_air_word(const struct ppc_record *r);
 /* The long name: "Probe request", "QoS data". */
 const char *ppc_air_subtype_name(unsigned type, unsigned subtype);

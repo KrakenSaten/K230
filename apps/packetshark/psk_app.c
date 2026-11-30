@@ -911,7 +911,7 @@ static void react(struct psk_app *a, unsigned changed)
          * the idle helper go. */
         if (strcmp(m->err_code, "tuner") == 0 && m->err_text[0]) {
             /* the tuner's own reason: an adapter in use, a driver not verified */
-            snprintf(a->notice, sizeof(a->notice), "%s: %.80s", refusal(m->err_code), m->err_text);
+            snprintf(a->notice, sizeof(a->notice), "%s: %.48s", refusal(m->err_code), m->err_text);
             for (char *c = a->notice; *c; c++) {
                 if (*c >= 'a' && *c <= 'z') {
                     *c = (char)(*c - 'a' + 'A');

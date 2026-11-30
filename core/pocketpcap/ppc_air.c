@@ -1349,10 +1349,11 @@ const char *ppc_air_sec_name(unsigned sec)
 
 const char *ppc_air_word(const struct ppc_record *r)
 {
-    static const char *const mgmt[16] = { "ASSOC", "ASSOCRS", "REASSOC", "REASSRS", "PRBREQ", "PRBRSP", "TIMADV", "MGMT",
-                                          "BEACON", "ATIM",  "DISASOC", "AUTH",    "DEAUTH", "ACTION", "ACTNACK", "MGMT" };
-    static const char *const ctrl[16] = { "CTRL", "CTRL",  "CTRL", "CTRL", "BFPOLL", "NDPA", "CTLEXT", "WRAPPER",
-                                          "BAR",  "BA",    "PSPOLL", "RTS", "CTS",   "ACK",  "CFEND",  "CFENDAK" };
+    /* at most six letters, as the list's protocol column has room for */
+    static const char *const mgmt[16] = { "ASSOC",  "ASSRSP", "REASSC", "REASRP", "PRBREQ", "PRBRSP", "TIMADV", "MGMT",
+                                          "BEACON", "ATIM",   "DISASC", "AUTH",   "DEAUTH", "ACTION", "ACTNAK", "MGMT" };
+    static const char *const ctrl[16] = { "CTRL", "CTRL", "CTRL",   "CTRL", "BFPOLL", "NDPA", "CTLEXT", "WRAPPR",
+                                          "BAR",  "BA",   "PSPOLL", "RTS",  "CTS",    "ACK",  "CFEND",  "CFENDA" };
     unsigned type = (unsigned)r->app >> 4;
     unsigned sub = (unsigned)r->app & 0x0fu;
 
@@ -1369,9 +1370,9 @@ const char *ppc_air_word(const struct ppc_record *r)
         case 4:
             return "NULL";
         case 8:
-            return "QOSDATA";
+            return "QDATA";
         case 12:
-            return "QOSNULL";
+            return "QNULL";
         default:
             return "DATA";
         }
