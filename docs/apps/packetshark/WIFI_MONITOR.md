@@ -2,7 +2,7 @@
 
 Status: **W1 implemented on pull request KrakenSaten/K230#198 (draft)**, host-tested; the rules it
 depends on, ADR-016 amendment 4, are **proposed**, and the Unit B gate
-(`docs/hardware/AIR_W1_GATE.md`) has not run. Date: 2026-11-30.
+(`docs/hardware/AIR_W1_GATE.md`) ran on 2026-11-30: 11 of 14 checks pass, G9 partly, G11 not run. Date: 2026-11-30.
 
 ## W1 as built (2026-11-30)
 
