@@ -1127,12 +1127,16 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
         a->t.ctrl++;
         break;
     case PPC_AIR_T_DATA:
-        a->t.data++;
-        if (r->b & PPC_AIRF_PROTECTED) {
-            a->t.protected_data++;
-        }
-        if (c) {
-            c->data++;
+        /* null frames (power save, keep-alive) carry no body: neither
+         * data nor encrypted (found on Unit B: they made the share look low) */
+        if (!(sub & 0x04u)) {
+            a->t.data++;
+            if (r->b & PPC_AIRF_PROTECTED) {
+                a->t.protected_data++;
+            }
+            if (c) {
+                c->data++;
+            }
         }
         break;
     default:

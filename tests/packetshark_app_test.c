@@ -1005,7 +1005,9 @@ static void air_journey(void)
     CHECK("AIR: the model is AIR on the chosen plan", a->model->air && a->model->plan.n == 3);
     CHECK("AIR: LIVE says AIR (the tall shape's line), and NEARBY in place of NETWORK",
           (a->wide || containing_in(app_body, "AIR0 · AIR") != NULL) && shown("NEARBY") && !shown("NETWORK"));
-    CHECK("AIR: its legend's words", containing_in(app_body, "BEACON") != NULL);
+    CHECK("AIR: its legend's words, in PROTOCOLS too (none of Ethernet's left)",
+          lv_label_get_text(a->proto_word[0])[0] && strcmp(lv_label_get_text(a->proto_word[0]), "BEACON") == 0 &&
+              strcmp(lv_label_get_text(a->proto_word[5]), "ENCRYPTED") == 0 && !shown("DHCP") && !shown("TCP"));
     CHECK("AIR: NEARBY's line counts the access points", wait_has("ACCESS POINTS", 2500));
     shot("air-live");
     l = shown("NEARBY");
@@ -1042,6 +1044,12 @@ static void air_journey(void)
         }
     }
     CHECK("AIR: STOP: stopped by you", hint_is("STOPPED · AIR0") && a->model->reason == PPC_REASON_USER);
+    tap("SAVE");
+    CHECK("AIR: SAVE says the file holds nearby networks, devices by pseudonym (rule 26)",
+          shown("Save this capture?") && containing_in(app_body, "nearby networks") != NULL &&
+              containing_in(app_body, "only by pseudonym") != NULL);
+    tap("CANCEL");
+    pump(200);
     tap("DISCARD");
     tap_last("DISCARD");
     pump(400);

@@ -2142,6 +2142,11 @@ static void paint_traffic(struct psk_app *a)
     char b[64];
     unsigned c;
 
+    /* The class words follow the capture's legend: Ethernet's, or AIR's
+     * from the medium line on (protocol 8). Set where they differ only. */
+    for (c = 0; c < PPC_CLASS_COUNT; c++) {
+        psk_text(a->proto_word[c], psk_class_word(c));
+    }
     psk_model_graph(m, &w);
     psk_graph_set(a->graph, &w);
     psk_text(a->readout, psk_model_readout(m, psk_graph_selected(a->graph), b, sizeof(b)));

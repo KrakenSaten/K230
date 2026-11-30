@@ -68,7 +68,7 @@ void psk_sheet_build(struct psk_app *a)
 void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
 {
     char n[32];
-    char text[320];
+    char text[400];
     const char *title = "";
     const char *safe = "STAY";
     const char *go = "";
@@ -129,10 +129,13 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
          * rules 9 and 16). */
         title = "Save this capture?";
         snprintf(text, sizeof(text),
-                 "The %s packets in the buffer are written to a .pcap file in Captures on this device, with %s. "
+                 "The %s packets in the buffer are written to a .pcap file in Captures on this device, with %s.%s "
                  "Files in /root can be read over SSH on this image until a device password is set.",
                  psk_fmt_count(in_buffer, held, sizeof(held)),
-                 a->keep == PPC_KEEP_FULL ? "everything that was captured of them" : "their headers");
+                 a->keep == PPC_KEEP_FULL ? "everything that was captured of them" : "their headers",
+                 /* ADR-016 amendment 4, rule 26 */
+                 a->model->air ? " It holds nearby networks' names and addresses; devices appear only by pseudonym."
+                               : "");
         safe = "CANCEL";
         go = "SAVE";
         break;
