@@ -100,7 +100,7 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
 | Keep mode | What is stored |
 | --- | --- |
 | HEADERS (the default) | radiotap and the 802.11 header of every frame. Management frame bodies are kept, except the body of a probe request: the names a device searches for are cut. Control frames are kept whole. Data frame bodies are never kept. |
-| FULL | the frame, pseudonymised as in rule 24. Needs its own confirmation, which states that it keeps probed network names and encrypted data. Never remembered. |
+| FULL | the frame, its 802.11 header pseudonymised as in rule 24. A data body that travels unencrypted (rare; open networks) can carry addresses as sent, because the pseudonyms are written into the header only. Needs its own confirmation, which states that it keeps probed network names and encrypted data. Never remembered. |
 
 - The frame check sequence is removed in both modes.
 - The station tables keep counts, signal strength, channel and the
@@ -110,7 +110,9 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
 - The app shows:
   - access points by SSID and BSSID;
   - stations only by pseudonym;
-  - probe requests as counts, never their requested names.
+  - probe requests as counts, never their requested names. INSPECT says
+    the names are there and not shown. Under FULL they stay in the stored
+    bytes, so the hex view and a saved file hold them.
 - A saved AIR capture is a radiotap pcap (link type 127) of the stored,
   pseudonymised bytes. It contains no real station address.
 - The save sheet says it contains nearby networks' names and addresses.

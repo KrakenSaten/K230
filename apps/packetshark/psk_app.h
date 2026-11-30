@@ -21,6 +21,7 @@
 
 #include "app.h"
 #include "pocketui.h"
+#include "psk_air.h"
 #include "psk_ev.h"
 #include "psk_model.h"
 #include "psk_net.h"
@@ -85,6 +86,7 @@
 #define PSK_NV_FINDS 6
 #define PSK_NV_DIAGS 4
 #define PSK_NV_HOSTS 8
+#define PSK_NV_AIR 10  /* NEARBY's access points and stations, each (protocol 8) */
 #define PSK_NET_REFRESH_MS 1000
 /* Marks and their evidence (N1.0): MARK's strip on LIVE; how often a mark's
  * evidence is asked for while its page shows - each second while the window
@@ -107,6 +109,7 @@ enum psk_view { PSK_VIEW_SETUP = 0, PSK_VIEW_LIVE, PSK_VIEW_ERROR };
 enum psk_sheet {
     PSK_SHEET_NONE = 0,
     PSK_SHEET_FULL,     /* stored bytes FULL: confirm */
+    PSK_SHEET_AIR,      /* an AIR capture: what monitor mode sees (ADR-016 amendment 4, rule 22) */
     PSK_SHEET_NOLIMIT,  /* no time limit: confirm */
     PSK_SHEET_DISCARD,  /* DISCARD: its packets go */
     PSK_SHEET_NEW,      /* NEW CAPTURE: its packets go */
@@ -145,6 +148,7 @@ struct psk_iface {
     bool synthetic;
     bool up;
     bool carrier;
+    bool air;            /* a Wi-Fi adapter verified for monitor mode: offered as AIR (protocol 8) */
     char ipv4[20];
     char ssid[48]; /* Wi-Fi: the joined network's display text from netd, or empty */
 };
@@ -237,6 +241,7 @@ struct psk_app {
     lv_obj_t *if_none;
     lv_obj_t *opt_row[4];
     lv_obj_t *opt_val[4];
+    lv_obj_t *opt_key[4];
 
     /* LIVE: capturing, held, stopped */
     lv_obj_t *live;
@@ -266,6 +271,7 @@ struct psk_app {
     lv_obj_t *diag_box;                  /* the two below: in SIGNALS, or (wide) under TRAFFIC */
     lv_obj_t *diag_row[PSK_LIVE_DIAGS];  /* the DNS and TCP diagnosis on SIGNALS (M11.1), */
     lv_obj_t *diag_sev[PSK_LIVE_DIAGS];  /* and the network's line (M12.1) */
+    lv_obj_t *diag_word[PSK_LIVE_DIAGS]; /* their words: NETWORK becomes NEARBY for AIR */
     lv_obj_t *diag_text[PSK_LIVE_DIAGS];
     lv_obj_t *saves_row; /* setup: the saved captures (M8) */
     lv_obj_t *saves_val;
@@ -447,6 +453,24 @@ struct psk_app {
     lv_obj_t *nv_host_bar[PSK_NV_HOSTS];
     int nv_host_share[PSK_NV_HOSTS];
     int32_t nv_line_h;   /* the value role's line when its one-line labels were last sized */
+    /* the same page for AIR (protocol 8): NEARBY's access points, stations
+     * and channels; the Ethernet panels hide */
+    lv_obj_t *nv_title;
+    lv_obj_t *nv_diag_panel;
+    lv_obj_t *nv_host_panel;
+    lv_obj_t *nv_bss_panel;
+    lv_obj_t *nv_bss_none;
+    lv_obj_t *nv_bss[PSK_NV_AIR];
+    lv_obj_t *nv_bss_l1[PSK_NV_AIR];
+    lv_obj_t *nv_bss_l2[PSK_NV_AIR];
+    lv_obj_t *nv_sta_panel;
+    lv_obj_t *nv_sta_none;
+    lv_obj_t *nv_sta[PSK_NV_AIR];
+    lv_obj_t *nv_sta_l1[PSK_NV_AIR];
+    lv_obj_t *nv_sta_l2[PSK_NV_AIR];
+    lv_obj_t *nv_ch_panel;
+    lv_obj_t *nv_ch_text;
+    bool nv_air;         /* the page is in its AIR shape */
 
     /* marks and their evidence (N1.0): MARK on LIVE, and LIVE's third face */
     lv_obj_t *mark_strip;
@@ -524,6 +548,7 @@ struct psk_app {
     enum ppc_keep keep;
     int limit_idx;
     enum ppc_cfilter cfilter;
+    unsigned air_plan;   /* AIR's channel plan, an index of psk_air_plan_of() */
     bool starting;       /* START pressed, the capture not yet confirmed */
     bool run_full;       /* what the capture command last sent asked for: FULL, */
     uint32_t run_limit_s; /* and its time limit (capture.status reports these) */

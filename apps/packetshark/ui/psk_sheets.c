@@ -78,6 +78,17 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
 
     psk_fmt_count(packets, n, sizeof(n));
     switch (kind) {
+    case PSK_SHEET_AIR:
+        /* ADR-016 amendment 4, rule 22: every AIR START */
+        title = "Listen to the air around?";
+        snprintf(text, sizeof(text),
+                 "The adapter will receive every Wi-Fi network and device in range, not only yours. Devices "
+                 "are shown by pseudonyms that last this capture; the names they ask for are not kept. Use it "
+                 "only where you administer the network or are allowed to analyse it.%s",
+                 a->keep == PPC_KEEP_FULL ? " FULL keeps encrypted data and probed names in the bytes." : "");
+        safe = "CANCEL";
+        go = "LISTEN";
+        break;
     case PSK_SHEET_FULL:
         title = "Keep full packets?";
         snprintf(text, sizeof(text),

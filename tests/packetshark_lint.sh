@@ -428,8 +428,10 @@ check "the helper is told to hold or stop in one function only (3 calls, psk_ses
 # raises a sheet and starts nothing; a capture starts in one function, which
 # only START on the setup screen and START on that sheet reach.
 hits=$(code $A/*.c $A/ui/*.c | grep -cE '\bstart_capture\(a\)')
-check "a capture is started in two places: START on setup, and START on a request's sheet" \
-    "$([ "$hits" = "2" ] && body psk_do | grep -q 'start_capture(a);' && body request_answer | grep -q 'start_capture(a);' &&
+check "a capture is started in three places: START on setup, START on a request's sheet, LISTEN on AIR's sheet (rule 22)" \
+    "$([ "$hits" = "3" ] && body psk_do | grep -q 'start_capture(a);' && body request_answer | grep -q 'start_capture(a);' &&
+       body psk_sheet_answer | grep -A3 'case PSK_SHEET_AIR:' | grep -q 'start_capture(a);' &&
+       body psk_do | grep -B6 'psk_sheet_show(a, PSK_SHEET_AIR);' | grep -q 'a->ifs\[a->sel\].air' &&
        echo 1 || echo 0)"
 hits=$(code $A/*.c $A/ui/*.c | grep -cE '\brequest_answer\(')
 check "the sheet's answer is reached only from a tap on one of its buttons, or Back as REFUSE" \
@@ -499,7 +501,7 @@ check "and is refused under a sheet, by the rule the keys are" \
 check "from START on, no setup row takes a tap: the interface, the options, a sheet answered late" \
     "$([ "$(body psk_select_iface | grep -c 'if (a->starting) {')" = "1" ] &&
        [ "$(body psk_option | grep -c 'if (a->starting) {')" = "1" ] &&
-       [ "$(body psk_sheet_answer | grep -c 'if (!a->starting) {')" = "2" ] && echo 1 || echo 0)"
+       [ "$(body psk_sheet_answer | grep -c 'if (!a->starting) {')" = "3" ] && echo 1 || echo 0)"
 check "nothing is made to be raised while the app is not in front" \
     "$(body announce | grep -q 'if (!pocketos_shell_app_in_front()) {' && echo 1 || echo 0)"
 hits=$(grep -ohE '"capture\.[a-z_]+"' $A/*.c $A/ui/*.c | LC_ALL=C sort -u | tr '\n' ' ')

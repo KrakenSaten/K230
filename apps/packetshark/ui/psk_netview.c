@@ -139,6 +139,37 @@ static void on_host(lv_event_t *e)
     psk_select_tab(a, PSK_TAB_PACKETS);
 }
 
+/* AIR (protocol 8): an access point's or a station's packets, by its
+ * address (a station's is its pseudonym: the list shows the same). */
+static void on_air_row(lv_event_t *e, bool sta)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+    int i = index_of(e);
+    char host[PPC_HOST_TEXT];
+
+    if (i < 0 || !psk_capture_present(a) ||
+        (uint32_t)i >= (sta ? a->model->airl.nsta : a->model->airl.nbss)) {
+        return;
+    }
+    snprintf(host, sizeof(host), "%s",
+             sta ? psk_air_sta_filter(a->model, (unsigned)i) : psk_air_bss_filter(a->model, (unsigned)i));
+    if (!host[0]) {
+        return;
+    }
+    psk_set_view(a, PPC_CLASSES_ALL, host, 0, false);
+    psk_select_tab(a, PSK_TAB_PACKETS);
+}
+
+static void on_bss(lv_event_t *e)
+{
+    on_air_row(e, false);
+}
+
+static void on_sta(lv_event_t *e)
+{
+    on_air_row(e, true);
+}
+
 static void on_close(lv_event_t *e)
 {
     psk_net_show(lv_event_get_user_data(e), false);
@@ -166,6 +197,7 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
     {
         lv_obj_t *t = pocketui_label(head, "Network overview", POS_STYLE_TITLE);
 
+        a->nv_title = t;
         lv_label_set_long_mode(t, LV_LABEL_LONG_WRAP);
         lv_obj_set_width(t, 1);
         lv_obj_set_flex_grow(t, 1);
@@ -226,6 +258,7 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
 
     /* DHCP, ARP, DNS and TCP: a word for how each reads, and its summary. */
     p = psk_panel(a->nv_r, "DIAGNOSIS \xc2\xb7 TAP TO OPEN");
+    a->nv_diag_panel = p;
     lv_obj_set_style_pad_hor(p, 14, 0);
     lv_obj_set_style_pad_top(p, 22, 0);
     lv_obj_set_style_pad_bottom(p, 14, 0);
@@ -250,6 +283,7 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
 
     /* The devices that sent the most, as far as this interface saw. */
     p = psk_panel(a->nv_r, "DEVICES \xc2\xb7 BY BYTES SENT");
+    a->nv_host_panel = p;
     lv_obj_set_style_pad_hor(p, 14, 0);
     lv_obj_set_style_pad_top(p, 22, 0);
     lv_obj_set_style_pad_bottom(p, 14, 0);
@@ -268,6 +302,44 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
         a->nv_host_share[i] = -1;
         lv_obj_add_flag(a->nv_host[i], LV_OBJ_FLAG_HIDDEN);
     }
+
+    /* AIR (protocol 8): the access points and the channels on the left,
+     * the stations on the right; hidden on an Ethernet-framed capture. */
+    p = psk_panel(a->nv_l, "ACCESS POINTS \xc2\xb7 STRONGEST FIRST");
+    a->nv_bss_panel = p;
+    lv_obj_set_style_pad_hor(p, 14, 0);
+    lv_obj_set_style_pad_top(p, 22, 0);
+    lv_obj_set_style_pad_bottom(p, 14, 0);
+    a->nv_bss_none = wrapping(p, POS_STYLE_CAPTION);
+    for (i = 0; i < PSK_NV_AIR; i++) {
+        lv_obj_t *left = slab_row(p, &a->nv_bss[i], on_bss, a, i);
+
+        a->nv_bss_l1[i] = one_line(left, POS_STYLE_VALUE);
+        a->nv_bss_l2[i] = one_line(left, POS_STYLE_CAPTION);
+        lv_obj_add_flag(a->nv_bss[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    p = psk_panel(a->nv_l, "CHANNELS \xc2\xb7 WHAT THE RADIO HEARD");
+    a->nv_ch_panel = p;
+    lv_obj_set_style_pad_hor(p, 14, 0);
+    lv_obj_set_style_pad_top(p, 22, 0);
+    lv_obj_set_style_pad_bottom(p, 14, 0);
+    a->nv_ch_text = wrapping(p, POS_STYLE_CAPTION);
+    p = psk_panel(a->nv_r, "STATIONS \xc2\xb7 BY PSEUDONYM");
+    a->nv_sta_panel = p;
+    lv_obj_set_style_pad_hor(p, 14, 0);
+    lv_obj_set_style_pad_top(p, 22, 0);
+    lv_obj_set_style_pad_bottom(p, 14, 0);
+    a->nv_sta_none = wrapping(p, POS_STYLE_CAPTION);
+    for (i = 0; i < PSK_NV_AIR; i++) {
+        lv_obj_t *left = slab_row(p, &a->nv_sta[i], on_sta, a, i);
+
+        a->nv_sta_l1[i] = one_line(left, POS_STYLE_VALUE);
+        a->nv_sta_l2[i] = one_line(left, POS_STYLE_CAPTION);
+        lv_obj_add_flag(a->nv_sta[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_add_flag(a->nv_bss_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(a->nv_ch_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(a->nv_sta_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
 }
 
@@ -321,6 +393,81 @@ static void fit_lines(struct psk_app *a)
         line_h(a->nv_host_l1[i], POS_STYLE_VALUE);
         line_h(a->nv_host_l2[i], POS_STYLE_CAPTION);
     }
+    for (i = 0; i < PSK_NV_AIR; i++) {
+        line_h(a->nv_bss_l1[i], POS_STYLE_VALUE);
+        line_h(a->nv_bss_l2[i], POS_STYLE_CAPTION);
+        line_h(a->nv_sta_l1[i], POS_STYLE_VALUE);
+        line_h(a->nv_sta_l2[i], POS_STYLE_CAPTION);
+    }
+}
+
+/* The page's shape for the capture's medium: AIR's panels or Ethernet's,
+ * the same title bar and figures (protocol 8). */
+static void air_shape(struct psk_app *a, bool air)
+{
+    unsigned i;
+
+    if (a->nv_air == air) {
+        return;
+    }
+    a->nv_air = air;
+    psk_text(a->nv_title, air ? "Nearby" : "Network overview");
+    psk_set_hidden(a->nv_finds_panel, air);
+    psk_set_hidden(a->nv_diag_panel, air);
+    psk_set_hidden(a->nv_host_panel, air);
+    psk_set_hidden(a->nv_bss_panel, !air);
+    psk_set_hidden(a->nv_ch_panel, !air);
+    psk_set_hidden(a->nv_sta_panel, !air);
+    for (i = 0; i < PSK_NV_CELLS; i++) {
+        static const char *const eth[PSK_NV_CELLS] = { "DEVICES", "DHCP SERVERS", "ARP PAIRS", "TO CHECK" };
+
+        psk_text(lv_obj_get_child(a->nv_cellbox[i], 0), air ? psk_air_cell_caption(i) : eth[i]);
+    }
+}
+
+static void air_paint(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    char b[512];
+    char l1[128];
+    char l2[160];
+    unsigned i;
+
+    psk_text(a->nv_note, psk_air_note(m, b, sizeof(b)));
+    for (i = 0; i < PSK_NV_CELLS; i++) {
+        psk_text(a->nv_cell[i], psk_air_cell(m, i, b, sizeof(b)));
+        psk_tone(a->nv_cell[i], -1, false);
+    }
+    psk_text(a->nv_mix, psk_air_mix(m, b, sizeof(b)));
+    for (i = 0; i < PSK_NV_AIR; i++) {
+        bool on = i < m->airl.nbss;
+
+        psk_set_hidden(a->nv_bss[i], !on);
+        if (on) {
+            psk_air_bss_lines(m, i, l1, sizeof(l1), l2, sizeof(l2));
+            psk_text(a->nv_bss_l1[i], l1);
+            psk_text(a->nv_bss_l2[i], l2);
+        }
+        on = i < m->airl.nsta;
+        psk_set_hidden(a->nv_sta[i], !on);
+        if (on) {
+            psk_air_sta_lines(m, i, l1, sizeof(l1), l2, sizeof(l2));
+            psk_text(a->nv_sta_l1[i], l1);
+            psk_text(a->nv_sta_l2[i], l2);
+        }
+    }
+    psk_set_hidden(a->nv_bss_none, m->airl.nbss != 0);
+    psk_text(a->nv_bss_none, m->have_air_lists ? "No access point heard yet." : "Reading what the radio has heard.");
+    psk_set_hidden(a->nv_sta_none, m->airl.nsta != 0);
+    psk_text(a->nv_sta_none, m->have_air_lists ? "No station heard yet." : "Reading what the radio has heard.");
+    b[0] = '\0';
+    for (i = 0; i < m->airl.nch; i++) {
+        size_t n = strlen(b);
+
+        psk_air_ch_line(m, i, l2, sizeof(l2));
+        snprintf(b + n, sizeof(b) - n, "%s%s", n ? "\n" : "", l2);
+    }
+    psk_text(a->nv_ch_text, b[0] ? b : "No channel heard yet.");
 }
 
 /* ---- painting --------------------------------------------------------------------------- */
@@ -347,6 +494,11 @@ void psk_net_paint(struct psk_app *a)
         return;
     }
     fit_lines(a);
+    air_shape(a, m->air);
+    if (m->air) {
+        air_paint(a);
+        return;
+    }
     psk_text(a->nv_note, psk_net_confidence(m, PSK_DIAG_NET, b, sizeof(b)));
     psk_text(a->nv_cell[0], psk_fmt_count(t->hosts, b, sizeof(b)));
     psk_text(a->nv_cell[1], psk_fmt_count(t->dhcp_servers, b, sizeof(b)));

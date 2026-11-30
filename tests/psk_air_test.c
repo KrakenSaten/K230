@@ -1,0 +1,103 @@
+/*
+ * PacketShark AIR's words in the app (apps/packetshark/psk_air.c; protocol
+ * 8): the channel plans, the model's AIR lines and the NEARBY text, from the
+ * protocol's own lines. Stations are shown by pseudonym only, probe names
+ * never (ADR-016 amendment 4, rules 24 and 26).
+ *
+ * Copyright (c) 2026 PocketOS authors.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "psk_air.h"
+#include "psk_model.h"
+
+#include <stdio.h>
+#include <string.h>
+
+static int failed;
+
+static void check(const char *what, int ok)
+{
+    printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+    if (!ok) {
+        failed++;
+    }
+}
+
+static struct psk_model M;
+
+static unsigned feed(const char *line)
+{
+    struct ppc_evt e;
+
+    ppc_evt_parse(line, &e);
+    return psk_model_apply(&M, &e, 0);
+}
+
+int main(void)
+{
+    struct ppc_air_plan p;
+    char b[512];
+    char l1[128];
+    char l2[160];
+    unsigned i;
+    int all = 1;
+
+    for (i = 0; i < PSK_AIR_PLANS; i++) {
+        all &= psk_air_plan_of(i, &p) == 0 && psk_air_plan_label(i)[0];
+    }
+    check("every channel plan parses and has a label", all);
+    psk_air_plan_of(0, &p);
+    check("the first plan surveys 2.4 and 5 GHz", p.n == 11 && p.chans[0] == 1 && p.chans[10] == 161 && p.width == 20);
+    check("one verified driver", psk_air_driver_ok("rtw_8822bu") && !psk_air_driver_ok("rtl8189fs") &&
+                                     !psk_air_driver_ok(NULL));
+
+    psk_model_init(&M);
+    psk_model_helper_started(&M, 0);
+    check("before the medium line: Ethernet's words", strcmp(psk_class_word(0), "TCP") == 0);
+    check("medium air <plan>", (feed("medium\tair\t20:250:1,6,36") & PSK_CHANGED_MEDIUM) && M.air && M.plan.n == 3);
+    check("then AIR's words", strcmp(psk_class_word(0), "BEACON") == 0 && strcmp(psk_class_word(5), "ENCRYPTED") == 0);
+    feed("state\tcapturing\tnone\twlan2\t0\t1");
+    feed("air\t6\t12\t0\t0\t900\t353\t84\t51\t551\t109\t240\t210\t8\t32\t0\t0\t0\t0\t5180\t14\t1\t6");
+    check("the air line fills the totals", M.have_air && M.at.bss == 6 && M.at.sta == 12 && M.at.cur_freq == 5180);
+    check("LIVE's line", psk_air_summary(&M, b, sizeof(b)) == PSK_SEV_OK &&
+                             strstr(b, "6 ACCESS POINTS") && strstr(b, "12 STATIONS") && strstr(b, "CH 36"));
+    check("the figures", strcmp(psk_air_cell(&M, 0, b, sizeof(b)), "6") == 0 &&
+                             strcmp(psk_air_cell(&M, 2, b, sizeof(b)), "CH 36") == 0);
+    check("the mix: encrypted share of data", strstr(psk_air_mix(&M, b, sizeof(b)), "88% OF DATA ENCRYPTED") != NULL);
+    check("the note says the channels are sampled", strstr(psk_air_note(&M, b, sizeof(b)), "samples") != NULL);
+
+    M.want_air = 5;
+    feed("air.begin\t4\t1\t1\t1");
+    feed("air.bss\t02:d0:0a:00:00:01\t2412\t1\t6\t-48\t-40\t55\t120\t2\t0\t1\t2\t2\tStale");
+    feed("air.end\t4");
+    check("an answer to an older request is not taken", !M.have_air_lists);
+    feed("air.begin\t5\t2\t1\t1");
+    feed("air.bss\t02:d0:0a:00:00:01\t2412\t1\t6\t-48\t-40\t55\t120\t2\t0\t1\t2\t2\tDOORS-LAB");
+    feed("air.bss\t02:d0:0a:00:00:03\t2462\t11\t4\t-77\t-74\t61\t107\t2\t3\t1\t2\t3\t-");
+    feed("air.sta\t0e:70:a6:82:4b:0c\t02:d0:0a:00:00:01\t2412\t-58\t42\t10939\t6\t4\t1\t0\t2970000\t1");
+    feed("air.ch\t5180\t36\t149\t23537\t56\t89\t37\t92968\t805\t-52");
+    check("the whole answer is taken", (feed("air.end\t5") & PSK_CHANGED_AIRLIST) && M.have_air_lists &&
+                                           M.airl.nbss == 2 && M.airl.nsta == 1 && M.airl.nch == 1);
+    psk_air_bss_lines(&M, 0, l1, sizeof(l1), l2, sizeof(l2));
+    check("an access point's lines", strstr(l1, "DOORS-LAB") && strstr(l1, "CH 1") && strstr(l1, "WPA2/3") &&
+                                         strstr(l2, "-48 dBm") && strstr(l2, "2 STATIONS"));
+    psk_air_bss_lines(&M, 1, l1, sizeof(l1), l2, sizeof(l2));
+    check("a hidden one says so, and its leaves", strstr(l1, "(HIDDEN NETWORK)") && strstr(l1, "WPA2") &&
+                                                      strstr(l2, "3 LEAVES"));
+    psk_air_sta_lines(&M, 0, l1, sizeof(l1), l2, sizeof(l2));
+    check("a station by pseudonym, its access point by name", strcmp(l1, "STA-824B0C \xc2\xb7 RANDOMISED MAC") == 0 &&
+                                                                  strstr(l2, "WITH DOORS-LAB") && strstr(l2, "6 PROBES"));
+    check("its filter is the pseudonym, not a name", strcmp(psk_air_sta_filter(&M, 0), "0e:70:a6:82:4b:0c") == 0);
+    psk_air_ch_line(&M, 0, b, sizeof(b));
+    check("a channel's line: busy share over listening time", strstr(b, "CH 36") && strstr(b, "~12% BUSY") &&
+                                                                   strstr(b, "0.8 S LISTENED"));
+    feed("air\t6\t12\t0\t0\t900\t353\t84\t51\t551\t109\t240\t210\t8\t32\t0\t0\t0\t0\t5180\t14\t2\t6");
+    check("a failed tuner is a warning", psk_air_summary(&M, b, sizeof(b)) == PSK_SEV_WARN && strstr(b, "TUNER"));
+    psk_model_helper_started(&M, 0);
+    check("a new helper: Ethernet's words again", !M.air && strcmp(psk_class_word(0), "TCP") == 0);
+    feed("medium\tair\t-");
+    check("a replay: AIR without a plan", M.air && M.plan.n == 0 &&
+                                              strstr(psk_air_note(&M, b, sizeof(b)), "replayed") != NULL);
+    printf("psk_air_test: %d failure(s)\n", failed);
+    return failed ? 1 : 0;
+}
