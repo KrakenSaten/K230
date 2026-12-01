@@ -22,7 +22,7 @@ here.
 | G8 | PASS | Saved file (65,536 frames, radiotap, 0600, owned by the capture identity). Checked on the PC with counts only: 49,824 pseudonymised addresses; 0 probe requests with a body; 0 data frames with a body; 0 FCS flags left. The 2 unicast addresses that are neither pseudonym nor in-file access point were explained: a CF-End's BSSID field, and the receiver of one ACK. The ACK case is an access point the helper had heard beacon before the oldest frame the file keeps; an ACK's receiver is kept as sent only when the helper has heard it beacon. The PC copy was deleted after the check. |
 | G9 | PARTIAL | CH 1 while the unit's own `wlan0` left and rejoined: MARK's evidence counted JOIN 4 (authentication and association both ways), NEW STATION and NEW ACCESS POINT on both sides; INSPECT and FILTER BY were exercised in the simulator. The leave itself was not heard (LEAVE 0): 2.4 GHz reception on this channel is about 62 % (`USB_WIFI_MONITOR_GATE.md` §4). |
 | G10 | PASS | STOP, leaving the app and `kill -9` of the helper all left `psk-mon0` gone and `wlan2` back, down, within 2 s; the app said KILLED (SIG 9) · INTERFACE RELEASED; the next capture started. |
-| G11 | NOT RUN | Needs a person to unplug the adapter. |
+| G11 | PASS (2026-12-01, kit `63461d77`) | First run on `f80dd092` FAILED (helper killed by its filter, orphaned `wlan2`); fixed in `63461d77` and run again after a reboot: an owner unplugged and replugged the adapter during a survey and during a fixed CH 36 capture. Both: STOPPED · LINK LOST, 0 dropped, no seccomp kill, no kernel warning, no interface left; `wlan2` back, down, firmware 27.2.0; a second capture started. See the follow-up review. |
 | G12 | PASS | Survey, 30.6 min, screen on: 277,981 frames, 0 kernel drops, 0 shed. Helper RSS rose to 28 MB as its fixed buffers filled (by minute 10), then stayed flat. MemAvailable flat from minute 10, Slab ±0.1 MB, tuner 1.6 MB. Helper about 1 % CPU, shell about 3 %. No kernel message during the soak. |
 | G13 | PASS (wlan0) | A managed `wlan0` capture: no LISTEN sheet, Ethernet's legend, DNS and TCP diagnosis, SIGNALS, 0 drops, `wlan2` untouched. `eth0` had no cable during the run. |
 | G14 | PASS | `RESTORE.sh` printed `OK`: the original shell, `pos-capture` and `sysd` back by hash, rtw88 and its files gone. Then reinstalled for G12 and G13. |
@@ -68,6 +68,13 @@ State left on Unit B:
   associated. It is not attributed to AIR, and no driver change is made.
   ASSUMED, not shown: that it would also occur without AIR. Watch for it in
   later runs; a repeat would justify a baseline run without the adapter.
+  **Update, 2026-12-01:** after the reboot for G11 it came twice more, at
+  751 s (during a survey) and at 940 s (between captures: rtw88 loaded,
+  `psk-mon0` absent). Each time `wlan0` stayed associated. Three times in
+  about 2 h of AIR testing, once with no capture running, is a pattern
+  worth a baseline: the same 2 h with the adapter unplugged (or rtw88
+  not loaded). Until then it stays an open observation, not attributed
+  either way, and the onboard driver is unchanged.
 - **G9's missing LEAVE.** Not a decode defect: deauthentication and
   disassociation are classed LEAVE whether protected or not, every one is
   reported to the evidence, and the leave lay 21 s before MARK, inside the
@@ -141,7 +148,21 @@ State left on Unit B:
   enumerated and loaded firmware. Fixed in `63461d77` (the filter allows
   `getsockname`; the tuner puts nothing back after ENODEV), each with a
   test that fails without the fix. To be run again on kit `63461d77`.
-- **G11, still to run.** It needs a person at Unit B:
+- **G11 on kit `63461d77`, PASS.** Unit B was rebooted (the orphan gone,
+  dmesg clean), `kit-f80dd092/RESTORE.sh` and `kit-63461d77/INSTALL.sh`
+  printed `OK` (`pos-capture` e9525ccc…, `doors-shell` 6524cad3…). The
+  owner unplugged and replugged the adapter twice:
+  - survey (08:10 UTC): `psk-mon0` gone, the helper alive, the app
+    STOPPED · LINK LOST with 11,067 frames, 0 dropped; the tuner ended
+    without putting the station back; `wlan2` again 11 s later, down,
+    firmware 27.2.0; a second capture on it ran (6,911 frames, 0 dropped);
+  - fixed CH 36 (08:15 UTC; the tuner never retunes, so only the helper's
+    interface check sees it): STOPPED · LINK LOST after 322,830 frames,
+    0 dropped; `wlan2` again 12 s later; a second CH 36 capture started.
+  No audit (seccomp) record, no `wiphy_unregister` warning, no orphaned
+  interface; `doors-shell` and `wlan0` ran on. Screenshots in
+  `C:/K230-artifacts/packetshark-air-w1/unit-b/g11-63461d77/` (not in the
+  repository). The steps as run:
   1. Start a SURVEY capture on `wlan2` and wait for CAPTURING.
   2. Pull the TP-Link adapter out of U1.
   3. Passes when, within about 5 s, the app shows the capture stopped with

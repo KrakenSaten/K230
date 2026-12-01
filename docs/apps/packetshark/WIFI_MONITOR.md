@@ -2,7 +2,7 @@
 
 Status: **W1 implemented on pull request KrakenSaten/K230#198 (draft)**, host-tested; the rules it
 depends on, ADR-016 amendment 4, are **proposed**, and the Unit B gate
-(`docs/hardware/AIR_W1_GATE.md`) ran on 2026-11-30: 11 of 14 checks pass, G9 partly, G11 not run. Date: 2026-11-30.
+(`docs/hardware/AIR_W1_GATE.md`) ran on 2026-11-30: 11 of 14 checks pass, G9 partly; G11 (unplug) passed on 2026-12-01 after a fix. Date: 2026-11-30.
 A merge-readiness review on 2026-12-01 fixed three ways a real station
 address could reach the stored copy (a bandwidth-signalling TA, a control
 wrapper's carried TA) or be read wrongly, and the tuner's handling of a
@@ -276,8 +276,6 @@ Out of W1:
   cable and with wlan0 moved to 5 GHz or down.
 - No VHT radiotap field. Check rtw88's RX status for VHT on 6.6.36 before
   promising VHT rates in INSPECT.
-- Hot-plug of the adapter while the driver is loaded; behaviour on
-  disconnect during capture (G11, needs a person at Unit B).
 - **A tuner killed outright** (`kill -9` of `pos-capture tune`, the OOM
   killer, a seccomp kill) cannot run its restore: `psk-mon0` stays and the
   adapter's own interface is gone, so AIR is not offered again until
