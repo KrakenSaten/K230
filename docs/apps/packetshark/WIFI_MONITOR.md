@@ -1,8 +1,9 @@
 # PacketShark: Wi-Fi monitor capture on a USB adapter (proposal)
 
-Status: **W1 implemented on pull request KrakenSaten/K230#198 (draft)**, host-tested; the rules it
-depends on, ADR-016 amendment 4, are **proposed**, and the Unit B gate
-(`docs/hardware/AIR_W1_GATE.md`) ran on 2026-11-30: 11 of 14 checks pass, G9 partly; G11 (unplug) passed on 2026-12-01 after a fix. Date: 2026-11-30.
+Status: **W1 implemented on pull request KrakenSaten/K230#198**; the rules it depends on,
+ADR-016 amendment 4, were **accepted** by the owner on 2026-12-01, and the
+Unit B gate (`docs/hardware/AIR_W1_GATE.md`) is run: 13 of 14 checks pass,
+G9 partly (G11, the unplug, passed on 2026-12-01 after a fix). Date: 2026-11-30, revised 2026-12-01.
 A merge-readiness review on 2026-12-01 fixed three ways a real station
 address could reach the stored copy (a bandwidth-signalling TA, a control
 wrapper's carried TA) or be read wrongly, and the tuner's handling of a

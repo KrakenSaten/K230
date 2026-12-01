@@ -202,7 +202,7 @@ State left on Unit B:
 The hardware validation that W1 needs before its pull request
 (KrakenSaten/K230#198) can leave draft. What W1 is:
 `docs/apps/packetshark/WIFI_MONITOR.md`. Its rules: ADR-016 amendment 4
-(proposed). The adapter and the driver: `USB_WIFI_MONITOR_GATE.md`.
+(proposed then; accepted 2026-12-01). The adapter and the driver: `USB_WIFI_MONITOR_GATE.md`.
 
 The plan as written before the run (results above). Each line names what
 passes.

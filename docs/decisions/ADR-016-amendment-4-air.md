@@ -1,7 +1,7 @@
 # ADR-016 amendment 4: PacketShark AIR, passive Wi-Fi monitoring
 
-Status: **Proposed**, 2026-11-30; final text for the owner's approval,
-2026-12-01. Not in force until the product owner accepts it. ADR-016 says a change to its rules "is a change to this ADR and needs the
+Status: **Accepted**, 2026-12-01, by the product owner, as written
+(proposed 2026-11-30). Binding for PacketShark AIR from that date. ADR-016 says a change to its rules "is a change to this ADR and needs the
 owner again"; this is that change, kept in its own file so the accepted text
 stays as it was accepted (as amendment 1 did).
 Date: 2026-11-30
@@ -214,7 +214,7 @@ address is logged.
   - the AIR setup, confirmation and NEARBY view in the app;
   - the image's `doors-rtw88` package;
   - tests and lint for rules 22 to 30.
-- Risks accepted with this amendment, if accepted:
+- Risks accepted with this amendment:
   - **A bounded privileged sibling.** The tuner keeps `CAP_NET_ADMIN` for
     the capture's life. A bug in it, not an exploit through packet data (it
     reads none), could change any network interface of the unit within
@@ -268,8 +268,7 @@ on 2026-12-01; the rules above are written to them:
 6. **Conservative over incomplete.** Where an element's contents are not
    known to be free of station data, it is cut.
 
-What stays for the owner: accepting this amendment (it is still proposed
-and binds nothing until accepted), or accepting it with changes.
+The owner accepted this amendment as written on 2026-12-01.
 
 ## Evidence
 
@@ -290,3 +289,4 @@ and binds nothing until accepted), or accepting it with changes.
 | 2026-11-30 | Proposed with PacketShark AIR W1 (pull request KrakenSaten/K230#198) | AI engineering partner |
 | 2026-12-01 | Revised in review: bandwidth signalling TA and control wrapper (rule 24), the tuner's refusal, kill and refused-channel behaviour (rule 27), open decisions listed. Still proposed | AI engineering partner |
 | 2026-12-01 | Owner's product decisions on SSIDs, management payloads, beacon trust and tuner recovery applied (rules 24 to 27); final text prepared for approval. Still proposed | product owner (decisions), AI engineering partner (text) |
+| 2026-12-01 | **Accepted** as written | product owner |
