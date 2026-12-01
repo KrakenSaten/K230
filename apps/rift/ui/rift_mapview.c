@@ -387,7 +387,16 @@ void rift_map_view_pump(struct rift_app *app, int64_t now_ms)
     shown = app->section == RIFT_SEC_MAP && u->have_view;
     if (!shown) {
         rift_map_touch_stop(u);
+    } else if (!u->was_shown) {
+        /* Back on MAP: the packs on the device are looked for again
+         * (directory names only), so a pack taken away or a drive put in
+         * while another tab was up is what MAP now shows - the graticule
+         * for a pack that has gone, not a helper sent to open nothing
+         * (Unit A, 2026-12-01). */
+        rift_basemap_apply(u->bm, &app->prefs);
+        u->lay_ok = 0;
     }
+    u->was_shown = shown;
     if (rift_basemap_pump(u->bm, shown ? &u->view : NULL, shown, now_ms)) {
         lv_obj_invalidate(u->canvas);
     }

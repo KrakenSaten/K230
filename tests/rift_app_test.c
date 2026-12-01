@@ -9677,6 +9677,77 @@ static void mapux_session(void)
         app->model.node_count = 0;
         app_stop();
     }
+    /* Every text size: nothing MAP floats on the map cuts a word. (Unit A
+     * runs a larger size than the default, and its LAYERS sheet cut
+     * REPEATERS and COMPANIONS, 2026-12-01.) */
+    for (k = 0; k < 2; k++) {
+        int z;
+
+        for (z = POS_TEXT_SIZE_SMALL; z <= POS_TEXT_SIZE_LARGE; z++) {
+            static const char *const size_name[] = { "small", "medium", "large" };
+            char what[200];
+            char name[64];
+            lv_area_t canvas;
+            lv_area_t part;
+            int32_t x;
+            int32_t y;
+            int node;
+
+            pos_theme_select_text_size((enum pos_text_size)z);
+            unlink(rift_store_path());
+            use_display(shapes[k], PANEL_CORNER);
+            app_start();
+            quiet_client();
+            give_service();
+            give_mesh();
+            tap(tab(RIFT_SEC_MAP));
+            pump(300);
+            lv_obj_get_coords(rift_map_view_canvas(app), &canvas);
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_BAR), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: the bar's and the rail's words are whole, and the bar clear of the rail",
+                     k ? "landscape" : "portrait", size_name[z]);
+            x = part.x2;
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_RAIL), &part);
+            check(what, labels_overflowing(map_part(RIFT_MAP_PART_BAR)) == 0 &&
+                            labels_overflowing(map_part(RIFT_MAP_PART_RAIL)) == 0 && x < part.x1);
+            layers_open();
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_LAYERS), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: every word in LAYERS is whole, and the sheet inside the map",
+                     k ? "landscape" : "portrait", size_name[z]);
+            check(what, labels_overflowing(map_part(RIFT_MAP_PART_LAYERS)) == 0 && part.x1 >= canvas.x1 &&
+                            part.x2 <= canvas.x2 && part.y1 >= canvas.y1 && part.y2 <= canvas.y2 &&
+                            find_exact(map_part(RIFT_MAP_PART_LAYERS), "REPEATERS") != NULL &&
+                            find_exact(map_part(RIFT_MAP_PART_LAYERS), "COMPANIONS") != NULL);
+            if (z == POS_TEXT_SIZE_LARGE) {
+                snprintf(name, sizeof(name), "map2-%s-layers-large", k ? "landscape" : "portrait");
+                shot(name);
+            }
+            layers_close();
+            tap(action_of(find_exact(content(), "+")));
+            pump(160);
+            if (reachable_mark(0, &x, &y, &node)) {
+                tap_at(x, y);
+                pump(200);
+            }
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_CARD), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: every word on the card is whole, and the card inside the map",
+                     k ? "landscape" : "portrait", size_name[z]);
+            check(what, part_shown(RIFT_MAP_PART_CARD) && labels_overflowing(map_part(RIFT_MAP_PART_CARD)) == 0 &&
+                            part.x1 >= canvas.x1 && part.x2 <= canvas.x2 && part.y1 >= canvas.y1 && part.y2 <= canvas.y2);
+            key(LV_KEY_ESC);
+            tap(action_of(find_exact(map_part(RIFT_MAP_PART_BAR), "FIND")));
+            pump(160);
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_FIND), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: every word in FIND is whole, and the sheet inside the map",
+                     k ? "landscape" : "portrait", size_name[z]);
+            check(what, part_shown(RIFT_MAP_PART_FIND) && labels_overflowing(map_part(RIFT_MAP_PART_FIND)) == 0 &&
+                            part.x1 >= canvas.x1 && part.x2 <= canvas.x2 && part.y1 >= canvas.y1 && part.y2 <= canvas.y2);
+            key(LV_KEY_ESC);
+            app->model.node_count = 0;
+            app_stop();
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
     unsetenv(RIFT_ATLAS_ENV);
     unlink(rift_store_path());
     use_display(POS_ROTATION_0, PANEL_CORNER);

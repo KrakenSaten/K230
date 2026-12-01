@@ -33,6 +33,7 @@ struct rift_map_finder {
     lv_obj_t *obj;
     lv_obj_t *field;
     lv_obj_t *note;
+    lv_obj_t *list; /* the rows: scrolled in landscape, where five do not fit under the field */
     lv_obj_t *row[ROWS];
     lv_obj_t *row_text[ROWS];
     char row_key[ROWS][RIFT_KEY_HEX];
@@ -102,8 +103,15 @@ struct rift_map_finder *rift_map_finder_create(struct rift_map_ui *u, lv_obj_t *
         lv_obj_add_event_cb(f->field, on_changed, LV_EVENT_VALUE_CHANGED, f);
     }
     f->note = rift_form_text(f->obj, POS_STYLE_CAPTION);
+    f->list = lv_obj_create(f->obj);
+    lv_obj_remove_style_all(f->list);
+    lv_obj_set_width(f->list, LV_PCT(100));
+    lv_obj_set_flex_flow(f->list, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(f->list, 8, 0);
+    lv_obj_set_scroll_dir(f->list, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(f->list, LV_SCROLLBAR_MODE_AUTO);
     for (i = 0; i < ROWS; i++) {
-        lv_obj_t *b = lv_button_create(f->obj);
+        lv_obj_t *b = lv_button_create(f->list);
 
         lv_obj_remove_style_all(b);
         pos_style_add(b, POS_STYLE_BUTTON_SECONDARY, 0);
@@ -143,11 +151,18 @@ void rift_map_finder_shape(struct rift_map_finder *f, int wide)
         return;
     }
     if (wide) {
-        lv_obj_set_size(f->obj, RIFT_MAP_SHEET_W, LV_SIZE_CONTENT);
+        /* As tall as the map, the rows scrolling between the field and DONE:
+         * five rows are taller than a landscape map (found by the text-size
+         * test after Unit A's LAYERS, 2026-12-01). */
+        lv_obj_set_size(f->obj, RIFT_MAP_SHEET_W, lv_pct(100));
         lv_obj_align(f->obj, LV_ALIGN_TOP_RIGHT, 0, 0);
+        lv_obj_set_height(f->list, 1);
+        lv_obj_set_flex_grow(f->list, 1);
     } else {
         lv_obj_set_size(f->obj, lv_pct(100), LV_SIZE_CONTENT);
         lv_obj_align(f->obj, LV_ALIGN_TOP_MID, 0, 0);
+        lv_obj_set_flex_grow(f->list, 0);
+        lv_obj_set_height(f->list, LV_SIZE_CONTENT);
     }
 }
 

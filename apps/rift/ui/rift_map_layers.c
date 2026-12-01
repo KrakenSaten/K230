@@ -26,6 +26,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A choice's button: at least this wide, and this much either side of its word. */
+#define CHOICE_W_MIN 104
+#define CHOICE_PAD 16
+
 enum { SRC_ATLAS = 0, SRC_ONLINE, SRC_GRID, SRC_COUNT };
 enum { SHOW_ALL = 0, SHOW_REPEATERS, SHOW_COMPANIONS, SHOW_ROOMS, SHOW_SENSORS, SHOW_FAVOURITES, SHOW_COUNT };
 enum { HEARD_ANY = 0, HEARD_12H, HEARD_1H, HEARD_COUNT };
@@ -129,13 +133,29 @@ static void on_done(lv_event_t *e)
     rift_map_ui_sheet(l->u, RIFT_MAP_SHEET_NONE);
 }
 
+/* A row of choices, each as wide as its word and no narrower than a
+ * finger, wrapping to another line when the sheet is not wide enough: at
+ * the larger text sizes three words do not fit across the landscape sheet
+ * (Unit A, 2026-12-01: REPEATERS and COMPANIONS were cut). */
 static void row_of(struct rift_map_layers *l, lv_obj_t **out, const char *const *words, int n, lv_event_cb_t cb)
 {
-    lv_obj_t *row = rift_form_row(l->body, RIFT_TOUCH_H);
+    lv_obj_t *row = lv_obj_create(l->body);
     int i;
 
+    lv_obj_remove_style_all(row);
+    lv_obj_set_width(row, LV_PCT(100));
+    lv_obj_set_height(row, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_column(row, RIFT_FORM_GAP, 0);
+    lv_obj_set_style_pad_row(row, 8, 0);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICKABLE);
     for (i = 0; i < n; i++) {
         out[i] = rift_action(row, words[i], 0, 1, cb, l);
+        lv_obj_set_flex_grow(out[i], 0);
+        lv_obj_set_width(out[i], LV_SIZE_CONTENT);
+        lv_obj_set_style_min_width(out[i], CHOICE_W_MIN, 0);
+        lv_obj_set_style_pad_hor(out[i], CHOICE_PAD, 0);
     }
 }
 

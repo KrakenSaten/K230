@@ -125,6 +125,7 @@ struct rift_map_ui {
 
     enum rift_map_sheet_kind sheet;
     lv_obj_t *over;   /* what floats on the map is laid out in this */
+    int was_shown;    /* MAP was the section shown at the last pump */
     int shared;       /* a panel has its share of MAP: the gutter is on; -1 not yet */
     struct rift_map_card *card;
     /* The sheets are built when first opened: a MAP nobody opened one on
