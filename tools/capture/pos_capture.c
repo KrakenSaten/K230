@@ -10,8 +10,10 @@
  *       a new helper. It leaves on `quit`, `discard`, end of input, SIGTERM,
  *       and - through PR_SET_PDEATHSIG, set by the app before exec - when the
  *       shell dies. Packets live in its memory only (DESIGN_DECISIONS D10,
- *       accepted): one file is ever written, by `save` on a stopped capture,
- *       0600 in the 0700 captures folder (ADR-016 rule 9, M8).
+ *       accepted): one capture file is ever written, by `save` on a stopped
+ *       capture, 0600 in the 0700 captures folder (ADR-016 rule 9, M8),
+ *       with its session record beside it under the same name, .json
+ *       (R1.0, ppc_report.h; ADR-016 amendment 5, proposed).
  *       SPEC: an interface (the default: the one `start` names), file:PATH,
  *       or synth:PPS[:SEED][:crash=N][:step=N,S] (ppc_source.h).
  *       $POCKETOS_CAPTURE_SOURCE is the default for SPEC.
@@ -62,6 +64,7 @@
 #include "pocketpcap/ppc_pcapfile.h"
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_net.h"
+#include "pocketpcap/ppc_report.h"
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_source.h"
 #include "pocketpcap/ppc_stats.h"
@@ -218,6 +221,16 @@ struct helper {
     uint32_t save_done;
     uint32_t save_total;
     uint64_t save_bytes;
+    /* the session record (R1.0): written whole when the capture file is,
+     * under the same name with .json, renamed after it */
+    char rec_name[PPC_SAVE_NAME];
+    char rec_part[PPC_SAVE_NAME + 8];
+    int rec_ready;            /* rec_part is whole and synced: rename it after the capture */
+    uint64_t rec_bytes;
+    enum ppc_cfilter cfilter; /* what the source applied: a replay applies none */
+    int promisc;
+    uint64_t start_wall_s;    /* the wall clock at START and at STOP; 0: not set */
+    uint64_t stop_wall_s;
     enum ppc_keep keep;
     uint32_t limit_s;
     uint64_t start_ms;        /* monotonic, at start */
@@ -1111,6 +1124,7 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
     release_lock(h);
     if (h->state != PPC_STATE_STOPPED && h->state != PPC_STATE_IDLE) {
         h->frozen_ms = mono_ms() - h->start_ms;
+        h->stop_wall_s = wall_s_now();
         h->state = PPC_STATE_STOPPED;
         h->reason = why;
         LOG_INFO("capture: stopped (%s%s%s) seen=%llu stored=%llu held=%llu shed=%llu kdrop=%llu",
@@ -1448,10 +1462,13 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         ppc_air_set_full(&h->airt, h->keep == PPC_KEEP_FULL);
     }
     h->limit_s = c->limit_s;
+    h->cfilter = h->src.live ? (enum ppc_cfilter)c->cfilter : PPC_CFILTER_ALL;
+    h->promisc = c->promisc ? 1 : 0;
     ppc_stats_init(&h->st);
     ppc_timebase_init(&h->tb);
     clock_check(h);
     h->start_ms = mono_ms();
+    h->start_wall_s = wall_s_now();
     h->next_stats_ms = h->start_ms + STATS_EVERY_MS;
     h->next_link_ms = h->start_ms + LINK_EVERY_MS;
     h->next_signal_ms = h->start_ms + SIGNAL_EVERY_MS;
@@ -2307,13 +2324,25 @@ static void say_saved(struct helper *h, enum ppc_save_phase phase, const char *n
              snapshot);
 }
 
-/* Give up the file being written: nothing half-written is left behind. */
+/* A new file in the captures folder, through its descriptor: never over a
+ * file that is there, never through a link, 0600. The capture and its
+ * record are made here and nowhere else. */
+static int save_create(struct helper *h, const char *part)
+{
+    return openat(h->cap_dirfd, part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+}
+
+/* Give up the files being written: nothing half-written is left behind. */
 static void save_abort(struct helper *h, const char *code)
 {
     if (h->save_fd >= 0) {
         close(h->save_fd);
         h->save_fd = -1;
         unlinkat(h->cap_dirfd, h->save_part, 0);
+    }
+    if (h->rec_ready) {
+        h->rec_ready = 0;
+        unlinkat(h->cap_dirfd, h->rec_part, 0);
     }
     if (code) {
         LOG_WARN("capture: save failed (%s)", code);
@@ -2327,8 +2356,9 @@ static void save_abort(struct helper *h, const char *code)
     }
 }
 
-/* A name no file has: the UTC time when the clock is set, else a number.
- * Names only: the folder is the descriptor opened before the drop. */
+/* A name no file has, for the capture and for its record: the UTC time
+ * when the clock is set, else a number. Names only: the folder is the
+ * descriptor opened before the drop. */
 static int save_pick_name(struct helper *h)
 {
     char stem[32];
@@ -2354,19 +2384,32 @@ static int save_pick_name(struct helper *h)
             snprintf(h->save_name, sizeof(h->save_name), "%s-%04d.pcap", stem, i);
         }
         if (snprintf(h->save_path, sizeof(h->save_path), "%s", h->save_name) >= (int)sizeof(h->save_path) ||
-            snprintf(h->save_part, sizeof(h->save_part), ".%s.part", h->save_name) >= (int)sizeof(h->save_part)) {
+            snprintf(h->save_part, sizeof(h->save_part), ".%s.part", h->save_name) >= (int)sizeof(h->save_part) ||
+            ppc_record_name_of(h->save_name, h->rec_name, sizeof(h->rec_name)) != 0 ||
+            snprintf(h->rec_part, sizeof(h->rec_part), ".%s.part", h->rec_name) >= (int)sizeof(h->rec_part)) {
             return -1;
         }
-        if (fstatat(h->cap_dirfd, h->save_path, &sb, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) {
-            return ppc_save_name_ok(h->save_name) ? 0 : -1;
+        /* Both names free: a record never lands beside another capture. */
+        if (fstatat(h->cap_dirfd, h->save_path, &sb, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT &&
+            fstatat(h->cap_dirfd, h->rec_name, &sb, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) {
+            return ppc_save_name_ok(h->save_name) && ppc_record_name_ok(h->rec_name) ? 0 : -1;
         }
     }
     return -1;
 }
 
+/* Whether SAVE writes a stored packet into the file: it has bytes and they
+ * are still in the buffer. cmd_save counts by it and the record's frame
+ * numbers follow it. */
+static int save_writes(const struct helper *h, const struct ppc_record *r)
+{
+    return r && r->cap_len > 0 && ppc_store_has_bytes(&h->store, r);
+}
+
 /* `save`: the stopped capture's packets, as they are in the buffer, to one
  * new .pcap in the captures folder: 0700 folder, 0600 file, written under
- * another name and renamed when whole, never over a file that is there. */
+ * another name and renamed when whole, never over a file that is there.
+ * Its session record (R1.0) goes beside it the same way. */
 static void cmd_save(struct helper *h)
 {
     struct statvfs vfs;
@@ -2381,10 +2424,12 @@ static void cmd_save(struct helper *h)
     h->save_total = 0;
     h->save_bytes = 0;
     h->save_name[0] = '\0';
+    h->rec_ready = 0;
+    h->rec_bytes = 0;
     for (seq = h->store.first_seq; seq != 0 && seq <= h->store.last_seq; seq++) {
         const struct ppc_record *r = ppc_store_get(&h->store, seq);
 
-        if (r && r->cap_len > 0 && ppc_store_has_bytes(&h->store, r)) {
+        if (save_writes(h, r)) {
             h->save_total++;
             need += PPC_PCAP_RECORD_HEADER_LEN + r->cap_len;
         }
@@ -2398,7 +2443,9 @@ static void cmd_save(struct helper *h)
         say_saved(h, PPC_SAVE_FAIL, "nodir", 0);
         return;
     }
-    if (fstatvfs(h->cap_dirfd, &vfs) == 0 && (uint64_t)vfs.f_bavail * vfs.f_frsize < need + SAVE_MARGIN) {
+    /* Room for the capture, its record at its largest, and the margin. */
+    if (fstatvfs(h->cap_dirfd, &vfs) == 0 &&
+        (uint64_t)vfs.f_bavail * vfs.f_frsize < need + PPC_REPORT_MAX + SAVE_MARGIN) {
         say_saved(h, PPC_SAVE_FAIL, "nospace", 0);
         return;
     }
@@ -2406,7 +2453,7 @@ static void cmd_save(struct helper *h)
         say_saved(h, PPC_SAVE_FAIL, "name", 0);
         return;
     }
-    h->save_fd = openat(h->cap_dirfd, h->save_part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    h->save_fd = save_create(h, h->save_part);
     if (h->save_fd < 0 ||
         ppc_pcap_write_header_linktype(h->save_fd, SAVE_SNAPLEN,
                                        h->air ? PPC_PCAP_LINKTYPE_RADIOTAP : PPC_PCAP_LINKTYPE_ETHERNET) != 0) {
@@ -2422,10 +2469,250 @@ static void cmd_save(struct helper *h)
     say_saved(h, PPC_SAVE_RUN, h->save_name, 0);
 }
 
+/* ---- the session record (R1.0) ------------------------------------------------------------ *
+ *
+ * Built in two passes of the same writer over the same tables, once the
+ * capture file is whole: the first lists the packets the record names, the
+ * second writes it with each one's place in the file. Nothing in it is
+ * kept after SAVE; nothing of it is logged. */
+
+static uint32_t rec_refs[PPC_REPORT_REFS];
+static uint32_t rec_frame[PPC_REPORT_REFS]; /* 0: not in the file */
+static unsigned rec_nrefs;
+static int rec_trouble;      /* a reference the first pass did not list, or too many */
+static char rec_buf[PPC_REPORT_MAX];
+
+static void rec_collect(void *ctx, uint32_t seq, struct ppc_report_ref *out)
+{
+    (void)ctx;
+    out->where = PPC_RW_EXPIRED;
+    out->frame = 0;
+    if (rec_nrefs < PPC_REPORT_REFS) {
+        rec_refs[rec_nrefs++] = seq;
+    } else {
+        rec_trouble = 1;
+    }
+}
+
+/* Shell sort, in place. Not qsort(): glibc's may ask the kernel how much
+ * memory there is, a call the system call filter does not allow. */
+static void u32_sort(uint32_t *v, unsigned n)
+{
+    static const unsigned gaps[] = { 701, 301, 132, 57, 23, 10, 4, 1 };
+    unsigned g;
+
+    for (g = 0; g < sizeof(gaps) / sizeof(gaps[0]); g++) {
+        unsigned gap = gaps[g];
+        unsigned i;
+
+        for (i = gap; i < n; i++) {
+            uint32_t t = v[i];
+            unsigned j = i;
+
+            while (j >= gap && v[j - gap] > t) {
+                v[j] = v[j - gap];
+                j -= gap;
+            }
+            v[j] = t;
+        }
+    }
+}
+
+static void rec_locate(void *ctx, uint32_t seq, struct ppc_report_ref *out)
+{
+    const struct helper *h = ctx;
+    unsigned lo = 0;
+    unsigned hi = rec_nrefs;
+
+    out->where = PPC_RW_EXPIRED;
+    out->frame = 0;
+    while (lo < hi) {
+        unsigned mid = lo + (hi - lo) / 2;
+
+        if (rec_refs[mid] < seq) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if (lo >= rec_nrefs || rec_refs[lo] != seq) {
+        rec_trouble = 1;
+        return;
+    }
+    if (rec_frame[lo]) {
+        out->where = PPC_RW_IN_FILE;
+        out->frame = rec_frame[lo];
+    } else if (h->store_ready && ppc_store_get(&h->store, seq)) {
+        out->where = PPC_RW_NOT_IN_FILE;
+    }
+}
+
+static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_locate_fn fn)
+{
+    memset(in, 0, sizeof(*in));
+    in->in_file = h->save_done;
+    in->pcap_bytes = h->save_bytes;
+    in->version = pocketlog_version();
+    in->build = POCKETOS_BUILD_ID;
+    in->air = h->air;
+    in->iface = h->iface; /* what the person chose; AIR's monitor interface is the tuner's own */
+    in->speed = h->speed;
+    in->keep = h->keep;
+    in->cfilter = h->cfilter;
+    in->promisc = h->promisc;
+    in->limit_s = h->limit_s;
+    in->plan = h->air ? &h->plan : NULL;
+    in->replay = !h->src.live;
+    in->clock_set = h->start_wall_s != 0 && h->stop_wall_s != 0;
+    in->start_wall_s = h->start_wall_s;
+    in->stop_wall_s = h->stop_wall_s;
+    in->clock_steps = h->tb.steps;
+    in->duration_ms = h->frozen_ms;
+    in->reason = h->reason;
+    in->lead_ms = h->ev_lead_set ? h->ev_lead_ms : 0;
+    in->losses_known = h->ev_ready ? !h->ev.failing : 1;
+    in->st = &h->st;
+    in->store = h->store_ready ? &h->store : NULL;
+    in->sig = h->sig_ready ? &h->sig : NULL;
+    in->net = h->net_ready ? &h->net : NULL;
+    in->ev = h->ev_ready ? &h->ev : NULL;
+    in->intl = h->in_ready ? &h->intl : NULL;
+    in->airt = h->air_ready ? &h->airt : NULL;
+    in->locate = fn;
+    in->ctx = h;
+}
+
+/* The record into rec_buf: its length, or -1 with *code why not. */
+static int rec_build(struct helper *h, const char **code)
+{
+    static char stem[PPC_SAVE_NAME];
+    struct ppc_report_in in;
+    size_t n = strlen(h->save_name);
+    uint32_t seq;
+    uint32_t frame = 0;
+    unsigned i = 0;
+    unsigned u;
+    int len;
+
+    snprintf(stem, sizeof(stem), "%.*s", n > 5 ? (int)(n - 5) : 0, h->save_name);
+    rec_nrefs = 0;
+    rec_trouble = 0;
+    rec_input(h, &in, rec_collect);
+    in.stem = stem;
+    if (ppc_report_write(&in, rec_buf, sizeof(rec_buf)) < 0) {
+        *code = "toolarge";
+        return -1;
+    }
+    /* The packets it names, once each, in order; then where each is in the
+     * file, by the rule SAVE wrote it by. */
+    u32_sort(rec_refs, rec_nrefs);
+    for (u = 0; u < rec_nrefs; u++) {
+        if (i == 0 || rec_refs[i - 1] != rec_refs[u]) {
+            rec_refs[i++] = rec_refs[u];
+        }
+    }
+    rec_nrefs = i;
+    memset(rec_frame, 0, sizeof(rec_frame));
+    i = 0;
+    for (seq = h->store.first_seq; seq != 0 && seq <= h->store.last_seq; seq++) {
+        int written = save_writes(h, ppc_store_get(&h->store, seq));
+
+        if (written) {
+            frame++;
+        }
+        while (i < rec_nrefs && rec_refs[i] < seq) {
+            i++;
+        }
+        if (i < rec_nrefs && rec_refs[i] == seq && written) {
+            rec_frame[i] = frame;
+        }
+    }
+    if (frame != h->save_done || rec_trouble) {
+        *code = "refs";
+        return -1;
+    }
+    rec_input(h, &in, rec_locate);
+    in.stem = stem;
+    len = ppc_report_write(&in, rec_buf, sizeof(rec_buf));
+    if (len < 0 || rec_trouble) {
+        *code = len < 0 ? "toolarge" : "refs";
+        return -1;
+    }
+    return len;
+}
+
+/* The record, whole and synced, under its part name: 0, or -1 with *code
+ * (nothing is left behind then). */
+static int rec_write(struct helper *h, const char **code)
+{
+    int len = rec_build(h, code);
+    size_t off = 0;
+    int fd;
+
+    if (len < 0) {
+        return -1;
+    }
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_RECORD_FAIL=nospace|io: the record's write
+         * fails as a full or broken disk makes it. */
+        const char *t = getenv("POS_CAPTURE_TEST_RECORD_FAIL");
+
+        if (t && (strcmp(t, "nospace") == 0 || strcmp(t, "io") == 0)) {
+            *code = t[0] == 'n' ? "nospace" : "io";
+            fd = save_create(h, h->rec_part);
+            if (fd >= 0) {
+                if (write(fd, rec_buf, (size_t)len / 2) < 0) {
+                    *code = "io";
+                }
+                close(fd);
+                unlinkat(h->cap_dirfd, h->rec_part, 0);
+            }
+            return -1;
+        }
+    }
+#endif
+    fd = save_create(h, h->rec_part);
+    if (fd < 0) {
+        *code = "io";
+        return -1;
+    }
+    while (off < (size_t)len) {
+        ssize_t w = write(fd, rec_buf + off, (size_t)len - off);
+
+        if (w < 0 && errno == EINTR) {
+            continue;
+        }
+        if (w <= 0) {
+            *code = w < 0 && errno == ENOSPC ? "nospace" : "io";
+            close(fd);
+            unlinkat(h->cap_dirfd, h->rec_part, 0);
+            return -1;
+        }
+        off += (size_t)w;
+    }
+    if (fsync(fd) != 0 || close(fd) != 0) {
+        *code = errno == ENOSPC ? "nospace" : "io";
+        unlinkat(h->cap_dirfd, h->rec_part, 0);
+        return -1;
+    }
+    h->rec_ready = 1;
+    h->rec_bytes = (uint64_t)len;
+    return 0;
+}
+
+static void say_record(struct helper *h, int written, const char *name_or_code)
+{
+    char line[PPC_LINE_MAX];
+
+    out_line(h, line, ppc_evt_format_record(line, sizeof(line), written, written ? h->rec_bytes : 0, name_or_code), 0);
+}
+
 /* One batch of the file. The loop calls this each turn while a save runs. */
 static void save_step(struct helper *h)
 {
     static uint8_t bytes[65536];
+    const char *rec_code = NULL;
     uint32_t n = 0;
 
     while (h->save_next != 0 && h->save_next <= h->save_last && n < SAVE_BATCH) {
@@ -2464,18 +2751,40 @@ static void save_step(struct helper *h)
         return;
     }
     h->save_fd = -1;
+    /* The record, whole, before either file takes its name. A record that
+     * cannot be written does not cost the capture: it is saved, and the
+     * app is told the record is not there and why. */
+    if (rec_write(h, &rec_code) != 0) {
+        LOG_WARN("capture: session record not written (%s)", rec_code ? rec_code : "io");
+    }
     if (renameat(h->cap_dirfd, h->save_part, h->cap_dirfd, h->save_path) != 0) {
         unlinkat(h->cap_dirfd, h->save_part, 0);
         save_abort(h, "io");
         return;
     }
+    if (h->rec_ready) {
+        h->rec_ready = 0;
+        if (renameat(h->cap_dirfd, h->rec_part, h->cap_dirfd, h->rec_name) != 0) {
+            unlinkat(h->cap_dirfd, h->rec_part, 0);
+            rec_code = "io";
+            h->rec_bytes = 0;
+        } else {
+            rec_code = NULL;
+        }
+    }
     h->state = PPC_STATE_STOPPED;
     {
         unsigned long long size = h->save_bytes;
 
+        unsigned long long rec_size = h->rec_bytes;
+
         LOG_INFO("capture: saved %u packets in a file of %llu B", (unsigned)h->save_done, size);
+        if (!rec_code) {
+            LOG_INFO("capture: session record of %llu B", rec_size);
+        }
     }
     say_state(h);
+    say_record(h, rec_code == NULL, rec_code ? rec_code : h->rec_name);
     say_saved(h, PPC_SAVE_DONE, h->save_name, 0);
 }
 

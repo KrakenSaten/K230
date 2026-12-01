@@ -36,8 +36,10 @@ struct psk_saved {
  * capture in the folder. A folder that is not there is an empty one. */
 int psk_saves_list(struct psk_saved *out, int max, uint32_t *count, uint64_t *bytes);
 
-/* Delete one saved capture by name. 0, or -1 when the name is not one the
- * helper makes, is not a regular file in the folder, or cannot be removed. */
+/* Delete one saved capture by name, and its session record (the same name,
+ * .json; R1.0) when it has one. 0, or -1 when the name is not one the
+ * helper makes, is not a regular file in the folder, or cannot be removed
+ * (the record is then left as well). */
 int psk_saves_delete(const char *name);
 
 /* "JUST NOW", "12 MIN AGO", "3 H AGO", "5 D AGO"; "" when either clock

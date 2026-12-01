@@ -87,11 +87,23 @@ int psk_saves_list(struct psk_saved *out, int max, uint32_t *count, uint64_t *by
     return n;
 }
 
+/* Remove one entry of the folder by name, when it is a regular file (a link
+ * is never followed: unlinkat removes the name alone). 0, or -1. */
+static int remove_named(DIR *d, const char *name)
+{
+    struct stat sb;
+
+    if (fstatat(dirfd(d), name, &sb, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(sb.st_mode)) {
+        return -1;
+    }
+    return unlinkat(dirfd(d), name, 0) == 0 ? 0 : -1;
+}
+
 int psk_saves_delete(const char *name)
 {
+    char rec[PPC_SAVE_NAME];
     DIR *d;
-    struct stat sb;
-    int rc = -1;
+    int rc;
 
     if (!ppc_save_name_ok(name)) {
         return -1;
@@ -100,8 +112,10 @@ int psk_saves_delete(const char *name)
     if (!d) {
         return -1;
     }
-    if (fstatat(dirfd(d), name, &sb, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(sb.st_mode)) {
-        rc = unlinkat(dirfd(d), name, 0) == 0 ? 0 : -1;
+    rc = remove_named(d, name);
+    /* Its session record goes with it (R1.0): the same name, .json. */
+    if (rc == 0 && ppc_record_name_of(name, rec, sizeof(rec)) == 0 && ppc_record_name_ok(rec)) {
+        remove_named(d, rec);
     }
     closedir(d);
     return rc;

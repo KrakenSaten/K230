@@ -704,8 +704,11 @@ static void net_poll(struct psk_app *a)
 {
     const struct psk_model *m = a->model;
     int64_t now = psk_now();
-    bool wanted = psk_net_shown(a) || (psk_dsheet_shown(a) && a->ds_kind >= PSK_DIAG_KINDS);
     bool running = m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD;
+    /* The session summary (R1.1) names the first findings of a stopped
+     * capture: the lists are asked for once when it stopped (net_due). */
+    bool wanted = psk_net_shown(a) || (psk_dsheet_shown(a) && a->ds_kind >= PSK_DIAG_KINDS) ||
+                  (psk_summary_shown(a) && !running && !m->air);
 
     if (!wanted || !psk_capture_present(a)) {
         return;
@@ -2083,6 +2086,13 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
     }
     if (strncmp(name, "last", 4) == 0 && (i = name[4] - '0') >= 0 && i < 4) {
         return a->last[i];
+    }
+    /* R1.1: the session summary and its lines' texts */
+    if (strcmp(name, "summary") == 0) {
+        return a->summary;
+    }
+    if (strncmp(name, "sum", 3) == 0 && (i = name[3] - '0') >= 0 && i < PSK_SUM_LINES && name[4] == '\0') {
+        return a->sum_text[i];
     }
     if (strncmp(name, "rate", 4) == 0 && (i = name[4] - '0') >= 0 && i < PPC_CLASS_COUNT) {
         return a->proto_rate[i];

@@ -1,0 +1,56 @@
+/*
+ * PacketShark's session summary (R1.1; docs/apps/PACKETSHARK.md §4f): what
+ * a stopped capture amounts to, in a few lines on LIVE above its panels -
+ * how long and why it stopped, how much of it was seen, who and what it
+ * saw, what is worth a look, its marks, what it could not see, and what
+ * SAVE writes (the capture and its session record) or wrote.
+ *
+ * Words from the model's figures alone: the same totals LIVE, the network
+ * overview and NEARBY already show, and the lists the helper last sent. No
+ * new protocol but the record's outcome (protocol 9). No verdict: findings
+ * are counted and named as the overview names them, AIR draws none.
+ *
+ * Pure C, no LVGL (tests/psk_summary_test.c).
+ *
+ * Copyright (c) 2026 PocketOS authors.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#ifndef PSK_SUMMARY_H
+#define PSK_SUMMARY_H
+
+#include "psk_model.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+
+enum psk_sum_line {
+    PSK_SUM_DURATION = 0, /* "04:13 · STOPPED BY YOU" */
+    PSK_SUM_COVERAGE,     /* "EVERY FRAME SEEN · 48 417 PACKETS" / "! 312 LOST (0.6%) · ..." */
+    PSK_SUM_SEEN,         /* "14 DEVICES · 1 DHCP SERVER" / "6 NETWORKS · 12 DEVICES BY PSEUDONYM" */
+    PSK_SUM_FINDINGS,     /* "2 TO CHECK · 3 NOTES · 41 IN PACKETS" and the first two named */
+    PSK_SUM_MARKS,        /* "2 MARKS · THE NEWEST AT 03:10" / "NONE" */
+    PSK_SUM_LIMITS,       /* "SWITCH PORT · HEADERS ONLY · 1 204 PACKETS LEFT THE BUFFER" */
+    PSK_SUM_RECORD,       /* "SAVE WRITES THE .PCAP AND ITS SESSION RECORD (.JSON)" / "capture-...json · 17 KB" */
+    PSK_SUM_LINES
+};
+
+/* What the model does not carry: the setup the capture was started with. */
+struct psk_sum_setup {
+    bool full;          /* stored bytes FULL */
+    unsigned cfilter;   /* enum ppc_cfilter the capture was started with */
+    bool simulated;     /* a synthetic or replayed source */
+};
+
+struct psk_sum {
+    char caption[PSK_SUM_LINES][16];  /* "DURATION", "COVERAGE", ... */
+    char text[PSK_SUM_LINES][160];
+    uint8_t sev[PSK_SUM_LINES];       /* enum psk_sev */
+};
+
+/* The lines of a stopped (or saving) capture. */
+void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struct psk_sum *out);
+
+/* Why a session record was not written, as a sentence in upper case. */
+const char *psk_record_fail_text(const char *code);
+
+#endif

@@ -310,6 +310,23 @@ static void test_list_and_inspector(void)
               !ppc_save_name_ok("../capture-0001.pcap") && !ppc_save_name_ok("capture-0001.pcap.part") &&
               !ppc_save_name_ok("capture-00/01.pcap") && !ppc_save_name_ok("capture-0001.PCAP") &&
               !ppc_save_name_ok(".capture-0001.pcap") && !ppc_save_name_ok("") && !ppc_save_name_ok(NULL));
+    /* protocol 9 (R1.0): the session record's outcome */
+    check("the record line: written, with its size and name; or not, with why",
+          ppc_evt_format_record(line, sizeof(line), 1, 17163, "capture-20261116-101500.json") > 0 &&
+              strcmp(line, "record\tdone\t17163\tcapture-20261116-101500.json\n") == 0 &&
+              ppc_evt_parse(line, &e) == PPC_EVT_RECORD && e.u.saved.phase == PPC_SAVE_DONE &&
+              e.u.saved.bytes == 17163 && strcmp(e.u.saved.name, "capture-20261116-101500.json") == 0 &&
+              ppc_evt_format_record(line, sizeof(line), 0, 0, "nospace") > 0 &&
+              strcmp(line, "record\tfail\t0\tnospace\n") == 0 && ppc_evt_parse(line, &e) == PPC_EVT_RECORD &&
+              e.u.saved.phase == PPC_SAVE_FAIL && strcmp(e.u.saved.name, "nospace") == 0);
+    check("a record line that does not parse is refused",
+          ppc_evt_parse("record\tdone\t1", &e) == PPC_EVT_BAD && ppc_evt_parse("record\tkept\t1\tx", &e) == PPC_EVT_BAD &&
+              ppc_evt_parse("record\tdone\t-1\tx", &e) == PPC_EVT_BAD &&
+              ppc_evt_parse("record\tdone\t1\tx\ty", &e) == PPC_EVT_BAD);
+    check("a capture's record is its name with .json, and only of a name the helper makes",
+          ppc_record_name_ok("capture-20261116-101500.json") && !ppc_record_name_ok("capture-20261116-101500.pcap") &&
+              !ppc_record_name_ok("../capture-1.json") && !ppc_record_name_ok(".capture-1.json.part") &&
+              !ppc_record_name_ok("capture-1.JSON") && !ppc_record_name_ok(""));
     {
         char dir[64];
 
@@ -529,7 +546,7 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 8 (AIR adds the air lines and four evidence kinds)", PPC_PROTO_VERSION == 8);
+    check("protocol 9 (R1.0 adds the session record's line; AIR was 8)", PPC_PROTO_VERSION == 9);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
