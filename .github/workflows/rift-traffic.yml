@@ -9,6 +9,10 @@ on:
       - 'apps/rift/rift_map.*'
       - 'apps/rift/ui/rift_scope_view.*'
       - 'apps/rift/ui/rift_mapview.*'
+      - 'apps/rift/rift_maplay.*'
+      - 'apps/rift/ui/rift_map_*'
+      - 'apps/rift/ui/rift_scope_draw.*'
+      - 'tests/rift_maplay_test.c'
       - 'tests/rift_scope_test.c'
       - 'tests/rift_traffic_shell_test.py'
       - '.github/workflows/rift-traffic.yml'
@@ -39,9 +43,10 @@ jobs:
           git -C vendor/lvgl checkout --detach FETCH_HEAD
       - name: Model, RX-log, IPC and map regressions
         run: |
-          make -j2 CFLAGS='-O2 -Wall -Wextra -Werror' tests/rift_scope_test \
+          make -j2 CFLAGS='-O2 -Wall -Wextra -Werror' tests/rift_scope_test tests/rift_maplay_test \
             tests/rift_rxlog_test tests/rift_ipc_test tests/rift_route_test tests/fake-meshcored
           ./tests/rift_scope_test
+          ./tests/rift_maplay_test
           ./tests/rift_rxlog_test
           ./tests/rift_ipc_test
           ./tests/rift_route_test
@@ -58,7 +63,7 @@ jobs:
           SHOTS_DIR: ${{ github.workspace }}/out/rift-traffic-shots
         run: |
           mkdir -p "$SHOTS_DIR" "$RUNNER_TEMP/rift-run"
-          for only in traffic route; do
+          for only in traffic route map2; do
             POCKETOS_RUNTIME_DIR="$RUNNER_TEMP/rift-run" RIFT_SHOTS_DIR="$SHOTS_DIR" \
               RIFT_FAKE_MESHCORED="$PWD/tests/fake-meshcored" RIFT_APP_TEST_ONLY=$only \
               out/rift-traffic-shell/rift_app_test
