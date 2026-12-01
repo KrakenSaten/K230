@@ -41,13 +41,72 @@ Observations for the owner:
   (`rtw_lps_state_chk`, its transmit thread) appeared 3.5 min into the
   first survey and never again. It is the onboard driver, not rtw88; it
   was not compared against a run without AIR.
-- **The setup screen's PRIVACY panel** still shows Ethernet's text when
-  the AIR adapter is chosen.
+- **The setup screen's PRIVACY panel** still showed Ethernet's text when
+  the AIR adapter was chosen (fixed afterwards, see the follow-up review).
 
 State left on Unit B:
 - AIR W1 kit `d8b0273a` installed; `/root/air-w1/kit-d8b0273a/RESTORE.sh`
   undoes it.
-- The two test captures are still in `/root/Captures`.
+- The two test captures were deleted on 2026-12-01 at the owner's request;
+  `/root/Captures` is empty (checked 2026-12-01).
+
+## Follow-up review, 2026-12-01
+
+- **PRIVACY panel.** Fixed after the run: with the AIR adapter chosen the
+  panel states AIR's rules (stations only by pseudonym, networks as they
+  broadcast, HEADERS without probed names and data bodies) and returns to
+  Ethernet's text when another interface is chosen. Host-tested in
+  `tests/packetshark_app_test.c`; not yet seen on Unit B (the installed
+  kit `d8b0273a` predates it).
+- **The `8189fs` warning.** Read again from Unit B's kernel log: it is the
+  only warning since the G2 reboot (16 h of uptime, including G6 to G13),
+  at 326 s, during the first survey. The source (`hal/hal_com.c`,
+  `rtw_lps_state_chk`, rtl8189fs `94cc959d`) warns when the onboard chip
+  does not clear its power-save bit within the driver's wait while leaving
+  power save. It is a timing check of the onboard SDIO chip; rtw88 and the
+  USB adapter share no code, bus or register with it, and `wlan0` stayed
+  associated. It is not attributed to AIR, and no driver change is made.
+  ASSUMED, not shown: that it would also occur without AIR. Watch for it in
+  later runs; a repeat would justify a baseline run without the adapter.
+- **G9's missing LEAVE.** Not a decode defect: deauthentication and
+  disassociation are classed LEAVE whether protected or not, every one is
+  reported to the evidence, and the leave lay 21 s before MARK, inside the
+  60 s window. `wpa_cli disconnect` is expected to make the onboard station
+  send a single deauthentication frame (ASSUMED for `8189fs`); on 2.4 GHz this adapter receives about 62 % of
+  frames (`USB_WIFI_MONITOR_GATE.md` §4), so a single lost frame is the
+  likely cause. ASSUMED: the run kept no count that tells a frame lost on
+  air from one not sent. G9's LEAVE stays PARTIAL.
+- **Fixed in review, host-tested only** (`tests/ppc_air_test.c` "review:"
+  checks fail on `d8b0273a`'s parser and pass after; `tests/capture_tune_test.c`
+  is new). None of these is on Unit B, whose kit is `d8b0273a`:
+  - a bandwidth-signalling TA (an RTS, CF-End, NDP announcement or report
+    poll from a VHT station sets the group bit on its own address) was
+    kept as sent, one bit from the real address. G8 could not see it: it
+    counted unicast addresses only;
+  - a control wrapper's carried TA was kept as sent;
+  - with more than eight radiotap present words, fields were read from
+    the ninth word (a flags byte there could cut four frame bytes as FCS);
+  - a beacon with an HT control had its interval read from the timestamp;
+  - INSPECT's broadcast test compared against a mis-encoded string;
+  - a radiotap file replayed without `air` used the zero pseudonym key;
+  - the tuner ended the whole capture when one planned channel was
+    refused three times in a row (now skipped; a round of refusals or the
+    adapter gone ends it);
+  - a refused START did not wait for a late tuner to put the adapter back;
+  - a SIGTERM between the tuner's check and its wait could be lost.
+- **G11, still to run.** It needs a person at Unit B:
+  1. Start a SURVEY capture on `wlan2` and wait for CAPTURING.
+  2. Pull the TP-Link adapter out of U1.
+  3. Passes when, within about 5 s, the app shows the capture stopped with
+     LINK LOST, `doors-shell` and the unit keep running, `psk-mon0` and
+     `wlan2` are gone, no `pos-capture` process is left, and dmesg has no
+     oops (a USB disconnect line from `rtw_8822bu` is expected).
+  4. Plug it back in. Passes when `wlan2` returns, down, with
+     `Firmware version 27.2.0` in dmesg, and a new capture on it starts.
+  5. Repeat once on a fixed channel (CH 36), where only the helper's
+     interface check sees the loss.
+  A software removal (`authorized=0` in sysfs) is not a substitute: it
+  does not cut power or the bus as an unplug does.
 
 ## The gate as planned
 
@@ -56,7 +115,7 @@ The hardware validation that W1 needs before its pull request
 `docs/apps/packetshark/WIFI_MONITOR.md`. Its rules: ADR-016 amendment 4
 (proposed). The adapter and the driver: `USB_WIFI_MONITOR_GATE.md`.
 
-Nothing in this file has been run on hardware yet. Each line names what
+The plan as written before the run (results above). Each line names what
 passes.
 
 ## Before

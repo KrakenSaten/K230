@@ -3,6 +3,12 @@
 Status: **W1 implemented on pull request KrakenSaten/K230#198 (draft)**, host-tested; the rules it
 depends on, ADR-016 amendment 4, are **proposed**, and the Unit B gate
 (`docs/hardware/AIR_W1_GATE.md`) ran on 2026-11-30: 11 of 14 checks pass, G9 partly, G11 not run. Date: 2026-11-30.
+A merge-readiness review on 2026-12-01 fixed three ways a real station
+address could reach the stored copy (a bandwidth-signalling TA, a control
+wrapper's carried TA) or be read wrongly, and the tuner's handling of a
+refused channel; see `AIR_W1_GATE.md`, "Follow-up review". Sections 3 to 5
+are the proposal as written before the code; where W1 differs, the code
+(`ppc_air.h`) and ADR-016 amendment 4 are what hold.
 
 ## W1 as built (2026-11-30)
 
@@ -111,9 +117,14 @@ The record stays 80 bytes, and the shell needs no new parser.
   first/last seen, beacon count, and the RSSI EWMA, min and max.
 - **Station table (1,024).** A pseudonymous id (§5), the associated BSSID
   if seen, frame counts, RSSI, and the randomised-MAC flag.
-- **Per-channel utilisation (39 channels).** Frames, bytes, airtime
-  estimated from length and rate, and dwell time.
+- **Per-channel utilisation (39 channels; 48 as built).** Frames, bytes,
+  airtime estimated from length and rate, and dwell time.
 - **Event ring.** Deauth/disassoc bursts, and new BSSIDs on a known SSID.
+  Not in W1: its events go to MARK's evidence (rule 29); bursts and
+  same-SSID heuristics are W2.
+
+As built, the record's fields differ from the table above: `ppc_air.h`
+documents them.
 
 `ppc_dissect` gains radiotap, 802.11 and IE layers, so INSPECT works
 unchanged for the shell. `ppc_signals`, `ppc_net` and N1's DHCP/ARP/DNS
@@ -182,7 +193,8 @@ rules for amendment 4:
    the 15-minute stop, memory-bounded storage, SAVE only on request, no
    upload, no logging of content.
 2. **Pseudonymous stations.** A station that is not a BSSID is shown as a
-   short id: an HMAC of the MAC under a random per-session key, never
+   short id: a keyed hash (as built: SipHash-2-4, rule 24) of the MAC
+   under a random per-session key, never
    stored or saved. The full MAC appears only for the unit's own adapters
    and for BSSIDs.
 3. **Probe-request SSIDs are not shown or kept by default.** Only counts
@@ -265,7 +277,24 @@ Out of W1:
 - No VHT radiotap field. Check rtw88's RX status for VHT on 6.6.36 before
   promising VHT rates in INSPECT.
 - Hot-plug of the adapter while the driver is loaded; behaviour on
-  disconnect during capture.
+  disconnect during capture (G11, needs a person at Unit B).
+- **A tuner killed outright** (`kill -9` of `pos-capture tune`, the OOM
+  killer, a seccomp kill) cannot run its restore: `psk-mon0` stays and the
+  adapter's own interface is gone, so AIR is not offered again until
+  `/etc/init.d/S42doors-usbwifi restart`, a replug or a reboot. Killing
+  the helper is handled (G10): the tuner then sees its pipe close.
+- **Station addresses inside management bodies.** HEADERS keeps management
+  bodies other than probe requests (rule 25). Some elements carry station
+  addresses: Wi-Fi 7's Basic Multi-Link element (a client's MLD address in
+  its association request), Wi-Fi Direct's Group Info (client addresses in
+  a group owner's beacons and probe responses), and Wi-Fi Direct and NAN
+  action frames. W1 rewrites addresses in 802.11 headers only, so a saved
+  file can hold such an address. An owner decision under ADR-016
+  amendment 4 (rule 26 as written says a saved file holds no real station
+  address).
+- **Pseudonyms of a re-read file.** `pos-capture decode` uses a fixed zero
+  key (a developer's view of a file already on hand). Replaying a saved
+  AIR file pseudonymises its `0e:` pseudonyms again under a new key.
 - `wireless-regdb` is not on the image, so the regulatory domain is world.
   This is fine for receive-only use; a country setting needs the signed
   database.

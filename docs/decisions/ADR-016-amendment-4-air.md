@@ -87,6 +87,11 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
 - The real address is never stored, shown, saved or logged. The tables
   hold the pseudonym and one bit: whether the real address was locally
   administered (a randomised MAC).
+- A control frame's transmitter address with the group bit set is a
+  bandwidth signalling TA (VHT and later): a station's own address with
+  that one bit set. It is judged without the bit, pseudonymised like any
+  other, and the bit is set again on the pseudonym. The carried frame of a
+  control wrapper is treated as that frame would be.
 - Broadcast and group addresses and BSSIDs stay as sent. BSSIDs are
   infrastructure identifiers that access points broadcast. An address is a
   BSSID when the frame's own header says so (the BSSID field of a
@@ -135,7 +140,14 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
 - When the capture stops, when its pipe closes or when its parent dies, it
   deletes `psk-mon0`, puts back the adapter's own interface (down, under
   its old name) and ends. A capture that cannot get the tuner ready is
-  refused and nothing is changed.
+  refused; the helper waits (up to 3 s) for the tuner to put back anything
+  it changed before it says so.
+- A tuner killed outright cannot put the adapter back. Until the driver is
+  reloaded (`S42doors-usbwifi restart`), the adapter is replugged or the
+  unit restarts, the adapter stays a monitor interface and AIR is not
+  offered.
+- A channel the driver refuses is skipped for one dwell. A whole round of
+  refusals, or the adapter gone, ends the capture.
 
 **28. The channel plan is fixed at START.**
 - The plan is either one channel, or a list of at most 16 channels hopped
@@ -184,6 +196,36 @@ address is logged.
     makes the person state their authorisation; it does not make the
     capture lawful.
 
+## Open decisions for the owner (2026-12-01)
+
+Raised by the Unit B gate and the merge-readiness review. W1's code does
+what the rules above say, except where noted.
+
+1. **Acceptance.** This amendment is proposed. The code it governs should
+   not reach master, or a release, before it is accepted (or accepted with
+   changes).
+2. **Personal names in SSIDs.** Rule 26 shows SSIDs as sent. Phone
+   hotspots often carry a person's name, so NEARBY and a saved file name
+   third parties. Keep as sent, or mask SSIDs that are not the owner's?
+3. **Station addresses in management bodies.** Rule 25 keeps management
+   bodies under HEADERS; rule 26 says a saved file holds no real station
+   address. Some elements carry station addresses (Wi-Fi 7 Multi-Link,
+   Wi-Fi Direct Group Info, Wi-Fi Direct and NAN action frames), and W1
+   rewrites 802.11 headers only. Choose one: cut or rewrite those elements,
+   cut management bodies other than beacons and probe responses, or word
+   rule 26 as "no real station address in any 802.11 header".
+4. **BSSID by assertion.** Rule 24 trusts a frame's own BSSID field and any
+   address that has beaconed. A transmitter that forges a beacon with a
+   station's address as BSSID makes that station's frames keep its real
+   address for the rest of the capture. Accept as a cost of the rule, or
+   require more than one beacon?
+5. **The tuner killed outright** leaves the adapter in monitor mode until a
+   driver reload, replug or restart (rule 27). Accept, or ask for recovery
+   in `S42doors-usbwifi` or sysd?
+6. **The firmware licence.** `LICENCE.rtlwifi_firmware.txt` must be in the
+   image's notices before an image ships with `doors-rtw88`
+   (`THIRD_PARTY_LICENSES.md` §5).
+
 ## Evidence
 
 - Monitor mode, radiotap, channel switching, coexistence with the onboard
@@ -201,3 +243,4 @@ address is logged.
 | Date | Event | By |
 | --- | --- | --- |
 | 2026-11-30 | Proposed with PacketShark AIR W1 (pull request KrakenSaten/K230#198) | AI engineering partner |
+| 2026-12-01 | Revised in review: bandwidth signalling TA and control wrapper (rule 24), the tuner's refusal, kill and refused-channel behaviour (rule 27), open decisions listed. Still proposed | AI engineering partner |
