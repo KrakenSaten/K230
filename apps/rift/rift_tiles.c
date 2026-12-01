@@ -163,7 +163,7 @@ int rift_tiles_start(struct rift_tiles *t, const struct rift_tiles_config *cfg, 
 {
     const char *env = getenv("POCKETOS_BROWSER_HELPER");
     char cache[RIFT_TILES_PATH_MAX];
-    char *argv[14];
+    char *argv[14 + 2 * RIFT_TILES_PACKS_MAX];
     int argc = 0;
     int sv[2];
     pid_t parent = getpid();
@@ -181,6 +181,7 @@ int rift_tiles_start(struct rift_tiles *t, const struct rift_tiles_config *cfg, 
                  cfg->helper ? cfg->helper : env && *env ? env : HELPER_DEFAULT);
         t->cfg.url = t->cfg_url;
         t->cfg.helper = t->cfg_helper;
+        rift_tiles_pack_config(t, cfg);
         t->restarts = 0;
         t->gave_up = false;
     }
@@ -195,6 +196,7 @@ int rift_tiles_start(struct rift_tiles *t, const struct rift_tiles_config *cfg, 
     /* A fresh helper knows of no want: what is still to get is asked again. */
     t->nwant = 0;
     t->pending = 0;
+    memset(t->pack, 0, sizeof(t->pack)); /* said again by a fresh helper */
     if (make_dirs(t, &t->cfg, cache, sizeof(cache)) != 0) {
         fail_start(t, "no runtime directory");
         t->gave_up = true;
@@ -204,18 +206,22 @@ int rift_tiles_start(struct rift_tiles *t, const struct rift_tiles_config *cfg, 
     argv[argc++] = "tiles";
     argv[argc++] = "--out";
     argv[argc++] = t->out_dir;
-    argv[argc++] = "--url";
-    argv[argc++] = (char *)t->cfg.url;
-    if (cache[0]) {
-        argv[argc++] = "--cache";
-        argv[argc++] = cache;
-    }
-    if (t->cfg.fake) {
-        argv[argc++] = "--fake";
-    }
-    if (t->cfg.ca_file && *t->cfg.ca_file) {
-        argv[argc++] = "--ca-file";
-        argv[argc++] = (char *)t->cfg.ca_file;
+    if (t->cfg.npack > 0) {
+        argc = rift_tiles_pack_args(t, argv, argc);
+    } else {
+        argv[argc++] = "--url";
+        argv[argc++] = (char *)t->cfg.url;
+        if (cache[0]) {
+            argv[argc++] = "--cache";
+            argv[argc++] = cache;
+        }
+        if (t->cfg.fake) {
+            argv[argc++] = "--fake";
+        }
+        if (t->cfg.ca_file && *t->cfg.ca_file) {
+            argv[argc++] = "--ca-file";
+            argv[argc++] = (char *)t->cfg.ca_file;
+        }
     }
     argv[argc] = NULL;
     if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv) != 0) {
@@ -416,6 +422,7 @@ void rift_tiles_want(struct rift_tiles *t, const struct rift_map_tile *tiles, in
     char line[WEB_TILE_WANT_MAX * 24 + 32];
     size_t o = 0;
     int nk = 0;
+    int lacking = 0; /* tiles in view not held, or held stale */
     int i;
     int j;
     bool changed;
@@ -427,6 +434,7 @@ void rift_tiles_want(struct rift_tiles *t, const struct rift_map_tile *tiles, in
         int s = find_slot(t, tiles[i].z, tiles[i].x, tiles[i].y);
         bool dup = false;
 
+        lacking += (s < 0 || t->slot[s].stale) ? 1 : 0;
         if (s >= 0) {
             t->slot[s].in_view = true;
             /* A copy past its expiry is asked for again, as the disk cache's
@@ -452,6 +460,12 @@ void rift_tiles_want(struct rift_tiles *t, const struct rift_map_tile *tiles, in
     }
     if (!t->running || !t->hello) {
         return; /* asked once the helper has said hello */
+    }
+    /* Every tile of this view is on screen, whole and fresh: whatever went
+     * wrong for a view the reader has left (a pack's edge, a zoom it has
+     * not, a server's refusal) is not this view's trouble. */
+    if (n > 0 && lacking == 0 && t->pending == 0) {
+        t->why[0] = '\0';
     }
     /* Still owed under the want in force is exactly what is still to get:
      * nothing to say (tiles arriving shrink both alike). Anything else - a
@@ -638,12 +652,21 @@ static bool line_in(struct rift_tiles *t, char *line, int64_t now)
             kill_helper(t, "protocol");
             return false;
         }
+        /* Asked for packs, and this helper does not read them (an older
+         * one would have fetched): not used. */
+        if (t->cfg.npack > 0 && (n < 3 || strncmp(f[2], "pack", 4) != 0)) {
+            kill_helper(t, "no pack mode");
+            return false;
+        }
         t->hello = true;
         t->hello_by = 0;
         return true;
     }
     if (!t->hello) {
         return false; /* nothing counts before hello */
+    }
+    if (strcmp(f[0], "pack") == 0 || strcmp(f[0], "nopack") == 0) {
+        return rift_tiles_pack_line(t, f, n);
     }
     if (strcmp(f[0], "idle") == 0 && n == 2) {
         if (to_int(f[1], &gen) == 0 && gen == t->gen) {
@@ -861,39 +884,4 @@ const uint16_t *rift_tiles_pixels(struct rift_tiles *t, int z, int x, int y, int
         *stale = t->slot[s].stale;
     }
     return t->slot[s].px;
-}
-
-enum rift_tiles_status rift_tiles_status(const struct rift_tiles *t, const char **why)
-{
-    const char *w = t->why;
-
-    if (why) {
-        *why = "";
-    }
-    if (t->gave_up || (!t->running && t->err[0] && !t->restart_at)) {
-        if (why) {
-            *why = t->err;
-        }
-        return RIFT_TILES_UNAVAILABLE;
-    }
-    if (!t->on) {
-        return RIFT_TILES_OFF;
-    }
-    if (!t->running || !t->hello || t->pending > 0) {
-        return RIFT_TILES_LOADING;
-    }
-    if (!w[0]) {
-        return RIFT_TILES_SHOWN;
-    }
-    if (why) {
-        *why = w;
-    }
-    if (strcmp(w, "offline") == 0 || strcmp(w, "dns") == 0 || strcmp(w, "connect") == 0 ||
-        strcmp(w, "timeout") == 0) {
-        return RIFT_TILES_OFFLINE;
-    }
-    if (strcmp(w, "clock") == 0) {
-        return RIFT_TILES_NO_CLOCK;
-    }
-    return RIFT_TILES_ERROR;
 }

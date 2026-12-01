@@ -401,6 +401,9 @@ static void on_key(lv_event_t *e)
     if (rift_route_view_key(a, key)) { /* MAP as the route builder; Esc is its CANCEL */
         return;
     }
+    if (rift_map_view_key(a, key)) { /* MAP itself: pan, zoom, find; Esc puts a sheet or a card away */
+        return;
+    }
     if (rift_repeater_key(a, key)) { /* ACTIVITY's repeater rows, a repeater's page */
         return;
     }
@@ -834,6 +837,10 @@ static int rift_back(void *priv)
     /* TRAFFIC: a packet's detail back to the list, the list back to MAP
      * (and to a route draft kept under it). */
     if (rift_scope_view_back(a)) {
+        return 1;
+    }
+    /* MAP: a sheet, then a node's card, before MAP itself is left. */
+    if (rift_map_view_back(a)) {
         return 1;
     }
     if (a->section != RIFT_SEC_ACTIVITY) {

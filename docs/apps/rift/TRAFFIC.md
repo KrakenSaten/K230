@@ -7,10 +7,11 @@ code: no upstream CoreScope code or artwork. Original code is Apache-2.0.
 
 ## Where it is
 
-**RIFT > MAP > TRAFFIC.** TRAFFIC is a button in MAP's bar, beside BASEMAP,
-lit while it is on. It is not a sixth tab: the strip keeps ACTIVITY, NODES,
-COMMS, MAP and SYSTEM. With TRAFFIC off, MAP is the ordinary map with its
-NODE panel, exactly as before.
+**RIFT > MAP > TRAFFIC.** TRAFFIC is a button in the bar that floats at the
+top left of MAP, between FIND and LAYERS, lit while it is on. It is not a
+sixth tab: the strip keeps ACTIVITY, NODES, COMMS, MAP and SYSTEM. With
+TRAFFIC off, MAP is the ordinary map, edge to edge, with a node's card when
+one is picked (docs/apps/RIFT.md, "MAP").
 
 With TRAFFIC on, the panel beside the map (landscape) or under it (portrait)
 becomes the **TRAFFIC** panel:
@@ -40,10 +41,16 @@ The map keeps a fixed share of MAP whatever the panel says. In landscape the
 panel is 400 px wide and as tall as MAP; in portrait it is 46 % of MAP's
 height. Its words, list and detail scroll inside it, so incoming packets,
 long decoded text and wrapping cannot move, shrink or grow the map. Map
-controls stay in MAP's bar; the scale bar and, with BASEMAP on, the
-OpenStreetMap attribution stay on the map. In portrait the zoom buttons and
-FIT take the touch minimum (56 / 64 px) so TRAFFIC fits beside BASEMAP; the
-shapes legend moves to the NODE panel, as it already did beside BASEMAP.
+controls stay on the map - the bar at its top left, the zoom buttons and FIT
+down its right edge - as do the scale and, with a basemap, whose map it is.
+While TRAFFIC is on the map and the panel share MAP with a gutter between
+them; SHOW PATH fits the path into what the controls leave clear. The hops
+of the path drawn are never taken into a cluster, the lines have a casing
+of the surface colour so they read on any basemap, and a path **newly
+heard** gets one pulse - a dot that rides its lines once in 1.4 s, not again
+for three seconds, and not at all when a draw of the map takes over 45 ms.
+The pulse rides the lines drawn and nothing else: where the path has a gap,
+so has its way. A picked packet's path is simply drawn.
 
 Nothing in TRAFFIC moves the map except **SHOW PATH**, a reader's press,
 which fits the picked packet's located hops into view; after it, as after a
@@ -133,9 +140,10 @@ into any read-only mode.
 | File | |
 | --- | --- |
 | `apps/rift/rift_scope.c/.h` | the analysis: prefix resolution at the reported width, travelled path or not, the live path, hop counts and drawn segments, window counts, a node's path count. No LVGL, no connection |
-| `apps/rift/ui/rift_scope_view.c/.h` | the TRAFFIC button, panel and drawing over MAP's canvas |
-| `apps/rift/ui/rift_mapview.c` | hosts it: the button in the bar, the panel in place of NODE's, the drawing after the markers |
-| `apps/rift/rift_map.c` | `rift_map_fit_nodes`, for SHOW PATH |
+| `apps/rift/ui/rift_scope_view.c/.h` | the TRAFFIC button and panel |
+| `apps/rift/ui/rift_scope_draw.c` | the observed path over MAP's canvas: lines, hop rings, the pulse |
+| `apps/rift/ui/rift_mapview.c` | hosts it: the button in the bar, the panel's share of MAP, the drawing after the markers; `rift_map_view_fit_nodes`, for SHOW PATH |
+| `apps/rift/ui/rift_map_touch.c` | when the pulse runs, and that it ends |
 
 The standalone MeshScope app, its launcher entry and the observer-only mode it
 needed on a second RIFT client are gone: one client, one subscription.

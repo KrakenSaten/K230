@@ -101,6 +101,19 @@ check "the tile helper refuses directories others can reach, and writes its pict
        grep -q 'O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600' $T && echo 1 || echo 0)"
 hits=$(code $T | grep -nE 'LOG_[A-Z]+\(.*\b(url|probe|w->z|w->x|w->y)\b')
 check "no tile helper log line carries a tile's address or coordinates" "$([ -z "$hits" ] && echo 1 || echo 0)"
+# ---- pack mode, for ATLAS map packs (ADR-009 Amendment 2) -------------------------------------
+pack_session=$(sed -n '/^    if (t.pack_mode) {/,/^        return 0;/p' $T)
+check "pack mode starts no fetcher, opens no cache and asks the network for nothing" \
+    "$([ -n "$pack_session" ] && ! printf '%s' "$pack_session" | grep -qE 'web_fetcher|web_tile_get|web_tile_cache|curl' &&
+       ! sed -n '/^static void pack_one/,/^}/p' $T | grep -qE 'web_fetcher|web_tile_get|web_tile_cache' && echo 1 || echo 0)"
+check "and is refused together with a tile server, a cache or certificates" \
+    "$(grep -q 't.pack_mode ? (t.url || cache_dir || t.fake || t.ca_file || !t.out_dir)' $T && echo 1 || echo 0)"
+check "the pack reader opens a pack read-only and never through a link, and links no network or decoder" \
+    "$(grep -q 'open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC' $C/web_atp.c &&
+       ! grep -qE 'web_fetch|curl|socket|png\.h|jpeglib|O_WRONLY|O_RDWR|O_CREAT' $C/web_atp.c && echo 1 || echo 0)"
+check "a pack's whole index is checked when it is opened, and an entry again as it is used" \
+    "$(grep -q 'if (check_index(p, le32(h + 44)) != 0)' $C/web_atp.c &&
+       sed -n '/^int web_atp_find/,/^}/p' $C/web_atp.c | grep -q '(uint64_t)e.off + e.len > p->size' && echo 1 || echo 0)"
 check "nothing is fetched that was not asked for: the queue is only ever the shell's want" \
     "$(grep -c 't->want\[t->nwant++\]' $T | awk '{print ($1 == 1) ? 1 : 0}')"
 

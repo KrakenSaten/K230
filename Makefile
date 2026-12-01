@@ -1328,7 +1328,7 @@ RIFT_MODEL_OBJS := $(RIFT_DIR)/rift_model.o $(RIFT_DIR)/rift_clock.o $(RIFT_DIR)
 RIFT_TESTS := tests/rift_format_test tests/rift_model_test tests/rift_comms_test tests/rift_reliability_test \
               tests/rift_ipc_test tests/rift_notify_test tests/rift_rxlog_test tests/rift_tiles_test \
               tests/rift_route_test tests/rift_scope_test tests/rift_autocap_test tests/fake-meshcored \
-              tests/rift_tropo_test tests/rift_organize_test
+              tests/rift_tropo_test tests/rift_organize_test tests/rift_maplay_test
 
 $(RIFT_DIR)/%.o: $(RIFT_DIR)/%.c
 	$(CC) $(ALL_CFLAGS) -I$(RIFT_DIR) -c -o $@ $<
@@ -1357,6 +1357,10 @@ tests/rift_route_test: tests/rift_route_test.o $(RIFT_MODEL_OBJS)
 # is not a travelled path, the live path and the counts (rift_scope.h).
 tests/rift_scope_test: tests/rift_scope_test.o $(RIFT_MODEL_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+# MAP's marker layout: roles and ages, filters, clusters, names (rift_maplay.h).
+tests/rift_maplay_test: tests/rift_maplay_test.o $(RIFT_DIR)/rift_maplay.o $(RIFT_MODEL_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS) -lm
 
 # The automatic capital: where a sentence starts (rift_autocap.h).
 tests/rift_autocap_test: tests/rift_autocap_test.o $(RIFT_DIR)/rift_autocap.o
@@ -1394,6 +1398,7 @@ tests/rift_notify_test: tests/rift_notify_test.o $(RIFT_MODEL_OBJS) $(RIFT_DIR)/
 # MAP's geometry (Web Mercator, the tiles a view covers) and the basemap's
 # client against the real tile helper on the fake network.
 tests/rift_tiles_test: tests/rift_tiles_test.o $(RIFT_DIR)/rift_tiles.o $(RIFT_DIR)/rift_map.o \
+                       $(RIFT_DIR)/rift_tiles_report.o $(RIFT_DIR)/rift_mapsrc.o $(RIFT_DIR)/rift_store.o \
                        core/web/web_url.o core/web/web_doc.o core/web/web_proto.o $(PATHS_OBJS) $(LOG_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS) -lm
 
@@ -2610,7 +2615,7 @@ endif
 # web_tiles is RIFT's basemap cache (ADR-009 Amendment 1): the helper's,
 # like the fetcher and the decoders, and never linked by the shell.
 WEB_HELPER_OBJS := $(WEB_APP_OBJS) $(WEB_DIR)/web_html.o $(WEB_DIR)/web_fetch.o $(WEB_DIR)/web_fake.o \
-                   $(WEB_DIR)/web_tiles.o $(WEB_FETCH_OBJ) $(WEB_IMAGE_OBJ)
+                   $(WEB_DIR)/web_tiles.o $(WEB_DIR)/web_atp.o $(WEB_FETCH_OBJ) $(WEB_IMAGE_OBJ)
 
 $(WEB_DIR)/web_fetch_none.o: $(WEB_DIR)/web_fetch_curl.c
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
@@ -2625,6 +2630,7 @@ POS_BROWSER_OBJS := tools/browser/pos_browser.o tools/browser/pos_browser_tiles.
                     $(LOG_OBJS)
 BROWSER_TESTS := tests/web_url_test tests/web_html_test tests/web_proto_test tests/web_history_test \
                  tests/web_store_test tests/web_fetch_test tests/web_image_test tests/web_tiles_test \
+                 tests/web_atp_test \
                  tests/browser_view_test \
                  tests/browser_session_test
 
@@ -2664,6 +2670,11 @@ tests/web_fetch_test: tests/web_fetch_test.o $(WEB_HELPER_OBJS) $(PATHS_OBJS)
 tests/web_tiles_test: tests/web_tiles_test.o $(WEB_HELPER_OBJS) $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(WEB_LIBS)
 
+# ATLAS tile packs (web_atp.h, ADR-009 Amendment 2): the reader against
+# packs written here, whole and broken every way a card can break one.
+tests/web_atp_test: tests/web_atp_test.o $(WEB_DIR)/web_atp.o
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
+
 tests/web_image_test.o: tests/web_image_test.c
 	$(CC) $(ALL_CFLAGS) $(if $(filter 1,$(BROWSER_IMAGES)),-DBROWSER_HAVE_JPEG -DBROWSER_HAVE_PNG $(BROWSER_IMAGE_CFLAGS)) -c -o $@ $<
 
@@ -2692,7 +2703,7 @@ browser-san-test:
 	    LDFLAGS="-fsanitize=address,undefined" $(BROWSER_TESTS) tools/browser/pos-browser
 	cd $(BROWSER_SAN_DIR) && ./tests/web_url_test && ./tests/web_html_test && ./tests/web_proto_test && \
 	    ./tests/web_history_test && ./tests/web_store_test && ./tests/web_fetch_test && ./tests/web_image_test && \
-	    ./tests/web_tiles_test && \
+	    ./tests/web_tiles_test && ./tests/web_atp_test && \
 	    ./tests/browser_view_test && ./tests/browser_session_test tools/browser/pos-browser
 
 # Library (docs/apps/LIBRARY.md), a feasibility prototype: an offline Kiwix
@@ -2859,6 +2870,7 @@ test: all $(TEST_BINS)
 	./tests/wave_sim_test
 	./tests/rift_format_test
 	./tests/rift_scope_test
+	./tests/rift_maplay_test
 	./tests/rift_model_test
 	./tests/rift_route_test
 	./tests/rift_autocap_test
@@ -2896,6 +2908,7 @@ test: all $(TEST_BINS)
 	./tests/web_fetch_test
 	./tests/web_image_test
 	./tests/web_tiles_test
+	./tests/web_atp_test
 	./tests/browser_view_test
 	./tests/library_view_test
 	./tests/browser_session_test tools/browser/pos-browser

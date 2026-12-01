@@ -405,51 +405,117 @@ and an on-air gate.
 
 ## MAP
 
-A tab of its own: the nodes that **said where they are**, placed on a dark
-latitude/longitude graticule and, with **BASEMAP** on, over OpenStreetMap's
-map (`rift_map.c` for the geometry, `ui/rift_mapview.c` for the drawing,
+A tab of its own: the nodes that **said where they are**, on a map that has
+the whole of the tab. Under them a dark latitude/longitude graticule and,
+over it, a basemap - an **ATLAS map pack** on the card when there is one,
+OpenStreetMap over the network only if the reader chose it (`rift_map.c`
+for the geometry, `rift_maplay.c` for which markers and names there are,
+`ui/rift_mapview.c` and the files beside it for the screen, `rift_mapsrc.c`,
 `rift_tiles.c` and `ui/rift_basemap.c` for the basemap).
+
+**The map comes first.** With nothing picked, MAP is the map edge to edge
+and, floating on it: **FIND**, **TRAFFIC** and **LAYERS** at its top left;
+**+**, **-** and **FIT** down its right edge; the scale, the zoom and whose
+map it is along its foot; one line under the bar for what the map has to say
+(`OFFLINE MAP`, `PAST THE MAP PACK'S EDGE`, what a filter is hiding).
+Everything else comes when asked for and goes again. Before this the map
+was 46 % of the tab in landscape and about 60 % in portrait, under a bar of
+five buttons and beside a panel that was always there.
 
 - **Where the positions come from.** A MeshCore advert may carry the node's
   latitude and longitude (`ADV_LATLON_MASK`, degrees x 1e6); upstream
   `BaseChatMesh` keeps it in the contact and meshcored has always stored it
-  in state.v1. `mesh.nodes` / `mesh.node` now report it as `lat` / `lon`
-  (docs/api/mesh.md) - the only service change MAP needed. A position is the
-  node's **claim**, never a measurement. MeshCore's 0,0 ("never set") and
-  anything out of range are not a position, in the service and again in
+  in state.v1. `mesh.nodes` / `mesh.node` report it as `lat` / `lon`
+  (docs/api/mesh.md). A position is the node's **claim**, never a
+  measurement, and the card and LAYERS say so. MeshCore's 0,0 ("never set")
+  and anything out of range are not a position, in the service and again in
   RIFT (`rift_location_valid`).
 - **This device has no position**: its adverts carry none and the board has
-  no GPS. MAP says so; nothing is plotted for it and nothing is guessed.
-- **What is drawn.** One custom-drawn object holds the whole map - grid,
-  markers, names, scale bar - so 1000 known nodes cost no LVGL objects (23
-  objects for the whole screen, measured by `rift_app_test`), and it is
-  repainted only when a node or the selection changed. A **repeater** is a
-  square, **any other node** a dot, both in the theme's tokens; a node not
-  heard for 12 hours is drawn muted; the **selected** node is ringed in the
-  accent and named. Names are drawn for every marker while at most twelve are
-  on screen, otherwise only for the selected one. The caption says the
-  shapes in words and how many were placed; the panel says how many of the
-  known nodes have a location.
-- **Touch.** A tap selects the nearest marker within 28 px (the selection
-  NODES and NET share); drag pans (longitude wraps; north and south stop at
-  the Mercator limit, 85.05°); `+` / `−` zoom by one whole level about the
-  centre (zoom 17, a few hundred metres across, at the closest; zoom 1, the
-  world, at the furthest); **FIT** puts every located node back in view at
-  the closest level that holds them. The panel - under the map in portrait,
-  beside it in landscape - names the node, its type, hash, link state and
-  age, its coordinates "as its adverts say", **DETAIL ›** (the node in NODES)
-  and, for a node that takes direct messages, **MESSAGE**. In portrait the
-  bar beside BASEMAP has no room for the shapes in words, and the panel says
-  them instead.
+  no GPS. LAYERS says so; nothing is plotted for it and nothing is guessed.
+- **What a marker says.** Its **shape** is the node's advertised type: a
+  square repeater, a round companion, a diamond room server, a triangle
+  sensor (a node that never said its type is drawn as a companion, not
+  guessed to be more). Its **fill** is how lately this device heard it: in
+  the type's colour within the hour, grey within twelve hours
+  (`RIFT_STALE_MS`, the boundary NODES uses), hollow after that. Neither is
+  carried by colour alone, and neither says the node can be reached. The
+  picked node is ringed in the accent.
+- **Clusters.** Nodes whose markers would overlap are one disc with their
+  number (edged in the repeaters' colour when a repeater is among them). A
+  tap comes closer until they part; two on one mast never will, and at the
+  closest zoom a tap picks the next of them in turn. Cells are fixed to the
+  world, not the screen, so a cluster does not change while the map is
+  dragged; the picked node, and the nodes a route or an observed path is
+  drawn through, are never taken into one.
+- **Names.** Placed in order of what matters - the picked node, a route's or
+  a path's nodes, favourites, repeaters, then by how lately heard - each on
+  the first of four sides where it is clear of every marker, every other
+  name and the controls; at most 40 (28 in portrait). A name that fits
+  nowhere is left out: the marker is a tap away. The old rule was all the
+  names up to twelve markers and none after.
+- **The card.** A tap on a marker picks the node (the selection NODES and
+  NET share) and brings its card: along the bottom in portrait, at the lower
+  right in landscape. Name, type, hash, link state, how lately heard, its
+  coordinates **AS ITS ADVERTS SAY**, how many more nodes are at its place,
+  and **MESSAGE** (for a node that takes direct messages), **DETAIL ›** (the
+  node in NODES) and **CENTRE**. The map moves just enough to keep the
+  marker out from under the card. **x**, Esc, or a tap on the bare map puts
+  the card away; the selection stays.
+- **Touch.** Drag pans (longitude wraps; north and south stop at the
+  Mercator limit, 85.05°), and a flick lets the map glide on for under a
+  second. A double tap comes one level closer on the place tapped; `+` and
+  `-` zoom about the middle of what can be seen (zoom 17, a few hundred
+  metres across, at the closest; zoom 1, the world, at the furthest).
+  **FIT** puts every located node back in view, clear of the controls. The
+  panel reads one finger, so there is no pinch. Keys: arrows pan, `+` / `-`
+  zoom, `F` fits, `/` finds, Esc steps back - a sheet, the card, then MAP.
+- **LAYERS.** Which basemap (below); which nodes are shown - **ALL**, or any
+  of **REPEATERS**, **COMPANIONS**, **ROOMS**, **SENSORS**, **FAVOURITES**,
+  and heard **ANY TIME**, within **12 H** or within **1 H**; the key to the
+  markers in words; how many of the known nodes have a location at all. A
+  filter hides nodes and never adds one, and a map that shows less than the
+  mesh says so on the map itself (`SHOWING REPEATERS · HEARD 1 H · 12 OF 87
+  PLACED`) and keeps LAYERS lit. The picked node is shown whatever the
+  filter says.
+- **FIND.** A node by name or hash (the rule NODES' own field uses), among
+  the nodes RIFT already holds; with nothing typed, the most lately heard.
+  A row tapped picks the node and takes the map to it. A node that never
+  said where it is can be found and picked - its card says `NO LOCATION` -
+  but the map does not move for it.
+- **What it costs.** One custom-drawn object is the whole map: 35 LVGL
+  objects for the screen with a thousand nodes on it, the two sheets built
+  only when first opened. The layout (24 KB, plus 70 KB of working tables)
+  is made again only when the view, a node, the selection or a filter
+  changed; the map is drawn again only then. See "Scale".
 - **Projection.** Web Mercator (EPSG:3857) at whole zoom levels, the
   slippy-map tiles' own, so a marker sits on the tile pixel of its position
-  (`tests/rift_tiles_test.c` checks it to a pixel) whether or not the
-  basemap is on. The scale bar is true at the centre's latitude.
+  (`tests/rift_tiles_test.c` checks it to a pixel) whether or not a basemap
+  is on. The scale bar is true at the centre's latitude.
 
 ### BASEMAP
 
-**Off unless the reader turns it on**, and kept as their choice
-(`basemap=1` in prefs.v1). Off, MAP is the graticule and nothing is fetched.
+Three providers, in the order MAP prefers them (`rift_mapsrc.h`, ADR-009
+Amendment 2):
+
+1. **An ATLAS map pack on the card** - offline, nothing fetched. See "ATLAS
+   map packs" below. With a pack on the device and no choice made, MAP shows
+   it by itself.
+2. **OpenStreetMap over the network** - only by the reader's own choice,
+   as it has been since ADR-009 Amendment 1, and as the rest of this section
+   describes.
+3. **The graticule** - always there, under either map and alone when there
+   is none.
+
+**LAYERS** offers the three as **ATLAS**, **ONLINE** and **GRID**, the one
+in use lit; ATLAS only while a pack is on the device. The choice is kept as
+`map_source` in prefs.v1 (`grid`, `atlas` or `osm`; absent until a choice
+is made, when a pack found is shown and otherwise `basemap` decides as it
+did before). Only ONLINE allows the network (`basemap=1`), and choosing
+either of the others takes that back. A reader who chose the pack and whose
+pack has gone gets the graticule, never the network.
+
+**The online map is off unless the reader turns it on**. Off, MAP is the
+graticule and nothing is fetched.
 On, MAP draws **OpenStreetMap's standard tiles** (`tile.openstreetmap.org`,
 under the OSMF tile usage policy) under the graticule's place and the
 markers, with a scrim of the theme's surface over them so the markers and
@@ -488,9 +554,9 @@ names - given a rim and a backdrop on a map - stay legible.
   server or a TLS failure for 60 s.
 - **Attribution.** "© OpenStreetMap contributors" at the map's bottom right,
   over everything, whenever BASEMAP is on - tiles drawn yet or not.
-- **Not here:** other providers (Kartverket's terms for caching are not
-  stated), offline packs and vector maps; each needs the owner's decision
-  and an amendment to ADR-009.
+- **Not here:** other online providers (Kartverket's terms for caching are
+  not stated) and vector maps; each needs the owner's decision and an
+  amendment to ADR-009. Offline packs are ATLAS's, below.
 - **Hardware (unit B, 2026-10-10, shell e9469ab + pos-browser 3f7e3f2):**
   off fetches nothing; on, real OpenStreetMap tiles under the nodes, the
   attribution, node positions, pan, zoom and FIT confirmed by the owner;
@@ -501,9 +567,52 @@ names - given a rim and a backdrop on a map - stay legible.
   e9469ab. **Not tested on hardware:** Wi-Fi fully off, and an unset clock
   (host tests only).
 
+### ATLAS map packs
+
+MAP's preferred basemap: a region rendered beforehand by ATLAS
+(KrakenSaten/ATLAS, its docs/K230.md) into 256 px Web Mercator tiles - the
+grid and projection MAP already draws on - and packed in one indexed file,
+`tiles.atp`. ATLAS's **Night** style is the one MAP is drawn for: dark,
+low-glare, and legible under the theme's markers with no scrim.
+
+- **Making one.** In ATLAS: the K230 tab, or headless
+  `node tools/k230-export-test.ts --theme night --jpeg --pack-only --z 10-14`.
+  Oslo & Nordmarka at zoom 10-14 is 760 tiles: 8.4 MiB as JPEG, about 68 MiB
+  as PNG, 100 MiB raw. A pack is never in this repository.
+- **Where it goes.** The ZIP's `atlas/<pack-id>/` folder, in one of:
+  RIFT's state directory (`/var/lib/pocketos/rift/atlas/`),
+  `/data/pocketos/maps/atlas/` (DOCUMENTED: docs/STORAGE_PLAN_v0.0.3.md) or
+  `/media/usb/atlas/` (DOCUMENTED: where Files shows a USB drive). Up to four
+  packs are used together, by root and then by name; where two overlap the
+  earlier gives the tile. Only `tiles.atp` is read: `manifest.json` and
+  `overlays.json` are not.
+- **Who reads it.** The tile helper, in pack mode:
+  `pos-browser tiles --out DIR --pack FILE` (core/web/web_atp.h). A pack is
+  as untrusted as a tile server's answer, so the shell still gets only
+  decoded pixels. Pack mode is given no URL, cache or certificates and
+  starts no fetcher: **nothing is fetched and nothing is written** but the
+  decoded pictures, which the shell removes as it reads them.
+- **Checked before use.** Magic, version, tile size, payload format, tile
+  count, the index's place, CRC and order, every entry inside the file and
+  its zoom's grid. A pack that fails is not used: MAP says `MAP PACK
+  UNREADABLE` over the graticule and goes on working.
+- **What it covers.** Past the pack's closest zoom, tiles are cut from it
+  and enlarged for three more levels; further in, further out than its
+  widest zoom, or past its edge, the graticule shows and MAP says `NO MAP AT
+  THIS ZOOM · PACK HAS Z10-14` or `PAST THE MAP PACK'S EDGE`. The panel names
+  the pack, its zooms, and that nothing is fetched.
+- **Memory.** 32 decoded tiles (4 MB) in the shell, as for the online map;
+  in the helper one payload, one tile and at most four decoded ancestors.
+  The index is searched on disk, never loaded.
+- **Attribution.** "© OpenStreetMap contributors · ATLAS" at the map's
+  bottom right whenever a pack is the basemap.
+- **Scrim.** None over a pack whose id says it is ATLAS's dark style
+  (`...-night-...`); the theme's 40 % over any other, as over OpenStreetMap's.
+- **Hardware:** not tested on a unit. See "What needs hardware".
+
 ### TRAFFIC
 
-**TRAFFIC**, beside BASEMAP, turns MAP into a view of the traffic this
+**TRAFFIC**, on MAP's bar, turns MAP into a view of the traffic this
 device has heard (MeshScope's analysis, PR #110; rift/TRAFFIC.md). The panel
 becomes the TRAFFIC panel: the receptions from RX LOG's ring, a packet's
 detail, **SHOW PATH** and **LIVE**, and the observed path of the live or
@@ -513,8 +622,14 @@ unresolved, direct routes and TRACE samples never drawn. A tapped marker is
 the ordinary node selection, with **NODE DETAIL ›** into NODES. It reads the
 session's ring and node cache and asks the service for nothing; a route
 draft open in the builder is kept and hidden under it (**BACK TO ROUTE**), and
-an observed path never becomes a route. Off, MAP is unchanged. In portrait
-the zoom buttons and FIT are 56 and 64 px wide so TRAFFIC fits in the bar.
+an observed path never becomes a route. Off, MAP is unchanged. While it is
+on its panel has its share of MAP - beside the map in landscape, under it
+in portrait - and the map has the rest; the hops of the path drawn are
+never taken into a cluster, and the lines are cased in the surface colour so
+they read on any basemap. A path **newly heard** gets one pulse: a dot that
+rides its lines once, in 1.4 s, and not again for three seconds however
+busy the mesh; a picked packet's path is simply drawn. The pulse is not
+started, and stops at once, when a draw of the map takes longer than 45 ms.
 
 ## Chosen route: the route builder
 
@@ -552,8 +667,13 @@ capabilities; `rift_ipc_path.c` asks; `ui/rift_route_bar.c`,
   both are placed, never across an unplaced one, and the leg into the
   recipient is dashed until the service has checked the route. This device
   has no location, so the first leg is never drawn. The map says
-  `PLANNED ROUTE, NOT A RADIO LINK`, and the panel that the lines are not
-  radio links anyone has seen and not delivery.
+  `PLANNED ROUTE, NOT A RADIO LINK`, and under it how long the legs drawn
+  are - `2 LEGS DRAWN  7.4 KM BETWEEN CLAIMED POSITIONS`, a length between
+  what the nodes say of themselves and nothing more; the panel says that
+  the lines are not radio links anyone has seen and not delivery. The
+  route's nodes are never taken into a cluster, and its lines are cased so
+  they read on a basemap. A tap on a cluster comes closer rather than
+  guessing which of its nodes was meant.
 - **Editing.** UNDO takes the last relay off, CLEAR all of them; a row
   picked in the list (or its marker tapped) offers `REMOVE 2-3`, which cuts
   the route there. Every edit is checked at once with `mesh.path_preview`,
@@ -1610,6 +1730,15 @@ RIFT started. Two things that are not malformed are kept out of it
 | File | |
 | --- | --- |
 | `rift_model.c/.h` | what is known and how sure it is: the bounded node cache, the activity ring, the service state and its counters. No LVGL |
+| `rift_map.c/.h` | MAP's geometry: Web Mercator, fitting nodes into what is clear of the controls, zooming on a point, the tiles a view covers, distances. No LVGL |
+| `rift_maplay.c/.h` | MAP's markers: a node's role and age, what a filter hides, clusters, where names go. No LVGL |
+| `rift_mapsrc.c/.h` | which basemap (ATLAS pack, OpenStreetMap, graticule) and the packs on the device. No LVGL |
+| `rift_tiles.c`, `rift_tiles_report.c`, `rift_tiles.h` | the basemap's client: the tile helper's life, what is asked of it, the tiles held, its status. No LVGL |
+| `ui/rift_mapview.c/.h`, `ui/rift_mapview_int.h` | MAP: the screen, its floating parts and their places |
+| `ui/rift_map_draw.c` | what MAP's one canvas draws |
+| `ui/rift_map_touch.c` | a finger on the map, its keys, the glide and TRAFFIC's pulse |
+| `ui/rift_map_card.c`, `ui/rift_map_layers.c`, `ui/rift_map_finder.c` | the picked node's card, the LAYERS sheet, the FIND sheet |
+| `ui/rift_basemap.c/.h` | the basemap on screen: tiles as images, the scrim, attribution, its words |
 | `rift_threads.c` | a conversation's name and its thread in reading order, and a message taken to be sent again (RESEND). No LVGL |
 | `rift_reply.c/.h` | a reply as message text: the `@[name] "quotation" ` prefix written, and read back. No LVGL |
 | `rift_contacts.c/.h` | CONTACTS' lists: ALL (favourites first) A to Z, FAVORITES, RECENT by conversation, searched; repeaters and sensors left out. No LVGL |
@@ -1825,6 +1954,40 @@ them, one after the other, are two runs of a service and not one.
     box. See "Colour emoji".
 
 ## What needs hardware
+
+For `feature/rift-map-2` (the map-first MAP): the simulator and host tests
+only. Measured on the build host (x86-64, SDL, software rendering): a whole
+draw of a 144-node mesh over ATLAS tiles 1.4 ms, a pan step 1.3-1.5 ms, a
+layout of 1000 nodes 0.06 ms. None of that is the C908's. On a unit: how
+long a whole draw of MAP takes over a basemap at 1232 x 568 (the glide and
+the pulse give themselves up above 45 ms a draw - whether they run at all on
+the panel is the first thing to see); a drag following the finger without
+lag, and a flick gliding and stopping; a double tap landing as one, by
+finger, and not when two single taps were meant; the three bar buttons and
+the three on the rail hit first time by thumb in both orientations, and the
+card's close; names and the hollow, grey and coloured fills told apart on
+the AMOLED at low brightness and in daylight; the card and the sheets clear
+of the panel's rounded corners; FIND with the touch keyboard up in portrait
+(the sheet is at the top for it); LAYERS' filters on a real mesh; the
+`Z` and scale line legible; nothing drawn again while MAP is left alone
+(the idle power of the tab).
+
+For `feature/atlas-map-provider` (ATLAS map packs, ADR-009 Amendment 2):
+host tests and the simulator only - nothing has run on a unit. Measured on
+the build host (x86-64, the helper at -O2 with libjpeg 9f): 0.9 ms to find,
+read, decode and hand over one JPEG tile of ATLAS's Oslo Night pack, 0.6 ms
+for an enlarged one, 3.3 MB peak in the helper. On a unit: a pack copied to
+`/var/lib/pocketos/rift/atlas/<pack-id>/` is found and shown with BASEMAP
+never touched and Wi-Fi off; which of `/data/pocketos/maps/atlas` and
+`/media/usb/atlas` exist on a unit at all (both DOCUMENTED, neither
+VERIFIED); how long a screen of tiles takes to appear from the card on the
+C908 (ASSUMED some tens of milliseconds a tile) and whether panning stays
+smooth meanwhile; ATLAS Night's contrast and the markers' legibility on the
+AMOLED at its lowest and highest brightness; `pos-browser` decoding ATLAS's
+JPEG and PNG tiles with the image's libjpeg and libpng; pulling the card or
+drive while MAP is on a pack (host-tested as a file cut short); the helper
+gone and no directory left after CLOSE RIFT; OpenStreetMap online unchanged
+for a unit with no pack (`map_source=osm`).
 
 For `feature/rift-ux-tropo` (banners, TROPO, COMMS groups, favourites):
 simulator and host tests only. On a unit: a RIFT banner stays about ten

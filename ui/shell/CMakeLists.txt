@@ -290,6 +290,9 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/rift/rift_net.c
     ${REPO_DIR}/apps/rift/rift_map.c
     ${REPO_DIR}/apps/rift/rift_tiles.c
+    ${REPO_DIR}/apps/rift/rift_tiles_report.c
+    ${REPO_DIR}/apps/rift/rift_mapsrc.c
+    ${REPO_DIR}/apps/rift/rift_maplay.c
     ${REPO_DIR}/apps/rift/rift_format.c
     ${REPO_DIR}/apps/rift/rift_format_msg.c
     ${REPO_DIR}/apps/rift/rift_ipc.c
@@ -325,7 +328,13 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/rift/ui/rift_find.c
     ${REPO_DIR}/apps/rift/ui/rift_netview.c
     ${REPO_DIR}/apps/rift/ui/rift_mapview.c
+    ${REPO_DIR}/apps/rift/ui/rift_map_draw.c
+    ${REPO_DIR}/apps/rift/ui/rift_map_touch.c
+    ${REPO_DIR}/apps/rift/ui/rift_map_card.c
+    ${REPO_DIR}/apps/rift/ui/rift_map_layers.c
+    ${REPO_DIR}/apps/rift/ui/rift_map_finder.c
     ${REPO_DIR}/apps/rift/ui/rift_scope_view.c
+    ${REPO_DIR}/apps/rift/ui/rift_scope_draw.c
     ${REPO_DIR}/apps/rift/rift_scope.c
     ${REPO_DIR}/apps/rift/ui/rift_basemap.c
     ${REPO_DIR}/apps/rift/ui/rift_manage.c
@@ -1565,6 +1574,9 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/rift/rift_net.c
         ${REPO_DIR}/apps/rift/rift_map.c
         ${REPO_DIR}/apps/rift/rift_tiles.c
+        ${REPO_DIR}/apps/rift/rift_tiles_report.c
+        ${REPO_DIR}/apps/rift/rift_mapsrc.c
+        ${REPO_DIR}/apps/rift/rift_maplay.c
         ${REPO_DIR}/apps/rift/rift_format.c
         ${REPO_DIR}/apps/rift/rift_format_msg.c
         ${REPO_DIR}/apps/rift/rift_ipc.c
@@ -1600,7 +1612,13 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/rift/ui/rift_find.c
         ${REPO_DIR}/apps/rift/ui/rift_netview.c
         ${REPO_DIR}/apps/rift/ui/rift_mapview.c
+        ${REPO_DIR}/apps/rift/ui/rift_map_draw.c
+        ${REPO_DIR}/apps/rift/ui/rift_map_touch.c
+        ${REPO_DIR}/apps/rift/ui/rift_map_card.c
+        ${REPO_DIR}/apps/rift/ui/rift_map_layers.c
+        ${REPO_DIR}/apps/rift/ui/rift_map_finder.c
         ${REPO_DIR}/apps/rift/ui/rift_scope_view.c
+        ${REPO_DIR}/apps/rift/ui/rift_scope_draw.c
         ${REPO_DIR}/apps/rift/rift_scope.c
         ${REPO_DIR}/apps/rift/ui/rift_basemap.c
         ${REPO_DIR}/apps/rift/ui/rift_manage.c
@@ -1641,7 +1659,7 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${POCKETUI_FONT_OBJS})
     target_include_directories(rift_app_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../pocketui"
-        "${REPO_DIR}/core" "${REPO_DIR}/apps/rift" "${REPO_DIR}/apps/rift/ui")
+        "${REPO_DIR}/core" "${REPO_DIR}/apps/rift" "${REPO_DIR}/apps/rift/ui" "${REPO_DIR}/tests")
     target_compile_options(rift_app_test PRIVATE -Wall -Wextra)
     target_compile_definitions(rift_app_test PRIVATE LV_LVGL_H_INCLUDE_SIMPLE)
     if(POCKETOS_LVGL_MODE STREQUAL "source")

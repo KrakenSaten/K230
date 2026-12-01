@@ -36,6 +36,14 @@
  * most RIFT_TILES_RESTARTS_MAX times, and then the basemap says it is
  * unavailable until it is turned off and on.
  *
+ * PACKS (ADR-009 Amendment 2): given ATLAS tile packs instead of a tile
+ * server (rift_tiles_config.pack), the same helper is started in its pack
+ * mode: it opens no socket, keeps no cache and answers the same protocol
+ * from the packs on the card. Nothing else here changes - the shell still
+ * reads only decoded pixels - but the helper says what each pack is (its
+ * zooms and what it covers: rift_tiles_pack), a tile no pack holds is
+ * "outside" or "zoom" rather than an error, and a held tile never expires.
+ *
  * No LVGL and no clock of its own (now is passed in): tests/rift_tiles_test.c
  * runs it against the real helper on the fake network.
  *
@@ -59,6 +67,9 @@
  * attribution on the map whenever its tiles may be. */
 #define RIFT_TILE_URL_OSM "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 #define RIFT_TILE_ATTRIBUTION "\xC2\xA9 OpenStreetMap contributors"
+/* ATLAS packs are rendered by ATLAS from OpenStreetMap data (a Produced
+ * Work under the ODbL): the same credit, and the renderer's name. */
+#define RIFT_TILE_ATTRIBUTION_ATLAS "\xC2\xA9 OpenStreetMap contributors \xC2\xB7 ATLAS"
 /* The fake network's tile server (core/web/web_fake.c). */
 #define RIFT_TILE_URL_FAKE "https://tiles.doors.test/{z}/{x}/{y}.png"
 
@@ -71,6 +82,8 @@
 #define RIFT_TILES_RESTARTS_MAX 3
 #define RIFT_TILES_FAILED_MAX 64
 #define RIFT_TILES_PATH_MAX 512
+/* The packs one session reads (the helper's PACKS_MAX). */
+#define RIFT_TILES_PACKS_MAX 4
 
 /* What the basemap is doing, in the words MAP shows (rift_tiles_status). */
 enum rift_tiles_status {
@@ -80,7 +93,27 @@ enum rift_tiles_status {
     RIFT_TILES_OFFLINE,     /* no network: kept tiles only */
     RIFT_TILES_NO_CLOCK,    /* the clock is not set: kept tiles only */
     RIFT_TILES_ERROR,       /* the server or a tile failed: why says how */
-    RIFT_TILES_UNAVAILABLE  /* no helper, or it kept stopping */
+    RIFT_TILES_UNAVAILABLE, /* no helper, or it kept stopping */
+    /* Packs only: */
+    RIFT_TILES_OUTSIDE,     /* some of the view is not in any pack: why is "outside"
+                             * (past what it covers) or "zoom" (a level it has not) */
+    RIFT_TILES_BAD_PACK     /* no pack could be read: why says how */
+};
+
+/* What the helper said of one pack: its zooms, its tiles and the box it
+ * says it covers, or why it was refused. */
+struct rift_pack_info {
+    int said;               /* 0: nothing yet, 1: in use, -1: refused (why) */
+    int format;             /* 1 PNG, 2 RGB565, 3 JPEG */
+    int min_zoom;
+    int max_zoom;
+    unsigned count;
+    bool have_bounds;
+    double west;            /* degrees */
+    double south;
+    double east;
+    double north;
+    char why[16];
 };
 
 struct rift_tiles_config {
@@ -90,6 +123,10 @@ struct rift_tiles_config {
     const char *ca_file;    /* NULL: the system store */
     const char *runtime;    /* NULL: pocketos_runtime_dir() */
     const char *state;      /* NULL: pocketos_state_dir() */
+    /* npack > 0: these packs (tiles.atp files) and no network at all; url,
+     * fake and ca_file are then unused. */
+    const char *pack[RIFT_TILES_PACKS_MAX];
+    int npack;
 };
 
 struct rift_tile_slot {
@@ -127,6 +164,8 @@ struct rift_tiles {
     struct rift_tiles_config cfg;
     char cfg_url[RIFT_TILES_PATH_MAX];
     char cfg_helper[RIFT_TILES_PATH_MAX];
+    char cfg_pack[RIFT_TILES_PACKS_MAX][RIFT_TILES_PATH_MAX];
+    struct rift_pack_info pack[RIFT_TILES_PACKS_MAX];
     bool on;                /* started, and not stopped: restarts allowed */
     unsigned restarts;
     int64_t restart_at;     /* 0: none due */
@@ -177,5 +216,17 @@ bool rift_tiles_running(const struct rift_tiles *t);
 enum rift_tiles_status rift_tiles_status(const struct rift_tiles *t, const char **why);
 /* How many tiles are held. */
 int rift_tiles_held(const struct rift_tiles *t);
+/* Started on packs (no network), and how many. */
+int rift_tiles_packs(const struct rift_tiles *t);
+/* What the helper said of pack i (as given in the config), or NULL. */
+const struct rift_pack_info *rift_tiles_pack(const struct rift_tiles *t, int i);
+
+/* rift_tiles.c's, from rift_tiles_report.c: the config's packs copied, the
+ * helper's arguments for them, its "pack" / "nopack" lines (fields f[0..n)),
+ * and why the first refused pack was refused ("" when none was). */
+void rift_tiles_pack_config(struct rift_tiles *t, const struct rift_tiles_config *cfg);
+int rift_tiles_pack_args(const struct rift_tiles *t, char **argv, int argc);
+bool rift_tiles_pack_line(struct rift_tiles *t, char **f, int n);
+const char *rift_tiles_pack_refusal(const struct rift_tiles *t);
 
 #endif

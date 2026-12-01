@@ -18,17 +18,29 @@
  *
  *   Helper to shell:
  *
- *     hello  <proto> <features>         "net" or "fake", ",img:png" when it decodes
+ *     hello  <proto> <features>         "net", "fake" or "pack", ",img:png" when it decodes
+ *     pack   <i> <format> <minz> <maxz> <count> <bounded> <w> <s> <e> <n>
+ *            pack mode only (--pack, web_atp.h, ADR-009 Amendment 2), once
+ *            for each pack in use, after hello: the i-th --pack holds count
+ *            tiles of that payload format (1 PNG, 2 RGB565, 3 JPEG) at
+ *            those zooms; bounded is 1 when it said what it covers, w s e n
+ *            then being that box in 1e-7 degrees.
+ *     nopack <i> <why>                  pack mode only: the i-th --pack is not
+ *            used: open, format, version, tilesize, payload, empty, large, broken
  *     tile   <gen> <z> <x> <y> <w> <h> <file> <source> <why> <fresh>
  *            a picture of w x h RGB565 pixels in <file> (web_rx_file_name_ok)
  *            in the session's directory. source: cache (fresh, nothing was
  *            asked), valid (asked, 304), net (fetched), stale (an expired
- *            copy, because asking failed: why says how; "-" otherwise).
+ *            copy, because asking failed: why says how; "-" otherwise);
+ *            in pack mode pack (a pack's own tile) or over (cut from the
+ *            pack's closest zoom and enlarged), which never expire.
  *            fresh: the seconds this copy has left before it expires, by
  *            the rules below; 0 for a stale one. The shell holds a decoded
  *            tile no longer than that before asking for it again.
  *     notile <gen> <z> <x> <y> <why>    no picture for it: offline, dns,
- *            connect, timeout, tls, clock, http-<status>, broken, ...
+ *            connect, timeout, tls, clock, http-<status>, broken, ...;
+ *            in pack mode outside (no pack has it), zoom (no pack has that
+ *            level, nor one near enough to enlarge), nopack (no pack is in use)
  *     idle   <gen>                      every tile of gen is answered
  *
  * The helper works through a want in its order, one tile at a time. A new
