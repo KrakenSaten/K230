@@ -185,7 +185,7 @@ Unit B ran the R1 shell and `pos-capture` for this run. They are installed over 
 
 | Step | Result |
 | --- | --- |
-| 1. Ethernet, eth0 | **Not run.** eth0 had no carrier: the cable was out. To do when it is plugged in |
+| 1. Ethernet, eth0 | **Not run, skipped by the owner** (2026-12-01): eth0 had no carrier. The same SAVE and record paths passed on managed Wi-Fi, which captures through the same Ethernet-framed decoder |
 | 2. Wi-Fi, wlan0 (managed) | **PASS.** A 38 s capture with a mark, then STOP: the summary showed 306 packets, every frame seen, 24 devices, 13 findings in packets and 1 mark. SAVE wrote `capture-…141815.pcap` and `.json`, both `65532:65532` 0600. tcpdump reads 306 frames, which matches `capture_packets`; the size matches too. All 56 references are `in_file` at their exact frame. The `dns_failure` evidence decodes to the NXDOMAIN answers for the `r1-test-1.invalid` queries made from the unit, and the mark's rows to ARP requests. The record holds none of the queried names |
 | 3. AIR, HEADERS | **PASS.** 32 s on the 2.4 + 5 GHz survey plan, with a mark: 10,500 frames, 109 networks and 56 devices by pseudonym, no finding drawn. The record holds neither "JPC" (the network the unit is joined to) nor the unit's own real wlan0 and wlan1 MACs. All 48 network pseudonyms it lists are found in the saved `.pcap`, and so are its 64 BSSIDs and 56 station pseudonyms. All 25 references are consistent |
 | 4. AIR, FULL | **PASS.** The FULL confirmation was taken and the save sheet says the summary holds network names. 6,338 frames. The record names "JPC" and 46 other networks as the FULL `.pcap` does (`ssid.name`, `network_names: "names"`), still with no real station MAC. All 39 station pseudonyms and 64 BSSIDs are in the file |
