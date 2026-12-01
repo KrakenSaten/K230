@@ -973,6 +973,40 @@ static void packs(void)
               rift_tiles_pack(&t, 2)->format == WEB_ATP_PNG && !rift_tiles_pack(&t, 2)->have_bounds);
     rift_tiles_stop(&t);
 
+    /* ---- a wide pack and a closer one together, the wide one listed first ---- */
+    {
+        /* The same ground two levels out: one tile at zoom 8 (135/74), four at 9. */
+        struct atp_fixture wide_f = { WEB_ATP_RGB565, 8, 9, 135, 74, 1, { 0, 0, 0, 0 } };
+        char wide[700];
+
+        make_pack(atlas, "country-night-z8-9", &wide_f, wide, sizeof(wide));
+        c.pack[0] = wide;
+        c.pack[1] = good;
+        c.npack = 2;
+        rift_tiles_start(&t, &c, now_ms());
+        a[0].z = 11;
+        a[0].x = 1083; /* the closer pack has it */
+        a[0].y = 594;
+        a[1].z = 10;
+        a[1].x = 540; /* beside the closer pack; under the wide one's 9/270/148 */
+        a[1].y = 296;
+        a[2].z = 9;
+        a[2].x = 271; /* the wide pack's own */
+        a[2].y = 149;
+        settle(&t, a, 3, 3000);
+        px = rift_tiles_pixels(&t, 11, 1083, 594, NULL, NULL);
+        check("packs: where a closer pack has the tile it is that pack's own, not the wide pack's enlarged over it",
+              px && px[255 * 256 + 255] == atp_fixture_colour(11, 1083, 594));
+        px = rift_tiles_pixels(&t, 10, 540, 296, NULL, NULL);
+        check("packs: beside the closer pack the wide one is enlarged, so the map does not end at the closer pack's edge",
+              px && px[128 * 256 + 128] == atp_fixture_colour(10, 270, 148));
+        px = rift_tiles_pixels(&t, 9, 271, 149, NULL, NULL);
+        check("packs: and further out the wide pack's own tiles are shown",
+              px && px[255 * 256 + 255] == atp_fixture_colour(9, 271, 149));
+        rift_tiles_stop(&t);
+        unlink(wide);
+    }
+
     /* ---- a pack that changes under the helper ---- */
     c.pack[0] = good;
     c.npack = 1;

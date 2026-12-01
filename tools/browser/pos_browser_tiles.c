@@ -26,7 +26,8 @@
  * cached and nothing is written but the decoded pictures. A pack is as
  * untrusted as a tile server's answer, so it is read and decoded here, not
  * in the shell. Up to PACKS_MAX packs, the first that holds a tile giving
- * it; up to OVERZOOM_MAX levels past a pack's closest zoom a tile is cut
+ * it, so a wide low-zoom pack and a regional one work together; where none
+ * holds it, up to OVERZOOM_MAX levels past a pack's closest zoom a tile is cut
  * from its ancestor and enlarged, so the map does not go blank one press of
  * "+" past the pack. Each pack is announced after hello (see web_tiles.h).
  *
@@ -598,9 +599,10 @@ static uint16_t *enlarge(const uint16_t *src, int d, int sx, int sy)
     return out;
 }
 
-/* One tile in pack mode: from the first pack that holds it, or enlarged
- * from the first pack whose closest zoom is within OVERZOOM_MAX of it. No
- * network, no cache: web_tile_get is never called in this mode. */
+/* One tile in pack mode: from the first pack that holds it; failing that,
+ * enlarged from a pack whose closest zoom is within OVERZOOM_MAX of it, the
+ * nearest zoom first. No network, no cache: web_tile_get is never called in
+ * this mode. */
 static void pack_one(struct tiles *t, const struct want *w)
 {
     const char *why = t->packs_open ? "zoom" : "nopack";
@@ -608,33 +610,46 @@ static void pack_one(struct tiles *t, const struct want *w)
     uint16_t *px = NULL;
     char name[WEB_FILE_NAME_MAX];
     struct web_pixels out;
+    int d;
     int i;
 
+    /* A pack's own tile first, whichever pack has it: a wide pack listed
+     * before a closer one must not put its enlarged tiles over the closer
+     * one's real ones. */
     for (i = 0; i < t->npack && !px; i++) {
         const struct web_atp *p = &t->pack[i];
         const char *tw = "outside";
 
-        if (p->fd < 0) {
+        if (p->fd < 0 || w->z < p->min_zoom || w->z > p->max_zoom) {
             continue;
         }
-        if (w->z >= p->min_zoom && w->z <= p->max_zoom) {
-            px = pack_tile(t, i, w->z, w->x, w->y, &tw);
-        } else if (w->z > p->max_zoom && w->z - p->max_zoom <= OVERZOOM_MAX) {
-            int d = w->z - p->max_zoom;
-            const uint16_t *parent = pack_parent(t, i, p->max_zoom, w->x >> d, w->y >> d, &tw);
+        px = pack_tile(t, i, w->z, w->x, w->y, &tw);
+        /* A tile that is there and cannot be shown outweighs one that is
+         * just not there, and either outweighs a zoom no pack reaches. */
+        if (!px && (strcmp(why, "zoom") == 0 || strcmp(why, "outside") == 0)) {
+            why = tw;
+        }
+    }
+    /* Then enlarged, from the nearest zoom below that some pack holds here:
+     * one level's enlargement before two, two before three. */
+    for (d = 1; d <= OVERZOOM_MAX && !px; d++) {
+        for (i = 0; i < t->npack && !px; i++) {
+            const struct web_atp *p = &t->pack[i];
+            const char *tw = "outside";
+            const uint16_t *parent;
 
+            if (p->fd < 0 || p->max_zoom != w->z - d) {
+                continue;
+            }
+            parent = pack_parent(t, i, p->max_zoom, w->x >> d, w->y >> d, &tw);
             if (parent) {
                 px = enlarge(parent, d, w->x & ((1 << d) - 1), w->y & ((1 << d) - 1));
                 tw = "memory";
                 source = "over";
             }
-        } else {
-            continue; /* further out, or much further in, than this pack goes */
-        }
-        /* A tile that is there and cannot be shown outweighs one that is
-         * just not there, and either outweighs a zoom no pack reaches. */
-        if (!px && (strcmp(why, "zoom") == 0 || strcmp(why, "outside") == 0)) {
-            why = tw;
+            if (!px && (strcmp(why, "zoom") == 0 || strcmp(why, "outside") == 0)) {
+                why = tw;
+            }
         }
     }
     settle(t, w);
