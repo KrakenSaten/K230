@@ -1171,8 +1171,29 @@ static void capture_journey(void)
           summary_says(PSK_SUM_COVERAGE, " PACKETS") && summary_says(PSK_SUM_SEEN, " DEVICE") &&
               summary_says(PSK_SUM_FINDINGS, "IN PACKETS") && summary_says(PSK_SUM_MARKS, "NONE") &&
               summary_says(PSK_SUM_LIMITS, "REPLAYED OR SIMULATED") && summary_says(PSK_SUM_LIMITS, "HEADERS ONLY"));
+    {
+        /* the captions are one column: every line's text starts at the same x
+         * (at Large two captions outgrew a fixed column on Unit B) */
+        int32_t x0 = -1;
+        bool same = true;
+        unsigned i;
+
+        lv_obj_update_layout(app_body);
+        for (i = 0; i < PSK_SUM_LINES; i++) {
+            char name[8];
+            lv_area_t ar;
+
+            snprintf(name, sizeof(name), "sum%u", i);
+            lv_obj_get_coords(psk_app_part(app_priv, name), &ar);
+            if (x0 < 0) {
+                x0 = ar.x1;
+            }
+            same &= ar.x1 == x0;
+        }
+        CHECK("R1.1: the summary's lines start in one column", same && x0 > 0);
+    }
     CHECK("R1.1: and what SAVE writes: the capture and its record",
-          summary_says(PSK_SUM_RECORD, "ON SAVE: THE .PCAP AND THIS SUMMARY AS .JSON"));
+          summary_says(PSK_SUM_RECORD, "ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)"));
     shot("r1-summary");
     pump(300);
     CHECK("capture.status when stopped: by the user, and the screen's figures",

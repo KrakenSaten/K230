@@ -148,7 +148,7 @@ A panel, SESSION SUMMARY, first in LIVE's left column while the capture is stopp
 | FINDINGS | `! 2 TO CHECK · 1 NOTE · 41 IN PACKETS · TWO MACS CLAIM ONE ADDRESS · …` (the first two named, as the network overview names them; asked of the helper once when the capture stops); AIR `NONE DRAWN IN AIR · 55 JOINS · 19 LEAVES` |
 | MARKS | `2 MARKS · THE NEWEST AT 03:10`, or `NONE` |
 | LIMITS | `SWITCH PORT VIEW · HEADERS ONLY · FILTER DNS AND DHCP · 1 204 LEFT THE BUFFER` |
-| RECORD | before SAVE `ON SAVE: THE .PCAP AND THIS SUMMARY AS .JSON`; after `capture-20261201-101500.json · 17.2 KB`; `! NOT WRITTEN: NOT ENOUGH FREE STORAGE · THE CAPTURE IS SAVED` |
+| RECORD | before SAVE `ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)`; after `capture-20261201-101500.json · 17.2 KB`; `! NOT WRITTEN: NOT ENOUGH FREE STORAGE · THE CAPTURE IS SAVED` |
 
 The SAVE button, its sheet and its banner (`SAVED · n PACKETS · size · name`) are unchanged; the sheet adds one sentence about the record. No new screen, no new tab, no new button.
 

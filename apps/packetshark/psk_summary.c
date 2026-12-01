@@ -204,6 +204,6 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
     } else if (m->state == PPC_STATE_SAVING || m->save == PSK_SAVE_RUNNING) {
         snprintf(o->text[PSK_SUM_RECORD], sizeof(o->text[0]), "WRITTEN WITH THE CAPTURE");
     } else {
-        snprintf(o->text[PSK_SUM_RECORD], sizeof(o->text[0]), "ON SAVE: THE .PCAP AND THIS SUMMARY AS .JSON");
+        snprintf(o->text[PSK_SUM_RECORD], sizeof(o->text[0]), "ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)");
     }
 }

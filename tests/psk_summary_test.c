@@ -99,7 +99,7 @@ int main(void)
     check("ethernet: the marks", strcmp(s.text[PSK_SUM_MARKS], "2 MARKS \xc2\xb7 THE NEWEST AT 03:10") == 0);
     check("ethernet: the limits", strcmp(s.text[PSK_SUM_LIMITS], "SWITCH PORT VIEW \xc2\xb7 HEADERS ONLY") == 0);
     check("ethernet: before SAVE, what SAVE writes",
-          strcmp(s.text[PSK_SUM_RECORD], "ON SAVE: THE .PCAP AND THIS SUMMARY AS .JSON") == 0);
+          strcmp(s.text[PSK_SUM_RECORD], "ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)") == 0);
 
     /* losses, counting only, HOLD, a filter, packets gone */
     m.c.kdrop = 1;

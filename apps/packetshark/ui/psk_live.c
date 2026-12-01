@@ -497,6 +497,31 @@ static void on_fit_style(lv_event_t *e)
     a->fit_due = true;
 }
 
+/* The summary's captions one column wide at the text size in force: as wide
+ * as the widest of them (at Large, COVERAGE and FINDINGS outgrow a fixed
+ * column, and their lines then started further right; seen on Unit B). */
+static void fit_summary(struct psk_app *a)
+{
+    static const char *const words[] = { "DURATION", "COVERAGE", "SEEN", "FINDINGS", "MARKS", "LIMITS", "RECORD" };
+    int32_t w = 0;
+    unsigned i;
+
+    if (!a->summary || !a->sum_cap[0]) {
+        return;
+    }
+    for (i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        int32_t t = pocketui_text_width(a->sum_cap[0], words[i]);
+
+        w = t > w ? t : w;
+    }
+    w += 2;
+    for (i = 0; i < PSK_SUM_LINES; i++) {
+        if (lv_obj_get_style_min_width(a->sum_cap[i], LV_PART_MAIN) != w) {
+            lv_obj_set_style_min_width(a->sum_cap[i], w, 0);
+        }
+    }
+}
+
 void psk_live_fit(struct psk_app *a)
 {
     static const char *const session[4] = { FIT_COUNT, FIT_BYTES, FIT_COUNT, "100%" };
@@ -526,6 +551,7 @@ void psk_live_fit(struct psk_app *a)
         fit_cells(a->cell, session, &a->cells_two_by_two);
         fit_protocols(a);
         fit_signals(a);
+        fit_summary(a);
     }
     if (error) {
         fit_cells(a->last, last, &a->last_two_by_two);
