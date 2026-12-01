@@ -1308,7 +1308,7 @@ static void end_of(const struct ppc_record *r, int dst, struct ppc_endpoint *e)
         }
         ppc_air_addr_text(a, e->addr, sizeof(e->addr));
         if (a[0] & 1u) {
-            snprintf(e->sub, sizeof(e->sub), "%s", memcmp(a, "ÿÿÿÿÿÿ", 6) == 0 ? "EVERY STATION" : "GROUP");
+            snprintf(e->sub, sizeof(e->sub), "%s", memcmp(a, "\xff\xff\xff\xff\xff\xff", 6) == 0 ? "EVERY STATION" : "GROUP");
             return;
         }
         ppc_format_addr(mac, sizeof(mac), a, 6);

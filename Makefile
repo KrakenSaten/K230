@@ -2370,7 +2370,7 @@ PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_sto
                      tests/ppc_view_test tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test \
                      tests/ppc_air_test tests/ppc_evid_test tests/ppc_evid_mkfixtures tests/pos-capture-testhooks \
                      tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
-                     tests/psk_remote_test tests/ppc_intel_test tests/capture_priv_test
+                     tests/psk_remote_test tests/ppc_intel_test tests/capture_priv_test tests/capture_tune_test
 
 tools/capture/pos-capture: $(POS_CAPTURE_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2425,6 +2425,12 @@ tests/capture_priv_test.o: tests/capture_priv_test.c tools/capture/capture_priv.
 tests/capture_priv_test: tests/capture_priv_test.o tests/capture_priv_hooks.o $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
+tests/capture_tune_test.o: tests/capture_tune_test.c tools/capture/capture_tune.h
+	$(CC) $(ALL_CFLAGS) -Itools/capture -c -o $@ $<
+
+tests/capture_tune_test: tests/capture_tune_test.o tests/capture_tune_hooks.o $(PPC_OBJS) $(PATHS_OBJS) $(LOG_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
+
 tests/psk_model_test tests/psk_net_test: tests/%: tests/%.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
@@ -2457,7 +2463,7 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/psk_session_test tools/capture/pos-capture && \
     bash tests/pos_capture_test.sh tools/capture/pos-capture tests/ppc_mkfixtures && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
-    ./tests/capture_priv_test && \
+    ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     bash tests/packetshark_lint.sh
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)

@@ -86,6 +86,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/syscall.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -118,6 +119,7 @@
 #define SAVE_SNAPLEN 65535u
 #define SAVE_MARGIN (4u * 1024u * 1024u)
 #define TUNER_READY_MS 6000
+#define TUNER_REAP_MS 3000 /* a refused tuner's time to put the adapter back and end */
 #define AIR_EVERY_MS 1000
 
 static volatile sig_atomic_t stop_flag;
@@ -668,8 +670,30 @@ static int tuner_start(struct helper *h, const char *iface, const struct ppc_air
         break;
     }
     tuner_stop(h);
+    /* Rule 27: a capture refused changes nothing. A tuner that was late
+     * may still be setting up as root; the end of its input makes it put
+     * the adapter back and end, which is waited for (bounded) before the
+     * refusal is told, so a START right after finds the adapter as it was. */
+    until = mono_ms() + TUNER_REAP_MS;
+    for (;;) {
+        struct pollfd p = { h->tune_r, POLLIN, 0 };
+        uint64_t now = mono_ms();
+        char junk[128];
+        ssize_t n;
+
+        if (now >= until || poll(&p, 1, (int)(until - now)) < 0) {
+            break;
+        }
+        n = read(h->tune_r, junk, sizeof(junk));
+        if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
+            break; /* its output closed: it has ended */
+        }
+    }
     close(h->tune_r);
     h->tune_r = -1;
+    if (waitpid(pid, NULL, WNOHANG) == pid) {
+        h->tune_pid = 0;
+    }
     return -1;
 }
 
@@ -1357,7 +1381,19 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
             h->in_ready = 0;
         }
         if (ppc_air_init(&h->airt) == 0) {
+            uint8_t rkey[PPC_AIR_KEY];
+
             h->air_ready = 1;
+            /* its own key too: never the zero key, under which a pseudonym
+             * could be searched back and would match across sessions */
+            if (getrandom(rkey, sizeof(rkey), 0) != (ssize_t)sizeof(rkey)) {
+                ppc_source_close(&h->src);
+                say_error(h, "privilege", "no random key for the pseudonyms");
+                start_undo(h);
+                return;
+            }
+            ppc_air_set_key(&h->airt, rkey);
+            memset(rkey, 0, sizeof(rkey));
             ppc_air_listen(&h->airt, on_air_said, h);
         }
         memset(&h->plan, 0, sizeof(h->plan));

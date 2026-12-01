@@ -55,6 +55,12 @@ size_t tune_msg_del_iface(uint8_t *buf, size_t max, uint16_t family, uint32_t se
 size_t tune_msg_set_channel(uint8_t *buf, size_t max, uint16_t family, uint32_t seq, uint32_t ifindex, uint32_t freq,
                             unsigned width, uint32_t center1);
 
+/* After a channel change failed with rc (a negative errno), the fails-th in
+ * a row, on a plan of plan_n channels: 1 when the capture ends (the adapter
+ * gone, or a whole round refused, at least three), 0 when that channel is
+ * skipped for one dwell. */
+int tune_fail_ends(int rc, int fails, unsigned plan_n);
+
 /* The command: never returns to the caller's main loop. Exit codes: 0 done
  * and restored, 1 failure (the err line says what), 2 usage. */
 int capture_tune_main(int argc, char **argv);

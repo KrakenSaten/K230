@@ -242,6 +242,7 @@ struct psk_app {
     lv_obj_t *opt_row[4];
     lv_obj_t *opt_val[4];
     lv_obj_t *opt_key[4];
+    lv_obj_t *priv_text; /* the PRIVACY panel: Ethernet's words or AIR's */
 
     /* LIVE: capturing, held, stopped */
     lv_obj_t *live;

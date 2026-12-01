@@ -496,9 +496,131 @@ static void test_fuzz(void)
     ppc_air_free(&a);
 }
 
+/* ---- the merge-readiness review's findings (2026-12-01) ------------------------------- */
+
+/* A frame behind the smallest radiotap header (8 bytes, nothing present). */
+static uint32_t rt8(uint8_t *b, const uint8_t *frame, uint32_t n)
+{
+    static const uint8_t h[8] = { 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00 };
+
+    memcpy(b, h, 8);
+    memcpy(b + 8, frame, n);
+    return 8 + n;
+}
+
+static void test_review_findings(void)
+{
+    static struct ppc_air a;
+    uint8_t key[PPC_AIR_KEY] = { 9, 8, 7, 6, 5 };
+    static const uint8_t real[6] = { 0xa4, 0xbb, 0xcc, 0xdd, 0xee, 0xff };
+    static const uint8_t bss[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    uint8_t pseudo[6];
+    uint8_t frame[64];
+    uint8_t b[128];
+    struct ppc_record r;
+    struct ppc_air_frame f;
+    struct ppc_rtap rt;
+    const struct ppc_air_bss *e;
+    uint32_t n;
+    int i;
+
+    check("review: the tables allocate", ppc_air_init(&a) == 0);
+    ppc_air_set_key(&a, key);
+    ppc_air_pseudonym(key, real, pseudo);
+
+    /* 1. A VHT RTS whose TA carries the bandwidth-signalling bit: the
+     * station's address with bit 0 set. It is no group address; before the
+     * fix it was kept as sent. */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0xb4; /* RTS */
+    frame[2] = 0x2c;
+    memcpy(frame + 4, bss, 6);
+    memcpy(frame + 10, real, 6);
+    frame[10] |= 0x01u;
+    n = rt8(b, frame, 16);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("review: a bandwidth-signalling TA is pseudonymised, its bit kept",
+          f.len >= 24 && f.bytes[18] == (pseudo[0] | 0x01u) && memcmp(f.bytes + 19, pseudo + 1, 5) == 0);
+    check("review: no five octets of the real TA are left in the copy", !memmem(f.bytes, f.len, real + 1, 5));
+    check("review: the row's source is the station's pseudonym, as its other frames have it",
+          memcmp(r.src, pseudo, 6) == 0);
+
+    /* ...and an access point's own bandwidth-signalling TA stays as sent. */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x80; /* beacon */
+    memset(frame + 4, 0xff, 6);
+    memcpy(frame + 10, bss, 6);
+    memcpy(frame + 16, bss, 6);
+    frame[24 + 8] = 0x64; /* interval 100 TU */
+    frame[24 + 10] = 0x01;
+    frame[24 + 12] = 0x00; /* SSID */
+    frame[24 + 13] = 0x04;
+    memcpy(frame + 24 + 14, "TEST", 4);
+    n = rt8(b, frame, 24 + 18);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    ppc_air_account(&a, &r, &f, 1, 0);
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0xb4;
+    memcpy(frame + 4, real, 6);
+    frame[4] = 0x02; /* some station's RA: pseudonymised, not checked here */
+    memcpy(frame + 10, bss, 6);
+    frame[10] |= 0x01u;
+    n = rt8(b, frame, 16);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("review: an access point's bandwidth-signalling TA stays as sent",
+          f.bytes[18] == (bss[0] | 0x01u) && memcmp(f.bytes + 19, bss + 1, 5) == 0);
+
+    /* 2. A control wrapper carrying an RTS: the carried TA at offset 16. */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x74; /* control wrapper */
+    memcpy(frame + 4, bss, 6);
+    frame[10] = 0xb4; /* carried: RTS */
+    memcpy(frame + 16, real, 6);
+    n = rt8(b, frame, 22);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("review: a control wrapper's carried TA is pseudonymised",
+          f.len >= 30 && memcmp(f.bytes + 24, pseudo, 6) == 0 && !memmem(f.bytes, f.len, real, 6));
+
+    /* 3. A beacon with the order bit (+HTC): its interval from after the
+     * HT control. */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x80;
+    frame[1] = 0x80; /* order: an HT control follows the header */
+    memset(frame + 4, 0xff, 6);
+    memcpy(frame + 10, bss, 6);
+    frame[10] = 0x06;
+    memcpy(frame + 16, frame + 10, 6);
+    memset(frame + 28, 0x00, 8); /* timestamp */
+    frame[28 + 8] = 0x64;        /* interval 100 TU */
+    frame[28 + 10] = 0x01;
+    frame[28 + 12] = 0x00;
+    frame[28 + 13] = 0x02;
+    memcpy(frame + 28 + 14, "HT", 2);
+    n = rt8(b, frame, 28 + 16);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    ppc_air_account(&a, &r, &f, 2, 1000);
+    e = ppc_air_find_bss(&a, frame + 16);
+    check("review: a beacon with an HT control: its interval is read after it", e && e->bint == 100);
+
+    /* 4. More present words than the walk follows: no field is read from
+     * where the words go on (a flags byte with FCS there would cut four
+     * bytes of the frame). */
+    memset(b, 0, sizeof(b));
+    b[2] = 48;
+    for (i = 0; i < 9; i++) {
+        b[4 + 4 * i + 3] = 0x80;
+    }
+    b[4] = 0x02;  /* flags present in word 0 */
+    b[36] = 0x10; /* the ninth word's low octet: FCS, if read as flags */
+    check("review: nine present words: partial, and no flags read from the ninth",
+          ppc_rtap_parse(b, 48, &rt) == 0 && rt.partial && !rt.has_flags);
+    ppc_air_free(&a);
+}
+
 int main(void)
 {
     test_radiotap();
+    test_review_findings();
     test_pseudonyms();
     test_neighbourhood();
     test_keep_and_cuts();

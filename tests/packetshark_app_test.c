@@ -984,9 +984,19 @@ static void air_journey(void)
     a = app_priv;
     CHECK("AIR: the simulator offers its AIR stand-in", shown("air0") && shown("SIMULATED NEIGHBOURHOOD · AIR"));
     CHECK("AIR: never chosen by default (rule 22)", strcmp(chosen_iface(), "synth0") == 0 && shown("Capture filter"));
+    CHECK("AIR: Ethernet's PRIVACY words before AIR is chosen",
+          containing_in(app_body, "payload only for DNS") != NULL && containing_in(app_body, "pseudonym") == NULL);
     tap("air0");
     CHECK("AIR: chosen by a tap, the third row is the channel plan",
           strcmp(chosen_iface(), "air0") == 0 && shown("Channels") && shown("SURVEY 2.4 + 5 GHZ"));
+    CHECK("AIR: PRIVACY speaks of pseudonyms and probe names, not Ethernet's payload (rules 24 to 26)",
+          containing_in(app_body, "only by pseudonym") != NULL &&
+              containing_in(app_body, "names devices search for") != NULL &&
+              containing_in(app_body, "payload only for DNS") == NULL);
+    tap("synth0");
+    CHECK("AIR: PRIVACY back to Ethernet's words when Ethernet is chosen again",
+          containing_in(app_body, "payload only for DNS") != NULL && containing_in(app_body, "pseudonym") == NULL);
+    tap("air0");
     tap("SURVEY 2.4 + 5 GHZ");
     CHECK("AIR: the plan cycles", shown("2.4 GHZ 1 6 11") && a->air_plan == 1);
     shot("air-setup");

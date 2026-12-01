@@ -321,8 +321,13 @@ static int talk(struct tuner *t, const uint8_t *req, size_t len, uint16_t *famil
             }
             if (family && h->nlmsg_type == GENL_ID_CTRL) {
                 const uint8_t *p = (const uint8_t *)NLMSG_DATA(h) + GENL_HDRLEN;
-                size_t plen = h->nlmsg_len - NLMSG_LENGTH(GENL_HDRLEN);
+                size_t plen;
                 unsigned k;
+
+                if (h->nlmsg_len < NLMSG_LENGTH(GENL_HDRLEN)) {
+                    continue; /* too short to hold its own header */
+                }
+                plen = h->nlmsg_len - NLMSG_LENGTH(GENL_HDRLEN);
 
                 for (k = 0; k < 64 && plen >= NLA_HDRLEN; k++) {
                     const struct nlattr *a = (const struct nlattr *)(const void *)p;
@@ -352,6 +357,17 @@ static uint64_t ms_since(const struct timespec *a)
 
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (uint64_t)(now.tv_sec - a->tv_sec) * 1000u + (uint64_t)((now.tv_nsec - a->tv_nsec) / 1000000);
+}
+
+/* The adapter gone ends the capture at once; a channel the driver or the
+ * regulatory domain refuses is skipped for one dwell, and only a whole
+ * round of refusals (at least SET_FAILS_MAX) ends it. Before, three
+ * refusals of one channel, retried at once, ended the capture. */
+int tune_fail_ends(int rc, int fails, unsigned plan_n)
+{
+    int round = plan_n > SET_FAILS_MAX ? (int)plan_n : SET_FAILS_MAX;
+
+    return rc == -ENODEV || fails >= round;
 }
 
 static int tune_to(struct tuner *t, unsigned idx)
@@ -491,7 +507,11 @@ static int setup(struct tuner *t, const char *iface)
         say("err netlink nl80211 not found");
         return -1;
     }
-    /* A monitor interface left by a helper that was killed outright. */
+    /* A monitor interface left beside the adapter's own (a restore that
+     * deleted nothing). A tuner killed outright leaves psk-mon0 and no
+     * adapter interface; that is not reached here, and only reloading the
+     * driver (S42doors-usbwifi restart) or a replug puts it back
+     * (WIFI_MONITOR.md, limitations). */
     if (if_nametoindex(TUNE_MON_IFNAME)) {
         len = tune_msg_del_iface(m, sizeof(m), t->family, ++t->seq, if_nametoindex(TUNE_MON_IFNAME));
         talk(t, m, len, NULL);
@@ -624,6 +644,8 @@ int capture_tune_main(int argc, char **argv)
     struct tuner t;
     struct sigaction sa;
     char plan_text[PPC_AIR_PLAN_TEXT];
+    sigset_t hold;
+    sigset_t waiting;
     int fails = 0;
 
     if (argc != 4 || !ppc_iface_ok(argv[2])) {
@@ -641,6 +663,15 @@ int capture_tune_main(int argc, char **argv)
     sigaction(SIGTERM, &sa, NULL);
     sigaction(SIGINT, &sa, NULL);
     signal(SIGPIPE, SIG_IGN);
+    /* SIGTERM and SIGINT are held until the wait in ppoll, which lets them
+     * in: one that comes between the check of stop_flag and the wait is
+     * not lost (a single-channel plan has no time-out to notice it). */
+    sigemptyset(&hold);
+    sigaddset(&hold, SIGTERM);
+    sigaddset(&hold, SIGINT);
+    sigprocmask(SIG_BLOCK, &hold, &waiting);
+    sigdelset(&waiting, SIGTERM);
+    sigdelset(&waiting, SIGINT);
     prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0);
 #if POS_CAPTURE_TEST_HOOKS
     {
@@ -679,7 +710,7 @@ int capture_tune_main(int argc, char **argv)
         }
         ts.tv_sec = (time_t)(left / 1000u);
         ts.tv_nsec = (long)(left % 1000u) * 1000000L;
-        rc = ppoll(&p, 1, t.plan.n > 1 ? &ts : NULL, NULL);
+        rc = ppoll(&p, 1, t.plan.n > 1 ? &ts : NULL, &waiting);
         if (rc < 0) {
             if (errno == EINTR) {
                 continue;
@@ -695,13 +726,20 @@ int capture_tune_main(int argc, char **argv)
             }
             continue;
         }
-        if (tune_to(&t, (t.at + 1u) % t.plan.n) != 0) {
-            if (++fails >= SET_FAILS_MAX) {
+        {
+            unsigned next = (t.at + 1u) % t.plan.n;
+
+            rc = tune_to(&t, next);
+            if (rc == 0) {
+                fails = 0;
+                continue;
+            }
+            if (tune_fail_ends(rc, ++fails, t.plan.n)) {
                 say("err tune the channel could not be changed");
                 break;
             }
-        } else {
-            fails = 0;
+            t.at = next;
+            clock_gettime(CLOCK_MONOTONIC, &t.since);
         }
     }
     restore(&t);

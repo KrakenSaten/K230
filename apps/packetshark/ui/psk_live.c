@@ -772,6 +772,19 @@ static void build_status(struct psk_app *a, lv_obj_t *p)
 
 static const char *const opt_key[4] = { "Stored bytes", "Stop after", "Capture filter", "Promiscuous mode" };
 
+/* The PRIVACY panel's words: Ethernet's (ADR-016 rule 7) and AIR's
+ * (amendment 4, rules 24 to 26), set by psk_paint_options for the chosen
+ * interface. */
+static const char priv_ether[] =
+    "Packets stay in memory on this device and are discarded when you leave, unless you save "
+    "them. Nothing is sent anywhere. HEADERS keeps addresses, ports and protocol fields; "
+    "payload only for DNS, DHCP, ARP, ICMP and NTP.";
+static const char priv_air[] =
+    "Frames stay in memory on this device and are discarded when you leave, unless you save "
+    "them. Nothing is sent anywhere. Nearby devices appear only by pseudonym; networks by the "
+    "name and address they broadcast. HEADERS keeps radiotap, 802.11 headers and management "
+    "frames, without the network names devices search for; no data payload.";
+
 static void build_setup(struct psk_app *a, lv_obj_t *p)
 {
     lv_obj_t *opts;
@@ -839,11 +852,7 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
     psk_set_hidden(lv_obj_get_child(a->opt_row[3], 2), true);
 
     priv = panel(a->setup_r, "PRIVACY", NULL);
-    wrapping(priv,
-             "Packets stay in memory on this device and are discarded when you leave, unless you save "
-             "them. Nothing is sent anywhere. HEADERS keeps addresses, ports and protocol fields; "
-             "payload only for DNS, DHCP, ARP, ICMP and NTP.",
-             POS_STYLE_TEXT_SECONDARY);
+    a->priv_text = wrapping(priv, priv_ether, POS_STYLE_TEXT_SECONDARY);
 
     /* The saved captures (M8, ADR-016 rule 10): how many, and the way to
      * their list. */
@@ -1686,9 +1695,11 @@ void psk_paint_options(struct psk_app *a)
          * listens (ADR-016 amendment 4, rule 28) */
         psk_text(a->opt_key[2], "Channels");
         psk_text(a->opt_val[2], psk_air_plan_label(a->air_plan));
+        psk_text(a->priv_text, priv_air);
     } else {
         psk_text(a->opt_key[2], "Capture filter");
         psk_text(a->opt_val[2], psk_cfilter_label(a->cfilter));
+        psk_text(a->priv_text, priv_ether);
     }
     psk_text(a->opt_val[3], "OFF");
 }

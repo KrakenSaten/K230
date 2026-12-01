@@ -97,10 +97,12 @@ int ppc_rtap_parse(const uint8_t *b, uint32_t n, struct ppc_rtap *rt)
             break;
         }
         if (nw == RT_WORDS_MAX) {
-            /* more words than this walk follows: read the fields of none
-             * past them, since their sizes cannot be known */
+            /* more words than this walk follows: where the fields begin is
+             * not known (the words go on), so no field is read at all */
+            rt->words = (uint8_t)nw;
+            rt->present0 = present[0];
             rt->partial = 1;
-            break;
+            return 0;
         }
     }
     rt->words = (uint8_t)nw;
@@ -537,7 +539,8 @@ static void header_of(unsigned type, unsigned sub, unsigned fl, struct hdr *h)
         case 13: /* ACK */
             h->hl = 10;
             break;
-        case 7: /* control wrapper: RA, then the carried frame's fields */
+        case 7: /* control wrapper: RA, then the carried frame's fields
+                 * (wrapper_of places them, from the carried frame control) */
             h->hl = 10;
             break;
         case 10: /* PS-poll: addr1 is the BSSID */
@@ -583,6 +586,36 @@ static void header_of(unsigned type, unsigned sub, unsigned fl, struct hdr *h)
     default:
         h->hl = 10;
         break;
+    }
+}
+
+/* A control wrapper (control subtype 7) carries another control frame:
+ * after its own frame control, duration and RA come the carried frame's
+ * control (2) and an HT control (4), then the carried frame's fields after
+ * its own Address 1. For a carried frame with a second address (RTS, BAR,
+ * BA, PS-Poll, beamforming report poll, NDP announcement: its TA; CF-End:
+ * the BSSID) that address is at offset 16, and the header is 22 bytes.
+ * Without this the carried TA would be kept as sent (rule 24). */
+static void wrapper_of(const uint8_t *f, uint32_t fl, struct hdr *h)
+{
+    unsigned ctype;
+    unsigned csub;
+
+    if (fl < 12) {
+        return;
+    }
+    ctype = (f[10] >> 2) & 0x03u;
+    csub = (f[10] >> 4) & 0x0fu;
+    h->hl = 16;
+    if (ctype != PPC_AIR_T_CTRL || csub == 12 || csub == 13 || csub == 7) {
+        return; /* CTS, ACK, or nothing this knows: no second address */
+    }
+    h->hl = 22;
+    h->addr[1] = 16;
+    if (csub == 14 || csub == 15) {
+        h->bssid = 16;
+    } else {
+        h->ta = 16;
     }
 }
 
@@ -790,6 +823,8 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
     unsigned fcfl;
     uint8_t bssid[6];
     int has_bssid = 0;
+    uint8_t bw;        /* this address is a bandwidth signalling TA */
+    int bw_ta = 0;     /* the TA was one, and is now a pseudonym */
     int i;
     uint32_t rate = 0;
     int8_t rssi = 0;
@@ -896,6 +931,9 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
     }
     r->cls = (uint8_t)air_class(type, sub, fcfl);
     header_of(type, sub, fcfl, &h);
+    if (type == PPC_AIR_T_CTRL && sub == 7) {
+        wrapper_of(f, fl, &h);
+    }
     if (h.bssid >= 0 && (uint32_t)h.bssid + 6 <= fl) {
         memcpy(bssid, f + h.bssid, 6);
         has_bssid = !is_group(bssid) && memcmp(bssid, zero6, 6) != 0;
@@ -919,13 +957,28 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
             break;
         }
         m = f + h.addr[i];
+        bw = 0;
+        if (type == PPC_AIR_T_CTRL && h.addr[i] == h.ta && is_group(m)) {
+            /* A control frame's TA with the group bit set is a bandwidth
+             * signalling TA (VHT and later): an individual address with
+             * that bit set, never a group. It is the station's own address
+             * but for one bit, so it is judged, and pseudonymised, without
+             * it, and the bit is set again on the pseudonym. */
+            bw = 1;
+            m[0] &= (uint8_t)~0x01u;
+        }
         if (is_group(m) || is_ap(a, m, has_bssid ? bssid : NULL)) {
+            m[0] |= (uint8_t)bw;
             continue;
         }
         if (h.addr[i] == h.ta && (m[0] & 0x02u)) {
             r->b |= PPC_AIRF_TA_RANDOM;
         }
         ppc_air_pseudonym(key, m, m);
+        if (bw) {
+            bw_ta = 1;
+            m[0] |= 0x01u;
+        }
         if (h.addr[i] == h.ta) {
             r->b |= PPC_AIRF_TA_PSEUDO;
         }
@@ -938,6 +991,9 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
     }
     if (h.ta >= 0 && (uint32_t)h.ta + 6 <= fl) {
         memcpy(r->src, f + h.ta, 6);
+        if (bw_ta) {
+            r->src[0] &= (uint8_t)~0x01u; /* the station's pseudonym, as its other frames have it */
+        }
         if (has_bssid && memcmp(f + h.ta, bssid, 6) == 0) {
             r->b |= PPC_AIRF_TA_AP;
         } else if (!(r->b & PPC_AIRF_TA_PSEUDO) && !is_group(f + h.ta)) {
@@ -1190,9 +1246,10 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
             }
             if (f->len >= 4) {
                 uint32_t rtl = le16(f->bytes + 2);
+                uint32_t hl = rtl + 1 < f->len && (f->bytes[rtl + 1] & 0x80u) ? 28u : 24u; /* +HTC */
 
-                if (rtl + 24 + 12 <= f->len) {
-                    e->bint = le16(f->bytes + rtl + 24 + 8);
+                if (rtl + hl + 12 <= f->len) {
+                    e->bint = le16(f->bytes + rtl + hl + 8);
                 }
             }
             if (created) {
