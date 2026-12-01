@@ -18,9 +18,10 @@
  *     name, no DHCP host name, no payload byte.
  *   - AIR: a station appears only by its pseudonym (rule 24): a station
  *     entry whose address is not a pseudonym's form is withheld and
- *     counted. A network name never appears, under HEADERS or FULL: only
- *     the session's pseudonym of it (rule 26), its length, and whether it
- *     was hidden.
+ *     counted. A network's name is written as the capture file has it:
+ *     under HEADERS only the session's pseudonym of it (rule 26); under
+ *     FULL, whose confirmation keeps names, the name itself (ADR-016
+ *     amendment 5, owner's decision 2026-12-01). Probed names never.
  *   - WHEN (N1.2) is observation-only: the comparisons' figures, quality and
  *     reasons are written, never a verdict.
  *   - Deterministic: the same tables give the same bytes. No clock is read,

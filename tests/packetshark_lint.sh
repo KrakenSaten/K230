@@ -181,7 +181,8 @@ check "nothing of a packet's bytes, a name or an address reaches the engine: cou
 [ -n "$hits" ] && echo "$hits" | head -5
 # R1.0: the session record's writer. No allocation, no file, no clock, no
 # socket; no text from a packet: a DHCP host name (->name) is never read,
-# a network name (->ssid) only to make its pseudonym, and only the helper
+# a network name (->ssid) only to make its pseudonym under HEADERS or to
+# write it under FULL (amendment 5, owner 2026-12-01), and only the helper
 # links it. Its words are checked at run time (tests/ppc_report_test.c).
 R=$C/ppc_report.c
 hits=$(code $R | grep -nE '\b(malloc|calloc|realloc|free|fopen|open|openat|write|fwrite|printf|fprintf|puts|time|clock_gettime|gettimeofday|localtime|gmtime|socket)\(|#include <(sys/socket|netinet|arpa|unistd|time|fcntl)')
@@ -192,9 +193,11 @@ hits=$(code $R | grep -nE -- '->name\b|qname|->data\b|ppc_store_copy|ppc_dissect
        grep -vF 'k_u64(w, "data", ch[i]->data);')
 check "no host name, DNS name or packet byte reaches the record" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
-hits=$(code $R | grep -nE -- '->ssid\b' | grep -vE 'ppc_air_ssid_pseudonym\(a->key, \(const uint8_t \*\)b->ssid, b->ssid_len, ps\)')
-check "a network name is read only to make its pseudonym (ADR-016 amendment 4, rule 26)" \
-    "$([ -z "$hits" ] && echo 1 || echo 0)"
+hits=$(code $R | grep -nE -- '->ssid\b' | grep -vE 'ppc_air_ssid_pseudonym\(a->key, \(const uint8_t \*\)b->ssid, b->ssid_len, ps\)' |
+       grep -vF 'k_str(w, "name", b->ssid);')
+check "a network name is read only for its pseudonym, or written as a FULL record (amendment 5, rule 33)" \
+    "$([ -z "$hits" ] && [ "$(code $R | grep -cF 'k_str(w, "name", b->ssid);')" = "1" ] &&
+       sed -n -E '/^static void sec_air\(/,/^}/p' $R | grep -q 'in->keep != PPC_KEEP_FULL' && echo 1 || echo 0)"
 hits=$(code $R | grep -nE '"verdict"|ppc_in_verdict_id|\.verdict\b')
 check "WHEN goes into the record without a verdict (N1.2: observation-only)" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(grep -lE 'ppc_report' $A/*.c $A/*.h $A/ui/*.c ui/shell/*.c ui/shell/CMakeLists.txt 2>/dev/null | tr '\n' ' ')

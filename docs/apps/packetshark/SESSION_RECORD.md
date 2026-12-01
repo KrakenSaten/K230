@@ -1,6 +1,6 @@
 # PacketShark R1: the session record and the session summary
 
-**Status: R1.0 and R1.1 implemented, host-tested; not run on a device.** Draft pull request. The persistence rules are proposed as ADR-016 amendment 5 ([../../decisions/ADR-016-amendment-5-session-record.md](../../decisions/ADR-016-amendment-5-session-record.md)), **not accepted**: the owner decides it before merge.
+**Status: R1.0 and R1.1 implemented, host-tested; not run on a device.** Draft pull request. The persistence rules are ADR-016 amendment 5, accepted by the owner on 2026-12-01 ([../../decisions/ADR-016-amendment-5-session-record.md](../../decisions/ADR-016-amendment-5-session-record.md)). The pull request stays a draft until the hardware validation (§6).
 
 A saved capture used to be a `.pcap` and nothing else. Everything PacketShark had worked out about it (how much of the traffic it saw, what the analyses found, the marks and what was seen around them, what it could not see) went with the helper when the app was left. R1 keeps that account:
 
@@ -81,7 +81,7 @@ One JSON object, compact (no whitespace), integers only, keys in a fixed order, 
 
 ### 3.6 `limitations`
 
-Words, in this order, each present only when it applies: `one_interface` (always), `replayed_source` or `switch_port_view` (Ethernet, not promiscuous: broadcast, multicast and this device's own traffic), `air_channel_hopping`, `air_stations_pseudonymous`, `air_network_names_pseudonymous`, `air_no_conclusions`, `headers_only`, `capture_filter`, `frames_lost`, `losses_unknown`, `counted_only`, `held`, `packets_expired`, `bytes_expired`, `analysis_unavailable`, `tables_full`, `observation_history_incomplete`, `marks_replaced`, `clock_not_set`, `clock_stepped`. A consumer that does not know a word shows it as it is.
+Words, in this order, each present only when it applies: `one_interface` (always), `replayed_source` or `switch_port_view` (Ethernet, not promiscuous: broadcast, multicast and this device's own traffic), `air_channel_hopping`, `air_stations_pseudonymous`, `air_network_names_pseudonymous` (HEADERS only), `air_no_conclusions`, `headers_only`, `capture_filter`, `frames_lost`, `losses_unknown`, `counted_only`, `held`, `packets_expired`, `bytes_expired`, `analysis_unavailable`, `tables_full`, `observation_history_incomplete`, `marks_replaced`, `clock_not_set`, `clock_stepped`. A consumer that does not know a word shows it as it is.
 
 ### 3.7 `findings`
 
@@ -104,7 +104,7 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 - `stations` (at most 64 by frames then pseudonym): `pseudonym` (`0e:…`), `randomised`, `bssid` (the access point it was seen with, `null` none), `freq_mhz`, the three signal figures, `frames`, `bytes`, `probes`, `joins`, `leaves`, `first_ms`, `last_ms`.
 - `channels` (every channel with frames or listening time, by frequency): `freq_mhz`, `channel`, `frames`, `bytes`, `beacons`, `management`, `data`, `airtime_us`, `dwell_ms`, `rssi_max_dbm`.
 
-**A network's name is never in the record**, under HEADERS or FULL: `ssid.pseudonym` is the session's pseudonym of it, the same letters a HEADERS export writes into the `.pcap` (ADR-016 amendment 4, rule 26), so the record and the file agree on which frames share a network. A hidden network has `hidden: true`, `length: 0`, `pseudonym: null`. (The pseudonym is made from the name as the table holds it, where a byte that is not printable ASCII is a `.`; for such a name the record's pseudonym can differ from the file's. Names of printable ASCII, the common case, match: `tests/pos_capture_record_test.sh` checks it.)
+**A network's name is in the record as its capture file has it.** `ssid` is `{hidden, length, pseudonym, name}`. Under HEADERS, `pseudonym` is the session's pseudonym of the name, the same letters the HEADERS export writes into the `.pcap` (ADR-016 amendment 4, rule 26), so the record and the file agree on which frames share a network, and `name` is `null`. Under FULL, whose own confirmation keeps names in the `.pcap`, `name` is the name and `pseudonym` is `null` (ADR-016 amendment 5, rule 33, the owner's decision of 2026-12-01). A hidden network has `hidden: true`, `length: 0`, both `null`. A probe request's name is never in the record. (The pseudonym is made from the name as the table holds it, where a byte that is not printable ASCII is a `.`; for such a name the record's pseudonym can differ from the file's. Names of printable ASCII, the common case, match: `tests/pos_capture_record_test.sh` checks it.)
 
 ### 3.10 `marks`
 
@@ -117,7 +117,7 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 
 ### 3.11 `privacy`
 
-What the record leaves out, said in the record: `packet_text: "none"`, `host_names: "withheld"`, `network_names` (`"none"` for Ethernet, `"pseudonyms"` for AIR), `stations` (`"addresses"` or `"pseudonyms"`), `stations_withheld` (AIR entries that were not a pseudonym's form and were not written; 0 in every capture so far), `verdicts: "none"`.
+What the record leaves out, said in the record: `packet_text: "none"`, `host_names: "withheld"`, `network_names` (`"none"` for Ethernet, `"pseudonyms"` for AIR under HEADERS, `"names"` under FULL), `stations` (`"addresses"` or `"pseudonyms"`), `stations_withheld` (AIR entries that were not a pseudonym's form and were not written; 0 in every capture so far), `verdicts: "none"`.
 
 ### 3.12 Evidence references
 
@@ -170,7 +170,7 @@ Nothing of R1 has run on a device. The plan, for the owner to schedule; it insta
 1. **Ethernet, eth0.** START, a minute of ordinary traffic, MARK, renew the DHCP lease on another device, STOP. The summary appears; its figures match LIVE's. SAVE. Both files in `/root/Captures`, owned by `pos-capture` (65532), 0600; the record opens in a JSON viewer; `capture_packets` equals `tcpdump -r … | wc -l`; three `in_file` references, opened in Wireshark by frame number, are the packets the app showed.
 2. **Wi-Fi, wlan0 (managed).** The same, shorter.
 3. **AIR, the RTL8822BU on its gate plan, HEADERS.** START (confirmation), STOP, SAVE. `grep` the record for the lab network's name and for the owner's phone's real MAC: neither is there; the record's pseudonym for the lab network is in the `.pcap` (`strings`).
-4. **AIR, FULL.** As 3: the record still holds no name.
+4. **AIR, FULL.** As 3, except that the record names the lab network as the FULL `.pcap` does (`ssid.name`), and still holds no real station address and no probed name.
 5. **Filter.** `Seccomp: 2` throughout; no `FILTERED (SIG 31)`; `dmesg` has no audit record for the helper.
 6. **A full folder.** On the unit, `fallocate` a file in `/root` until less than the reserve is free: SAVE refuses with NOT ENOUGH FREE STORAGE, and nothing is left.
 7. **Delete.** From the saved captures' sheet: both files go.
@@ -181,7 +181,6 @@ Unit A and Unit B were not touched for this work.
 
 ## 7. Open items
 
-- **ADR-016 amendment 5** is proposed, not accepted (owner).
-- **Owner questions** (in the amendment): whether a FULL AIR record may name networks (now: never); whether DHCP host names may be added to an Ethernet record (now: never); whether the record should carry a checksum of its `.pcap` (now: count and size only).
+- **ADR-016 amendment 5** was accepted by the owner on 2026-12-01: FULL records name networks; no DHCP host names; no checksum of the `.pcap` for now (a later, separately reviewed step).
 - A capture killed outright mid-save can leave part files, as before R1; a later cleanup of `.capture-*.part` at START would remove them.
 - No consumer reads the record yet: the companion and a desktop viewer are later work.

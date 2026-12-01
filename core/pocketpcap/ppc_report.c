@@ -656,7 +656,9 @@ static void sec_limitations(struct jw *w, const struct ppc_report_in *in, const 
             v_str(w, "air_channel_hopping");
         }
         v_str(w, "air_stations_pseudonymous");
-        v_str(w, "air_network_names_pseudonymous");
+        if (in->keep != PPC_KEEP_FULL) {
+            v_str(w, "air_network_names_pseudonymous");
+        }
         v_str(w, "air_no_conclusions");
     }
     if (in->keep != PPC_KEEP_FULL) {
@@ -1083,21 +1085,28 @@ static void sec_air(struct jw *w, const struct ppc_report_in *in, unsigned *with
 
         open_(w, '{');
         k_mac(w, "bssid", b->bssid);
-        /* The network's name never: the session's pseudonym of it, as a
-         * HEADERS export writes it (rule 26), its length, and whether the
-         * network hid it. */
+        /* The network's name as its capture file has it (ADR-016
+         * amendment 5, rule 33, owner's decision 2026-12-01): under
+         * HEADERS the session's pseudonym of it, as the export writes it
+         * (rule 26); under FULL, whose own confirmation keeps names, the
+         * name as the table holds it (printable ASCII, others '.'). Its
+         * length, and whether the network hid it. */
         k_obj(w, "ssid");
         k_bool(w, "hidden", b->hidden || b->ssid_len == 0);
         k_u64(w, "length", b->ssid_len);
-        key(w, "pseudonym");
-        if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID) {
+        if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID && in->keep != PPC_KEEP_FULL) {
             uint8_t ps[PPC_AIR_SSID + 1];
 
             ppc_air_ssid_pseudonym(a->key, (const uint8_t *)b->ssid, b->ssid_len, ps);
             ps[b->ssid_len] = '\0';
-            v_str(w, (const char *)ps);
+            k_str(w, "pseudonym", (const char *)ps);
+            k_null(w, "name");
+        } else if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID) {
+            k_null(w, "pseudonym");
+            k_str(w, "name", b->ssid);
         } else {
-            v_null(w);
+            k_null(w, "pseudonym");
+            k_null(w, "name");
         }
         close_(w, '}');
         k_str(w, "security", ppc_air_sec_name(b->sec));
@@ -1499,7 +1508,7 @@ int ppc_report_write(const struct ppc_report_in *in, char *buf, size_t cap)
     k_obj(&w, "privacy");
     k_str(&w, "packet_text", "none");
     k_str(&w, "host_names", "withheld");
-    k_str(&w, "network_names", in->air ? "pseudonyms" : "none");
+    k_str(&w, "network_names", !in->air ? "none" : in->keep == PPC_KEEP_FULL ? "names" : "pseudonyms");
     k_str(&w, "stations", in->air ? "pseudonyms" : "addresses");
     k_u64(&w, "stations_withheld", withheld);
     k_str(&w, "verdicts", "none");

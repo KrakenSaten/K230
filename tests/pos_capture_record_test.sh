@@ -11,8 +11,9 @@
 # evidence reference is consistent with the file (a packet in the file has a
 # frame number inside it and, when nothing expired, exactly its place; a
 # packet gone has none); a capture whose buffer turned says what expired; an
-# AIR record holds no network name and no real station address under HEADERS
-# or FULL, and its pseudonym of a name is the one the saved file carries; an
+# AIR record holds no real station address and never a probed name; under HEADERS
+# no network name, its pseudonym being the one the saved file carries, and
+# under FULL the names, as its file has them (amendment 5); an
 # empty capture saves nothing and writes no record; a save cut short by quit
 # leaves no file and no part file, and one killed outright leaves no record
 # without its capture; a record that cannot be written (a full disk, an I/O
@@ -181,18 +182,21 @@ for keep in headers full; do
     check "air $keep: a record of the AIR capture" \
         "$([ -n "$rec" ] && [ "$(field medium "$T/ra-$keep")" = "air" ] && [ "$(field keep "$T/ra-$keep")" = "$keep" ] &&
            [ "$(field refs_bad "$T/ra-$keep")" = "0" ] && echo 1 || echo 0)"
-    check "air $keep: no network name in the record" \
-        "$(! grep -q -e 'DOORS-LAB' -e 'Cafe Guest' -e 'HOME-NETWORK' "$SV/$rec" && echo 1 || echo 0)"
+    check "air $keep: never a probed network name in the record" \
+        "$(! grep -q 'HOME-NETWORK' "$SV/$rec" && echo 1 || echo 0)"
     check "air $keep: no real station address in the record" "$([ "$(real_sta "$SV/$rec")" = "0" ] && echo 1 || echo 0)"
     check "air $keep: stations by pseudonym ($(field stations "$T/ra-$keep"))" \
         "$([ "$(field stations "$T/ra-$keep")" = "12" ] && [ "$(field stations_pseudo "$T/ra-$keep")" = "1" ] && echo 1 || echo 0)"
     if [ "$keep" = "headers" ]; then
+        check "air headers: no network name in the record" \
+            "$(! grep -q -e 'DOORS-LAB' -e 'Cafe Guest' "$SV/$rec" && echo 1 || echo 0)"
         check "air headers: each name's pseudonym is the one the saved file carries ($(field pseudonyms_in_file "$T/ra-$keep") of $(field pseudonyms "$T/ra-$keep"))" \
             "$([ "$(field pseudonyms "$T/ra-$keep")" -gt 0 ] 2> /dev/null &&
                [ "$(field pseudonyms_in_file "$T/ra-$keep")" = "$(field pseudonyms "$T/ra-$keep")" ] && echo 1 || echo 0)"
     else
-        check "air full: the file keeps the names (its own confirmation), the record does not" \
-            "$(grep -q 'DOORS-LAB' "$SV/$pcap" && ! grep -q 'DOORS-LAB' "$SV/$rec" && echo 1 || echo 0)"
+        check "air full: the record names networks as its FULL file does (amendment 5, owner 2026-12-01)" \
+            "$(grep -q 'DOORS-LAB' "$SV/$pcap" && grep -q '"name":"DOORS-LAB"' "$SV/$rec" &&
+               grep -q '"network_names":"names"' "$SV/$rec" && echo 1 || echo 0)"
     fi
     rm -rf "$SV"
 done

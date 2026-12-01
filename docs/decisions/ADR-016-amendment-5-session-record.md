@@ -1,10 +1,13 @@
 # ADR-016 amendment 5: the session record SAVE writes
 
-Status: **Proposed** (2026-12-01). **Not accepted:** ADR-016 says a change to
-its rules "is a change to this ADR and needs the owner again". This is that
-change, kept in its own file as amendments 1 and 4 were. Until the owner
-accepts it, the draft pull request that implements it (PacketShark R1) is
-not to be merged.
+Status: **Accepted**, 2026-12-01, by the product owner, with the owner's
+answers to its questions applied (below; proposed the same day). Binding
+for PacketShark's session record from that date. ADR-016 says a change to
+its rules "is a change to this ADR and needs the owner again"; this is that
+change, kept in its own file as amendments 1 and 4 were. Acceptance is of
+the rules; the implementation (PacketShark R1, draft pull request #199) is
+host-tested only and stays a draft until its hardware validation
+(`docs/apps/packetshark/SESSION_RECORD.md` §6).
 Date: 2026-12-01
 Deciders: product owner (final), AI engineering partner (author)
 Depends on: ADR-016 with amendments 1 to 4; the design
@@ -78,9 +81,14 @@ Rules 1 to 30 of ADR-016 and amendments 1 to 4 stand. In particular:
 - No text taken from a packet: no DNS name, no DHCP host name, no payload
   byte, no free text of any kind. Its strings are its own words, the
   helper's version, the file's stem and a plain interface name.
-- No network name, under HEADERS **or FULL**: an access point's name is the
-  session's pseudonym of it, the one a HEADERS export writes into the
-  `.pcap` (rule 26), its length, and whether it was hidden.
+- No network name under HEADERS: an access point's name is the session's
+  pseudonym of it, the one a HEADERS export writes into the `.pcap`
+  (rule 26), its length, and whether it was hidden. **Under FULL** the
+  record names access points as its FULL `.pcap` does, by that capture's
+  own confirmation (rule 25): the name as the helper's table holds it
+  (printable ASCII, other bytes `.`), and no pseudonym (owner's decision,
+  2026-12-01). The save sheet says so.
+- Never a probed network name (a probe request's), under either mode.
 - No real station address under AIR. A station entry that is not in a
   pseudonym's form is withheld and counted, never written (defence in depth:
   the tables hold pseudonyms only, rule 24).
@@ -125,21 +133,24 @@ Rules 1 to 30 of ADR-016 and amendments 1 to 4 stand. In particular:
   - **A pseudonym of a name made from the table's copy.** The table keeps a
     network's name with every byte that is not printable ASCII as `.`; the
     record's pseudonym is made from that copy, so for such a name it can
-    differ from the one in the `.pcap`. The name itself is never written.
+    differ from the one in the `.pcap`. Under HEADERS the name itself is
+    never written.
+  - **A FULL AIR record names nearby networks**, phone hotspots carrying
+    personal names included, in a small file that is easy to pass on. The
+    FULL `.pcap` beside it already holds them by the same confirmation.
   - **Part files after a kill.** As before.
 
-## Questions for the owner
+## The owner's decisions (2026-12-01), as applied
 
-1. **FULL and network names.** A FULL AIR capture's `.pcap` holds names by
-   its own confirmation. The record never does. Keep that (proposed), or
-   let a FULL record name networks?
-2. **DHCP host names.** They are in a HEADERS `.pcap` (rule 7) and on the
-   network overview. The record leaves them out (proposed). Add them for
-   Ethernet?
-3. **Integrity.** The record names its `.pcap` by name, packet count and
-   size. Add a SHA-256 of the file (a hash implementation would be new code
-   in the helper)?
-4. **Accept rules 31 to 35** as written, or with changes.
+1. **FULL and network names: yes.** A FULL AIR record names networks as its
+   FULL `.pcap` does (rule 33 as written above). HEADERS records keep the
+   pseudonym only.
+2. **DHCP host names: no.** The record carries no text from a packet;
+   Ethernet devices and leases appear by address only.
+3. **Integrity: not now.** The record names its `.pcap` by name, packet
+   count and size. A SHA-256 of the file is a later, separately reviewed
+   step (new code in the helper).
+4. **Rules 31 to 35 accepted** with the answers above.
 
 ## Evidence
 
@@ -157,4 +168,6 @@ Rules 1 to 30 of ADR-016 and amendments 1 to 4 stand. In particular:
 
 | Date | Event | By |
 | --- | --- | --- |
-| 2026-12-01 | Proposed with PacketShark R1 (draft pull request) | AI engineering partner |
+| 2026-12-01 | Proposed with PacketShark R1 (draft pull request KrakenSaten/K230#199) | AI engineering partner |
+| 2026-12-01 | Owner's answers: FULL records name networks; no DHCP host names; no checksum for now. Rule 33 rewritten for FULL and applied in the writer, its tests and the save sheet | product owner (decisions), AI engineering partner (text) |
+| 2026-12-01 | **Accepted** with those answers | product owner |

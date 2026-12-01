@@ -7,7 +7,8 @@
  * every analysis, and an AIR capture; the same tables give the same bytes;
  * evidence references say in_file, not_in_file or expired as the buffer has
  * it; nothing the record must never hold is in it (an AIR station's real
- * address, a network name under HEADERS or FULL, a DHCP host name, a WHEN
+ * address, a network name under HEADERS (FULL keeps names, amendment 5), a
+ * probed name, a DHCP host name, a WHEN
  * verdict); a station entry that is not a pseudonym is withheld and counted;
  * with every table full the record still fits PPC_REPORT_MAX, and a buffer
  * one byte short is refused whole, leaving nothing; the record's file name
@@ -619,21 +620,33 @@ static void test_air(int full)
                     strstr(buf, "\"ethernet\":null") && strstr(buf, "\"access_points\":{\"total\":6"));
     snprintf(what, sizeof(what), "%s: rule 24: no real station address", tag);
     check(what, !has_real_sta(buf));
-    snprintf(what, sizeof(what), "%s: rule 26: no network name, not even a probed one", tag);
-    check(what, !strstr(buf, "DOORS-LAB") && !strstr(buf, "Cafe Guest") && !strstr(buf, "HOME-NETWORK") &&
-                    !strcasestr(buf, "doors-lab"));
-    ppc_air_ssid_pseudonym(x.a.key, (const uint8_t *)"DOORS-LAB", 9, ps);
-    snprintf(want, sizeof(want), "\"length\":9,\"pseudonym\":\"%.9s\"", (const char *)ps);
-    snprintf(what, sizeof(what), "%s: the name is the session's pseudonym of it, as the export writes it", tag);
-    check(what, strstr(buf, want) != NULL);
-    snprintf(what, sizeof(what), "%s: a hidden network stays hidden, without a pseudonym", tag);
-    check(what, strstr(buf, "\"ssid\":{\"hidden\":true,\"length\":0,\"pseudonym\":null}") != NULL);
+    snprintf(what, sizeof(what), "%s: never a probed network name", tag);
+    check(what, !strstr(buf, "HOME-NETWORK"));
+    if (!full) {
+        snprintf(what, sizeof(what), "%s: rule 26: no network name", tag);
+        check(what, !strstr(buf, "DOORS-LAB") && !strstr(buf, "Cafe Guest") && !strcasestr(buf, "doors-lab") &&
+                        strstr(buf, "\"network_names\":\"pseudonyms\"") &&
+                        strstr(buf, "\"air_network_names_pseudonymous\""));
+        ppc_air_ssid_pseudonym(x.a.key, (const uint8_t *)"DOORS-LAB", 9, ps);
+        snprintf(want, sizeof(want), "\"length\":9,\"pseudonym\":\"%.9s\",\"name\":null", (const char *)ps);
+        snprintf(what, sizeof(what), "%s: the name is the session's pseudonym of it, as the export writes it", tag);
+        check(what, strstr(buf, want) != NULL);
+    } else {
+        /* ADR-016 amendment 5 (owner, 2026-12-01): FULL keeps names, as its file does */
+        snprintf(what, sizeof(what), "%s: the names, as the FULL file has them, and no pseudonym", tag);
+        check(what, strstr(buf, "\"length\":9,\"pseudonym\":null,\"name\":\"DOORS-LAB\"") &&
+                        strstr(buf, "\"name\":\"Cafe Guest\"") && strstr(buf, "\"network_names\":\"names\"") &&
+                        !strstr(buf, "\"air_network_names_pseudonymous\""));
+    }
+    snprintf(what, sizeof(what), "%s: a hidden network stays hidden, with neither", tag);
+    check(what, strstr(buf, "\"ssid\":{\"hidden\":true,\"length\":0,\"pseudonym\":null,\"name\":null}") != NULL);
     snprintf(what, sizeof(what), "%s: stations by pseudonym (0e:), the randomised flagged", tag);
     check(what, strstr(buf, "\"stations\":{\"total\":12,") && strstr(buf, "\"pseudonym\":\"0e:") &&
                     strstr(buf, "\"randomised\":true"));
     snprintf(what, sizeof(what), "%s: the AIR limitations, and no conclusion", tag);
-    check(what, strstr(buf, "\"air_channel_hopping\",\"air_stations_pseudonymous\",\"air_network_names_pseudonymous\","
-                            "\"air_no_conclusions\"") != NULL &&
+    check(what, strstr(buf, full ? "\"air_channel_hopping\",\"air_stations_pseudonymous\",\"air_no_conclusions\""
+                                 : "\"air_channel_hopping\",\"air_stations_pseudonymous\","
+                                   "\"air_network_names_pseudonymous\",\"air_no_conclusions\"") != NULL &&
                     strstr(buf, "\"findings\":[]"));
     snprintf(what, sizeof(what), "%s: the mark's AIR observations, by pseudonym or BSSID", tag);
     check(what, strstr(buf, "\"counts\":{\"air_ap_new\":") && strstr(buf, "\"when\":null"));
