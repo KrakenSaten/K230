@@ -3,6 +3,7 @@
  * protocol and the cache, docs/apps/RIFT.md "MAP" for what is shown).
  *
  *   pos-browser tiles --cache DIR --out DIR --url TEMPLATE [--fake] [--ca-file FILE]
+ *   pos-browser tiles --out DIR --pack FILE [--pack FILE ...]
  *
  * stdin and stdout are a socketpair to the shell, as for `session`. It
  * lives as long as RIFT's MAP has its basemap on: it leaves on `quit`, when
@@ -19,6 +20,16 @@
  * refusal by the server (403, 429, 5xx) or a TLS failure for BACKOFF_SERVER_MS:
  * kept tiles are still shown meanwhile.
  *
+ * PACK MODE (--pack, ADR-009 Amendment 2) answers the same protocol from
+ * ATLAS tile packs on the card (core/web/web_atp.h) instead of a tile
+ * server: no fetcher is started, no socket is ever opened, nothing is
+ * cached and nothing is written but the decoded pictures. A pack is as
+ * untrusted as a tile server's answer, so it is read and decoded here, not
+ * in the shell. Up to PACKS_MAX packs, the first that holds a tile giving
+ * it; up to OVERZOOM_MAX levels past a pack's closest zoom a tile is cut
+ * from its ancestor and enlarged, so the map does not go blank one press of
+ * "+" past the pack. Each pack is announced after hello (see web_tiles.h).
+ *
  * Logs carry counts and the tile server's host, never a tile's coordinates
  * (they say where the reader is looking).
  *
@@ -27,6 +38,7 @@
  */
 #define _GNU_SOURCE
 #include "pocketlog/pocketlog.h"
+#include "web/web_atp.h"
 #include "web/web_fetch.h"
 #include "web/web_image.h"
 #include "web/web_proto.h"
@@ -55,6 +67,13 @@
 #define USER_AGENT "DOORS-RIFT/" POCKETOS_VERSION " (Doors mesh client basemap; +https://github.com/KrakenSaten/K230)"
 #define BACKOFF_NET_MS 30000
 #define BACKOFF_SERVER_MS 60000
+/* Pack mode: the packs one session reads, how far past a pack's closest
+ * zoom its tiles are enlarged, and the decoded ancestors kept for that (one
+ * ancestor is cut into up to 64 tiles: decoded once, not 64 times). */
+#define PACKS_MAX 4
+#define OVERZOOM_MAX 3
+#define PARENTS_MAX 4
+#define TILE_PIXELS ((size_t)WEB_TILE_SIZE * WEB_TILE_SIZE)
 
 int pos_browser_tiles(int argc, char **argv);
 
@@ -109,6 +128,23 @@ struct tiles {
     unsigned slot;              /* picture file names */
     unsigned served;
     unsigned fetched;
+
+    /* Pack mode. pack[i] is the i-th --pack; fd < 0 when it was refused. */
+    bool pack_mode;
+    const char *pack_path[PACKS_MAX];
+    struct web_atp pack[PACKS_MAX];
+    int npack;
+    int packs_open;
+    struct parent {
+        int pack;
+        int z;
+        int x;
+        int y;
+        uint16_t *px;           /* NULL: free */
+        unsigned used;
+    } parent[PARENTS_MAX];
+    unsigned parent_clock;
+    unsigned enlarged;
 };
 
 /* ---- lines ---------------------------------------------------------------------- */
@@ -332,15 +368,12 @@ static void learn(struct tiles *t, struct web_tile_result *r)
     }
 }
 
-static void answer(struct tiles *t, const struct want *w, struct web_tile_result *r)
+/* Answered now, under the gen in force; a later entry for the same tile in
+ * a want that replaced the one it was asked under is done. */
+static void settle(struct tiles *t, const struct want *w)
 {
-    struct web_pixels px;
-    enum web_image_err e;
-    char name[WEB_FILE_NAME_MAX];
     int i;
 
-    /* Answered now, under the gen in force; a later entry for the same
-     * tile in a want that replaced the one it was asked under is done. */
     for (i = t->next; i < t->nwant; i++) {
         if (t->want[i].z == w->z && t->want[i].x == w->x && t->want[i].y == w->y) {
             memmove(&t->want[i], &t->want[i + 1], (size_t)(t->nwant - i - 1) * sizeof(t->want[0]));
@@ -348,6 +381,15 @@ static void answer(struct tiles *t, const struct want *w, struct web_tile_result
             break;
         }
     }
+}
+
+static void answer(struct tiles *t, const struct want *w, struct web_tile_result *r)
+{
+    struct web_pixels px;
+    enum web_image_err e;
+    char name[WEB_FILE_NAME_MAX];
+
+    settle(t, w);
     if (r->source == WEB_TILE_NONE) {
         say("notile\t%d\t%d\t%d\t%d\t%s", t->gen, w->z, w->x, w->y, r->why);
         return;
@@ -409,6 +451,233 @@ static void one(struct tiles *t, const struct want *w)
     web_tile_result_free(&r);
 }
 
+/* ---- pack mode: tiles from ATLAS packs on the card ---------------------------------- */
+
+/* One tile of a pack, decoded: exactly a tile of pixels, malloc'd, or NULL
+ * with *why ("outside": the pack has no such tile; "broken", "format",
+ * "memory": it has, and it is not a picture this helper can show). */
+static uint16_t *pack_tile(struct tiles *t, int pi, int z, int x, int y, const char **why)
+{
+    struct web_atp *p = &t->pack[pi];
+    unsigned char *body = NULL;
+    size_t len = 0;
+    uint16_t *out = NULL;
+
+    *why = "outside";
+    if (p->fd < 0 || web_atp_read(p, z, x, y, &body, &len) != 0) {
+        return NULL;
+    }
+    if (p->format == WEB_ATP_RGB565) {
+        *why = "broken";
+        if (len == TILE_PIXELS * 2 && (out = malloc(TILE_PIXELS * sizeof(uint16_t))) != NULL) {
+            size_t i;
+
+            /* Little-endian in the file, whatever this machine is. */
+            for (i = 0; i < TILE_PIXELS; i++) {
+                out[i] = (uint16_t)(body[2 * i] | (body[2 * i + 1] << 8));
+            }
+        }
+    } else {
+        struct web_pixels px;
+        enum web_image_err e = web_image_decode(body, len, 0, WEB_TILE_SIZE, WEB_TILE_SIZE, TILE_PIXELS, &px);
+
+        if (e != WEB_IMAGE_OK) {
+            *why = e == WEB_IMAGE_FORMAT ? "format" : e == WEB_IMAGE_MEMORY ? "memory" : "broken";
+        } else if (px.w != WEB_TILE_SIZE || px.h != WEB_TILE_SIZE) {
+            *why = "broken"; /* a pack's tiles are 256 x 256, as its header said */
+            free(px.px);
+        } else {
+            out = px.px;
+        }
+    }
+    free(body);
+    return out;
+}
+
+/* A pack's closest tile over (z, x, y)'s place, decoded and kept for the
+ * tiles beside it: the pixels are the cache's, not the caller's. */
+static const uint16_t *pack_parent(struct tiles *t, int pi, int z, int x, int y, const char **why)
+{
+    struct parent *slot = &t->parent[0];
+    uint16_t *px;
+    int i;
+
+    for (i = 0; i < PARENTS_MAX; i++) {
+        struct parent *c = &t->parent[i];
+
+        if (c->px && c->pack == pi && c->z == z && c->x == x && c->y == y) {
+            c->used = ++t->parent_clock;
+            return c->px;
+        }
+        if (!c->px || (slot->px && c->used < slot->used)) {
+            slot = c;
+        }
+    }
+    px = pack_tile(t, pi, z, x, y, why);
+    if (!px) {
+        return NULL;
+    }
+    free(slot->px);
+    slot->pack = pi;
+    slot->z = z;
+    slot->x = x;
+    slot->y = y;
+    slot->px = px;
+    slot->used = ++t->parent_clock;
+    return px;
+}
+
+static void parents_free(struct tiles *t)
+{
+    int i;
+
+    for (i = 0; i < PARENTS_MAX; i++) {
+        free(t->parent[i].px);
+        t->parent[i].px = NULL;
+    }
+}
+
+/* The part of an ancestor a tile d levels closer covers - its (sx, sy)-th
+ * 2^-d of each side - enlarged to a whole tile, bilinear, sampling the
+ * ancestor's own pixels past the part's edge so neighbouring tiles join
+ * without a seam. */
+static uint16_t *enlarge(const uint16_t *src, int d, int sx, int sy)
+{
+    uint16_t *out = malloc(TILE_PIXELS * sizeof(uint16_t));
+    int span = WEB_TILE_SIZE >> d; /* source pixels to a side */
+    int ox;
+    int oy;
+
+    if (!out) {
+        return NULL;
+    }
+    for (oy = 0; oy < WEB_TILE_SIZE; oy++) {
+        /* The source position of this pixel's centre, in 1/256ths. */
+        int fy = ((sy * span) << 8) + ((((2 * oy + 1) << 8) >> (d + 1))) - 128;
+        int y0;
+        int y1;
+        int wy;
+
+        fy = fy < 0 ? 0 : fy > ((WEB_TILE_SIZE - 1) << 8) ? ((WEB_TILE_SIZE - 1) << 8) : fy;
+        y0 = fy >> 8;
+        y1 = y0 + 1 < WEB_TILE_SIZE ? y0 + 1 : y0;
+        wy = fy & 255;
+        for (ox = 0; ox < WEB_TILE_SIZE; ox++) {
+            int fx = ((sx * span) << 8) + ((((2 * ox + 1) << 8) >> (d + 1))) - 128;
+            int x0;
+            int x1;
+            int wx;
+            unsigned a;
+            unsigned b;
+            unsigned c;
+            unsigned e;
+            unsigned r;
+            unsigned g;
+            unsigned bl;
+
+            fx = fx < 0 ? 0 : fx > ((WEB_TILE_SIZE - 1) << 8) ? ((WEB_TILE_SIZE - 1) << 8) : fx;
+            x0 = fx >> 8;
+            x1 = x0 + 1 < WEB_TILE_SIZE ? x0 + 1 : x0;
+            wx = fx & 255;
+            a = src[y0 * WEB_TILE_SIZE + x0];
+            b = src[y0 * WEB_TILE_SIZE + x1];
+            c = src[y1 * WEB_TILE_SIZE + x0];
+            e = src[y1 * WEB_TILE_SIZE + x1];
+#define MIX(shift, mask)                                                                               \
+    ((((((a >> (shift)) & (mask)) * (256 - wx) + ((b >> (shift)) & (mask)) * wx) * (256 - wy) +         \
+       (((c >> (shift)) & (mask)) * (256 - wx) + ((e >> (shift)) & (mask)) * wx) * wy) +                 \
+      32768) >>                                                                                         \
+     16)
+            r = MIX(11, 31u);
+            g = MIX(5, 63u);
+            bl = MIX(0, 31u);
+#undef MIX
+            out[oy * WEB_TILE_SIZE + ox] = (uint16_t)((r << 11) | (g << 5) | bl);
+        }
+    }
+    return out;
+}
+
+/* One tile in pack mode: from the first pack that holds it, or enlarged
+ * from the first pack whose closest zoom is within OVERZOOM_MAX of it. No
+ * network, no cache: web_tile_get is never called in this mode. */
+static void pack_one(struct tiles *t, const struct want *w)
+{
+    const char *why = t->packs_open ? "zoom" : "nopack";
+    const char *source = "pack";
+    uint16_t *px = NULL;
+    char name[WEB_FILE_NAME_MAX];
+    struct web_pixels out;
+    int i;
+
+    for (i = 0; i < t->npack && !px; i++) {
+        const struct web_atp *p = &t->pack[i];
+        const char *tw = "outside";
+
+        if (p->fd < 0) {
+            continue;
+        }
+        if (w->z >= p->min_zoom && w->z <= p->max_zoom) {
+            px = pack_tile(t, i, w->z, w->x, w->y, &tw);
+        } else if (w->z > p->max_zoom && w->z - p->max_zoom <= OVERZOOM_MAX) {
+            int d = w->z - p->max_zoom;
+            const uint16_t *parent = pack_parent(t, i, p->max_zoom, w->x >> d, w->y >> d, &tw);
+
+            if (parent) {
+                px = enlarge(parent, d, w->x & ((1 << d) - 1), w->y & ((1 << d) - 1));
+                tw = "memory";
+                source = "over";
+            }
+        } else {
+            continue; /* further out, or much further in, than this pack goes */
+        }
+        /* A tile that is there and cannot be shown outweighs one that is
+         * just not there, and either outweighs a zoom no pack reaches. */
+        if (!px && (strcmp(why, "zoom") == 0 || strcmp(why, "outside") == 0)) {
+            why = tw;
+        }
+    }
+    settle(t, w);
+    if (!px) {
+        say("notile\t%d\t%d\t%d\t%d\t%s", t->gen, w->z, w->x, w->y, why);
+        return;
+    }
+    out.px = px;
+    out.w = WEB_TILE_SIZE;
+    out.h = WEB_TILE_SIZE;
+    snprintf(name, sizeof(name), "%d-%u.rgb565", t->gen, t->slot++);
+    if (write_pixels(t, name, &out) != 0) {
+        say("notile\t%d\t%d\t%d\t%d\tstore", t->gen, w->z, w->x, w->y);
+    } else {
+        /* A pack's tile does not expire: held for as long as a copy may be. */
+        say("tile\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\t-\t%lld", t->gen, w->z, w->x, w->y, out.w, out.h, name, source,
+            (long long)WEB_TILE_MAX_AGE_S);
+        t->served++;
+        t->enlarged += strcmp(source, "over") == 0 ? 1u : 0u;
+    }
+    free(px);
+}
+
+/* Open every --pack and say what each is, or why it is not used. */
+static void packs_open(struct tiles *t)
+{
+    int i;
+
+    for (i = 0; i < t->npack; i++) {
+        struct web_atp *p = &t->pack[i];
+        char why[16];
+
+        if (web_atp_open(p, t->pack_path[i], why, sizeof(why)) != 0) {
+            LOG_WARN("rift tiles: pack %d refused: %s", i, why);
+            say("nopack\t%d\t%s", i, why);
+            continue;
+        }
+        t->packs_open++;
+        say("pack\t%d\t%d\t%d\t%d\t%u\t%d\t%d\t%d\t%d\t%d", i, p->format, p->min_zoom, p->max_zoom, (unsigned)p->count,
+            p->have_bounds ? 1 : 0, p->west, p->south, p->east, p->north);
+    }
+}
+
 /* ---- the session ---------------------------------------------------------------------- */
 
 static bool private_dir(const char *dir)
@@ -420,7 +689,8 @@ static bool private_dir(const char *dir)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: pos-browser tiles --cache DIR --out DIR --url TEMPLATE [--fake] [--ca-file FILE]\n");
+    fprintf(stderr, "usage: pos-browser tiles --cache DIR --out DIR --url TEMPLATE [--fake] [--ca-file FILE]\n"
+                    "       pos-browser tiles --out DIR --pack FILE [--pack FILE ...]\n");
     return 2;
 }
 
@@ -448,11 +718,17 @@ int pos_browser_tiles(int argc, char **argv)
             t.url = argv[++i];
         } else if (strcmp(argv[i], "--ca-file") == 0 && i + 1 < argc) {
             t.ca_file = argv[++i];
+        } else if (strcmp(argv[i], "--pack") == 0 && i + 1 < argc && t.npack < PACKS_MAX) {
+            t.pack_path[t.npack++] = argv[++i];
         } else {
             return usage();
         }
     }
-    if (!t.url || web_tile_url(t.url, 0, 0, 0, probe, sizeof(probe)) < 0 || !t.out_dir) {
+    t.pack_mode = t.npack > 0;
+    /* One or the other: a session that reads packs has no tile server, no
+     * cache and no network at all. */
+    if (t.pack_mode ? (t.url || cache_dir || t.fake || t.ca_file || !t.out_dir)
+                    : (!t.url || web_tile_url(t.url, 0, 0, 0, probe, sizeof(probe)) < 0 || !t.out_dir)) {
         return usage();
     }
     memset(&sa, 0, sizeof(sa));
@@ -464,6 +740,34 @@ int pos_browser_tiles(int argc, char **argv)
     if (!private_dir(t.out_dir)) {
         LOG_WARN("rift tiles: picture directory refused");
         return 2;
+    }
+    if (t.pack_mode) {
+        LOG_INFO("rift tiles: pack session start, %d pack(s)", t.npack);
+        say("hello\t%d\tpack%s%s", WEB_TILE_PROTO_VERSION, web_image_formats()[0] ? ",img:" : "",
+            web_image_formats());
+        packs_open(&t);
+        t.idle_sent = true;
+        while (!term && !t.quit) {
+            struct want w;
+
+            if (t.next >= t.nwant) {
+                if (!t.idle_sent) {
+                    say("idle\t%d", t.gen);
+                    t.idle_sent = true;
+                }
+                read_commands(&t, -1);
+                continue;
+            }
+            w = t.want[t.next++];
+            pack_one(&t, &w);
+            read_commands(&t, 0);
+        }
+        for (i = 0; i < t.npack; i++) {
+            web_atp_close(&t.pack[i]);
+        }
+        parents_free(&t);
+        LOG_INFO("rift tiles: pack session end, %u shown, %u of them enlarged", t.served, t.enlarged);
+        return 0;
     }
     if (!cache_dir || web_tile_cache_open(&t.cache, cache_dir, 0, 0) != 0) {
         /* Shown, never kept: every tile is asked for each time it is

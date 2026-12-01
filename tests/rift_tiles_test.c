@@ -6,7 +6,10 @@
  * fake network - tiles taken, an answer for a view that has gone dropped
  * and never shown, a cancel, offline with and without kept tiles, a server
  * error, the memory bound, and the helper's whole life: stopped, killed,
- * restarted, missing.
+ * restarted, missing. And the same client on ATLAS map packs (ADR-009
+ * Amendment 2): which provider MAP uses, the packs found on a card, tiles
+ * read from a pack with no tile server named at all, tiles enlarged past a
+ * pack's closest zoom, the edge of a pack, and packs that cannot be read.
  *
  * Usage: rift_tiles_test <path to pos-browser>
  *
@@ -14,7 +17,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #define _GNU_SOURCE
+#include "atp_fixture.h"
 #include "rift_map.h"
+#include "rift_mapsrc.h"
+#include "rift_store.h"
 #include "rift_tiles.h"
 
 #include <dirent.h>
@@ -686,6 +692,325 @@ static void freshness(void)
     rift_tiles_stop(&t);
 }
 
+/* ---- ATLAS map packs (ADR-009 Amendment 2) ------------------------------------------ */
+
+static void make_pack(const char *atlas, const char *id, const struct atp_fixture *f, char *path, size_t len)
+{
+    char dir[700];
+
+    snprintf(dir, sizeof(dir), "%s/%s", atlas, id);
+    mkdir(atlas, 0755);
+    mkdir(dir, 0755);
+    snprintf(path, len, "%s/%s", dir, RIFT_ATLAS_PACK_FILE);
+    if (f) {
+        atp_fixture_write(path, f);
+    }
+}
+
+/* The helper's command line, its NULs as spaces. */
+static void cmdline_of(pid_t pid, char *out, size_t len)
+{
+    char path[64];
+    FILE *f;
+    size_t n = 0;
+    size_t i;
+
+    out[0] = '\0';
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+    f = fopen(path, "rb");
+    if (!f) {
+        return;
+    }
+    n = fread(out, 1, len - 1, f);
+    fclose(f);
+    for (i = 0; i < n; i++) {
+        out[i] = out[i] ? out[i] : ' ';
+    }
+    out[n] = '\0';
+}
+
+static void sources(void)
+{
+    struct rift_prefs p;
+    char text[RIFT_STORE_FILE_MAX];
+
+    check("source: no choice, no pack, basemap never turned on: the graticule",
+          rift_map_source_for(RIFT_MAP_CHOICE_AUTO, 0, 0) == RIFT_MAP_GRID);
+    check("source: no choice and a pack on the card: the pack (nothing is fetched)",
+          rift_map_source_for(RIFT_MAP_CHOICE_AUTO, 0, 1) == RIFT_MAP_ATLAS);
+    check("source: a pack is preferred over the network a reader allowed before",
+          rift_map_source_for(RIFT_MAP_CHOICE_AUTO, 1, 2) == RIFT_MAP_ATLAS);
+    check("source: basemap=1 from before this build, and no pack: OpenStreetMap, as it was",
+          rift_map_source_for(RIFT_MAP_CHOICE_AUTO, 1, 0) == RIFT_MAP_OSM);
+    check("source: the graticule chosen stays the graticule, pack or not",
+          rift_map_source_for(RIFT_MAP_CHOICE_GRID, 1, 3) == RIFT_MAP_GRID);
+    check("source: OpenStreetMap chosen stays OpenStreetMap, pack or not",
+          rift_map_source_for(RIFT_MAP_CHOICE_OSM, 1, 3) == RIFT_MAP_OSM);
+    check("source: ATLAS chosen and the pack gone: the graticule, never the network",
+          rift_map_source_for(RIFT_MAP_CHOICE_ATLAS, 1, 0) == RIFT_MAP_GRID &&
+              rift_map_source_for(RIFT_MAP_CHOICE_ATLAS, 0, 1) == RIFT_MAP_ATLAS);
+
+    rift_prefs_defaults(&p);
+    check("source: no choice by default, and none written",
+          p.map_source == RIFT_MAP_CHOICE_AUTO && rift_prefs_format(&p, text, sizeof(text)) > 0 &&
+              strstr(text, RIFT_PREF_MAP_SOURCE) == NULL);
+    check("source: a choice is read", rift_prefs_parse(&p, "map_source=atlas\n") == 0 &&
+                                          p.map_source == RIFT_MAP_CHOICE_ATLAS);
+    check("source: and written", rift_prefs_format(&p, text, sizeof(text)) > 0 && strstr(text, "map_source=atlas\n"));
+    check("source: a word this build could not have written is refused, and the choice kept",
+          rift_prefs_parse(&p, "map_source=mapbox\n") == 64 && p.map_source == RIFT_MAP_CHOICE_ATLAS);
+    check("source: every choice goes round", rift_map_choice_parse(rift_map_choice_name(RIFT_MAP_CHOICE_GRID)) ==
+                                                     RIFT_MAP_CHOICE_GRID &&
+                                                 rift_map_choice_parse(rift_map_choice_name(RIFT_MAP_CHOICE_OSM)) ==
+                                                     RIFT_MAP_CHOICE_OSM &&
+                                                 rift_map_choice_parse("") == -1);
+}
+
+static void packs(void)
+{
+    /* Oslo: 2 x 2 tiles at zoom 10 from 541/297, and the same ground at 11 and 12. */
+    struct atp_fixture oslo = { WEB_ATP_RGB565, 10, 12, 541, 297, 2, { 105200000, 598600000, 109800000, 601200000 } };
+    struct atp_fixture fake = { WEB_ATP_PNG, 8, 9, 100, 60, 1, { 0, 0, 0, 0 } };
+    struct rift_tiles_config c;
+    struct rift_tiles t;
+    struct rift_atlas found;
+    struct rift_map_tile a[RIFT_MAP_TILES_MAX];
+    const struct rift_pack_info *k;
+    const uint16_t *px;
+    const char *why = "";
+    char atlas[640];
+    char empty[640];
+    char good[700];
+    char bad[700];
+    char png[700];
+    char other[700];
+    char line[2048];
+    char cache[700];
+    bool stale = true;
+    pid_t pid;
+    int kept;
+    int i;
+
+    snprintf(atlas, sizeof(atlas), "%s/atlas", root);
+    snprintf(empty, sizeof(empty), "%s/no-atlas", root);
+    snprintf(cache, sizeof(cache), "%s/rift/tiles", state);
+    make_pack(atlas, "oslo-nordmarka-night-z10-12", &oslo, good, sizeof(good));
+    make_pack(atlas, "broken-outdoor-z1-2", NULL, bad, sizeof(bad));
+    {
+        FILE *f = fopen(bad, "wb");
+
+        fputs("ATLASTP1 and then nothing a pack has", f);
+        fclose(f);
+    }
+    make_pack(atlas, ".hidden", &oslo, other, sizeof(other));
+    make_pack(atlas, "has space", &oslo, other, sizeof(other));
+    make_pack(atlas, "no-pack-here", NULL, other, sizeof(other));
+    make_pack(atlas, "linked", NULL, other, sizeof(other));
+    check("packs: (a link made for the test)", symlink(good, other) == 0);
+
+    /* ---- what is found on the card ---- */
+    setenv(RIFT_ATLAS_ENV, empty, 1);
+    check("packs: a card with no atlas folder has none", rift_atlas_scan(&found, state) == 0 && found.count == 0);
+    setenv(RIFT_ATLAS_ENV, atlas, 1);
+    check("packs: <root>/<id>/tiles.atp is a pack; a hidden folder, a name with a space, a folder without the "
+          "file and a tiles.atp that is a link are not",
+          rift_atlas_scan(&found, state) == 2 && found.more == 0);
+    check("packs: found by name, each with its file", strcmp(found.pack[0].id, "broken-outdoor-z1-2") == 0 &&
+                                                          strcmp(found.pack[1].id, "oslo-nordmarka-night-z10-12") == 0 &&
+                                                          strcmp(found.pack[1].path, good) == 0);
+    check("packs: a pack named for ATLAS's night style is a dark map, another is not",
+          rift_atlas_id_dark(found.pack[1].id) && !rift_atlas_id_dark(found.pack[0].id));
+    check("packs: an id is letters, digits, dot, dash and underscore",
+          rift_atlas_id_ok("oslo_1.2-night") && !rift_atlas_id_ok("") && !rift_atlas_id_ok("..") &&
+              !rift_atlas_id_ok("a/b") && !rift_atlas_id_ok("a b"));
+    for (i = 0; i < 6; i++) {
+        char id[32];
+
+        snprintf(id, sizeof(id), "zz-extra-%d", i);
+        make_pack(atlas, id, &oslo, other, sizeof(other));
+    }
+    check("packs: no more than RIFT_TILES_PACKS_MAX are used, the first by name, and the rest counted",
+          rift_atlas_scan(&found, state) == RIFT_TILES_PACKS_MAX && found.more == 4 &&
+              strcmp(found.pack[0].id, "broken-outdoor-z1-2") == 0 &&
+              strcmp(found.pack[2].id, "zz-extra-0") == 0);
+    unsetenv(RIFT_ATLAS_ENV);
+    {
+        char own[700];
+        char mine[700];
+
+        snprintf(own, sizeof(own), "%s/rift", state);
+        mkdir(own, 0755);
+        snprintf(own, sizeof(own), "%s/rift/atlas", state);
+        make_pack(own, "home-night-z10-12", &oslo, mine, sizeof(mine));
+        check("packs: with no override RIFT's own state directory is looked in",
+              rift_atlas_scan(&found, state) >= 1 && strcmp(found.pack[0].path, mine) == 0);
+        unlink(mine);
+    }
+
+    /* ---- tiles from a pack ---- */
+    memset(&c, 0, sizeof(c));
+    c.helper = helper;
+    c.runtime = runtime;
+    c.state = state;
+    c.pack[0] = good;
+    c.npack = 1;
+    rift_tiles_init(&t);
+    check("packs: the helper starts on a pack", rift_tiles_start(&t, &c, now_ms()) == 0 && rift_tiles_running(&t) &&
+                                                    rift_tiles_packs(&t) == 1);
+    pid = t.pid;
+    kept = files_in(cache);
+    row(a, 4, 11, 1082, 594);
+    settle(&t, a, 4, 3000);
+    cmdline_of(pid, line, sizeof(line)); /* after its hello: the helper itself, not the fork */
+    check("packs: it is given the pack and no tile server, no cache and no certificates",
+          strstr(line, " tiles ") && strstr(line, "--pack ") && strstr(line, good) && !strstr(line, "--url") &&
+              !strstr(line, "https:") && !strstr(line, "--cache") && !strstr(line, "--fake") &&
+              !strstr(line, "--ca-file"));
+    check("packs: the tiles in view come from the pack", rift_tiles_held(&t) == 4 && t.taken == 4 &&
+                                                             rift_tiles_status(&t, NULL) == RIFT_TILES_SHOWN);
+    px = rift_tiles_pixels(&t, 11, 1083, 594, NULL, &stale);
+    check("packs: each its own picture, pixel for pixel",
+          px && px[255 * 256 + 255] == atp_fixture_colour(11, 1083, 594) && px[0] == atp_fixture_colour(12, 1083, 594));
+    check("packs: and never stale: a pack does not expire", px && !stale);
+    k = rift_tiles_pack(&t, 0);
+    check("packs: the helper said what the pack is: its zooms, its tiles",
+          k && k->said == 1 && k->format == WEB_ATP_RGB565 && k->min_zoom == 10 && k->max_zoom == 12 && k->count == 84);
+    check("packs: and the box it covers", k && k->have_bounds && fabs(k->west - 10.52) < 1e-6 &&
+                                              fabs(k->south - 59.86) < 1e-6 && fabs(k->east - 10.98) < 1e-6 &&
+                                              fabs(k->north - 60.12) < 1e-6);
+    check("packs: nothing was kept in the tile cache", files_in(cache) == kept);
+    check("packs: nor left in the session's directory", files_in(t.out_dir) == 0);
+    {
+        int gen = t.gen;
+
+        rift_tiles_want(&t, a, 4, now_ms() + 30LL * 24 * 3600 * 1000);
+        check("packs: a month on, a tile held is not asked for again", t.gen == gen);
+    }
+
+    /* ---- past the pack's closest zoom: enlarged from it ---- */
+    a[0].z = 13;
+    a[0].x = 4332; /* the top-left quarter of 12/2166/1190 */
+    a[0].y = 2380;
+    a[1].z = 13;
+    a[1].x = 4333; /* its top-right */
+    a[1].y = 2380;
+    a[2].z = 15;
+    a[2].x = 17335; /* three levels in: the last */
+    a[2].y = 9527;
+    settle(&t, a, 3, 3000);
+    px = rift_tiles_pixels(&t, 13, 4332, 2380, NULL, &stale);
+    check("packs: one level past the pack a tile is its parent's quarter, enlarged",
+          rift_tiles_status(&t, NULL) == RIFT_TILES_SHOWN && px &&
+              px[128 * 256 + 128] == atp_fixture_colour(13, 2166, 1190) && !stale);
+    px = rift_tiles_pixels(&t, 13, 4333, 2380, NULL, NULL);
+    check("packs: the quarter beside it the parent's other colour", px &&
+                                                                         px[128 * 256 + 128] == atp_fixture_colour(12, 2166, 1190));
+    check("packs: three levels past it still a picture", rift_tiles_pixels(&t, 15, 17335, 9527, NULL, NULL) != NULL);
+    a[0].z = 16;
+    a[0].x = 34670;
+    a[0].y = 19054;
+    settle(&t, a, 1, 3000);
+    check("packs: four levels past it there is no map, and that is said as a zoom the pack has not",
+          !rift_tiles_pixels(&t, 16, 34670, 19054, NULL, NULL) &&
+              rift_tiles_status(&t, &why) == RIFT_TILES_OUTSIDE && strcmp(why, "zoom") == 0);
+    a[0].z = 9;
+    a[0].x = 270;
+    a[0].y = 148;
+    settle(&t, a, 1, 3000);
+    check("packs: nor further out than the pack goes", rift_tiles_status(&t, &why) == RIFT_TILES_OUTSIDE &&
+                                                           strcmp(why, "zoom") == 0);
+
+    /* ---- the pack's edge ---- */
+    row(a, 3, 11, 1085, 594); /* 1085 is its last column; 1086 and 1087 are east of it */
+    settle(&t, a, 3, 3000);
+    check("packs: at its edge the tiles it has are shown and the rest left to the graticule",
+          rift_tiles_pixels(&t, 11, 1085, 594, NULL, NULL) && !rift_tiles_pixels(&t, 11, 1086, 594, NULL, NULL) &&
+              !rift_tiles_pixels(&t, 11, 1087, 594, NULL, NULL));
+    check("packs: said as outside the pack, not as an error or as offline",
+          rift_tiles_status(&t, &why) == RIFT_TILES_OUTSIDE && strcmp(why, "outside") == 0);
+    check("packs: all of it with the one helper", t.pid == pid && t.starts == 1);
+    rift_tiles_stop(&t);
+    check("packs: stop ends the helper and removes its directory", gone(pid) && dirs_left() == 0 &&
+                                                                       rift_tiles_packs(&t) == 0);
+
+    /* ---- a pack that cannot be read ---- */
+    c.pack[0] = bad;
+    rift_tiles_start(&t, &c, now_ms());
+    row(a, 2, 11, 1082, 594);
+    settle(&t, a, 2, 3000);
+    k = rift_tiles_pack(&t, 0);
+    check("packs: a file that is not a pack is refused by the helper, which says why",
+          k && k->said == -1 && strcmp(k->why, "format") == 0);
+    check("packs: the map says the pack cannot be read; nothing is shown and nothing crashes",
+          rift_tiles_running(&t) && rift_tiles_held(&t) == 0 &&
+              rift_tiles_status(&t, &why) == RIFT_TILES_BAD_PACK && strcmp(why, "format") == 0);
+    rift_tiles_stop(&t);
+
+    c.pack[0] = "/nonexistent/atlas/x/tiles.atp";
+    rift_tiles_start(&t, &c, now_ms());
+    settle(&t, a, 2, 3000);
+    check("packs: a pack that has gone from the card likewise",
+          rift_tiles_status(&t, &why) == RIFT_TILES_BAD_PACK && strcmp(why, "open") == 0);
+    rift_tiles_stop(&t);
+
+    /* ---- several packs: a bad one beside a good one, and encoded pictures ---- */
+    make_pack(atlas, "fake-png-z8-9", &fake, png, sizeof(png));
+    c.pack[0] = bad;
+    c.pack[1] = good;
+    c.pack[2] = png;
+    c.npack = 3;
+    rift_tiles_start(&t, &c, now_ms());
+    row(a, 2, 11, 1082, 594);
+    a[2].z = 9;
+    a[2].x = 200;
+    a[2].y = 120;
+    settle(&t, a, 3, 3000);
+    check("packs: a bad pack beside good ones costs only itself",
+          rift_tiles_pack(&t, 0)->said == -1 && rift_tiles_pack(&t, 1)->said == 1 &&
+              rift_tiles_pack(&t, 2)->said == 1 && rift_tiles_status(&t, NULL) == RIFT_TILES_SHOWN);
+    check("packs: each tile from the pack that holds it, and a pack of encoded pictures is decoded by the helper",
+          rift_tiles_pixels(&t, 11, 1082, 594, NULL, NULL) && rift_tiles_pixels(&t, 9, 200, 120, NULL, NULL) &&
+              rift_tiles_pack(&t, 2)->format == WEB_ATP_PNG && !rift_tiles_pack(&t, 2)->have_bounds);
+    rift_tiles_stop(&t);
+
+    /* ---- a pack that changes under the helper ---- */
+    c.pack[0] = good;
+    c.npack = 1;
+    rift_tiles_start(&t, &c, now_ms());
+    row(a, 2, 11, 1082, 594);
+    settle(&t, a, 2, 3000);
+    check("packs: (the pack is read)", rift_tiles_held(&t) == 2);
+    check("packs: (and then cut short on the card)", truncate(good, WEB_ATP_HEADER_BYTES + 200) == 0);
+    row(a, 2, 12, 2166, 1190);
+    settle(&t, a, 2, 3000);
+    check("packs: a pack cut short under the helper gives no tile, and the helper lives",
+          rift_tiles_running(&t) && !rift_tiles_pixels(&t, 12, 2166, 1190, NULL, NULL) &&
+              rift_tiles_status(&t, NULL) == RIFT_TILES_OUTSIDE);
+    rift_tiles_stop(&t);
+
+    /* ---- a helper that does not know packs is never used for them ---- */
+    {
+        char old[700];
+        FILE *f;
+
+        snprintf(old, sizeof(old), "%s/old-helper", root);
+        f = fopen(old, "w");
+        fputs("#!/bin/sh\nprintf 'hello\\t2\\tnet,img:png\\n'\nexec sleep 30\n", f);
+        fclose(f);
+        chmod(old, 0755);
+        c.helper = old;
+        atp_fixture_write(good, &oslo);
+        rift_tiles_start(&t, &c, now_ms());
+        pid = t.pid;
+        settle(&t, a, 2, 1500);
+        rift_tiles_poll(&t, now_ms());
+        check("packs: a helper that does not say it reads packs is stopped, not asked for tiles",
+              t.gen == 0 && (gone(pid) || !rift_tiles_running(&t) || t.killed));
+        rift_tiles_stop(&t);
+    }
+    check("packs: nothing is left behind", dirs_left() == 0);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
@@ -714,6 +1039,8 @@ int main(int argc, char **argv)
     geometry();
     client();
     freshness();
+    sources();
+    packs();
     {
         char cmd[700];
 

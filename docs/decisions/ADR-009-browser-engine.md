@@ -271,3 +271,109 @@ Evidence:
   only the tile server's addresses, so the helper saw timeouts, not "no
   route"); an unset clock ("CLOCK NOT SET", no request made). Both are
   covered on the host only (tests/web_tiles_test.c, tests/rift_tiles_test.c).
+
+## Amendment 2 (PROPOSED 2026-12-01): ATLAS offline map packs as RIFT's preferred basemap
+
+Status: Proposed on branch `feature/atlas-map-provider`; awaiting the product
+owner. Implemented and host-tested as described; nothing here has run on a
+unit. Until accepted, Amendment 1 stands as written.
+
+Context: Amendment 1 left "offline packs" undecided, and OpenStreetMap's tile
+policy forbids building one from its servers. ATLAS (KrakenSaten/ATLAS) has
+since gained an exporter that renders its own styles - among them **Night**,
+a dark, low-glare cartography - from ODbL data into 256 px Web Mercator XYZ
+tiles and packs them in one indexed file, `tiles.atp` (ATLAS docs/K230.md).
+Such tiles are a Produced Work: they may be carried on a card and shown
+offline with attribution. The owner asked for ATLAS Night to replace the
+standard OpenStreetMap basemap in RIFT's MAP, offline, with the graticule
+kept as the fallback and the isolation of Amendment 1 preserved.
+
+Decision:
+
+- **A pack is read by this ADR's helper, in pack mode**:
+  `pos-browser tiles --out DIR --pack FILE [--pack FILE ...]`
+  (tools/browser/pos_browser_tiles.c, core/web/web_atp.h). A pack is a file
+  from a card or a drive - as untrusted as a tile server's answer - so it is
+  opened, checked and decoded where pictures already are, and the shell
+  still receives only 256 x 256 RGB565 pixels by the protocol of Amendment 1
+  (core/web/web_tiles.h), unchanged but for two lines that say what each
+  pack is. The shell links neither the pack reader nor a decoder
+  (`tests/rift_lint.sh`).
+- **Pack mode has no network.** It is given no URL, no cache directory and
+  no certificate store; it starts no fetcher and calls nothing that could
+  open a socket; `--pack` together with `--url`, `--cache`, `--fake` or
+  `--ca-file` is refused. Nothing is written but the decoded pictures.
+- **A pack is checked whole before any tile is read**: magic, version 1,
+  256 px tiles, a known payload format (PNG, JPEG, raw RGB565), at most
+  2^20 tiles, the index inside the file and before the data, its CRC-32,
+  strictly ascending (z, x, y) order, every entry inside its zoom's grid and
+  inside the file, no payload over 1 MiB. A pack that fails is not used at
+  all and MAP says so; it is never opened through a link. A tile is then
+  found by binary search of the index on disk (20 bytes a probe, no index in
+  memory) and checked again as it is read, since the file may change under
+  the reader.
+- **Bounded as before**: at most 32 decoded tiles (4 MB) in the shell; in
+  the helper one payload, one decoded tile and at most four decoded
+  ancestors (512 KB) at a time. Up to four packs a session.
+- **Past a pack's closest zoom** a tile is cut from its ancestor and
+  enlarged, for three levels (a z10-14 pack is drawn to z17, RIFT's
+  closest); further out than its widest zoom, and past its edge, the
+  graticule shows and MAP says which ("NO MAP AT THIS ZOOM", "PAST THE MAP
+  PACK'S EDGE") - neither is an error and neither is "offline".
+- **Providers, in the order MAP prefers them** (apps/rift/rift_mapsrc.h):
+  an **ATLAS pack** when one is on the device; **OpenStreetMap online**
+  (Amendment 1, unchanged) only by the reader's own choice; the
+  **graticule** always, under either and alone when there is no map. With no
+  choice made, a pack found is shown by itself - it fetches nothing, so the
+  reason BASEMAP was off by default does not apply to it - and otherwise the
+  older `basemap` setting is honoured as before. A reader who chose ATLAS
+  and whose pack has gone gets the graticule, never the network. The choice
+  is `map_source` in prefs.v1; choosing OSM also writes `basemap=1` and any
+  other choice `basemap=0`.
+- **OpenStreetMap online stays, optional.** It is the only map for a place
+  no pack covers, it was accepted and hardware-checked in Amendment 1, and
+  removing it would take a working feature from readers without a pack. It
+  is never the default again.
+- **Where packs are looked for** (`<root>/<pack-id>/tiles.atp`, the layout
+  of ATLAS's ZIP): RIFT's state directory (`<state>/rift/atlas`),
+  `/data/pocketos/maps/atlas`, `/media/usb/atlas`, or `$POCKETOS_ATLAS_DIR`
+  alone when set (tests, the simulator). The shell reads directory names
+  only and refuses a `tiles.atp` that is a link. `manifest.json` and
+  `overlays.json` are not read.
+- **Attribution**: "(c) OpenStreetMap contributors · ATLAS" on the map
+  whenever a pack is the basemap, tiles drawn yet or not, as for OSM.
+- **Scrim**: a pack whose id names ATLAS's dark style ("night") is drawn as
+  it is; any other gets the theme's 40 % scrim, as OSM's tiles do.
+
+Why the helper and not the shell: a PNG or JPEG from a card is exactly the
+input this ADR keeps out of the shell, and the header and index of a pack
+are attacker-controlled offsets into a file. Why not a new helper: pack mode
+is 300 lines beside a decoder, a pixel hand-over and a client that are
+already reviewed. Why not raw RGB565 only (no decoder at all): a z10-14
+region is 100 MB raw and 8 MB as JPEG; raw packs are read too.
+
+Not decided here: reading `overlays.json` (ATLAS waypoints and tracks) onto
+the map; choosing among packs or managing them on the device; getting a
+pack onto a unit other than by copying it; vector maps; any other online
+provider. MapLibre, WebGL and the ATLAS application are not ported and are
+not proposed.
+
+Evidence:
+
+- VERIFIED (host, 2026-12-01): the pack reader against whole packs and 28
+  ways of breaking one, a pack cut short under the reader and 3000 scrambled
+  headers and indexes (tests/web_atp_test.c, 51 checks); the shell-side
+  client against the real helper in pack mode - tiles, enlargement, the
+  edge, unreadable and vanished packs, several packs, a helper without pack
+  mode refused, no tile server on its command line
+  (tests/rift_tiles_test.c, 121 checks); MAP on a pack in both orientations
+  in the simulator (tests/rift_app_test.c, `RIFT_APP_TEST_ONLY=atlas`,
+  57 checks); a pack ATLAS exported (Oslo & Nordmarka, Night, z10-14, JPEG,
+  760 tiles, 8.4 MiB) decoded and drawn by a helper built with libjpeg 9f
+  and libpng 1.6.46 from the SDK's own sources.
+- DOCUMENTED: `/data/pocketos/maps` (docs/STORAGE_PLAN_v0.0.3.md, a
+  proposal) and `/media/usb` (the Files app's root for a USB drive).
+- ASSUMED: decode time and SD-card read latency on the C908; that a unit's
+  card has room for a pack where one of these directories is.
+- Not verified: anything on a unit. See docs/apps/RIFT.md, "What needs
+  hardware".

@@ -84,7 +84,7 @@ struct rift_map_ui {
     int attribution_drawn;
     lv_area_t attribution_at;
     char bm_line[64];
-    char bm_detail[96];
+    char bm_detail[200];
     int legend_in_note;
 
     /* The route builder (ui/rift_route_view.h): its panel in place of the
@@ -269,6 +269,7 @@ static void draw_basemap_words(struct rift_map_ui *u, lv_layer_t *layer, const l
 {
     const lv_font_t *font = lv_obj_get_style_text_font(u->canvas, LV_PART_MAIN);
     int32_t lh = font ? lv_font_get_line_height(font) : 16;
+    const char *whose = rift_basemap_attribution(u->bm);
     int32_t w;
 
     u->attribution_drawn = 0;
@@ -279,8 +280,8 @@ static void draw_basemap_words(struct rift_map_ui *u, lv_layer_t *layer, const l
         text_on(layer, u->canvas, ar->x1 + 12, ar->y1 + 8, u->bm_line,
                 pos_theme_color(POS_COLOR_TEXT_PRIMARY), ar, ar->x2, 1, NULL);
     }
-    w = rift_cell_text_width(u->canvas, RIFT_TILE_ATTRIBUTION) + 2;
-    text_on(layer, u->canvas, ar->x2 - 8 - w, ar->y2 - 6 - lh, RIFT_TILE_ATTRIBUTION,
+    w = rift_cell_text_width(u->canvas, whose) + 2;
+    text_on(layer, u->canvas, ar->x2 - 8 - w, ar->y2 - 6 - lh, whose,
             pos_theme_color(POS_COLOR_TEXT_PRIMARY), ar, ar->x2, 1, &u->attribution_at);
     u->attribution_drawn = 1;
 }
@@ -485,15 +486,17 @@ static void on_basemap(lv_event_t *e)
     struct rift_map_ui *u = lv_event_get_user_data(e);
     struct rift_app *a = u->app;
 
-    /* The reader's choice, kept like the sound settings. Off stops the
-     * helper now; on starts it from the timer, never from this event. */
-    a->prefs.basemap = !rift_basemap_on(u->bm);
-    rift_basemap_set(u->bm, a->prefs.basemap);
+    /* The reader's choice, kept like the sound settings (rift_basemap_toggle
+     * says what on and off are). The helper starts from the timer, never
+     * from this event. */
+    rift_basemap_toggle(u->bm, &a->prefs);
     a->prefs_saved = rift_store_save(&a->prefs) == 0;
     if (!a->prefs_saved) {
         LOG_WARN("rift: the basemap setting could not be stored at %s", rift_store_path());
     }
-    LOG_INFO("rift: basemap %s", a->prefs.basemap ? "on" : "off");
+    LOG_INFO("rift: basemap %s", rift_basemap_on(u->bm)
+                                      ? rift_basemap_source(u->bm) == RIFT_MAP_ATLAS ? "atlas pack" : "openstreetmap"
+                                      : "off");
     lv_obj_invalidate(u->canvas);
     a->refresh_pending = 1;
 }
@@ -573,7 +576,7 @@ lv_obj_t *rift_map_view_create(struct rift_app *app, lv_obj_t *parent)
     traffic = rift_scope_view_button(app, bar); /* TRAFFIC, painted by its panel */
     lv_obj_set_width(traffic, TRAFFIC_W);
     u->bm = rift_basemap_new();
-    rift_basemap_set(u->bm, app->prefs.basemap);
+    rift_basemap_apply(u->bm, &app->prefs);
     u->bm_painted = -1;
     u->bm_button = rift_action(bar, "BASEMAP", 0, 1, on_basemap, u);
     lv_obj_set_flex_grow(u->bm_button, 0);

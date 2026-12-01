@@ -63,6 +63,19 @@
  * fetched over the network. Off unless the reader turned it on. */
 #define RIFT_PREF_BASEMAP "basemap" /* 0|1 */
 #define RIFT_PREF_BASEMAP_DEFAULT 0
+/* Which basemap MAP draws, when the reader has said (rift_mapsrc.h): the
+ * graticule alone, an ATLAS map pack on the card, or OpenStreetMap over the
+ * network. Absent until a choice is made: then MAP shows a pack when one is
+ * there, and otherwise does what `basemap` says, as before this key. Choosing
+ * OSM also writes basemap=1 and any other choice basemap=0, so a build
+ * without this key reads the same answer to "may the network be asked". */
+#define RIFT_PREF_MAP_SOURCE "map_source" /* grid|atlas|osm */
+enum rift_map_choice {
+    RIFT_MAP_CHOICE_AUTO = 0, /* no choice made: not written */
+    RIFT_MAP_CHOICE_GRID,
+    RIFT_MAP_CHOICE_ATLAS,
+    RIFT_MAP_CHOICE_OSM
+};
 /* CONTACTS' favourites (rift_contacts.h): one line per contact, its whole
  * public key as 64 lowercase hex characters - the one identity a node keeps
  * through a rename, a new route or being forgotten and heard again, where a
@@ -85,6 +98,7 @@ struct rift_prefs {
     int mute_count;
     char emoji_recent[RIFT_PREF_EMOJI_RECENT_LEN]; /* "" when none */
     int basemap;  /* 0 or 1 */
+    int map_source; /* enum rift_map_choice */
     char fav[RIFT_PREF_FAV_MAX][RIFT_PREF_FAV_KEY]; /* oldest first */
     int fav_count;
 };
@@ -93,11 +107,17 @@ void rift_prefs_defaults(struct rift_prefs *p);
 
 /* Read the file's text into p, over whatever p held. Returns a mask of the
  * known keys whose value was unusable (1: dm_sound, 2: channel_sound, 4: a
- * channel_mute line, 8: emoji_recent, 16: basemap, 32: a favorite line), which
+ * channel_mute line, 8: emoji_recent, 16: basemap, 32: a favorite line, 64:
+ * map_source), which
  * keep what p had; 0 when everything present was usable. Pure: no I/O. */
 int rift_prefs_parse(struct rift_prefs *p, const char *text);
 /* The file's text. Returns the length, or -1 when out is too small. */
 int rift_prefs_format(const struct rift_prefs *p, char *out, size_t out_len);
+
+/* prefs.v1's word for a map choice ("" for AUTO, which is not written), and
+ * back: -1 for a word this build does not know. */
+const char *rift_map_choice_name(enum rift_map_choice c);
+int rift_map_choice_parse(const char *word);
 
 /* Whether this channel (a conversation key) is muted, and muting it or not.
  * set returns 0, or -1 when the key is not a channel's or the list is full. */

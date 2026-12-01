@@ -406,9 +406,11 @@ and an on-air gate.
 ## MAP
 
 A tab of its own: the nodes that **said where they are**, placed on a dark
-latitude/longitude graticule and, with **BASEMAP** on, over OpenStreetMap's
-map (`rift_map.c` for the geometry, `ui/rift_mapview.c` for the drawing,
-`rift_tiles.c` and `ui/rift_basemap.c` for the basemap).
+latitude/longitude graticule and, with **BASEMAP** on, over a map - an
+**ATLAS map pack** on the card when there is one, else OpenStreetMap's map
+over the network (`rift_map.c` for the geometry, `ui/rift_mapview.c` for the
+drawing, `rift_mapsrc.c` for which map, `rift_tiles.c` and
+`ui/rift_basemap.c` for the basemap).
 
 - **Where the positions come from.** A MeshCore advert may carry the node's
   latitude and longitude (`ADV_LATLON_MASK`, degrees x 1e6); upstream
@@ -448,8 +450,29 @@ map (`rift_map.c` for the geometry, `ui/rift_mapview.c` for the drawing,
 
 ### BASEMAP
 
-**Off unless the reader turns it on**, and kept as their choice
-(`basemap=1` in prefs.v1). Off, MAP is the graticule and nothing is fetched.
+Three providers, in the order MAP prefers them (`rift_mapsrc.h`, ADR-009
+Amendment 2):
+
+1. **An ATLAS map pack on the card** - offline, nothing fetched. See "ATLAS
+   map packs" below. With a pack on the device and no choice made, MAP shows
+   it by itself.
+2. **OpenStreetMap over the network** - only by the reader's own choice,
+   as it has been since ADR-009 Amendment 1, and as the rest of this section
+   describes.
+3. **The graticule** - always there, under either map and alone when there
+   is none.
+
+**BASEMAP** switches between the graticule and the best map there is: the
+pack when one is found, and only with none OpenStreetMap - which that press
+then allows (`basemap=1`). The choice is kept as `map_source` in prefs.v1
+(`grid`, `atlas` or `osm`; absent until a choice is made, when `basemap`
+decides as it did before). A reader who chose the pack and whose pack has
+gone gets the graticule, never the network. With a pack on the card this
+build's bar cannot choose OpenStreetMap instead; `map_source=osm` in
+prefs.v1 does.
+
+**The online map is off unless the reader turns it on**. Off, MAP is the
+graticule and nothing is fetched.
 On, MAP draws **OpenStreetMap's standard tiles** (`tile.openstreetmap.org`,
 under the OSMF tile usage policy) under the graticule's place and the
 markers, with a scrim of the theme's surface over them so the markers and
@@ -488,9 +511,9 @@ names - given a rim and a backdrop on a map - stay legible.
   server or a TLS failure for 60 s.
 - **Attribution.** "© OpenStreetMap contributors" at the map's bottom right,
   over everything, whenever BASEMAP is on - tiles drawn yet or not.
-- **Not here:** other providers (Kartverket's terms for caching are not
-  stated), offline packs and vector maps; each needs the owner's decision
-  and an amendment to ADR-009.
+- **Not here:** other online providers (Kartverket's terms for caching are
+  not stated) and vector maps; each needs the owner's decision and an
+  amendment to ADR-009. Offline packs are ATLAS's, below.
 - **Hardware (unit B, 2026-10-10, shell e9469ab + pos-browser 3f7e3f2):**
   off fetches nothing; on, real OpenStreetMap tiles under the nodes, the
   attribution, node positions, pan, zoom and FIT confirmed by the owner;
@@ -500,6 +523,49 @@ names - given a rim and a backdrop on a map - stay legible.
   first pan after an idle spell used to kill the helper (watchdog), fixed in
   e9469ab. **Not tested on hardware:** Wi-Fi fully off, and an unset clock
   (host tests only).
+
+### ATLAS map packs
+
+MAP's preferred basemap: a region rendered beforehand by ATLAS
+(KrakenSaten/ATLAS, its docs/K230.md) into 256 px Web Mercator tiles - the
+grid and projection MAP already draws on - and packed in one indexed file,
+`tiles.atp`. ATLAS's **Night** style is the one MAP is drawn for: dark,
+low-glare, and legible under the theme's markers with no scrim.
+
+- **Making one.** In ATLAS: the K230 tab, or headless
+  `node tools/k230-export-test.ts --theme night --jpeg --pack-only --z 10-14`.
+  Oslo & Nordmarka at zoom 10-14 is 760 tiles: 8.4 MiB as JPEG, about 68 MiB
+  as PNG, 100 MiB raw. A pack is never in this repository.
+- **Where it goes.** The ZIP's `atlas/<pack-id>/` folder, in one of:
+  RIFT's state directory (`/var/lib/pocketos/rift/atlas/`),
+  `/data/pocketos/maps/atlas/` (DOCUMENTED: docs/STORAGE_PLAN_v0.0.3.md) or
+  `/media/usb/atlas/` (DOCUMENTED: where Files shows a USB drive). Up to four
+  packs are used together, by root and then by name; where two overlap the
+  earlier gives the tile. Only `tiles.atp` is read: `manifest.json` and
+  `overlays.json` are not.
+- **Who reads it.** The tile helper, in pack mode:
+  `pos-browser tiles --out DIR --pack FILE` (core/web/web_atp.h). A pack is
+  as untrusted as a tile server's answer, so the shell still gets only
+  decoded pixels. Pack mode is given no URL, cache or certificates and
+  starts no fetcher: **nothing is fetched and nothing is written** but the
+  decoded pictures, which the shell removes as it reads them.
+- **Checked before use.** Magic, version, tile size, payload format, tile
+  count, the index's place, CRC and order, every entry inside the file and
+  its zoom's grid. A pack that fails is not used: MAP says `MAP PACK
+  UNREADABLE` over the graticule and goes on working.
+- **What it covers.** Past the pack's closest zoom, tiles are cut from it
+  and enlarged for three more levels; further in, further out than its
+  widest zoom, or past its edge, the graticule shows and MAP says `NO MAP AT
+  THIS ZOOM · PACK HAS Z10-14` or `PAST THE MAP PACK'S EDGE`. The panel names
+  the pack, its zooms, and that nothing is fetched.
+- **Memory.** 32 decoded tiles (4 MB) in the shell, as for the online map;
+  in the helper one payload, one tile and at most four decoded ancestors.
+  The index is searched on disk, never loaded.
+- **Attribution.** "© OpenStreetMap contributors · ATLAS" at the map's
+  bottom right whenever a pack is the basemap.
+- **Scrim.** None over a pack whose id says it is ATLAS's dark style
+  (`...-night-...`); the theme's 40 % over any other, as over OpenStreetMap's.
+- **Hardware:** not tested on a unit. See "What needs hardware".
 
 ### TRAFFIC
 
@@ -1825,6 +1891,23 @@ them, one after the other, are two runs of a service and not one.
     box. See "Colour emoji".
 
 ## What needs hardware
+
+For `feature/atlas-map-provider` (ATLAS map packs, ADR-009 Amendment 2):
+host tests and the simulator only - nothing has run on a unit. Measured on
+the build host (x86-64, the helper at -O2 with libjpeg 9f): 0.9 ms to find,
+read, decode and hand over one JPEG tile of ATLAS's Oslo Night pack, 0.6 ms
+for an enlarged one, 3.3 MB peak in the helper. On a unit: a pack copied to
+`/var/lib/pocketos/rift/atlas/<pack-id>/` is found and shown with BASEMAP
+never touched and Wi-Fi off; which of `/data/pocketos/maps/atlas` and
+`/media/usb/atlas` exist on a unit at all (both DOCUMENTED, neither
+VERIFIED); how long a screen of tiles takes to appear from the card on the
+C908 (ASSUMED some tens of milliseconds a tile) and whether panning stays
+smooth meanwhile; ATLAS Night's contrast and the markers' legibility on the
+AMOLED at its lowest and highest brightness; `pos-browser` decoding ATLAS's
+JPEG and PNG tiles with the image's libjpeg and libpng; pulling the card or
+drive while MAP is on a pack (host-tested as a file cut short); the helper
+gone and no directory left after CLOSE RIFT; OpenStreetMap online unchanged
+for a unit with no pack (`map_source=osm`).
 
 For `feature/rift-ux-tropo` (banners, TROPO, COMMS groups, favourites):
 simulator and host tests only. On a unit: a RIFT banner stays about ten

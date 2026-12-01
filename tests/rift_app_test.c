@@ -23,6 +23,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "app.h"
+#include "atp_fixture.h"
 #include "pocketui.h"
 #include "pos_input.h"
 #include "pos_keyboard.h"
@@ -42,6 +43,7 @@
 #include "rift_net.h"
 #include "rift_basemap.h"
 #include "rift_map.h"
+#include "rift_mapsrc.h"
 #include "rift_mapview.h"
 #include "rift_tiles.h"
 #include "rift_netview.h"
@@ -4847,6 +4849,237 @@ static void basemap_session(void)
     use_display(POS_ROTATION_0, PANEL_CORNER);
 }
 
+/* ---- MAP on an ATLAS map pack (ADR-009 Amendment 2) -------------------------- */
+
+static int bm_atlas_shown(void)
+{
+    lv_refr_now(NULL);
+    return bm_tiles() && rift_basemap_source(rift_map_view_basemap(app)) == RIFT_MAP_ATLAS &&
+           rift_tiles_status(bm_tiles(), NULL) == RIFT_TILES_SHOWN && rift_map_view_tiles_drawn(app) > 0;
+}
+
+static int bm_atlas_drawn(void)
+{
+    lv_refr_now(NULL);
+    return bm_tiles() && rift_basemap_source(rift_map_view_basemap(app)) == RIFT_MAP_ATLAS && bm_settled() &&
+           rift_map_view_tiles_drawn(app) > 0;
+}
+
+static int bm_outside(void)
+{
+    lv_refr_now(NULL);
+    return bm_tiles() && rift_tiles_status(bm_tiles(), NULL) == RIFT_TILES_OUTSIDE;
+}
+
+static int bm_bad_pack(void)
+{
+    return bm_tiles() && rift_tiles_status(bm_tiles(), NULL) == RIFT_TILES_BAD_PACK;
+}
+
+/* A pack on the card is the map MAP shows by itself, with nothing fetched:
+ * found, drawn under the markers and credited; its edge and its zooms said
+ * rather than failed; BASEMAP off and on again; the choice kept; a pack
+ * that has gone or cannot be read leaving the graticule - never the
+ * network. With $RIFT_ATLAS_REAL (the `atlas` folder of a pack ATLAS
+ * exported) and a helper that decodes its pictures, a screen of it too. */
+static void atlas_session(void)
+{
+    static const enum pos_rotation shapes[2] = { POS_ROTATION_0, POS_ROTATION_270 };
+    /* Round Oslo: 3 x 3 tiles at zoom 10 and the same ground at zoom 11. */
+    struct atp_fixture oslo = { WEB_ATP_RGB565, 10, 11, 541, 296, 3, { 101900000, 593500000, 112500000, 604100000 } };
+    const char *helper = getenv("RIFT_TILE_HELPER");
+    const char *real = getenv("RIFT_ATLAS_REAL");
+    char root[] = "/tmp/rift_atlas_session.XXXXXX";
+    char atlas[200];
+    char dir[300];
+    char pack[400];
+    char away[300];
+    char cmd[400];
+    int k;
+
+    if (!helper || access(helper, X_OK) != 0) {
+        printf("note: the ATLAS session needs RIFT_TILE_HELPER (pos-browser); not run\n");
+        return;
+    }
+    if (!mkdtemp(root)) {
+        check("atlas: a temporary directory", 0);
+        return;
+    }
+    setenv("POCKETOS_BROWSER_HELPER", helper, 1);
+    unsetenv("POCKETOS_RIFT_TILES"); /* not even the fake network: a pack needs none */
+    snprintf(atlas, sizeof(atlas), "%s/atlas", root);
+    snprintf(dir, sizeof(dir), "%s/oslo-night-z10-11", atlas);
+    snprintf(pack, sizeof(pack), "%s/%s", dir, RIFT_ATLAS_PACK_FILE);
+    snprintf(away, sizeof(away), "%s/taken-off-the-card", root);
+    mkdir(atlas, 0755);
+    mkdir(dir, 0755);
+    check("atlas: (a pack is written)", atp_fixture_write(pack, &oslo) == 0);
+    setenv(RIFT_ATLAS_ENV, atlas, 1);
+    for (k = 0; k < 2; k++) {
+        const char *tag = k ? "landscape" : "portrait";
+        char what[200];
+        lv_area_t canvas;
+        lv_area_t at;
+        int i;
+
+        unlink(rift_store_path()); /* a reader who never chose */
+        use_display(shapes[k], PANEL_CORNER);
+        app_start();
+        quiet_client();
+        give_service();
+        give_located(KEY_M1, "RPT-HOLMEN", 2, "\"lat\":59.9672,\"lon\":10.6650");
+        give_located(KEY_M2, "Kari-T", 1, "\"lat\":59.9139,\"lon\":10.7522");
+        tap(tab(RIFT_SEC_MAP));
+        pump(200);
+        snprintf(what, sizeof(what), "%s: atlas: with a pack on the card and no choice made, MAP shows it by itself",
+                 tag);
+        check(what, pump_until(bm_atlas_shown, 6000) && rift_map_view_markers(app) == 2);
+        snprintf(what, sizeof(what), "%s: atlas: without the network being allowed, and with no tile server named",
+                 tag);
+        check(what, !app->prefs.basemap && app->prefs.map_source == RIFT_MAP_CHOICE_AUTO &&
+                        rift_tiles_packs(bm_tiles()) == 1 && bm_tiles()->cfg.url[0] == '\0' && !bm_tiles()->cfg.fake);
+        lv_obj_get_coords(rift_map_view_canvas(app), &canvas);
+        snprintf(what, sizeof(what), "%s: atlas: the map is credited, OpenStreetMap and ATLAS, at its bottom right, whole",
+                 tag);
+        check(what, rift_map_view_attribution(app, &at) && at.x1 >= canvas.x1 && at.x2 <= canvas.x2 &&
+                        at.y1 >= canvas.y1 && at.y2 <= canvas.y2 &&
+                        strstr(rift_basemap_attribution(rift_map_view_basemap(app)), "OpenStreetMap contributors") &&
+                        strstr(rift_basemap_attribution(rift_map_view_basemap(app)), "ATLAS"));
+        snprintf(what, sizeof(what), "%s: atlas: the panel names the pack, its zooms, and that nothing is fetched", tag);
+        check(what, find_text(content(), "ATLAS PACK OSLO-NIGHT-Z10-11") != NULL &&
+                        find_text(content(), "Z10-11") != NULL && find_text(content(), "NOTHING IS FETCHED") != NULL &&
+                        find_text(content(), "OPENSTREETMAP, LOADING") == NULL);
+        tap_marker(KEY_M1);
+        snprintf(what, sizeof(what), "%s: atlas: a marker on the pack's map is where a tap finds it", tag);
+        check(what, app->have_selected && strcmp(app->selected, KEY_M1) == 0);
+        snprintf(what, sizeof(what), "%s: atlas: and the screen still fits", tag);
+        check(what, inside_body(content()) && labels_overflowing(content()) == 0);
+        shot(k ? "landscape-map-atlas-fixture" : "portrait-map-atlas-fixture");
+        while (rift_map_view_geometry(app)->zoom < 13) {
+            tap(action_of(find_exact(content(), "+")));
+            pump(60);
+        }
+        snprintf(what, sizeof(what), "%s: atlas: two levels past the pack's closest zoom the view is drawn from it, enlarged",
+                 tag);
+        check(what, pump_until(bm_atlas_shown, 4000) && rift_map_view_geometry(app)->zoom == 13 &&
+                        rift_map_view_tiles_drawn(app) > 0 && rift_map_view_basemap_line(app)[0] == '\0');
+
+        for (i = 0; i < 8; i++) {
+            tap(action_of(find_exact(content(), "\xE2\x88\x92")));
+            pump(60);
+        }
+        snprintf(what, sizeof(what), "%s: atlas: further out than the pack goes MAP says so, and shows the graticule",
+                 tag);
+        check(what, pump_until(bm_outside, 4000) && rift_map_view_tiles_drawn(app) == 0 &&
+                        strstr(rift_map_view_basemap_line(app), "NO MAP AT THIS ZOOM") != NULL &&
+                        strstr(rift_map_view_basemap_line(app), "Z10-11") != NULL &&
+                        rift_map_view_attribution(app, NULL) && rift_map_view_markers(app) == 2);
+        tap(action_of(find_exact(content(), "FIT")));
+        pump(120);
+        check("atlas: (FIT brings the pack's map back)", pump_until(bm_atlas_shown, 4000));
+        lv_obj_get_coords(rift_map_view_canvas(app), &canvas);
+        for (i = 0; i < 8; i++) {
+            drag_by((canvas.x1 + canvas.x2) / 2 + 150, (canvas.y1 + canvas.y2) / 2, -300, 0);
+        }
+        snprintf(what, sizeof(what), "%s: atlas: dragged past the pack's edge, that is said too - not offline, not an error",
+                 tag);
+        check(what, pump_until(bm_outside, 4000) &&
+                        strstr(rift_map_view_basemap_line(app), "PAST THE MAP PACK'S EDGE") != NULL &&
+                        bm_running());
+        shot(k ? "landscape-map-atlas-edge" : "portrait-map-atlas-edge");
+
+        tap(action_of(find_exact(content(), "BASEMAP")));
+        pump(120);
+        snprintf(what, sizeof(what), "%s: atlas: BASEMAP off is the graticule: the helper stops, and the choice is kept",
+                 tag);
+        check(what, !bm_running() && rift_map_view_tiles_drawn(app) == 0 && !rift_map_view_attribution(app, NULL) &&
+                        app->prefs.map_source == RIFT_MAP_CHOICE_GRID && !app->prefs.basemap &&
+                        helper_dirs_left() == 0);
+        tap(action_of(find_exact(content(), "FIT")));
+        pump(120);
+        tap(action_of(find_exact(content(), "BASEMAP")));
+        snprintf(what, sizeof(what), "%s: atlas: on again is the pack again - the network is not turned on for it", tag);
+        check(what, pump_until(bm_atlas_shown, 6000) && app->prefs.map_source == RIFT_MAP_CHOICE_ATLAS &&
+                        !app->prefs.basemap);
+        app_stop();
+        snprintf(what, sizeof(what), "%s: atlas: closing RIFT ends the helper", tag);
+        check(what, helper_dirs_left() == 0);
+
+        /* The pack taken off the card: the reader chose ATLAS, and gets the
+         * graticule - nothing is fetched in its place. */
+        check("atlas: (the pack is taken off the card)", rename(atlas, away) == 0);
+        app_start();
+        quiet_client();
+        give_service();
+        give_located(KEY_M1, "RPT-HOLMEN", 2, "\"lat\":59.9672,\"lon\":10.6650");
+        give_located(KEY_M2, "Kari-T", 1, "\"lat\":59.9139,\"lon\":10.7522");
+        tap(tab(RIFT_SEC_MAP));
+        pump(300);
+        snprintf(what, sizeof(what), "%s: atlas: with the pack gone MAP is the graticule, and no helper runs", tag);
+        check(what, app->prefs.map_source == RIFT_MAP_CHOICE_ATLAS && !bm_running() &&
+                        rift_basemap_source(rift_map_view_basemap(app)) == RIFT_MAP_GRID &&
+                        rift_map_view_markers(app) == 2 &&
+                        find_text(content(), "BASEMAP OFF: NOTHING IS FETCHED") != NULL);
+        app_stop();
+        check("atlas: (the pack is put back)", rename(away, atlas) == 0);
+
+        /* A pack that is not one. */
+        {
+            FILE *f = fopen(pack, "wb");
+
+            fputs("ATLASTP1, and then nothing a pack has: a card half written", f);
+            fclose(f);
+        }
+        app_start();
+        quiet_client();
+        give_service();
+        give_located(KEY_M1, "RPT-HOLMEN", 2, "\"lat\":59.9672,\"lon\":10.6650");
+        give_located(KEY_M2, "Kari-T", 1, "\"lat\":59.9139,\"lon\":10.7522");
+        tap(tab(RIFT_SEC_MAP));
+        pump(200);
+        snprintf(what, sizeof(what), "%s: atlas: a pack that cannot be read is said to be so, over the graticule", tag);
+        check(what, pump_until(bm_bad_pack, 4000) && rift_map_view_tiles_drawn(app) == 0 &&
+                        strstr(rift_map_view_basemap_line(app), "MAP PACK UNREADABLE") != NULL &&
+                        find_text(content(), "COULD NOT BE READ") != NULL && rift_map_view_markers(app) == 2);
+        tap_marker(KEY_M2);
+        snprintf(what, sizeof(what), "%s: atlas: and the map goes on working without it", tag);
+        check(what, app->have_selected && strcmp(app->selected, KEY_M2) == 0 && inside_body(content()));
+        shot(k ? "landscape-map-atlas-unreadable" : "portrait-map-atlas-unreadable");
+        app_stop();
+        check("atlas: (the pack is written again)", atp_fixture_write(pack, &oslo) == 0);
+        unlink(rift_store_path());
+    }
+
+    /* A pack ATLAS itself exported, when one is given: a screen of the real
+     * cartography. Needs a helper built with the JPEG/PNG decoders. */
+    if (real && *real) {
+        setenv(RIFT_ATLAS_ENV, real, 1);
+        for (k = 0; k < 2; k++) {
+            use_display(shapes[k], PANEL_CORNER);
+            app_start();
+            quiet_client();
+            give_service();
+            give_located(KEY_M1, "RPT-HOLMEN", 2, "\"lat\":59.9672,\"lon\":10.6650");
+            give_located(KEY_M2, "Kari-T", 1, "\"lat\":59.9139,\"lon\":10.7522");
+            tap(tab(RIFT_SEC_MAP));
+            pump(200);
+            check(k ? "landscape: atlas: a pack exported by ATLAS is decoded and drawn"
+                    : "portrait: atlas: a pack exported by ATLAS is decoded and drawn",
+                  pump_until(bm_atlas_drawn, 8000));
+            tap_marker(KEY_M1);
+            shot(k ? "landscape-map-atlas" : "portrait-map-atlas");
+            app_stop();
+            unlink(rift_store_path());
+        }
+    }
+    unsetenv(RIFT_ATLAS_ENV);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", root);
+    if (system(cmd) != 0) {
+        printf("note: %s was not removed\n", root);
+    }
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+}
+
 /* ---- repeaters take no direct messages ----------------------------------- */
 
 /* By the node's advertised type, never its name: upstream MeshCore's
@@ -8880,6 +9113,15 @@ int main(void)
         printf("rift_app_test: %d checks, %d failure(s)\n", checks, failed);
         return failed ? 1 : 0;
     }
+    /* $RIFT_APP_TEST_ONLY=atlas: MAP on an ATLAS map pack alone. */
+    if (getenv("RIFT_APP_TEST_ONLY") && strcmp(getenv("RIFT_APP_TEST_ONLY"), "atlas") == 0) {
+        atlas_session();
+        if (shots_dir) {
+            printf("rift_app_test: %d screenshot(s) in %s\n", shots_taken, shots_dir);
+        }
+        printf("rift_app_test: %d checks, %d failure(s)\n", checks, failed);
+        return failed ? 1 : 0;
+    }
     /* $RIFT_APP_TEST_ONLY=route: the route builder's session alone, for a
      * focused run; tests/rift_shell_test.sh runs everything. */
     /* $RIFT_APP_TEST_ONLY=traffic: MAP's TRAFFIC alone, likewise. */
@@ -10266,6 +10508,7 @@ int main(void)
     repeater_control_session();
     map_session();
     basemap_session();
+    atlas_session();
     manage_session();
     manage_live_session();
     comms_usability_session();

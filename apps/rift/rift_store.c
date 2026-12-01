@@ -26,6 +26,35 @@ void rift_prefs_defaults(struct rift_prefs *p)
     }
 }
 
+const char *rift_map_choice_name(enum rift_map_choice c)
+{
+    switch (c) {
+    case RIFT_MAP_CHOICE_GRID:
+        return "grid";
+    case RIFT_MAP_CHOICE_ATLAS:
+        return "atlas";
+    case RIFT_MAP_CHOICE_OSM:
+        return "osm";
+    case RIFT_MAP_CHOICE_AUTO:
+        break;
+    }
+    return "";
+}
+
+int rift_map_choice_parse(const char *word)
+{
+    if (word && strcmp(word, "grid") == 0) {
+        return RIFT_MAP_CHOICE_GRID;
+    }
+    if (word && strcmp(word, "atlas") == 0) {
+        return RIFT_MAP_CHOICE_ATLAS;
+    }
+    if (word && strcmp(word, "osm") == 0) {
+        return RIFT_MAP_CHOICE_OSM;
+    }
+    return -1;
+}
+
 /* A conversation key that names a channel: '#', then printable ASCII with
  * no spaces, as rift_channel_key() writes it. */
 static int channel_key_ok(const char *k)
@@ -211,6 +240,15 @@ static int parse_line(struct rift_prefs *p, char *line)
         }
         return 16;
     }
+    if (strcmp(key, RIFT_PREF_MAP_SOURCE) == 0) {
+        int c = rift_map_choice_parse(value);
+
+        if (c < 0) {
+            return 64;
+        }
+        p->map_source = c;
+        return 0;
+    }
     if (strcmp(key, RIFT_PREF_EMOJI_RECENT) == 0) {
         size_t i;
 
@@ -290,6 +328,15 @@ int rift_prefs_format(const struct rift_prefs *p, char *out, size_t out_len)
      * is the file it always was. */
     if (p->basemap) {
         n = snprintf(out + at, out_len - at, "%s=1\n", RIFT_PREF_BASEMAP);
+        if (n < 0 || (size_t)n >= out_len - at) {
+            return -1;
+        }
+        at += (size_t)n;
+    }
+    /* Likewise only once a choice was made. */
+    if (rift_map_choice_name((enum rift_map_choice)p->map_source)[0]) {
+        n = snprintf(out + at, out_len - at, "%s=%s\n", RIFT_PREF_MAP_SOURCE,
+                     rift_map_choice_name((enum rift_map_choice)p->map_source));
         if (n < 0 || (size_t)n >= out_len - at) {
             return -1;
         }

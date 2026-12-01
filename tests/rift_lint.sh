@@ -243,8 +243,23 @@ check "the basemap is off unless the reader turned it on" \
     "$(grep -q '#define RIFT_PREF_BASEMAP_DEFAULT 0' "$SRC/rift_store.h" && echo 1 || echo 0)"
 check "the attribution is OpenStreetMap's, drawn whenever the basemap is on" \
     "$(grep -q 'RIFT_TILE_ATTRIBUTION "\\xC2\\xA9 OpenStreetMap contributors"' "$SRC/rift_tiles.h" &&
-       sed -n '/^static void draw_basemap_words/,/^}/p' "$SRC/ui/rift_mapview.c" | grep -q 'RIFT_TILE_ATTRIBUTION' &&
+       grep -q 'RIFT_TILE_ATTRIBUTION_ATLAS "\\xC2\\xA9 OpenStreetMap contributors ' "$SRC/rift_tiles.h" &&
+       sed -n '/^const char \*rift_basemap_attribution/,/^}/p' "$SRC/ui/rift_basemap.c" |
+           grep -q 'RIFT_TILE_ATTRIBUTION_ATLAS : RIFT_TILE_ATTRIBUTION;' &&
+       sed -n '/^static void draw_basemap_words/,/^}/p' "$SRC/ui/rift_mapview.c" | grep -q 'rift_basemap_attribution' &&
        echo 1 || echo 0)"
+# ---- ATLAS map packs (ADR-009 Amendment 2): read by the helper, never by the shell ----
+nocomment() { grep -vE '^[[:space:]]*(/\*|\*|//)' "$@" 2>/dev/null | sed 's|/\*.*\*/||'; }
+check "a map pack is never read in the shell: no pack reader, and where packs are looked for only names are" \
+    "$(grep -rlE 'web_atp|ATLASTP1' "$SRC" | grep -v 'rift_mapsrc.h' >/dev/null && echo 0 ||
+       { nocomment "$SRC/rift_mapsrc.c" | grep -qE '\b(open|fopen|read|pread|mmap)\(' && echo 0 || echo 1; })"
+check "a pack that is a link is not a pack" \
+    "$(grep -q 'lstat(p.path, &st) != 0 || !S_ISREG(st.st_mode)' "$SRC/rift_mapsrc.c" && echo 1 || echo 0)"
+check "on packs the helper is given no tile server, cache or certificates" \
+    "$(nocomment "$SRC/rift_tiles_report.c" | sed -n '/^int rift_tiles_pack_args/,/^}/p' |
+           grep -qE 'url|cache|ca-file|fake' && echo 0 || echo 1)"
+check "a chosen pack that has gone is the graticule, never the network" \
+    "$(grep -q 'return packs > 0 ? RIFT_MAP_ATLAS : RIFT_MAP_GRID;' "$SRC/rift_mapsrc.c" && echo 1 || echo 0)"
 check "the tile helper goes with MAP: off, another section, leaving RIFT" \
     "$(sed -n '/^void rift_map_view_destroy/,/^}/p' "$SRC/ui/rift_mapview.c" | grep -q 'rift_basemap_free' &&
        sed -n '/^int rift_basemap_pump/,/^}/p' "$SRC/ui/rift_basemap.c" | grep -q 'rift_tiles_stop' &&
