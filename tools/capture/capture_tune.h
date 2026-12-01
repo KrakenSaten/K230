@@ -26,6 +26,7 @@
  *   ch <freq_mhz> <width> <prev_freq_mhz> <prev_dwell_ms>
  *   err <code> <text>
  *   restored
+ *   gone        (the adapter left; nothing to put back)
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -60,6 +61,12 @@ size_t tune_msg_set_channel(uint8_t *buf, size_t max, uint16_t family, uint32_t 
  * gone, or a whole round refused, at least three), 0 when that channel is
  * skipped for one dwell. */
 int tune_fail_ends(int rc, int fails, unsigned plan_n);
+
+/* At the end, whether the adapter's own interface is made again: not when
+ * deleting the monitor interface said ENODEV (del_rc) or a channel change
+ * did (adapter_gone): the adapter was unplugged, and a station made while
+ * the kernel unregisters it is orphaned. 1 when it is put back. */
+int tune_put_back(int del_rc, int adapter_gone);
 
 /* The command: never returns to the caller's main loop. Exit codes: 0 done
  * and restored, 1 failure (the err line says what), 2 usage. */

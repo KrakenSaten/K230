@@ -242,6 +242,7 @@ struct tuner {
     uint32_t mon_ifindex;
     int mon_made;
     int orig_gone;
+    int adapter_gone;      /* the kernel said ENODEV: the adapter left */
     struct ppc_air_plan plan;
     unsigned at;           /* the plan entry being listened on */
     uint32_t freq;
@@ -538,13 +539,23 @@ static int setup(struct tuner *t, const char *iface)
     return 0;
 }
 
+int tune_put_back(int del_rc, int adapter_gone)
+{
+    return !adapter_gone && del_rc != -ENODEV;
+}
+
 /* Put the adapter back: the monitor interface gone, its own interface
- * there again, down. Best effort: each step is tried. */
+ * there again, down. Best effort: each step is tried. Not when the adapter
+ * has left (unplugged): the kernel removes its interfaces itself, and a
+ * station made while it unregisters the adapter is never removed (G11,
+ * Unit B, 2026-12-01: a WARNING in wiphy_unregister and an orphaned
+ * wlan2). The replugged adapter gets its own interface. */
 static void restore(struct tuner *t)
 {
     uint8_t m[256];
     size_t len;
     int ok = 1;
+    int del_rc = 0;
 
     if (t->fake) {
         say("restored");
@@ -552,8 +563,14 @@ static void restore(struct tuner *t)
     }
     if (t->mon_made && t->mon_ifindex) {
         len = tune_msg_del_iface(m, sizeof(m), t->family, ++t->seq, t->mon_ifindex);
-        ok &= len && talk(t, m, len, NULL) == 0;
+        del_rc = len ? talk(t, m, len, NULL) : -EINVAL;
+        ok &= del_rc == 0 || del_rc == -ENODEV;
         t->mon_made = 0;
+    }
+    if (t->orig_gone && !tune_put_back(del_rc, t->adapter_gone)) {
+        t->orig_gone = 0;
+        say("gone");
+        return;
     }
     if (t->orig_gone) {
         len = tune_msg_new_station(m, sizeof(m), t->family, ++t->seq, t->wiphy, t->orig);
@@ -733,6 +750,9 @@ int capture_tune_main(int argc, char **argv)
             if (rc == 0) {
                 fails = 0;
                 continue;
+            }
+            if (rc == -ENODEV) {
+                t.adapter_gone = 1;
             }
             if (tune_fail_ends(rc, ++fails, t.plan.n)) {
                 say("err tune the channel could not be changed");

@@ -500,6 +500,8 @@ static void tuner_line(struct helper *h, char *line)
     } else if (strcmp(line, "restored") == 0) {
         LOG_INFO("capture: tuner: the adapter is back as it was");
         say_note(h, "tuner", "restored");
+    } else if (strcmp(line, "gone") == 0) {
+        LOG_INFO("capture: tuner: the adapter left; nothing to put back");
     }
 }
 

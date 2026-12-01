@@ -66,6 +66,13 @@ int main(void)
     check("a short plan ends after three", !tune_fail_ends(-EBUSY, 2, 2) && tune_fail_ends(-EBUSY, 3, 2));
     check("the adapter gone (ENODEV) ends it at once", tune_fail_ends(-ENODEV, 1, 16));
 
+    /* What the end puts back (G11 on Unit B, 2026-12-01): after an unplug
+     * no station is made on an adapter the kernel is unregistering. */
+    check("a stop with the adapter present puts its interface back", tune_put_back(0, 0));
+    check("the monitor interface already gone (ENODEV): nothing put back", !tune_put_back(-ENODEV, 0));
+    check("a channel change said ENODEV: nothing put back", !tune_put_back(0, 1));
+    check("another deletion failure still tries to put it back", tune_put_back(-EBUSY, 0));
+
     printf("capture_tune_test: %d failure(s)\n", failed);
     return failed ? 1 : 0;
 }
