@@ -8,6 +8,7 @@
 
 #include "cg_cloth.h"
 #include "cg_deck.h"
+#include "pos_styles.h"
 
 #include <stdlib.h>
 #if defined(CG_MOTION_TRACE) && CG_MOTION_TRACE
@@ -16,30 +17,37 @@
 #endif
 #include <string.h>
 
-lv_color_t cg_table_ink(enum cg_table_ink ink)
+/* The table's inks are the theme engine's Lamplight palette (pos_styles.h):
+ * no colour is written here. */
+static enum pos_cards_ink ink_of(enum cg_table_ink ink)
 {
     switch (ink) {
     case CG_INK_GOLD:
-        return lv_color_hex(0xd9b66a);
+        return POS_CARDS_GOLD;
     case CG_INK_DIM:
-        return lv_color_hex(0xa89f8c);
+        return POS_CARDS_DIM;
     case CG_INK_DARK:
-        return lv_color_hex(0x1a1714);
+        return POS_CARDS_DARK;
     case CG_INK_ROOM:
-        return lv_color_hex(0x000000);
+        return POS_CARDS_ROOM;
     case CG_INK_IVORY:
     default:
-        return lv_color_hex(0xfaf4e4);
+        return POS_CARDS_IVORY;
     }
+}
+
+lv_color_t cg_table_ink(enum cg_table_ink ink)
+{
+    return pos_cards_color(ink_of(ink));
 }
 
 /* ---- the cloth ------------------------------------------------------------------ */
 
-static const uint32_t cloth_ink[CG_CLOTH_KINDS][2] = {
-    { 0x7d2130, 0x3a0d16 },
-    { 0x40377c, 0x1c183c },
-    { 0x226347, 0x0e2f22 },
-};
+/* A cloth's two inks: lit under the lamp (deep 0) and deep away from it. */
+static enum pos_cards_ink cloth_ink(int kind, int deep)
+{
+    return (enum pos_cards_ink)(POS_CARDS_CLARET + 2 * kind + (deep ? 1 : 0));
+}
 
 #define CLOTHS 3
 
@@ -74,8 +82,8 @@ static struct cloth *cloth_for(enum cg_cloth_kind kind, int w, int h)
     if (!slot->px) {
         return NULL;
     }
-    lamp.lit = cloth_ink[kind][0];
-    lamp.deep = cloth_ink[kind][1];
+    lamp.lit = pos_cards_rgb(cloth_ink(kind, 0));
+    lamp.deep = pos_cards_rgb(cloth_ink(kind, 1));
     lamp.cx = w / 2;
     lamp.cy = h * 45 / 100;
     lamp.rx = w * 88 / 100;
@@ -136,13 +144,13 @@ int cg_table_cloth(lv_layer_t *layer, const lv_area_t *coords, enum cg_cloth_kin
     } else {
         /* No memory for the lamp: the cloth's own deep colour, flat. */
         lv_draw_rect_dsc_init(&flat);
-        flat.bg_color = lv_color_hex(cloth_ink[kind][1]);
+        flat.bg_color = pos_cards_color(cloth_ink(kind, 1));
         flat.bg_opa = LV_OPA_COVER;
         lv_draw_rect(layer, &flat, coords);
     }
     if (night_opa) {
         lv_draw_rect_dsc_init(&flat);
-        flat.bg_color = lv_color_black();
+        flat.bg_color = pos_cards_color(POS_CARDS_SHADE);
         flat.bg_opa = night_opa;
         lv_draw_rect(layer, &flat, coords);
     }
@@ -189,14 +197,15 @@ static void ring(lv_layer_t *layer, int cx, int cy, int r, lv_color_t fill, lv_c
     lv_draw_rect(layer, &dsc, &a);
 }
 
-static void chip(lv_layer_t *layer, int cx, int cy, int d, uint32_t body, uint32_t rim)
+static void chip(lv_layer_t *layer, int cx, int cy, int d, enum pos_cards_ink body, enum pos_cards_ink rim)
 {
     int r = d / 2;
-    lv_color_t b = lv_color_mix(lv_color_black(), lv_color_hex(body), night_opa);
-    lv_color_t e = lv_color_mix(lv_color_black(), lv_color_hex(rim), night_opa);
+    lv_color_t shade = pos_cards_color(POS_CARDS_SHADE);
+    lv_color_t b = lv_color_mix(shade, pos_cards_color(body), night_opa);
+    lv_color_t e = lv_color_mix(shade, pos_cards_color(rim), night_opa);
 
     /* Its shadow on the chip or cloth below, then the chip. */
-    ring(layer, cx, cy + 2, r, lv_color_black(), lv_color_black(), 0, LV_OPA_TRANSP);
+    ring(layer, cx, cy + 2, r, shade, shade, 0, LV_OPA_TRANSP);
     ring(layer, cx, cy, r, b, e, d >= 28 ? 3 : 2, LV_OPA_COVER);
     ring(layer, cx, cy, r * 58 / 100, b, e, 1, LV_OPA_70);
 }
@@ -204,9 +213,12 @@ static void chip(lv_layer_t *layer, int cx, int cy, int d, uint32_t body, uint32
 int cg_table_chips(lv_layer_t *layer, int cx, int base_y, uint32_t amount, int d)
 {
     static const struct {
-        uint32_t value, body, rim;
-    } kinds[] = { { 500, 0x6a3fa0, 0xe9dcf7 }, { 100, 0x1c1a18, 0xd9b66a }, { 50, 0x2e7d55, 0xeaf3ea },
-                  { 10, 0x3f5f8f, 0xe6edf7 } };
+        uint32_t value;
+        enum pos_cards_ink body, rim;
+    } kinds[] = { { 500, POS_CARDS_CHIP_500, POS_CARDS_CHIP_500_RIM },
+                  { 100, POS_CARDS_CHIP_100, POS_CARDS_CHIP_100_RIM },
+                  { 50, POS_CARDS_CHIP_50, POS_CARDS_CHIP_50_RIM },
+                  { 10, POS_CARDS_CHIP_10, POS_CARDS_CHIP_10_RIM } };
     int count[4];
     int stacks = 0;
     int lift = d / 6 < 3 ? 3 : d / 6;
@@ -259,7 +271,7 @@ void cg_table_chips_reach(int d, int *half_w, int *height)
 void cg_table_style_room(lv_obj_t *obj)
 {
     if (obj) {
-        lv_obj_set_style_bg_color(obj, cg_table_ink(CG_INK_ROOM), 0);
+        pos_cards_obj_paint(obj, POS_PAINT_BG, POS_CARDS_ROOM, 0);
         lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
     }
 }
@@ -267,7 +279,7 @@ void cg_table_style_room(lv_obj_t *obj)
 void cg_table_style_text(lv_obj_t *label, enum cg_table_ink ink)
 {
     if (label) {
-        lv_obj_set_style_text_color(label, cg_table_ink(ink), 0);
+        pos_cards_obj_paint(label, POS_PAINT_TEXT, ink_of(ink), 0);
     }
 }
 
@@ -284,7 +296,6 @@ void cg_table_style_hud(lv_obj_t *panel, lv_obj_t *label, lv_obj_t *value)
 
 void cg_table_style_button(lv_obj_t *button, int primary, int enabled)
 {
-    lv_color_t ivory = cg_table_ink(CG_INK_IVORY);
     lv_obj_t *label;
 
     if (!button) {
@@ -301,9 +312,9 @@ void cg_table_style_button(lv_obj_t *button, int primary, int enabled)
 
             lv_obj_set_style_radius(button, 16, sel);
             lv_obj_set_style_shadow_opa(button, LV_OPA_TRANSP, sel);
-            lv_obj_set_style_bg_color(button, primary ? ivory : cg_table_ink(CG_INK_ROOM), sel);
+            pos_cards_obj_paint(button, POS_PAINT_BG, primary ? POS_CARDS_IVORY : POS_CARDS_ROOM, sel);
             lv_obj_set_style_bg_opa(button, primary ? LV_OPA_COVER : LV_OPA_TRANSP, sel);
-            lv_obj_set_style_border_color(button, ivory, sel);
+            pos_cards_obj_paint(button, POS_PAINT_BORDER, POS_CARDS_IVORY, sel);
             lv_obj_set_style_border_width(button, 2, sel);
             lv_obj_set_style_border_opa(button, primary ? LV_OPA_TRANSP : LV_OPA_70, sel);
             lv_obj_set_style_opa(button, enabled ? LV_OPA_COVER : LV_OPA_40, sel);

@@ -263,6 +263,65 @@ enum pos_game_ink {
 };
 lv_color_t pos_game_color(enum pos_game_ink ink);
 
+/* The Lamplight card table's authored palette (ui/cards: Blackjack, Hold'em,
+ * Klondike). Like Relay Nine's inks above, these are a game's art and not
+ * system tokens: the same in every theme and mode. The cards' own paper and
+ * suit inks stay each game's art file (apps/<game>/art/cards_palette.txt). */
+enum pos_cards_ink {
+    POS_CARDS_IVORY = 0,   /* text and outlines on the cloth */
+    POS_CARDS_GOLD,        /* print, amounts, the winning side */
+    POS_CARDS_DIM,         /* secondary text */
+    POS_CARDS_DARK,        /* text on ivory */
+    POS_CARDS_ROOM,        /* the dark room round the table */
+    POS_CARDS_SHADE,       /* shadows, the night's dimming, a canvas cleared */
+    POS_CARDS_COURT_BLUE,  /* the court cards: robe or panel opposite the suit's red */
+    POS_CARDS_COURT_GOLD,
+    POS_CARDS_COURT_FACE,
+    POS_CARDS_COURT_FRAME,
+    POS_CARDS_HAIR_KING,
+    POS_CARDS_HAIR_QUEEN,
+    POS_CARDS_HAIR_JACK,
+    /* The cloths, lit under the lamp and deep away from it: in the order of
+     * the table's cloth kinds, two each. */
+    POS_CARDS_CLARET,
+    POS_CARDS_CLARET_DEEP,
+    POS_CARDS_INDIGO,
+    POS_CARDS_INDIGO_DEEP,
+    POS_CARDS_GREEN,
+    POS_CARDS_GREEN_DEEP,
+    /* The chips, body and rim: in the order the table stacks them, two each. */
+    POS_CARDS_CHIP_500,
+    POS_CARDS_CHIP_500_RIM,
+    POS_CARDS_CHIP_100,
+    POS_CARDS_CHIP_100_RIM,
+    POS_CARDS_CHIP_50,
+    POS_CARDS_CHIP_50_RIM,
+    POS_CARDS_CHIP_10,
+    POS_CARDS_CHIP_10_RIM,
+    POS_CARDS_INK_COUNT
+};
+lv_color_t pos_cards_color(enum pos_cards_ink ink);
+/* The same as 0xRRGGBB, for a renderer that works in pixels of its own. */
+uint32_t pos_cards_rgb(enum pos_cards_ink ink);
+
+/* Colour put on one object, by name. For the few objects whose colour is
+ * what they say - a severity's stripe, a state's dot, a gauge's arc - and so
+ * cannot be a role: the app names a token (or a card ink) and the engine
+ * sets it, so no app writes a colour. `dim` is the token half way to the
+ * surface it sits on: a quieter shade of the same meaning. A colour set this
+ * way is the object's own and does not follow a theme change by itself: an
+ * app that uses it sets it again on pos_event_theme_changed(). */
+enum pos_paint {
+    POS_PAINT_BG = 0,
+    POS_PAINT_TEXT,
+    POS_PAINT_BORDER,
+    POS_PAINT_ARC
+};
+lv_color_t pos_theme_color_dim(enum pos_color_token token);
+void pos_obj_paint(lv_obj_t *obj, enum pos_paint what, enum pos_color_token token, int dim,
+                   lv_style_selector_t selector);
+void pos_cards_obj_paint(lv_obj_t *obj, enum pos_paint what, enum pos_cards_ink ink, lv_style_selector_t selector);
+
 /* Token colour as lv_color_t, for the rare draw-callback use. */
 lv_color_t pos_theme_color(enum pos_color_token token);
 

@@ -338,64 +338,86 @@ static void tone(lv_obj_t *lb, enum zabbix_tone t)
     lv_obj_invalidate(lb);
 }
 
-/* A tone's colour, for a stripe, a dot or a bar. Read from the theme each
- * time: the tokens already carry the mode (Outdoor, Night). */
-static lv_color_t tone_color(enum zabbix_tone t)
+/* What a stripe, a dot or a bar is coloured with: a token, whole or half way
+ * to the card it sits on. The app names the token and the theme engine sets
+ * the colour (pos_obj_paint): none is written here. */
+struct ink {
+    enum pos_color_token token;
+    int dim;
+};
+
+static struct ink ink(enum pos_color_token token)
+{
+    struct ink k = { token, 0 };
+
+    return k;
+}
+
+/* Read from the theme each time: the tokens already carry the mode
+ * (Outdoor, Night). */
+static lv_color_t ink_color(struct ink k)
+{
+    return k.dim ? pos_theme_color_dim(k.token) : pos_theme_color(k.token);
+}
+
+/* A tone's colour, for a stripe, a dot or a bar. */
+static struct ink tone_color(enum zabbix_tone t)
 {
     switch (t) {
     case ZABBIX_TONE_OK:
-        return pos_theme_color(POS_COLOR_STATUS_OK);
+        return ink(POS_COLOR_STATUS_OK);
     case ZABBIX_TONE_WARN:
-        return pos_theme_color(POS_COLOR_STATUS_WARN);
+        return ink(POS_COLOR_STATUS_WARN);
     case ZABBIX_TONE_ERROR:
-        return pos_theme_color(POS_COLOR_STATUS_ERROR);
+        return ink(POS_COLOR_STATUS_ERROR);
     case ZABBIX_TONE_PLAIN:
-        return pos_theme_color(POS_COLOR_TEXT_SECONDARY);
+        return ink(POS_COLOR_TEXT_SECONDARY);
     case ZABBIX_TONE_QUIET:
     default:
-        return pos_theme_color(POS_COLOR_TEXT_MUTED);
+        return ink(POS_COLOR_TEXT_MUTED);
     }
 }
 
 /* Half way to the card it sits on: an acknowledged problem, the lower of
  * two severities that share a tone. */
-static lv_color_t dimmed(lv_color_t c)
+static struct ink dimmed(struct ink k)
 {
-    return lv_color_mix(c, pos_theme_color(POS_COLOR_SURFACE), LV_OPA_50);
+    k.dim = 1;
+    return k;
 }
 
 /* Six severities on three status colours: the word beside each bar tells
  * them apart, the shade only helps. */
-static lv_color_t severity_color(int sev)
+static struct ink severity_color(int sev)
 {
     switch (sev) {
     case ZBX_SEV_DISASTER:
-        return pos_theme_color(POS_COLOR_STATUS_ERROR);
+        return ink(POS_COLOR_STATUS_ERROR);
     case ZBX_SEV_HIGH:
-        return dimmed(pos_theme_color(POS_COLOR_STATUS_ERROR));
+        return dimmed(ink(POS_COLOR_STATUS_ERROR));
     case ZBX_SEV_AVERAGE:
-        return pos_theme_color(POS_COLOR_STATUS_WARN);
+        return ink(POS_COLOR_STATUS_WARN);
     case ZBX_SEV_WARNING:
-        return dimmed(pos_theme_color(POS_COLOR_STATUS_WARN));
+        return dimmed(ink(POS_COLOR_STATUS_WARN));
     case ZBX_SEV_INFORMATION:
-        return pos_theme_color(POS_COLOR_TEXT_SECONDARY);
+        return ink(POS_COLOR_TEXT_SECONDARY);
     default:
-        return pos_theme_color(POS_COLOR_TEXT_MUTED);
+        return ink(POS_COLOR_TEXT_MUTED);
     }
 }
 
 /* Only a change is written: these run on every paint. */
-static void fill(lv_obj_t *o, lv_color_t c, uint32_t part)
+static void fill(lv_obj_t *o, struct ink k, uint32_t part)
 {
-    if (o && !lv_color_eq(lv_obj_get_style_bg_color(o, part), c)) {
-        lv_obj_set_style_bg_color(o, c, part);
+    if (o && !lv_color_eq(lv_obj_get_style_bg_color(o, part), ink_color(k))) {
+        pos_obj_paint(o, POS_PAINT_BG, k.token, k.dim, part);
     }
 }
 
-static void stripe(lv_obj_t *o, lv_color_t c)
+static void stripe(lv_obj_t *o, struct ink k)
 {
-    if (o && !lv_color_eq(lv_obj_get_style_border_color(o, LV_PART_MAIN), c)) {
-        lv_obj_set_style_border_color(o, c, 0);
+    if (o && !lv_color_eq(lv_obj_get_style_border_color(o, LV_PART_MAIN), ink_color(k))) {
+        pos_obj_paint(o, POS_PAINT_BORDER, k.token, k.dim, 0);
     }
 }
 
@@ -491,7 +513,7 @@ static lv_obj_t *card(lv_obj_t *parent, int32_t gap, bool striped)
         lv_obj_set_style_border_side(c, LV_BORDER_SIDE_LEFT, 0);
         lv_obj_set_style_border_width(c, STRIPE_W, 0);
         lv_obj_set_style_border_opa(c, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(c, pos_theme_color(POS_COLOR_TEXT_MUTED), 0);
+        pos_obj_paint(c, POS_PAINT_BORDER, POS_COLOR_TEXT_MUTED, 0, 0);
     }
     return c;
 }
@@ -690,7 +712,7 @@ static void paint_tabs(struct zabbix_app *a)
         /* The tab in front is raised out of the strip, with the accent
          * under its name. Shown by opacity, not hidden: a hidden rule would
          * leave the flex and move its label. */
-        fill(a->tab[i], pos_theme_color(POS_COLOR_SURFACE_RAISED), 0);
+        fill(a->tab[i], ink(POS_COLOR_SURFACE_RAISED), 0);
         if (lv_obj_get_style_bg_opa(a->tab[i], LV_PART_MAIN) != (active ? LV_OPA_COVER : LV_OPA_TRANSP)) {
             lv_obj_set_style_bg_opa(a->tab[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
             lv_obj_set_style_opa(a->tab_rule[i], active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
@@ -1068,21 +1090,21 @@ static void paint_conn(struct zabbix_app *a)
  * the theme they were read from is no longer the one in use. */
 static void restyle(struct zabbix_app *a)
 {
-    lv_color_t track = pos_theme_color(POS_COLOR_SURFACE_RAISED);
+    struct ink track = ink(POS_COLOR_SURFACE_RAISED);
     int i;
 
     for (i = 0; i < ZBX_SEV_COUNT; i++) {
         fill(a->ov_bar[i], track, LV_PART_MAIN);
     }
-    lv_obj_set_style_arc_color(a->ov_ring_up, track, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(a->ov_ring_up, pos_theme_color(POS_COLOR_STATUS_OK), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(a->ov_ring_down, pos_theme_color(POS_COLOR_STATUS_ERROR), LV_PART_INDICATOR);
-    fill(a->ov_leg_dot[0], pos_theme_color(POS_COLOR_STATUS_OK), 0);
-    fill(a->ov_leg_dot[1], pos_theme_color(POS_COLOR_STATUS_ERROR), 0);
-    fill(a->ov_leg_dot[2], pos_theme_color(POS_COLOR_TEXT_MUTED), 0);
-    stripe(a->ov_setup, pos_theme_color(POS_COLOR_ACCENT_PRIMARY));
-    fill(a->pr_empty, pos_theme_color(POS_COLOR_SURFACE), 0);
-    fill(a->ho_empty, pos_theme_color(POS_COLOR_SURFACE), 0);
+    pos_obj_paint(a->ov_ring_up, POS_PAINT_ARC, track.token, 0, LV_PART_MAIN);
+    pos_obj_paint(a->ov_ring_up, POS_PAINT_ARC, POS_COLOR_STATUS_OK, 0, LV_PART_INDICATOR);
+    pos_obj_paint(a->ov_ring_down, POS_PAINT_ARC, POS_COLOR_STATUS_ERROR, 0, LV_PART_INDICATOR);
+    fill(a->ov_leg_dot[0], ink(POS_COLOR_STATUS_OK), 0);
+    fill(a->ov_leg_dot[1], ink(POS_COLOR_STATUS_ERROR), 0);
+    fill(a->ov_leg_dot[2], ink(POS_COLOR_TEXT_MUTED), 0);
+    stripe(a->ov_setup, ink(POS_COLOR_ACCENT_PRIMARY));
+    fill(a->pr_empty, ink(POS_COLOR_SURFACE), 0);
+    fill(a->ho_empty, ink(POS_COLOR_SURFACE), 0);
 }
 
 static void repaint(struct zabbix_app *a, bool force_lists)
