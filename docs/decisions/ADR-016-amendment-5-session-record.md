@@ -162,7 +162,7 @@ Rules 1 to 30 of ADR-016 and amendments 1 to 4 stand. In particular:
   `docs/apps/packetshark/SESSION_RECORD.md` §5.
 - The system call filter (amendment 3) is unchanged and every helper test
   runs under it, the record's included.
-- Not run on a device. The plan is SESSION_RECORD.md §6.
+- On Unit B, 2026-12-01: rules 31 to 35 held on managed Wi-Fi, AIR HEADERS and AIR FULL. A HEADERS record held no network name, and its pseudonyms were the file's. The FULL record named networks as its file did. No real station address and no packet text appeared in any record. A full folder was refused with nothing left behind, and DELETE removed the record with its capture (SESSION_RECORD.md §6.1). Ethernet was not run (no carrier).
 
 ## Decision record
 

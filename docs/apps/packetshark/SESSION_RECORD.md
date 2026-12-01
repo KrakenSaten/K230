@@ -1,6 +1,6 @@
 # PacketShark R1: the session record and the session summary
 
-**Status: R1.0 and R1.1 implemented, host-tested; not run on a device.** Draft pull request. The persistence rules are ADR-016 amendment 5, accepted by the owner on 2026-12-01 ([../../decisions/ADR-016-amendment-5-session-record.md](../../decisions/ADR-016-amendment-5-session-record.md)). The pull request stays a draft until the hardware validation (§6).
+**Status: R1.0 and R1.1 implemented, host-tested, and validated on Unit B on 2026-12-01 except Ethernet (no cable; §6.1).** Draft pull request. The persistence rules are ADR-016 amendment 5, accepted by the owner on 2026-12-01 ([../../decisions/ADR-016-amendment-5-session-record.md](../../decisions/ADR-016-amendment-5-session-record.md)). The pull request stays a draft until the hardware validation (§6).
 
 A saved capture used to be a `.pcap` and nothing else. Everything PacketShark had worked out about it (how much of the traffic it saw, what the analyses found, the marks and what was seen around them, what it could not see) went with the helper when the app was left. R1 keeps that account:
 
@@ -163,7 +163,7 @@ The SAVE button, its sheet and its banner (`SAVED · n PACKETS · size · name`)
 | `tests/packetshark_app_test.c` | The panel after STOP and not before; the save sheet; two files after SAVE; the record named; DELETE removes both; AIR's summary |
 | `tests/packetshark_lint.sh` | One function creates SAVE's files; renames through the folder's descriptor; the writer has no allocation, file, clock or socket, reads no host name or packet byte, reads a network name only for its pseudonym, writes no verdict, is in the helper alone; the test switch is in the test build alone |
 
-## 6. Hardware validation plan (Unit B, not run)
+## 6. Hardware validation plan (Unit B)
 
 Nothing of R1 has run on a device. The plan, for the owner to schedule; it installs `pos-capture` and the shell together (protocol 9) with a rollback kit, as for every PacketShark change:
 
@@ -177,7 +177,28 @@ Nothing of R1 has run on a device. The plan, for the owner to schedule; it insta
 8. **Cost.** The record's build time on the unit (the log's timestamps around `session record of`), with a full buffer; the summary panel's paint in `worst_poll_us`.
 9. **Both shapes and Large text.** The summary in portrait and landscape, at text size Large, photographed.
 
-Unit A and Unit B were not touched for this work.
+Unit A was not touched.
+
+### 6.1 Results on Unit B (2026-12-01, 14:16 to 14:44 UTC)
+
+Unit B ran the R1 shell and `pos-capture` for this run. They are installed over the AIR W1 kit `1c0e3a09` by `kit-d66dd991`, then `kit-24e0e5f5` after the fix below. Its rollback, `RESTORE.sh`, puts the AIR pair back and was exercised once (d66dd991 → 1c0e3a09 → 24e0e5f5). The unit runs Doors 0.5.0 on kernel 6.6.36 at text size Large, landscape. The UI was driven by a test-hooks shell bind-mounted for the run and unmounted afterwards. The records were checked off the unit against their `.pcap` (frame count, size, every reference, and the decoded frame each finding points at).
+
+| Step | Result |
+| --- | --- |
+| 1. Ethernet, eth0 | **Not run.** eth0 had no carrier: the cable was out. To do when it is plugged in |
+| 2. Wi-Fi, wlan0 (managed) | **PASS.** A 38 s capture with a mark, then STOP: the summary showed 306 packets, every frame seen, 24 devices, 13 findings in packets and 1 mark. SAVE wrote `capture-…141815.pcap` and `.json`, both `65532:65532` 0600. tcpdump reads 306 frames, which matches `capture_packets`; the size matches too. All 56 references are `in_file` at their exact frame. The `dns_failure` evidence decodes to the NXDOMAIN answers for the `r1-test-1.invalid` queries made from the unit, and the mark's rows to ARP requests. The record holds none of the queried names |
+| 3. AIR, HEADERS | **PASS.** 32 s on the 2.4 + 5 GHz survey plan, with a mark: 10,500 frames, 109 networks and 56 devices by pseudonym, no finding drawn. The record holds neither "JPC" (the network the unit is joined to) nor the unit's own real wlan0 and wlan1 MACs. All 48 network pseudonyms it lists are found in the saved `.pcap`, and so are its 64 BSSIDs and 56 station pseudonyms. All 25 references are consistent |
+| 4. AIR, FULL | **PASS.** The FULL confirmation was taken and the save sheet says the summary holds network names. 6,338 frames. The record names "JPC" and 46 other networks as the FULL `.pcap` does (`ssid.name`, `network_names: "names"`), still with no real station MAC. All 39 station pseudonyms and 64 BSSIDs are in the file |
+| 5. Filter | **PASS.** In every capture the helper was uid 65532 with no capabilities, `NoNewPrivs: 1`, `Seccomp: 2`. The AIR tuner had `CAP_NET_ADMIN` alone and `Seccomp: 2`. `dmesg` holds no `type=1326` audit record, and no capture ended `FILTERED` |
+| 6. A full folder | **PASS.** `fallocate` left 2 MiB available to non-root. SAVE was refused with "! NOT SAVED · NOT ENOUGH FREE STORAGE"; no file and no part file were written. The fill was removed afterwards |
+| 7. Delete | **PASS.** The saved list shows the captures alone (no `.json`). The delete sheet names the record, and DELETE removed each `.pcap` with its `.json`. All four test captures were deleted this way; the folder is empty |
+| 8. Cost | SAVE, capture and record together: 43 ms for 306 packets, 173 ms for 6,338, 226 ms for 10,500 (the log's timestamps around `saving` and `saved`). Records were 16.5 KB (Wi-Fi), 46.2 KB (AIR HEADERS) and 35.8 KB (AIR FULL). The record's own share is not logged apart. A full 65,536-packet buffer was not measured |
+| 9. Shapes and text size | **PASS after a fix.** At Large, the unit's setting, COVERAGE and FINDINGS outgrew the fixed caption column, so their lines started further right, and the RECORD line broke `.JSON` at its dot. Fixed in `24e0e5f5`: the captions now take the widest caption's width at the size in force (checked by the app test), and the line reads `(PCAP)` and `(JSON)`. Re-shot on the unit in landscape and portrait at Large; Small was already aligned. Rotation and text size were put back as they were (landscape, Large) |
+
+![The summary on Unit B, landscape, text size Large](r1-summary-landscape-large-unit-b.png)
+![The summary on Unit B, portrait, text size Large](r1-summary-portrait-large-unit-b.png)
+![An AIR capture's summary on Unit B (HEADERS), before the caption fix](r1-summary-air-unit-b.png)
+![Landscape at text size Small (before the RECORD wording fix)](r1-summary-landscape-small-unit-b.png)
 
 ## 7. Open items
 
