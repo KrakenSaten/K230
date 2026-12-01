@@ -270,6 +270,31 @@ int ppc_air_is_pseudo(const uint8_t m[6])
     return m[0] == PPC_AIR_PSEUDO_OCTET;
 }
 
+/* A network name's pseudonym: SipHash-2-4 under the session key of a tag,
+ * a block number and the name (the tag keeps it apart from an address's
+ * hash, which is of 6 bytes alone), 12 letters of 5 bits per block. */
+void ppc_air_ssid_pseudonym(const uint8_t key[PPC_AIR_KEY], const uint8_t *ssid, unsigned n, uint8_t *out)
+{
+    static const char abc[] = "abcdefghijklmnopqrstuvwxyz234567";
+    uint8_t in[2 + PPC_AIR_SSID];
+    uint64_t h = 0;
+    unsigned i;
+
+    if (n > PPC_AIR_SSID) {
+        n = PPC_AIR_SSID;
+    }
+    in[0] = 0xa1; /* "a network name" */
+    memcpy(in + 2, ssid, n);
+    for (i = 0; i < n; i++) {
+        if (i % 12u == 0) {
+            in[1] = (uint8_t)(i / 12u);
+            h = ppc_siphash24(key, in, 2u + n);
+        }
+        out[i] = (uint8_t)abc[h & 31u];
+        h >>= 5;
+    }
+}
+
 /* ---- channels ------------------------------------------------------------------------ */
 
 unsigned ppc_air_freq_chan(unsigned f)
@@ -362,6 +387,11 @@ void ppc_air_listen(struct ppc_air *a, ppc_air_said_fn fn, void *ctx)
 void ppc_air_blind(struct ppc_air *a)
 {
     a->blind = 1;
+}
+
+void ppc_air_set_full(struct ppc_air *a, int full)
+{
+    a->full = full ? 1u : 0u;
 }
 
 /* The slot of mac in an index of n slots (a power of two): where it is, or
@@ -624,14 +654,15 @@ static int is_group(const uint8_t *m)
     return m[0] & 0x01u;
 }
 
-/* 1 when the address names an access point here: the frame's own BSSID, or
- * one that has beaconed. */
-static int is_ap(const struct ppc_air *a, const uint8_t *m, const uint8_t *frame_bssid)
+/* 1 when the address names an access point in this frame: its own BSSID
+ * (rule 24). An address that has beaconed is not exempt by that alone: a
+ * beacon is anyone's to send, so one forged with a station's address as
+ * BSSID would otherwise keep that station's address as sent in all its
+ * frames (the 2026-12-01 review). The cost: an access point's address in
+ * a control frame, which has no BSSID field, is pseudonymised. */
+static int is_ap(const uint8_t *m, const uint8_t *frame_bssid)
 {
-    if (frame_bssid && memcmp(m, frame_bssid, 6) == 0 && memcmp(m, zero6, 6) != 0) {
-        return 1;
-    }
-    return a && a->mem && ppc_air_find_bss(a, m) != NULL;
+    return frame_bssid && memcmp(m, frame_bssid, 6) == 0 && memcmp(m, zero6, 6) != 0;
 }
 
 static unsigned air_class(unsigned type, unsigned sub, unsigned fl)
@@ -802,6 +833,98 @@ static int ssid_hidden(const uint8_t *s, unsigned n)
     return 1;
 }
 
+/* Rule 25 under HEADERS: the fixed fields of a management body, the part
+ * kept of every subtype (before any element). An encrypted body (a
+ * protected deauthentication, disassociation or action frame) keeps none. */
+static uint32_t mgmt_fixed(unsigned sub, unsigned fcfl)
+{
+    if (fcfl & 0x40u) {
+        return 0;
+    }
+    switch (sub) {
+    case PPC_AIR_ST_ASSOC_REQ:
+    case PPC_AIR_ST_REASSOC_REQ: /* capability, listen interval; not the previous access point */
+        return 4;
+    case PPC_AIR_ST_ASSOC_RESP:
+    case PPC_AIR_ST_REASSOC_RESP: /* capability, status, association id */
+        return 6;
+    case PPC_AIR_ST_BEACON:
+    case PPC_AIR_ST_PROBE_RESP: /* timestamp, interval, capability; the elements follow */
+        return 12;
+    case PPC_AIR_ST_AUTH: /* algorithm, sequence, status */
+        return 6;
+    case PPC_AIR_ST_DEAUTH:
+    case PPC_AIR_ST_DISASSOC: /* reason */
+        return 2;
+    case PPC_AIR_ST_ACTION: /* category and action code */
+    case PPC_AIR_ST_ACTION_NOACK:
+        return 2;
+    default: /* probe request (the names searched for), ATIM, timing advertisement */
+        return 0;
+    }
+}
+
+/* 1 when an element of a beacon or probe response is kept under HEADERS:
+ * the ones that describe the network and carry no station's address or
+ * name. Everything else, vendor elements but WPA and WMM included, is cut. */
+static int ie_kept(const uint8_t *e, uint8_t l)
+{
+    switch (e[0]) {
+    case 0:   /* SSID */
+    case 1:   /* supported rates */
+    case 3:   /* DS parameter set: the channel */
+    case 5:   /* TIM */
+    case 7:   /* country */
+    case 11:  /* BSS load */
+    case 32:  /* power constraint */
+    case 35:  /* TPC report */
+    case 37:  /* channel switch announcement */
+    case 42:  /* ERP */
+    case 45:  /* HT capabilities */
+    case 48:  /* RSN */
+    case 50:  /* extended supported rates */
+    case 54:  /* mobility domain */
+    case 61:  /* HT operation */
+    case 70:  /* RM enabled capabilities */
+    case 74:  /* overlapping BSS scan parameters */
+    case 127: /* extended capabilities */
+    case 191: /* VHT capabilities */
+    case 192: /* VHT operation */
+    case 195: /* transmit power envelope */
+        return 1;
+    case 221: /* vendor: WPA (00:50:f2 type 1) and WMM (type 2) only */
+        return l >= 4 && e[2] == 0x00 && e[3] == 0x50 && e[4] == 0xf2 && (e[5] == 1 || e[5] == 2);
+    case 255: /* extension: HE and EHT capabilities and operation, MU EDCA, spatial reuse, HE 6 GHz */
+        return l >= 1 && (e[2] == 35 || e[2] == 36 || e[2] == 38 || e[2] == 39 || e[2] == 59 || e[2] == 106 ||
+                          e[2] == 108);
+    default:
+        return 0;
+    }
+}
+
+/* Keep only the listed elements of p[0..len), moved together in place; a
+ * last element cut by the capture is dropped. Returns the length kept. */
+static uint32_t ies_minimise(uint8_t *p, uint32_t len)
+{
+    uint32_t o = 0;
+    uint32_t w = 0;
+    unsigned k;
+
+    for (k = 0; k < 256 && o + 2 <= len; k++) {
+        uint8_t l = p[o + 1];
+
+        if (o + 2u + l > len) {
+            break;
+        }
+        if (ie_kept(p + o, l)) {
+            memmove(p + w, p + o, 2u + l);
+            w += 2u + l;
+        }
+        o += 2u + l;
+    }
+    return w;
+}
+
 /* The scratch a decode without tables uses (the decode command, the bench,
  * the tests): one thread. */
 static uint8_t scratch_frame[PPC_AIR_FRAME_MAX + PPC_AIR_RTAP_MAX];
@@ -967,7 +1090,7 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
             bw = 1;
             m[0] &= (uint8_t)~0x01u;
         }
-        if (is_group(m) || is_ap(a, m, has_bssid ? bssid : NULL)) {
+        if (is_group(m) || is_ap(m, has_bssid ? bssid : NULL)) {
             m[0] |= (uint8_t)bw;
             continue;
         }
@@ -995,9 +1118,7 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
             r->src[0] &= (uint8_t)~0x01u; /* the station's pseudonym, as its other frames have it */
         }
         if (has_bssid && memcmp(f + h.ta, bssid, 6) == 0) {
-            r->b |= PPC_AIRF_TA_AP;
-        } else if (!(r->b & PPC_AIRF_TA_PSEUDO) && !is_group(f + h.ta)) {
-            r->b |= PPC_AIRF_TA_AP; /* known access point (it beaconed) */
+            r->b |= PPC_AIRF_TA_AP; /* the only address kept as sent (is_ap) */
         }
     }
     if (has_bssid) {
@@ -1055,13 +1176,25 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
         default:
             break;
         }
-        /* Rule 25: a probe request's body (the names a device searches for)
-         * is not kept under HEADERS; other management bodies are. */
-        keep = sub == PPC_AIR_ST_PROBE_REQ ? rt.len + h.hl : rt.len + fl;
+        /* Rule 25: under HEADERS a management body keeps only what carries
+         * no station address. Elements can (Wi-Fi 7's Multi-Link: a
+         * client's MLD address; Wi-Fi Direct's Group Info: its clients;
+         * WPS: device names), and a reassociation names the previous
+         * access point; a probe request's body is the names a device
+         * searches for. The facts above are read first. */
+        keep = rt.len + h.hl + (bl < mgmt_fixed(sub, fcfl) ? bl : mgmt_fixed(sub, fcfl));
+        if ((sub == PPC_AIR_ST_BEACON || sub == PPC_AIR_ST_PROBE_RESP) && bl > 12 && !(a && a->full)) {
+            uint32_t kept = ies_minimise(f + h.hl + 12, bl - 12);
+
+            out->len = rt.len + h.hl + 12 + kept; /* what followed was moved up: the copy ends here */
+            keep = out->len;
+        }
     } else if (type == PPC_AIR_T_DATA) {
         keep = rt.len + h.hl; /* never a data body under HEADERS */
+    } else if (type == PPC_AIR_T_CTRL) {
+        keep = rt.len + fl; /* control frames are all header */
     } else {
-        keep = rt.len + fl; /* control and extension frames are all header */
+        keep = rt.len + (fl < h.hl ? fl : h.hl); /* an extension frame: its first header only */
     }
     out->keep_headers = keep < out->len ? keep : out->len;
 }
@@ -1128,6 +1261,46 @@ static int stored_ies(const uint8_t *b, uint32_t n, struct ies *ie)
     }
     walk_ies(b + rtl + hl + 12, n - rtl - hl - 12, ie);
     return 1;
+}
+
+void ppc_air_export(const struct ppc_air *a, uint8_t *b, uint32_t n)
+{
+    uint32_t rtl;
+    uint32_t hl;
+    uint32_t o;
+    unsigned type;
+    unsigned sub;
+    unsigned k;
+
+    if (!a || n < 4) {
+        return;
+    }
+    rtl = le16(b + 2);
+    if (rtl + 24 + 12 > n) {
+        return;
+    }
+    type = (b[rtl] >> 2) & 0x03u;
+    sub = (b[rtl] >> 4) & 0x0fu;
+    if (type != PPC_AIR_T_MGMT || (sub != PPC_AIR_ST_BEACON && sub != PPC_AIR_ST_PROBE_RESP)) {
+        return; /* HEADERS keeps a network name in these alone */
+    }
+    hl = 24 + ((b[rtl + 1] & 0x80u) ? 4u : 0u);
+    o = rtl + hl + 12;
+    for (k = 0; k < 256 && o + 2 <= n; k++) {
+        uint8_t l = b[o + 1];
+
+        if (o + 2u + l > n) {
+            break;
+        }
+        if (b[o] == 0 && l > 0 && !ssid_hidden(b + o + 2, l)) {
+            /* an over-long name (not valid, but sent) is masked whole too */
+            ppc_air_ssid_pseudonym(a->key, b + o + 2, l, b + o + 2);
+            if (l > PPC_AIR_SSID) {
+                memset(b + o + 2 + PPC_AIR_SSID, '-', l - PPC_AIR_SSID);
+            }
+        }
+        o += 2u + l;
+    }
 }
 
 void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct ppc_air_frame *f, uint32_t seq,

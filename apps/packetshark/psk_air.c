@@ -17,6 +17,12 @@ bool psk_air_driver_ok(const char *driver)
     return driver && strcmp(driver, "rtw_8822bu") == 0;
 }
 
+bool psk_air_stale_monitor(const char *name, const char *driver)
+{
+    /* the tuner's monitor interface (tools/capture/capture_tune.h) */
+    return name && strcmp(name, "psk-mon0") == 0 && psk_air_driver_ok(driver);
+}
+
 static const struct {
     const char *label;
     const char *plan;

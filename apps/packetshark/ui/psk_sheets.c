@@ -85,7 +85,9 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
                  "The adapter will receive every Wi-Fi network and device in range, not only yours. Devices "
                  "are shown by pseudonyms that last this capture; the names they ask for are not kept. Use it "
                  "only where you administer the network or are allowed to analyse it.%s",
-                 a->keep == PPC_KEEP_FULL ? " FULL keeps encrypted data and probed names in the bytes." : "");
+                 a->keep == PPC_KEEP_FULL ? " FULL keeps whole frames: encrypted data, probed names and what "
+                                            "management frames say about devices."
+                                          : "");
         safe = "CANCEL";
         go = "LISTEN";
         break;
@@ -133,9 +135,12 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
                  "Files in /root can be read over SSH on this image until a device password is set.",
                  psk_fmt_count(in_buffer, held, sizeof(held)),
                  a->keep == PPC_KEEP_FULL ? "everything that was captured of them" : "their headers",
-                 /* ADR-016 amendment 4, rule 26 */
-                 a->model->air ? " It holds nearby networks' names and addresses; devices appear only by pseudonym."
-                               : "");
+                 /* ADR-016 amendment 4, rule 26: what the helper's export does */
+                 !a->model->air ? ""
+                 : a->run_full  ? " It holds nearby networks' names and addresses and whole frames, which can "
+                                  "name devices; in the headers devices appear only by pseudonym."
+                                : " Network names are replaced by pseudonyms; access points keep their "
+                                  "addresses; devices appear only by pseudonym.");
         safe = "CANCEL";
         go = "SAVE";
         break;

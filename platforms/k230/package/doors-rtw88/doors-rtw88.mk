@@ -17,7 +17,14 @@
 #   /lib/modules/<release>/updates/rtw88/rtw88_{core,usb,8822b,8822bu}.ko
 #   /etc/init.d/S42doors-usbwifi    loads them after the onboard Wi-Fi
 #   /etc/default/doors-usbwifi      DOORS_USBWIFI_ENABLE=1
-# The firmware comes from linux-firmware (Config.in selects it).
+#   /usr/share/licenses/doors-rtw88/LICENCE.rtlwifi_firmware.txt
+# The firmware comes from linux-firmware (Config.in selects it). Buildroot's
+# linux-firmware hands its licence to legal-info only, not to the image, and
+# Realtek's terms ask for the notice to go with the binary: so this package
+# installs it, from a copy checked against linux-firmware's own hash
+# (doors-rtw88.hash). The modules are the kernel's rtw88, GPL-2.0 OR
+# BSD-3-Clause by their SPDX lines, distributed with the kernel under
+# GPL-2.0 and its source offer.
 #
 # Nothing loads them by modalias: the image's mdev has no such rule.
 #
@@ -28,7 +35,10 @@
 DOORS_RTW88_VERSION = kernel-tree
 DOORS_RTW88_SITE = $(realpath $(TOPDIR))/package/doors-rtw88/src
 DOORS_RTW88_SITE_METHOD = local
-DOORS_RTW88_LICENSE = GPL-2.0 (the kernel's drivers/net/wireless/realtek/rtw88, see the linux package)
+# (No apostrophe in it: legal-info writes the manifest line in single quotes.)
+DOORS_RTW88_LICENSE = GPL-2.0 or BSD-3-Clause (rtw88 of the kernel tree, see the linux package), \
+	Realtek firmware licence (LICENCE.rtlwifi_firmware.txt)
+DOORS_RTW88_LICENSE_FILES = LICENCE.rtlwifi_firmware.txt
 DOORS_RTW88_DEPENDENCIES = linux
 DOORS_RTW88_MODULE_SUBDIRS = rtw88
 DOORS_RTW88_MODULE_MAKE_OPTS = \
@@ -57,6 +67,12 @@ define DOORS_RTW88_COPY_KERNEL_SOURCE
 	cp -a $(LINUX_DIR)/drivers/net/wireless/realtek/rtw88/. $(@D)/rtw88/
 endef
 DOORS_RTW88_PRE_BUILD_HOOKS += DOORS_RTW88_CHECK_KERNEL DOORS_RTW88_COPY_KERNEL_SOURCE
+
+define DOORS_RTW88_INSTALL_LICENCE
+	$(INSTALL) -D -m 0644 $(@D)/LICENCE.rtlwifi_firmware.txt \
+		$(TARGET_DIR)/usr/share/licenses/doors-rtw88/LICENCE.rtlwifi_firmware.txt
+endef
+DOORS_RTW88_POST_INSTALL_TARGET_HOOKS += DOORS_RTW88_INSTALL_LICENCE
 
 define DOORS_RTW88_INSTALL_INIT_SYSV
 	$(INSTALL) -D -m 0755 $(@D)/S42doors-usbwifi $(TARGET_DIR)/etc/init.d/S42doors-usbwifi

@@ -259,6 +259,7 @@ struct ppc_air {
     struct ppc_air_chan chans[PPC_AIR_CHANS];
     struct ppc_air_totals t;
     uint8_t blind;                /* frames passed unseen (HOLD, shed): a station's first frame may not be its first */
+    uint8_t full;                 /* the session keeps FULL: the copy is not minimised (rule 25) */
     uint8_t frame[PPC_AIR_FRAME_MAX + PPC_AIR_RTAP_MAX]; /* the stored copy being built */
     ppc_air_said_fn said;
     void *said_ctx;
@@ -270,6 +271,9 @@ void ppc_air_free(struct ppc_air *a);
 /* The session's pseudonym key (from getrandom at START). */
 void ppc_air_set_key(struct ppc_air *a, const uint8_t key[PPC_AIR_KEY]);
 void ppc_air_listen(struct ppc_air *a, ppc_air_said_fn fn, void *ctx);
+/* The session keeps FULL (1) or HEADERS (0, the default): under HEADERS the
+ * decoder minimises management bodies in the copy itself (rule 25). */
+void ppc_air_set_full(struct ppc_air *a, int full);
 
 /* The result of decoding one frame. */
 struct ppc_air_frame {
@@ -280,14 +284,31 @@ struct ppc_air_frame {
 
 /* Decode one radiotap frame: the record, and the copy to store in a->frame.
  * Does not touch the tables (see ppc_air_account). Without a (NULL) the
- * pseudonyms use a zero key and no access point is known: for the decode
- * command, the bench and the tests. */
+ * pseudonyms use a zero key: for the decode command, the bench and the
+ * tests.
+ *
+ * Under HEADERS (a NULL, or not set full) a management frame keeps only
+ * what carries no station address (rule 25): a beacon's or probe
+ * response's fixed fields and the elements on a fixed list (SSID, rates,
+ * channel, security, HT/VHT/HE/EHT capabilities and operation, WPA and
+ * WMM), moved together in the copy, so its len is then shorter than the
+ * frame; any other management frame its fixed fields alone (reason and
+ * status codes, capabilities). The record's facts are read first. */
 void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, uint32_t wire_len,
                     struct ppc_record *r, struct ppc_air_frame *out);
 /* Account a decoded frame in the tables; seq is the number it is stored
  * under (0: it is not stored), rel_us its time. Events go to the listener. */
 void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct ppc_air_frame *f, uint32_t seq,
                      uint64_t rel_ns);
+/* A stored copy as a HEADERS export (SAVE) writes it, in place: every
+ * network name (a beacon's or probe response's SSID element) becomes the
+ * session's pseudonym of that name, of the same length, letters a-z and
+ * digits 2-7, so the file keeps which frames share a network but not its
+ * name. A hidden (empty or zero) name stays as it is. Live views keep the
+ * names (rule 26). Nothing else changes. */
+void ppc_air_export(const struct ppc_air *a, uint8_t *b, uint32_t n);
+/* The pseudonym of a network name of n bytes (n <= 32) into out (n bytes). */
+void ppc_air_ssid_pseudonym(const uint8_t key[PPC_AIR_KEY], const uint8_t *ssid, unsigned n, uint8_t *out);
 /* Frames pass unseen from here (HOLD, shedding). */
 void ppc_air_blind(struct ppc_air *a);
 /* The tuner moved to freq (MHz); dwell_ms is how long it listened where it was. */

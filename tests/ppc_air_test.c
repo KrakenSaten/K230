@@ -567,8 +567,15 @@ static void test_review_findings(void)
     frame[10] |= 0x01u;
     n = rt8(b, frame, 16);
     ppc_air_decode(&a, b, n, n, &r, &f);
-    check("review: an access point's bandwidth-signalling TA stays as sent",
-          f.bytes[18] == (bss[0] | 0x01u) && memcmp(f.bytes + 19, bss + 1, 5) == 0);
+    /* (Before the final review an access point that had beaconed was kept as
+     * sent here; a control frame has no BSSID field, so now it is not.) */
+    {
+        uint8_t ap_pseudo[6];
+
+        ppc_air_pseudonym(key, bss, ap_pseudo);
+        check("review: an access point's bandwidth-signalling TA is pseudonymised too (no BSSID field)",
+              f.bytes[18] == (ap_pseudo[0] | 0x01u) && memcmp(f.bytes + 19, ap_pseudo + 1, 5) == 0);
+    }
 
     /* 2. A control wrapper carrying an RTS: the carried TA at offset 16. */
     memset(frame, 0, sizeof(frame));
@@ -617,10 +624,207 @@ static void test_review_findings(void)
     ppc_air_free(&a);
 }
 
+/* ---- the final privacy rules (2026-12-01): rules 24 to 26 as built --------------------- */
+
+static int has(const uint8_t *b, uint32_t n, const void *what, size_t wn)
+{
+    return n >= wn && memmem(b, n, what, wn) != NULL;
+}
+
+static void test_final_privacy(void)
+{
+    static struct ppc_air a;
+    uint8_t key[PPC_AIR_KEY] = { 3, 1, 4, 1, 5, 9 };
+    uint8_t key2[PPC_AIR_KEY] = { 2, 7, 1, 8 };
+    static const uint8_t victim[6] = { 0x00, 0x1b, 0x5e, 0x70, 0x99, 0x01 }; /* a station's real address */
+    static const uint8_t ap[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x01 };
+    static const uint8_t ap2[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x02 };
+    static const char wps_name[] = "Annas-Printer";
+    uint8_t frame[256];
+    uint8_t b[300];
+    uint8_t copy[300];
+    uint8_t pseudo[6];
+    struct ppc_record r;
+    struct ppc_air_frame f;
+    const struct ppc_air_bss *e;
+    uint32_t n;
+    uint32_t o;
+    uint32_t i;
+    int letters;
+
+    check("final: the tables allocate", ppc_air_init(&a) == 0);
+    ppc_air_set_key(&a, key);
+
+    /* A beacon: SSID, RSN (PSK), HT, then elements that can carry a
+     * station's address or name: Wi-Fi Direct (P2P Group Info with a
+     * client's address), WPS (a device name), Multi-Link (an MLD address). */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x80;
+    memset(frame + 4, 0xff, 6);
+    memcpy(frame + 10, ap, 6);
+    memcpy(frame + 16, ap, 6);
+    o = 24;
+    frame[o + 8] = 0x64;
+    frame[o + 10] = 0x11; /* privacy */
+    o += 12;
+    frame[o++] = 0; frame[o++] = 8; memcpy(frame + o, "HOME-LAB", 8); o += 8;
+    {
+        static const uint8_t rsn[] = { 48, 20, 1, 0, 0x00, 0x0f, 0xac, 4, 1, 0, 0x00, 0x0f, 0xac, 4,
+                                       1, 0, 0x00, 0x0f, 0xac, 2, 0, 0 };
+        memcpy(frame + o, rsn, sizeof(rsn));
+        o += sizeof(rsn);
+    }
+    frame[o++] = 45; frame[o++] = 2; frame[o++] = 0x6e; frame[o++] = 0x01;
+    frame[o++] = 221; frame[o++] = 4 + 3 + 6; /* P2P: OUI, type, attribute 14 (Group Info) */
+    frame[o++] = 0x50; frame[o++] = 0x6f; frame[o++] = 0x9a; frame[o++] = 0x09;
+    frame[o++] = 14; frame[o++] = 6; frame[o++] = 0;
+    memcpy(frame + o, victim, 6); o += 6;
+    frame[o++] = 221; frame[o++] = (uint8_t)(4 + sizeof(wps_name) - 1); /* WPS with a device name */
+    frame[o++] = 0x00; frame[o++] = 0x50; frame[o++] = 0xf2; frame[o++] = 0x04;
+    memcpy(frame + o, wps_name, sizeof(wps_name) - 1); o += sizeof(wps_name) - 1;
+    frame[o++] = 255; frame[o++] = 1 + 2 + 1 + 6; /* Multi-Link (107): control, info length, MLD address */
+    frame[o++] = 107; frame[o++] = 0; frame[o++] = 0; frame[o++] = 7;
+    memcpy(frame + o, victim, 6); o += 6;
+    n = rt8(b, frame, o);
+
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: HEADERS: a beacon's elements that can name a station are cut from the copy",
+          !has(f.bytes, f.len, victim, 6) && !has(f.bytes, f.len, wps_name, sizeof(wps_name) - 1));
+    check("final: ...and what describes the network stays (SSID, RSN, HT), facts read before",
+          has(f.bytes, f.keep_headers, "HOME-LAB", 8) && f.keep_headers == f.len &&
+              ((r.b >> PPC_AIR_SEC_SHIFT) & 0x0fu) == PPC_AIR_SEC_WPA2 && !(r.b & PPC_AIRF_HIDDEN));
+    ppc_air_account(&a, &r, &f, 1, 0);
+    e = ppc_air_find_bss(&a, ap);
+    check("final: NEARBY still has its name and HT", e && strcmp(e->ssid, "HOME-LAB") == 0 && e->ht == 1);
+
+    /* Export: the name becomes the session's pseudonym of it. */
+    memcpy(copy, f.bytes, f.len);
+    ppc_air_export(&a, copy, f.len);
+    o = 8 + 24 + 12;
+    letters = copy[o] == 0 && copy[o + 1] == 8;
+    for (i = 0; i < 8 && letters; i++) {
+        letters = (copy[o + 2 + i] >= 'a' && copy[o + 2 + i] <= 'z') || (copy[o + 2 + i] >= '2' && copy[o + 2 + i] <= '7');
+    }
+    check("final: a HEADERS export replaces the network name, same length, letters and digits",
+          letters && !has(copy, f.len, "HOME-LAB", 8) && has(copy, f.len, ap, 6));
+    {
+        uint8_t p1[8];
+        uint8_t p2[8];
+
+        ppc_air_ssid_pseudonym(key, (const uint8_t *)"HOME-LAB", 8, p1);
+        ppc_air_ssid_pseudonym(key2, (const uint8_t *)"HOME-LAB", 8, p2);
+        check("final: the name's pseudonym is the session's: stable under one key, another under another",
+              memcmp(copy + o + 2, p1, 8) == 0 && memcmp(p1, p2, 8) != 0);
+    }
+
+    /* FULL keeps the frame whole, as its confirmation says. */
+    ppc_air_set_full(&a, 1);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: FULL keeps a beacon whole (its own confirmation)", f.len == n && has(f.bytes, f.len, victim, 6));
+    ppc_air_set_full(&a, 0);
+
+    /* A hidden network's empty name stays empty in an export. */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x80;
+    memset(frame + 4, 0xff, 6);
+    memcpy(frame + 10, ap2, 6);
+    memcpy(frame + 16, ap2, 6);
+    frame[24 + 12] = 0;
+    frame[24 + 13] = 4; /* four zero bytes: hidden */
+    n = rt8(b, frame, 24 + 12 + 6);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    memcpy(copy, f.bytes, f.len);
+    ppc_air_export(&a, copy, f.len);
+    check("final: a hidden name stays hidden in an export", memcmp(copy, f.bytes, f.len) == 0);
+
+    /* An association request with a Multi-Link element naming the client's
+     * MLD address: HEADERS keeps its capability and listen interval. */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x00;
+    memcpy(frame + 4, ap, 6);
+    memcpy(frame + 10, victim, 6);
+    memcpy(frame + 16, ap, 6);
+    o = 24 + 4;
+    frame[o++] = 0; frame[o++] = 8; memcpy(frame + o, "HOME-LAB", 8); o += 8;
+    frame[o++] = 255; frame[o++] = 10; frame[o++] = 107; frame[o++] = 0; frame[o++] = 0; frame[o++] = 7;
+    memcpy(frame + o, victim, 6); o += 6;
+    n = rt8(b, frame, o);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: HEADERS: an association request keeps its fixed fields, no element (no MLD address)",
+          f.keep_headers == 8 + 24 + 4 && !has(f.bytes, f.keep_headers, victim, 6) &&
+              !has(f.bytes, f.keep_headers, "HOME-LAB", 8));
+    check("final: its header's station address is the pseudonym", (ppc_air_pseudonym(key, victim, pseudo), 1) &&
+                                                                       memcmp(f.bytes + 8 + 10, pseudo, 6) == 0);
+
+    /* A reassociation request names the previous access point in its body. */
+    frame[0] = 0x20;
+    memcpy(frame + 24 + 4, victim, 6);
+    n = rt8(b, frame, 24 + 10);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: HEADERS: a reassociation request keeps no address from its body",
+          f.keep_headers == 8 + 24 + 4 && !has(f.bytes, f.keep_headers, victim, 6));
+
+    /* A public action frame (Wi-Fi Direct carries device addresses in it). */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0xd0;
+    memset(frame + 4, 0xff, 6);
+    memcpy(frame + 10, ap2, 6);
+    memcpy(frame + 16, ap2, 6);
+    frame[24] = 4; /* public */
+    frame[25] = 9; /* vendor specific */
+    memcpy(frame + 26, victim, 6);
+    n = rt8(b, frame, 32);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: HEADERS: an action frame keeps its category and action alone",
+          f.keep_headers == 8 + 24 + 2 && !has(f.bytes, f.keep_headers, victim, 6));
+    /* A deauthentication keeps its reason, which the record read too. */
+    frame[0] = 0xc0;
+    frame[24] = 3;
+    frame[25] = 0;
+    n = rt8(b, frame, 26);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: HEADERS: a deauthentication keeps its reason", f.keep_headers == 8 + 26 && (r.b >> 16) == 3);
+
+    /* A forged beacon with a station's address as BSSID does not make that
+     * station's own frames keep its address (rule 24 as revised). */
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x80;
+    memset(frame + 4, 0xff, 6);
+    memcpy(frame + 10, victim, 6);
+    memcpy(frame + 16, victim, 6);
+    frame[24 + 12] = 0;
+    frame[24 + 13] = 4;
+    memcpy(frame + 24 + 14, "FAKE", 4);
+    n = rt8(b, frame, 24 + 18);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    ppc_air_account(&a, &r, &f, 3, 2000);
+    check("final: the forged beacon itself names its BSSID (it says so in its own header)",
+          ppc_air_find_bss(&a, victim) != NULL);
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0xb4; /* RTS from the station */
+    memcpy(frame + 4, ap, 6);
+    memcpy(frame + 10, victim, 6);
+    n = rt8(b, frame, 16);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: ...yet the station's RTS carries its pseudonym, not its address",
+          memcmp(f.bytes + 8 + 10, pseudo, 6) == 0 && !has(f.bytes, f.len, victim, 6));
+    memset(frame, 0, sizeof(frame));
+    frame[0] = 0x08; /* data */
+    frame[1] = 0x01; /* to DS: addr1 is the BSSID */
+    memcpy(frame + 4, ap, 6);
+    memcpy(frame + 10, victim, 6);
+    memset(frame + 16, 0xff, 6);
+    n = rt8(b, frame, 24);
+    ppc_air_decode(&a, b, n, n, &r, &f);
+    check("final: ...and so does its data frame to another access point", !has(f.bytes, f.len, victim, 6));
+    ppc_air_free(&a);
+}
+
 int main(void)
 {
     test_radiotap();
     test_review_findings();
+    test_final_privacy();
     test_pseudonyms();
     test_neighbourhood();
     test_keep_and_cuts();

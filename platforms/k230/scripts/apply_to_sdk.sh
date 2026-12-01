@@ -300,8 +300,10 @@ for f in "${DOORS_FRAGMENT}" \
          platforms/k230/package/pocketos/pocketos.hash \
          platforms/k230/package/doors-rtw88/Config.in \
          platforms/k230/package/doors-rtw88/doors-rtw88.mk \
+         platforms/k230/package/doors-rtw88/doors-rtw88.hash \
          platforms/k230/package/doors-rtw88/src/S42doors-usbwifi \
-         platforms/k230/package/doors-rtw88/src/doors-usbwifi.default; do
+         platforms/k230/package/doors-rtw88/src/doors-usbwifi.default \
+         platforms/k230/package/doors-rtw88/src/LICENCE.rtlwifi_firmware.txt; do
     [ -f "${SNAPSHOT_DIR}/${f}" ] || {
         echo "ERROR: ${f} is missing from the ${REPO_COMMIT} snapshot." >&2
         echo "       Every first-party build input has to be committed." >&2
@@ -731,13 +733,17 @@ if [ "${VISION_R0_STATE}" != "none" ]; then
 fi
 # The USB Wi-Fi adapter's driver (doors-rtw88): the kernel tree's own rtw88,
 # built as external modules against the image's kernel, its boot script and
-# its default (docs/hardware/USB_WIFI_MONITOR_GATE.md §7). Its source is the
-# kernel's, copied at build time, so only these four files travel.
+# its default and the firmware's licence (docs/hardware/USB_WIFI_MONITOR_GATE.md
+# §7). Its source is the kernel's, copied at build time, so only these six
+# files travel.
 RTW_PKG_DIR="${SDK_DIR}/buildroot-overlay/package/doors-rtw88"
 rm -rf "${RTW_PKG_DIR}"
 mkdir -p "${RTW_PKG_DIR}/src"
 install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/Config.in" "${RTW_PKG_DIR}/Config.in"
 install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/doors-rtw88.mk" "${RTW_PKG_DIR}/doors-rtw88.mk"
+install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/doors-rtw88.hash" "${RTW_PKG_DIR}/doors-rtw88.hash"
+install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/src/LICENCE.rtlwifi_firmware.txt" \
+    "${RTW_PKG_DIR}/src/LICENCE.rtlwifi_firmware.txt"
 install -m 0755 "${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/src/S42doors-usbwifi" \
     "${RTW_PKG_DIR}/src/S42doors-usbwifi"
 install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/src/doors-usbwifi.default" \

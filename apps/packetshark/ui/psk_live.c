@@ -782,8 +782,9 @@ static const char priv_ether[] =
 static const char priv_air[] =
     "Frames stay in memory on this device and are discarded when you leave, unless you save "
     "them. Nothing is sent anywhere. Nearby devices appear only by pseudonym; networks by the "
-    "name and address they broadcast. HEADERS keeps radiotap, 802.11 headers and management "
-    "frames, without the network names devices search for; no data payload.";
+    "name and address they broadcast. HEADERS keeps radiotap, 802.11 headers and what management "
+    "frames say about networks: not the names devices search for, no data payload. A saved file "
+    "replaces network names with pseudonyms.";
 
 static void build_setup(struct psk_app *a, lv_obj_t *p)
 {
@@ -1643,6 +1644,11 @@ void psk_paint_ifaces(struct psk_app *a)
         } else if (f->synthetic) {
             snprintf(sub, sizeof(sub), "SIMULATED TRAFFIC · NO NETWORK");
             chip_set(r->chip, CHIP_ACTIVE, "READY");
+        } else if (f->air && f->stale) {
+            /* left listening by a tuner that was killed: START recovers it
+             * (ADR-016 amendment 4, rule 27) */
+            snprintf(sub, sizeof(sub), "USB WI-FI ADAPTER · LEFT LISTENING · START RESTORES IT");
+            chip_set(r->chip, CHIP_WARN, "AIR");
         } else if (f->air) {
             /* A USB adapter verified for monitor mode (protocol 8): it listens
              * to every network around, not only this device's */

@@ -149,6 +149,7 @@ struct psk_iface {
     bool up;
     bool carrier;
     bool air;            /* a Wi-Fi adapter verified for monitor mode: offered as AIR (protocol 8) */
+    bool stale;          /* AIR: psk-mon0 left by a tuner killed outright; a capture recovers it */
     char ipv4[20];
     char ssid[48]; /* Wi-Fi: the joined network's display text from netd, or empty */
 };

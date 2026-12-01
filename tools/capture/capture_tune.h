@@ -38,6 +38,14 @@
 #include <stdint.h>
 
 #define TUNE_MON_IFNAME "psk-mon0"
+/* The name a recovered adapter's station is put back under: the kernel
+ * gives the next free wlanN (mac80211 calls dev_alloc_name on it). */
+#define TUNE_STATION_PATTERN "wlan%d"
+
+/* The adapter's own interface name to put back at the end: iface itself,
+ * or, when iface is a psk-mon0 left by a tuner killed outright (recovery,
+ * rule 27), TUNE_STATION_PATTERN. */
+void tune_orig_name(const char *iface, char *out, size_t n);
 
 /* The drivers whose monitor mode has been verified on hardware
  * (docs/hardware/USB_WIFI_MONITOR_GATE.md). 1 when listed. */

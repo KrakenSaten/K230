@@ -21,6 +21,12 @@
 /* The drivers whose monitor mode was verified on hardware: setup offers AIR
  * for an interface of one of these (the tuner checks again, rule 22). */
 bool psk_air_driver_ok(const char *driver);
+/* 1 for the tuner's monitor interface, psk-mon0, on a verified driver. Seen
+ * by setup, no capture runs (setup shows only then), so a tuner killed
+ * outright left it: setup offers it as the AIR adapter, and a capture on it
+ * recovers the adapter, put back as the next wlanN when it ends (ADR-016
+ * amendment 4, rule 27). */
+bool psk_air_stale_monitor(const char *name, const char *driver);
 
 /* The channel plans setup cycles through (rule 28). */
 #define PSK_AIR_PLANS 9u

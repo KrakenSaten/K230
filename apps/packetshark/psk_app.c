@@ -139,15 +139,20 @@ static void read_ifaces(struct psk_app *a)
             const cJSON *ip = cJSON_GetObjectItemCaseSensitive(it, "ipv4");
             const cJSON *drv = cJSON_GetObjectItemCaseSensitive(it, "wifi_driver");
             struct psk_iface *f;
+            bool stale;
 
-            if (a->nifs >= PSK_IFACES || !cJSON_IsString(name) || !ppc_iface_ok(name->valuestring) ||
-                !capture_name(name->valuestring)) {
+            if (a->nifs >= PSK_IFACES || !cJSON_IsString(name) || !ppc_iface_ok(name->valuestring)) {
+                continue;
+            }
+            stale = cJSON_IsString(drv) && psk_air_stale_monitor(name->valuestring, drv->valuestring);
+            if (!capture_name(name->valuestring) && !stale) {
                 continue;
             }
             f = &a->ifs[a->nifs++];
             memset(f, 0, sizeof(*f));
             snprintf(f->name, sizeof(f->name), "%s", name->valuestring);
-            f->wifi = strncmp(f->name, "wlan", 4) == 0;
+            f->wifi = strncmp(f->name, "wlan", 4) == 0 || stale;
+            f->stale = stale;
             f->up = cJSON_IsString(op) && strcmp(op->valuestring, "down") != 0;
             f->carrier = cJSON_IsTrue(carrier);
             f->air = f->wifi && cJSON_IsString(drv) && psk_air_driver_ok(drv->valuestring);

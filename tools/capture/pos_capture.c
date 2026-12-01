@@ -1443,6 +1443,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     snprintf(h->iface, sizeof(h->iface), "%s", c->iface);
     h->speed = h->src.live && !h->air ? link_speed(c->iface) : 0;
     h->keep = (enum ppc_keep)c->keep;
+    if (h->air_ready) {
+        /* HEADERS minimises management bodies in the copy (rule 25) */
+        ppc_air_set_full(&h->airt, h->keep == PPC_KEEP_FULL);
+    }
     h->limit_s = c->limit_s;
     ppc_stats_init(&h->st);
     ppc_timebase_init(&h->tb);
@@ -2436,6 +2440,12 @@ static void save_step(struct helper *h)
         if (len == 0) {
             continue;
         }
+        if (h->air && h->air_ready && h->keep != PPC_KEEP_FULL) {
+            /* A HEADERS export keeps no network name: each becomes the
+             * session's pseudonym of it (rule 26). FULL keeps them, as its
+             * confirmation says. */
+            ppc_air_export(&h->airt, bytes, len);
+        }
         if (ppc_pcap_write_record(h->save_fd, ppc_timebase_wall(&h->tb, r->rel_ns), bytes, len, r->wire_len) != 0) {
             save_abort(h, errno == ENOSPC ? "nospace" : "io");
             return;
@@ -3366,7 +3376,8 @@ static int run_decode(const char *path, enum ppc_keep keep)
         const uint8_t *bytes = f.data;
 
         if (rd.linktype == PPC_PCAP_LINKTYPE_RADIOTAP) {
-            /* AIR: pseudonyms under a zero key, as no session drew one;
+            /* AIR: pseudonyms under a zero key, as no session drew one, and
+             * management bodies minimised as HEADERS keeps them (rule 25);
              * the row is built from the pseudonymised copy (rule 24) */
             struct ppc_air_frame af;
 

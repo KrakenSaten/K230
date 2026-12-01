@@ -73,6 +73,21 @@ int main(void)
     check("a channel change said ENODEV: nothing put back", !tune_put_back(0, 1));
     check("another deletion failure still tries to put it back", tune_put_back(-EBUSY, 0));
 
+    /* Recovery of a psk-mon0 left by a tuner killed outright (rule 27):
+     * the adapter is put back under the next free wlanN, a name it never
+     * had to know. */
+    {
+        char o[16];
+
+        tune_orig_name("wlan2", o, sizeof(o));
+        check("an adapter's own name is put back as it was", strcmp(o, "wlan2") == 0);
+        tune_orig_name(TUNE_MON_IFNAME, o, sizeof(o));
+        check("a recovered psk-mon0 is put back as wlan%d (the kernel's next free wlanN)",
+              strcmp(o, "wlan%d") == 0);
+        n = tune_msg_new_station(m, sizeof(m), 0x1c, 11, 0, o);
+        check("that station's message is built", n > 0 && genl_cmd(m, n) == NL80211_CMD_NEW_INTERFACE);
+    }
+
     printf("capture_tune_test: %d failure(s)\n", failed);
     return failed ? 1 : 0;
 }

@@ -1055,8 +1055,8 @@ static void air_journey(void)
     }
     CHECK("AIR: STOP: stopped by you", hint_is("STOPPED · AIR0") && a->model->reason == PPC_REASON_USER);
     tap("SAVE");
-    CHECK("AIR: SAVE says the file holds nearby networks, devices by pseudonym (rule 26)",
-          shown("Save this capture?") && containing_in(app_body, "nearby networks") != NULL &&
+    CHECK("AIR: SAVE says network names are replaced, devices by pseudonym (rule 26, HEADERS export)",
+          shown("Save this capture?") && containing_in(app_body, "Network names are replaced") != NULL &&
               containing_in(app_body, "only by pseudonym") != NULL);
     tap("CANCEL");
     pump(200);

@@ -450,8 +450,29 @@ static int set_up(const char *ifname)
     return rc;
 }
 
+void tune_orig_name(const char *iface, char *out, size_t n)
+{
+    snprintf(out, n, "%s", strcmp(iface, TUNE_MON_IFNAME) == 0 ? TUNE_STATION_PATTERN : iface);
+}
+
+/* 1 when ifname is a monitor interface (ARPHRD_IEEE80211_RADIOTAP). */
+static int is_monitor(const char *ifname)
+{
+    char path[96];
+    char v[16];
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/type", ifname);
+    return read_line(path, v, sizeof(v)) == 0 && strcmp(v, "803") == 0;
+}
+
 static int setup(struct tuner *t, const char *iface)
 {
+    /* Recovery (rule 27): the adapter left as psk-mon0 by a tuner killed
+     * outright. Only one capture runs at a time (the helper's lock), so a
+     * psk-mon0 seen by a new tuner is nobody's: it is used as the adapter,
+     * made again, and at the end the station is put back under the next
+     * free wlanN. */
+    int recover = strcmp(iface, TUNE_MON_IFNAME) == 0;
     char path[128];
     char v[64];
     char link[256];
@@ -482,7 +503,7 @@ static int setup(struct tuner *t, const char *iface)
         say("err driver this adapter's driver is not verified for monitor mode");
         return -1;
     }
-    if (iface_flags(iface, &flags) != 0 || (flags & IFF_UP)) {
+    if (recover ? !is_monitor(iface) : (iface_flags(iface, &flags) != 0 || (flags & IFF_UP))) {
         say("err busy the adapter's interface is up: in use");
         return -1;
     }
@@ -491,7 +512,7 @@ static int setup(struct tuner *t, const char *iface)
         say("err nodev the adapter's interface went away");
         return -1;
     }
-    snprintf(t->orig, sizeof(t->orig), "%s", iface);
+    tune_orig_name(iface, t->orig, sizeof(t->orig));
     t->nl = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_GENERIC);
     if (t->nl < 0) {
         say("err netlink no netlink socket");
@@ -510,10 +531,8 @@ static int setup(struct tuner *t, const char *iface)
     }
     /* A monitor interface left beside the adapter's own (a restore that
      * deleted nothing). A tuner killed outright leaves psk-mon0 and no
-     * adapter interface; that is not reached here, and only reloading the
-     * driver (S42doors-usbwifi restart) or a replug puts it back
-     * (WIFI_MONITOR.md, limitations). */
-    if (if_nametoindex(TUNE_MON_IFNAME)) {
+     * adapter interface: that is the recovery above, where iface is it. */
+    if (!recover && if_nametoindex(TUNE_MON_IFNAME)) {
         len = tune_msg_del_iface(m, sizeof(m), t->family, ++t->seq, if_nametoindex(TUNE_MON_IFNAME));
         talk(t, m, len, NULL);
     }

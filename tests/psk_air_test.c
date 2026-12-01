@@ -46,6 +46,13 @@ int main(void)
         all &= psk_air_plan_of(i, &p) == 0 && psk_air_plan_label(i)[0];
     }
     check("every channel plan parses and has a label", all);
+    /* A psk-mon0 left by a tuner killed outright is offered for recovery,
+     * and nothing else is (rule 27). */
+    check("psk-mon0 on the verified driver: offered to recover", psk_air_stale_monitor("psk-mon0", "rtw_8822bu"));
+    check("psk-mon0 on another driver, or another name: not offered",
+          !psk_air_stale_monitor("psk-mon0", "rtl8189fs") && !psk_air_stale_monitor("mon0", "rtw_8822bu") &&
+              !psk_air_stale_monitor("wlan2", "rtw_8822bu") && !psk_air_stale_monitor(NULL, "rtw_8822bu") &&
+              !psk_air_stale_monitor("psk-mon0", NULL));
     psk_air_plan_of(0, &p);
     check("the first plan surveys 2.4 and 5 GHz", p.n == 11 && p.chans[0] == 1 && p.chans[10] == 161 && p.width == 20);
     check("one verified driver", psk_air_driver_ok("rtw_8822bu") && !psk_air_driver_ok("rtl8189fs") &&

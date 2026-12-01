@@ -1,7 +1,7 @@
 # ADR-016 amendment 4: PacketShark AIR, passive Wi-Fi monitoring
 
-Status: **Proposed**, 2026-11-30. Not in force until the product owner accepts
-it. ADR-016 says a change to its rules "is a change to this ADR and needs the
+Status: **Proposed**, 2026-11-30; final text for the owner's approval,
+2026-12-01. Not in force until the product owner accepts it. ADR-016 says a change to its rules "is a change to this ADR and needs the
 owner again"; this is that change, kept in its own file so the accepted text
 stays as it was accepted (as amendment 1 did).
 Date: 2026-11-30
@@ -92,21 +92,29 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
   that one bit set. It is judged without the bit, pseudonymised like any
   other, and the bit is set again on the pseudonym. The carried frame of a
   control wrapper is treated as that frame would be.
-- Broadcast and group addresses and BSSIDs stay as sent. BSSIDs are
-  infrastructure identifiers that access points broadcast. An address is a
-  BSSID when the frame's own header says so (the BSSID field of a
-  management frame, or the access point's side of a data frame by its
-  To-DS/From-DS bits), or when it has beaconed.
-- An access point heard before its first beacon, in a control frame only,
-  is pseudonymised until then. That is the cost of the rule.
+- Broadcast and group addresses, and a frame's own BSSID, stay as sent.
+  BSSIDs are infrastructure identifiers that access points broadcast. An
+  address is kept as a BSSID only where the frame's own header names it so:
+  the BSSID field of a management frame, or the access point's side of a
+  data frame by its To-DS/From-DS bits.
+- Having beaconed exempts no address. A beacon is anyone's to send: one
+  forged with a station's address as its BSSID names that address in its
+  own frame, but every frame the station itself sends still carries its
+  pseudonym.
+- The cost: an access point's address in a control frame (RTS, CTS, ACK,
+  block ack), which has no BSSID field, is always pseudonymised, and so is
+  every address of a four-address (WDS, mesh) data frame.
 
 **25. Data minimisation in what is kept.**
 
 | Keep mode | What is stored |
 | --- | --- |
-| HEADERS (the default) | radiotap and the 802.11 header of every frame. Management frame bodies are kept, except the body of a probe request: the names a device searches for are cut. Control frames are kept whole. Data frame bodies are never kept. |
-| FULL | the frame, its 802.11 header pseudonymised as in rule 24. A data body that travels unencrypted (rare; open networks) can carry addresses as sent, because the pseudonyms are written into the header only. Needs its own confirmation, which states that it keeps probed network names and encrypted data. Never remembered. |
+| HEADERS (the default) | radiotap and the 802.11 header of every frame. Of a management body only what carries no station address: a beacon's or probe response's fixed fields and the elements on a fixed list (SSID, rates, channel, TIM, country, BSS load, ERP, RSN, mobility domain, HT, VHT, HE and EHT capabilities and operation, extended capabilities, power and channel-switch elements, and the WPA and WMM vendor elements); of every other management frame its fixed fields alone (capability, listen interval, status and reason codes, association id, algorithm and sequence, an action's category and code). So no probe request names, no Wi-Fi Direct, WPS, Multi-Link, neighbour report or other vendor element, no previous access point of a reassociation. Control frames whole (header only, by their nature). Of an extension frame its header. Never a data body. |
+| FULL | the frame, its 802.11 header pseudonymised as in rule 24. Bodies are kept whole: an unencrypted data body (rare; open networks) and management elements (Wi-Fi Direct, WPS, Multi-Link) can carry station addresses and device names as sent, because the pseudonyms are written into the header only. Needs its own confirmation, which says so. Never remembered. |
 
+- The minimisation is done in the stored copy at decode, before anything
+  reads it; the facts the analysis needs (security, channel, reason and
+  status codes) are read from the frame first.
 - The frame check sequence is removed in both modes.
 - The station tables keep counts, signal strength, channel and the
   associated BSSID: no names, no payload.
@@ -118,9 +126,22 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
   - probe requests as counts, never their requested names. INSPECT says
     the names are there and not shown. Under FULL they stay in the stored
     bytes, so the hex view and a saved file hold them.
+- Network names stay visible during the capture (NEARBY, the rows,
+  INSPECT, the hex view), as they were sent, phone hotspots carrying
+  personal names included: that is what the analysis is for.
 - A saved AIR capture is a radiotap pcap (link type 127) of the stored,
-  pseudonymised bytes. It contains no real station address.
-- The save sheet says it contains nearby networks' names and addresses.
+  pseudonymised bytes.
+  - Under HEADERS it holds no real station address, and no network name:
+    the export writes each SSID as the session's pseudonym of it (the same
+    length, letters a-z and digits 2-7, SipHash-2-4 of the name under the
+    session key), so the file keeps which frames share a network but not
+    its name. A hidden network's empty name stays empty. BSSIDs stay as
+    sent.
+  - Under FULL it holds the names and whole bodies (rule 25).
+- The save sheet says which: under HEADERS that network names are replaced
+  by pseudonyms, access points keep their addresses and devices appear
+  only by pseudonym; under FULL that the file holds names, addresses and
+  whole frames that can name devices.
 
 **27. The tuner: the one process that may change the channel.**
 - `pos-capture` starts it as `pos-capture tune` before its own privilege
@@ -142,10 +163,24 @@ nl80211), which needs a second process. ADR-016 has no rule for one.
   its old name) and ends. A capture that cannot get the tuner ready is
   refused; the helper waits (up to 3 s) for the tuner to put back anything
   it changed before it says so.
-- A tuner killed outright cannot put the adapter back. Until the driver is
-  reloaded (`S42doors-usbwifi restart`), the adapter is replugged or the
-  unit restarts, the adapter stays a monitor interface and AIR is not
-  offered.
+- When the adapter is unplugged (the kernel answers ENODEV), the tuner puts
+  nothing back: the kernel removes the adapter's interfaces itself, and a
+  station made while it unregisters the adapter would be orphaned. The
+  replugged adapter gets its own interface. The capture ends as LINK LOST.
+- A tuner killed outright (`kill -9`, the out-of-memory killer, its own
+  filter) cannot put the adapter back: `psk-mon0` stays and the adapter's
+  own interface is gone. Recovery goes through the same path as any
+  capture, with no new privileged code:
+  - setup offers a `psk-mon0` on a verified driver as the AIR adapter
+    (LEFT LISTENING · START RESTORES IT). Setup shows only while no
+    capture runs, and one capture runs at a time, so such a `psk-mon0` is
+    nobody's;
+  - the tuner accepts `psk-mon0` as its interface only when it is a
+    monitor interface (type 803) on a verified driver, makes it again, and
+    at the end puts the station back under the next free `wlanN` (the
+    kernel resolves `wlan%d`), since the old name is not known.
+  The driver reload (`S42doors-usbwifi restart`), a replug or a restart
+  also recover it.
 - A channel the driver refuses is skipped for one dwell. A whole round of
   refusals, or the adapter gone, ends the capture.
 
@@ -187,44 +222,54 @@ address is logged.
     and a pipe from the helper that carries no packet bytes.
   - **Pseudonyms are not anonymity.** Within one capture a station can
     still be followed by pseudonym, by signal strength and timing. An
-    access point's SSID and BSSID are kept as sent.
-  - **Some access points are pseudonymised.** One heard only in control
-    frames is pseudonymised until it beacons.
+    access point's SSID (live) and BSSID are kept as sent, and a BSSID can
+    be looked up in public databases, which also tells the network's name
+    a HEADERS export hides.
+  - **Access points pseudonymised where a frame does not name them.** In
+    control frames and four-address frames an access point's address is a
+    pseudonym (rule 24).
+  - **What the live view shows is not minimised.** Personal names in
+    SSIDs are shown during the capture; only exports replace them.
+  - **FULL keeps what HEADERS cuts**, by its own confirmation.
+  - **Elements not on the list are cut even when harmless.** A HEADERS
+    capture loses, for instance, neighbour reports and vendor elements;
+    the list can grow only by amending rule 25.
   - **Lawfulness is the deployer's question.** Whether passive reception
     of third parties' management frames is lawful in a given country and
     setting is for the owner and legal counsel. The confirmation (rule 22)
     makes the person state their authorisation; it does not make the
     capture lawful.
+- The helper's filter (amendment 3) allows `getsockname`: libpcap calls it
+  after ENETDOWN to tell an interface gone from one down. It reads only
+  the socket's own address. Without it an unplugged adapter, or an
+  Ethernet interface that went away, ended the helper by SIGSYS (G11).
+- The rtw88 firmware's licence (`LICENCE.rtlwifi_firmware.txt`) ships in
+  the image with the firmware, installed by `doors-rtw88`
+  (`THIRD_PARTY_LICENSES.md` §5).
 
-## Open decisions for the owner (2026-12-01)
+## The owner's product decisions (2026-12-01), as applied
 
-Raised by the Unit B gate and the merge-readiness review. W1's code does
-what the rules above say, except where noted.
+The open questions of the merge-readiness review were decided by the owner
+on 2026-12-01; the rules above are written to them:
 
-1. **Acceptance.** This amendment is proposed. The code it governs should
-   not reach master, or a release, before it is accepted (or accepted with
-   changes).
-2. **Personal names in SSIDs.** Rule 26 shows SSIDs as sent. Phone
-   hotspots often carry a person's name, so NEARBY and a saved file name
-   third parties. Keep as sent, or mask SSIDs that are not the owner's?
-3. **Station addresses in management bodies.** Rule 25 keeps management
-   bodies under HEADERS; rule 26 says a saved file holds no real station
-   address. Some elements carry station addresses (Wi-Fi 7 Multi-Link,
-   Wi-Fi Direct Group Info, Wi-Fi Direct and NAN action frames), and W1
-   rewrites 802.11 headers only. Choose one: cut or rewrite those elements,
-   cut management bodies other than beacons and probe responses, or word
-   rule 26 as "no real station address in any 802.11 header".
-4. **BSSID by assertion.** Rule 24 trusts a frame's own BSSID field and any
-   address that has beaconed. A transmitter that forges a beacon with a
-   station's address as BSSID makes that station's frames keep its real
-   address for the rest of the capture. Accept as a cost of the rule, or
-   require more than one beacon?
-5. **The tuner killed outright** leaves the adapter in monitor mode until a
-   driver reload, replug or restart (rule 27). Accept, or ask for recovery
-   in `S42doors-usbwifi` or sysd?
-6. **The firmware licence.** `LICENCE.rtlwifi_firmware.txt` must be in the
-   image's notices before an image ships with `doors-rtw88`
-   (`THIRD_PARTY_LICENSES.md` §5).
+1. **SSIDs.** Network names stay visible during active analysis; exports
+   do not keep them unnecessarily: a HEADERS export replaces them by
+   session pseudonyms (rule 26). FULL, with its own confirmation, keeps
+   them.
+2. **Station addresses in management payloads.** Under HEADERS, no
+   management body element that can carry a station's address or name is
+   kept (rule 25, a fixed list of what is kept, conservative by design).
+3. **An untrusted beacon alone exempts nothing.** Only a frame's own
+   header names its BSSID (rule 24).
+4. **Per-session pseudonyms and the existing minimisation** are unchanged.
+5. **The tuner killed outright** is recovered through a normal capture
+   (rule 27), with no new privileged process and the tuner's privileges
+   unchanged.
+6. **Conservative over incomplete.** Where an element's contents are not
+   known to be free of station data, it is cut.
+
+What stays for the owner: accepting this amendment (it is still proposed
+and binds nothing until accepted), or accepting it with changes.
 
 ## Evidence
 
@@ -244,3 +289,4 @@ what the rules above say, except where noted.
 | --- | --- | --- |
 | 2026-11-30 | Proposed with PacketShark AIR W1 (pull request KrakenSaten/K230#198) | AI engineering partner |
 | 2026-12-01 | Revised in review: bandwidth signalling TA and control wrapper (rule 24), the tuner's refusal, kill and refused-channel behaviour (rule 27), open decisions listed. Still proposed | AI engineering partner |
+| 2026-12-01 | Owner's product decisions on SSIDs, management payloads, beacon trust and tuner recovery applied (rules 24 to 27); final text prepared for approval. Still proposed | product owner (decisions), AI engineering partner (text) |
