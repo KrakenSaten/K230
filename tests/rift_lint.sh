@@ -221,9 +221,17 @@ done
 # The basemap (docs/apps/RIFT.md "MAP", ADR-009 Amendment 1) is OpenStreetMap
 # tiles, fetched and decoded by the tile helper (pos-browser tiles) and never
 # by the shell; off unless the reader turns it on; attributed on the map.
+check "the marker layout is free of LVGL and of I/O: it is asked the width of a name, and measures nothing itself" \
+    "$(grep -qE 'lvgl|lv_obj|lv_font|fopen|socket\(|read\(|write\(' "$SRC/rift_maplay.c" "$SRC/rift_maplay.h" && echo 0 || echo 1)"
+check "MAP's own motion is bounded: the glide and the pulse each end by a deadline, and give up on a slow draw" \
+    "$(grep -q 'lv_tick_elaps(u->glide_tick) > GLIDE_MAX_MS || u->draw_ms > SLOW_DRAW_MS' "$SRC/ui/rift_map_touch.c" &&
+       grep -q 'lv_tick_elaps(u->pulse_tick) >= PULSE_MS || u->draw_ms > SLOW_DRAW_MS' "$SRC/ui/rift_map_touch.c" &&
+       echo 1 || echo 0)"
 check "the map's geometry and drawing fetch nothing: no URL, socket, HTTP client or API key" \
     "$(grep -niE 'https?://|mapbox|google|api[_-]?key|curl|socket\(|getaddrinfo' \
-        "$SRC/rift_map.c" "$SRC/rift_map.h" "$SRC/ui/rift_mapview.c" "$SRC/ui/rift_mapview.h" \
+        "$SRC/rift_map.c" "$SRC/rift_map.h" "$SRC/rift_maplay.c" "$SRC/rift_maplay.h" \
+        "$SRC/ui/rift_mapview.c" "$SRC/ui/rift_mapview.h" "$SRC/ui/rift_mapview_int.h" "$SRC/ui/rift_map_draw.c" \
+        "$SRC/ui/rift_map_touch.c" "$SRC/ui/rift_map_card.c" "$SRC/ui/rift_map_layers.c" "$SRC/ui/rift_map_finder.c" \
         "$SRC/ui/rift_basemap.c" >/dev/null && echo 0 || echo 1)"
 check "and places only nodes that claimed a location" \
     "$(grep -c 'have_location' "$SRC/rift_map.c" | awk '{print ($1 >= 3) ? 1 : 0}')"
@@ -246,7 +254,7 @@ check "the attribution is OpenStreetMap's, drawn whenever the basemap is on" \
        grep -q 'RIFT_TILE_ATTRIBUTION_ATLAS "\\xC2\\xA9 OpenStreetMap contributors ' "$SRC/rift_tiles.h" &&
        sed -n '/^const char \*rift_basemap_attribution/,/^}/p' "$SRC/ui/rift_basemap.c" |
            grep -q 'RIFT_TILE_ATTRIBUTION_ATLAS : RIFT_TILE_ATTRIBUTION;' &&
-       sed -n '/^static void draw_basemap_words/,/^}/p' "$SRC/ui/rift_mapview.c" | grep -q 'rift_basemap_attribution' &&
+       sed -n '/^static void draw_foot/,/^}/p' "$SRC/ui/rift_map_draw.c" | grep -q 'rift_basemap_attribution' &&
        echo 1 || echo 0)"
 # ---- ATLAS map packs (ADR-009 Amendment 2): read by the helper, never by the shell ----
 nocomment() { grep -vE '^[[:space:]]*(/\*|\*|//)' "$@" 2>/dev/null | sed 's|/\*.*\*/||'; }
@@ -341,7 +349,8 @@ for part in rift_model.c rift_messages.c rift_arrivals.c rift_channels.c rift_ac
             ui/rift_widgets.c ui/rift_fit.c ui/rift_graph.c ui/rift_activity.c ui/rift_nodes.c \
             ui/rift_node_row.c ui/rift_detail.c ui/rift_comms.c ui/rift_conv_list.c \
             ui/rift_thread.c ui/rift_find.c ui/rift_netview.c ui/rift_session.c \
-            ui/rift_system.c rift_map.c ui/rift_mapview.c \
+            ui/rift_system.c rift_map.c rift_maplay.c ui/rift_mapview.c ui/rift_map_draw.c ui/rift_map_touch.c \
+            ui/rift_map_card.c ui/rift_map_layers.c ui/rift_map_finder.c ui/rift_scope_draw.c \
             rift_rxlog.c rift_rxlog_fmt.c ui/rift_rxlog_view.c ui/rift_rxlog_input.c; do
     check "$part is its own file" "$([ -f "$SRC/$part" ] && echo 1 || echo 0)"
 done

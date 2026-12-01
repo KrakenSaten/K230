@@ -56,7 +56,17 @@ void rift_scope_view_shape(struct rift_scope_view *v, int wide);
 unsigned rift_scope_view_refresh(struct rift_scope_view *v);
 /* MAP's canvas, after its markers: the observed path over them. */
 void rift_scope_view_draw(struct rift_scope_view *v, lv_layer_t *layer, const lv_area_t *ar,
-                          const struct rift_map_view *view);
+                          const struct rift_map_view *view, int pulse);
+/* The drawing itself (rift_scope_draw.c): the observed path of packet p,
+ * NULL for none; how many lines and hops it drew go to *segments and *hops. */
+void rift_scope_draw(const struct rift_app *app, const struct rift_rx_entry *p, lv_layer_t *layer,
+                     const lv_area_t *ar, const struct rift_map_view *view, int pulse, int *segments, int *hops);
+/* The path drawn: for each hop of the live or picked packet the node it
+ * resolved to (index in m->nodes), or -1. Returns the hops; 0 while off. */
+int rift_scope_view_path(const struct rift_scope_view *v, int *path);
+/* The live packet whose path is drawn, by its uid; 0 while off, with
+ * nothing heard, or while a packet the reader picked is shown instead. */
+uint32_t rift_scope_view_live_uid(const struct rift_scope_view *v);
 /* Esc, and the shell's Back: the packet's detail back to the list, the
  * list back to the plain map. 1 when used. */
 int rift_scope_view_key(struct rift_app *app, uint32_t key);

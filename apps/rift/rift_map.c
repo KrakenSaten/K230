@@ -131,6 +131,31 @@ int rift_map_fit_nodes(struct rift_map_view *v, const struct rift_model *m, cons
     return n;
 }
 
+int rift_map_fit_nodes_in(struct rift_map_view *v, const struct rift_model *m, const int *which, int count,
+                          int32_t w, int32_t h, const struct rift_map_inset *inset)
+{
+    int32_t l = inset ? inset->left : 0;
+    int32_t t = inset ? inset->top : 0;
+    int32_t r = inset ? inset->right : 0;
+    int32_t b = inset ? inset->bottom : 0;
+    int n;
+
+    /* An inset that leaves almost nothing is not honoured: the map itself is
+     * the area then. */
+    if (l < 0 || t < 0 || r < 0 || b < 0 || w - l - r < 4 * RIFT_MAP_FIT_MARGIN || h - t - b < 4 * RIFT_MAP_FIT_MARGIN) {
+        l = t = r = b = 0;
+    }
+    n = rift_map_fit_nodes(v, m, which, count, w - l - r, h - t - b);
+    v->w = w > 1 ? w : 1;
+    v->h = h > 1 ? h : 1;
+    if (n > 0) {
+        /* The fitted box's middle to the middle of the clear part. */
+        rift_map_pan(v, (double)(l - r) / 2.0, (double)(t - b) / 2.0);
+        v->fitted = 1;
+    }
+    return n;
+}
+
 void rift_map_resize(struct rift_map_view *v, int32_t w, int32_t h)
 {
     v->w = w > 1 ? w : 1;
@@ -168,6 +193,43 @@ void rift_map_centre(const struct rift_map_view *v, double *lat, double *lon)
 void rift_map_zoom(struct rift_map_view *v, int levels)
 {
     v->zoom = clampi(v->zoom + levels, RIFT_MAP_ZOOM_MIN, RIFT_MAP_ZOOM_MAX);
+}
+
+void rift_map_zoom_at(struct rift_map_view *v, int levels, double x, double y)
+{
+    double before = world_px(v);
+    double ox = (x - (double)v->w / 2.0);
+    double oy = (y - (double)v->h / 2.0);
+    double wx = v->cx + ox / before;
+    double wy = v->cy + oy / before;
+    double after;
+
+    rift_map_zoom(v, levels);
+    after = world_px(v);
+    v->cx = wrap1(wx - ox / after);
+    v->cy = wy - oy / after;
+    v->cy = v->cy < 0.0 ? 0.0 : v->cy > 1.0 ? 1.0 : v->cy;
+    v->fitted = 0;
+}
+
+void rift_map_place_at(struct rift_map_view *v, double lat, double lon, double x, double y)
+{
+    double wpx = world_px(v);
+
+    v->cx = wrap1(world_x(lon) - (x - (double)v->w / 2.0) / wpx);
+    v->cy = world_y(lat) - (y - (double)v->h / 2.0) / wpx;
+    v->cy = v->cy < 0.0 ? 0.0 : v->cy > 1.0 ? 1.0 : v->cy;
+    v->fitted = 0;
+}
+
+double rift_map_distance_m(double lat1, double lon1, double lat2, double lon2)
+{
+    const double rad = PI / 180.0;
+    double dlat = (lat2 - lat1) * rad;
+    double dlon = (lon2 - lon1) * rad;
+    double a = sin(dlat / 2) * sin(dlat / 2) + cos(lat1 * rad) * cos(lat2 * rad) * sin(dlon / 2) * sin(dlon / 2);
+
+    return RIFT_MAP_EQUATOR_M / PI * atan2(sqrt(a), sqrt(1 - a));
 }
 
 void rift_map_pan(struct rift_map_view *v, double dx, double dy)
