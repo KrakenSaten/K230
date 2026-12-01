@@ -46,7 +46,8 @@ Observations for the owner:
 
 State left on Unit B:
 - AIR W1 kit `d8b0273a` installed; `/root/air-w1/kit-d8b0273a/RESTORE.sh`
-  undoes it.
+  undoes it. (Replaced on 2026-12-01 by kit `f80dd092`, see the follow-up
+  review.)
 - The two test captures were deleted on 2026-12-01 at the owner's request;
   `/root/Captures` is empty (checked 2026-12-01).
 
@@ -56,8 +57,7 @@ State left on Unit B:
   panel states AIR's rules (stations only by pseudonym, networks as they
   broadcast, HEADERS without probed names and data bodies) and returns to
   Ethernet's text when another interface is chosen. Host-tested in
-  `tests/packetshark_app_test.c`; not yet seen on Unit B (the installed
-  kit `d8b0273a` predates it).
+  `tests/packetshark_app_test.c`, and seen on Unit B with kit `f80dd092`.
 - **The `8189fs` warning.** Read again from Unit B's kernel log: it is the
   only warning since the G2 reboot (16 h of uptime, including G6 to G13),
   at 326 s, during the first survey. The source (`hal/hal_com.c`,
@@ -78,7 +78,7 @@ State left on Unit B:
   air from one not sent. G9's LEAVE stays PARTIAL.
 - **Fixed in review, host-tested only** (`tests/ppc_air_test.c` "review:"
   checks fail on `d8b0273a`'s parser and pass after; `tests/capture_tune_test.c`
-  is new). None of these is on Unit B, whose kit is `d8b0273a`:
+  is new). On Unit B since kit `f80dd092` (below):
   - a bandwidth-signalling TA (an RTS, CF-End, NDP announcement or report
     poll from a VHT station sets the group bit on its own address) was
     kept as sent, one bit from the real address. G8 could not see it: it
@@ -94,6 +94,26 @@ State left on Unit B:
     adapter gone ends it);
   - a refused START did not wait for a late tuner to put the adapter back;
   - a SIGTERM between the tuner's check and its wait could be lost.
+- **Kit `f80dd092` on Unit B, 2026-12-01.** With the owner's approval:
+  `kit-d8b0273a/RESTORE.sh` printed `OK` (the original shell 131460…,
+  `pos-capture` cbf7d5… and `sysd` d50b86… back, rtw88 gone; the second
+  exercise of RESTORE), then `kit-f80dd092/INSTALL.sh` printed `OK`:
+  `doors-shell` 7b893252…, `pos-capture` 22bfb422…, `sysd` unchanged
+  (d223e108…), the four rtw88 modules loaded, the adapter `wlan2`, down,
+  `wlan0` associated, firmware 27.2.0. Rollback:
+  `/root/air-w1/kit-f80dd092/RESTORE.sh`. A smoke run with the test-hooks
+  shell of the same commit (bind-mounted for the run, then removed):
+  - with `wlan2` chosen, the PRIVACY panel shows AIR's text (screenshot);
+  - LISTEN started a survey: `psk-mon0` in place of `wlan2`; the tuner
+    uid 0 with CapEff and CapBnd 0x1000, NoNewPrivs 1, Seccomp 2; the
+    helper uid 65532, no capabilities, Seccomp 2; the radio moved from
+    channel 157 to 40 in 10 s;
+  - 30 s: 4,106 frames, 0 dropped, CPU 19 % in the status bar;
+  - STOP and DISCARD: `psk-mon0` gone, `wlan2` back, down, no helper
+    left, dmesg clean.
+  The fixed paths themselves (a bandwidth-signalling TA, a refused
+  channel) were not provoked on the unit: nothing was saved to inspect,
+  and no channel was refused.
 - **G11, still to run.** It needs a person at Unit B:
   1. Start a SURVEY capture on `wlan2` and wait for CAPTURING.
   2. Pull the TP-Link adapter out of U1.
