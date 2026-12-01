@@ -19,7 +19,7 @@ here.
 | G5 | PASS | `psk-mon0` (ARPHRD 803) replaced `wlan2`. Tuner: uid 0, CapEff, CapPrm and CapBnd 0x1000 (CAP_NET_ADMIN only), NoNewPrivs 1, Seccomp 2. Helper: uid 65532, no capabilities, own network namespace, Seccomp 2. |
 | G6 | PASS | Survey of 11 channels, 5.6 min: 111,827 frames seen and stored, 0 kernel drops, 0 shed. 126 to 129 access points and 130 to 141 stations; frames on all 11 channels. NEARBY listed access points by SSID, channel and security, and stations by pseudonym. |
 | G7 | PASS | Fixed CH 36 (38 s, cut short by the operator): all 7,243 frames at 5180 MHz. The owner's 5 GHz access point: 373 of 374 beacons received (99.7 %), against 96.7 % at the driver gate. |
-| G8 | PASS | Saved file (65,536 frames, radiotap, 0600, owned by the capture identity). Checked on the PC with counts only: 49,824 pseudonymised addresses; 0 probe requests with a body; 0 data frames with a body; 0 FCS flags left. The 2 unicast addresses that are neither pseudonym nor in-file access point were explained: a CF-End's BSSID field, and the receiver of one ACK. The ACK case is an access point the helper had heard beacon before the oldest frame the file keeps; an ACK's receiver is kept as sent only when the helper has heard it beacon. The PC copy was deleted after the check. |
+| G8 | PASS | Saved file (65,536 frames, radiotap, 0600, owned by the capture identity). Checked on the PC with counts only: 49,824 pseudonymised addresses; 0 probe requests with a body; 0 data frames with a body; 0 FCS flags left. The 2 unicast addresses that are neither pseudonym nor in-file access point were explained: a CF-End's BSSID field, and the receiver of one ACK. The ACK case is an access point the helper had heard beacon before the oldest frame the file keeps; an ACK's receiver is kept as sent only when the helper has heard it beacon. The PC copy was deleted after the check. Since `1c0e3a09` (rule 24 as revised) an address in a control frame is always pseudonymised, beaconed or not; G8 did not count bandwidth-signalling TAs (fixed in `4c0bbb85`). |
 | G9 | PARTIAL | CH 1 while the unit's own `wlan0` left and rejoined: MARK's evidence counted JOIN 4 (authentication and association both ways), NEW STATION and NEW ACCESS POINT on both sides; INSPECT and FILTER BY were exercised in the simulator. The leave itself was not heard (LEAVE 0): 2.4 GHz reception on this channel is about 62 % (`USB_WIFI_MONITOR_GATE.md` §4). |
 | G10 | PASS | STOP, leaving the app and `kill -9` of the helper all left `psk-mon0` gone and `wlan2` back, down, within 2 s; the app said KILLED (SIG 9) · INTERFACE RELEASED; the next capture started. |
 | G11 | PASS (2026-12-01, kit `63461d77`) | First run on `f80dd092` FAILED (helper killed by its filter, orphaned `wlan2`); fixed in `63461d77` and run again after a reboot: an owner unplugged and replugged the adapter during a survey and during a fixed CH 36 capture. Both: STOPPED · LINK LOST, 0 dropped, no seccomp kill, no kernel warning, no interface left; `wlan2` back, down, firmware 27.2.0; a second capture started. See the follow-up review. |
@@ -167,14 +167,35 @@ State left on Unit B:
   2. Pull the TP-Link adapter out of U1.
   3. Passes when, within about 5 s, the app shows the capture stopped with
      LINK LOST, `doors-shell` and the unit keep running, `psk-mon0` and
-     `wlan2` are gone, no `pos-capture` process is left, and dmesg has no
-     oops (a USB disconnect line from `rtw_8822bu` is expected).
+     `wlan2` are gone, no tuner is left (the helper holds the stopped
+     capture until DISCARD, as after any stop), and dmesg has no oops (a
+     USB disconnect line from `rtw_8822bu` is expected).
   4. Plug it back in. Passes when `wlan2` returns, down, with
      `Firmware version 27.2.0` in dmesg, and a new capture on it starts.
   5. Repeat once on a fixed channel (CH 36), where only the helper's
      interface check sees the loss.
   A software removal (`authorized=0` in sysfs) is not a substitute: it
   does not cut power or the bus as an unplug does.
+- **Final privacy rules and tuner recovery, kit `1c0e3a09` (2026-12-01).**
+  The owner's product decisions (ADR-016 amendment 4, rules 24 to 27):
+  HEADERS cuts station-bearing management elements, a HEADERS export
+  replaces network names by session pseudonyms, a beacon alone exempts no
+  address, and a tuner killed outright is recovered through setup. The
+  payload and export rules are host-tested (`tests/ppc_air_test.c`
+  "final:"); nothing was saved on the unit. Installed on Unit B after
+  `kit-63461d77/RESTORE.sh` (both `OK`; `pos-capture` 2795937d…,
+  `doors-shell` e2dc467d…). Recovery, on the unit:
+  - a survey on `wlan2`, then `kill -9` of the tuner: `psk-mon0` (type
+    803) stayed and `wlan2` was gone; the helper stopped its capture;
+  - after DISCARD, setup listed `psk-mon0` as "USB WI-FI ADAPTER · LEFT
+    LISTENING · START RESTORES IT" (never chosen by default: rule 22);
+  - a capture on it: the tuner ran as `pos-capture tune psk-mon0`, made the
+    monitor interface again and hopped (channel 153 seen);
+  - STOP: `wlan2` back (type 1, down, `rtw_8822bu`), no `psk-mon0`, no
+    helper left; `wlan0` up; no kernel warning, no audit record.
+  G1 to G14 were not repeated: the change touches the decoder's stored
+  copy, the export and the tuner's set-up only. Rollback:
+  `/root/air-w1/kit-1c0e3a09/RESTORE.sh`.
 
 ## The gate as planned
 
