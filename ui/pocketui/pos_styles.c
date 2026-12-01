@@ -132,6 +132,65 @@ lv_color_t pos_game_color(enum pos_game_ink ink)
     return lv_color_hex(palette[ink>=0&&ink<POS_GAME_INK_COUNT?ink:POS_GAME_TEXT]);
 }
 
+uint32_t pos_cards_rgb(enum pos_cards_ink ink)
+{
+    static const uint32_t palette[POS_CARDS_INK_COUNT] = {
+        [POS_CARDS_IVORY] = 0xfaf4e4,       [POS_CARDS_GOLD] = 0xd9b66a,        [POS_CARDS_DIM] = 0xa89f8c,
+        [POS_CARDS_DARK] = 0x1a1714,        [POS_CARDS_ROOM] = 0x000000,        [POS_CARDS_SHADE] = 0x000000,
+        [POS_CARDS_COURT_BLUE] = 0x2c4370,  [POS_CARDS_COURT_GOLD] = 0xc9a24e,  [POS_CARDS_COURT_FACE] = 0xf3e2c2,
+        [POS_CARDS_COURT_FRAME] = 0xe9d9b0, [POS_CARDS_HAIR_KING] = 0xcfc7b6,   [POS_CARDS_HAIR_QUEEN] = 0x8a4a22,
+        [POS_CARDS_HAIR_JACK] = 0x3b2a1c,   [POS_CARDS_CLARET] = 0x7d2130,      [POS_CARDS_CLARET_DEEP] = 0x3a0d16,
+        [POS_CARDS_INDIGO] = 0x40377c,      [POS_CARDS_INDIGO_DEEP] = 0x1c183c, [POS_CARDS_GREEN] = 0x226347,
+        [POS_CARDS_GREEN_DEEP] = 0x0e2f22,  [POS_CARDS_CHIP_500] = 0x6a3fa0,    [POS_CARDS_CHIP_500_RIM] = 0xe9dcf7,
+        [POS_CARDS_CHIP_100] = 0x1c1a18,    [POS_CARDS_CHIP_100_RIM] = 0xd9b66a, [POS_CARDS_CHIP_50] = 0x2e7d55,
+        [POS_CARDS_CHIP_50_RIM] = 0xeaf3ea, [POS_CARDS_CHIP_10] = 0x3f5f8f,     [POS_CARDS_CHIP_10_RIM] = 0xe6edf7,
+    };
+
+    return palette[ink >= 0 && ink < POS_CARDS_INK_COUNT ? ink : POS_CARDS_IVORY];
+}
+
+lv_color_t pos_cards_color(enum pos_cards_ink ink)
+{
+    return lv_color_hex(pos_cards_rgb(ink));
+}
+
+static void paint(lv_obj_t *obj, enum pos_paint what, lv_color_t c, lv_style_selector_t selector)
+{
+    if (!obj) {
+        return;
+    }
+    switch (what) {
+    case POS_PAINT_BG:
+        lv_obj_set_style_bg_color(obj, c, selector);
+        break;
+    case POS_PAINT_TEXT:
+        lv_obj_set_style_text_color(obj, c, selector);
+        break;
+    case POS_PAINT_BORDER:
+        lv_obj_set_style_border_color(obj, c, selector);
+        break;
+    case POS_PAINT_ARC:
+        lv_obj_set_style_arc_color(obj, c, selector);
+        break;
+    }
+}
+
+lv_color_t pos_theme_color_dim(enum pos_color_token token)
+{
+    return lv_color_mix(pos_theme_color(token), pos_theme_color(POS_COLOR_SURFACE), LV_OPA_50);
+}
+
+void pos_obj_paint(lv_obj_t *obj, enum pos_paint what, enum pos_color_token token, int dim,
+                   lv_style_selector_t selector)
+{
+    paint(obj, what, dim ? pos_theme_color_dim(token) : pos_theme_color(token), selector);
+}
+
+void pos_cards_obj_paint(lv_obj_t *obj, enum pos_paint what, enum pos_cards_ink ink, lv_style_selector_t selector)
+{
+    paint(obj, what, pos_cards_color(ink), selector);
+}
+
 static lv_style_t styles[POS_STYLE_COUNT];
 static int initialised;
 static uint32_t theme_event;

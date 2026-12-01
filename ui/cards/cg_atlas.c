@@ -6,6 +6,8 @@
  */
 #include "cg_atlas.h"
 
+#include "pos_styles.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -77,7 +79,7 @@ int cg_atlas_build(struct cg_atlas *a, lv_obj_t *scratch_parent, int w, int h, i
     for (i = 0; i < count; i++) {
         lv_layer_t layer;
 
-        lv_canvas_fill_bg(canvas, lv_color_black(), LV_OPA_TRANSP);
+        lv_canvas_fill_bg(canvas, pos_cards_color(POS_CARDS_SHADE), LV_OPA_TRANSP);
         lv_canvas_init_layer(canvas, &layer);
         draw(&layer, &area, i, user);
         lv_canvas_finish_layer(canvas, &layer);

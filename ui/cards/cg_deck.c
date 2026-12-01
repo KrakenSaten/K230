@@ -352,19 +352,19 @@ static void court_figure(const struct figure *f, int rank, enum cg_suit suit, co
 
 static struct court_inks court_inks(cg_card_t card, const struct cg_deck_inks *inks)
 {
-    static const uint32_t blue = 0x2c4370;
     struct court_inks k;
     int red = cg_card_is_red(card);
     int rank = cg_card_rank(card);
 
-    k.robe = red ? inks->red : lv_color_hex(blue);
-    k.panel = red ? lv_color_hex(blue) : inks->red;
-    k.gold = lv_color_hex(0xc9a24e);
-    k.face = lv_color_hex(0xf3e2c2);
+    k.robe = red ? inks->red : pos_cards_color(POS_CARDS_COURT_BLUE);
+    k.panel = red ? pos_cards_color(POS_CARDS_COURT_BLUE) : inks->red;
+    k.gold = pos_cards_color(POS_CARDS_COURT_GOLD);
+    k.face = pos_cards_color(POS_CARDS_COURT_FACE);
     k.ink = inks->black;
     k.paper = inks->paper;
-    k.hair = rank == CG_KING ? lv_color_hex(0xcfc7b6) : rank == CG_QUEEN ? lv_color_hex(0x8a4a22)
-                                                                          : lv_color_hex(0x3b2a1c);
+    k.hair = pos_cards_color(rank == CG_KING ? POS_CARDS_HAIR_KING
+                             : rank == CG_QUEEN ? POS_CARDS_HAIR_QUEEN
+                                                : POS_CARDS_HAIR_JACK);
     return k;
 }
 
@@ -455,7 +455,7 @@ void cg_deck_body(lv_layer_t *layer, const lv_area_t *area, int top, int left_pc
         lv_area_t in = { area->x1 + P(w, left_pct - 11), y1, area->x2 - P(w, right_pct - 11), y2 };
         lv_area_t fig = { in.x1 + 3, in.y1 + 3, in.x2 - 3, in.y2 - 3 };
 
-        frame(layer, &in, 3, lv_color_mix(lv_color_hex(0xe9d9b0), inks->paper, 110), LV_OPA_COVER,
+        frame(layer, &in, 3, lv_color_mix(pos_cards_color(POS_CARDS_COURT_FRAME), inks->paper, 110), LV_OPA_COVER,
               inks->back_line, 2, LV_OPA_COVER);
         cg_deck_court(layer, &fig, card, 1, inks);
         frame(layer, &in, 3, inks->paper, LV_OPA_TRANSP, inks->black, 1, LV_OPA_40);
@@ -731,10 +731,10 @@ static void blit(lv_layer_t *layer, const lv_image_dsc_t *src, int x, int y, int
     lv_draw_image_dsc_init(&dsc);
     dsc.src = src;
     if (black) {
-        dsc.recolor = lv_color_black();
+        dsc.recolor = pos_cards_color(POS_CARDS_SHADE);
         dsc.recolor_opa = LV_OPA_COVER;
     } else if (dim_opa) {
-        dsc.recolor = lv_color_black();
+        dsc.recolor = pos_cards_color(POS_CARDS_SHADE);
         dsc.recolor_opa = dim_opa;
     }
     if (scale_x < LV_SCALE_NONE) {
@@ -762,8 +762,8 @@ void cg_deck_draw_scaled(lv_layer_t *layer, const lv_area_t *area, int set, uint
          * width, and dimmed at night like the blit. */
         compose(layer, area, id);
         if (dim_opa) {
-            frame(layer, area, w / 12 < 3 ? 3 : w / 12, lv_color_black(), dim_opa, lv_color_black(), 0,
-                  LV_OPA_TRANSP);
+            frame(layer, area, w / 12 < 3 ? 3 : w / 12, pos_cards_color(POS_CARDS_SHADE), dim_opa,
+                  pos_cards_color(POS_CARDS_SHADE), 0, LV_OPA_TRANSP);
         }
         return;
     }

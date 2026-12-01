@@ -111,7 +111,7 @@ lv_obj_t *cg_scene_build(struct cg_scene *s, lv_obj_t *body, enum cg_cloth_kind 
     lv_obj_remove_flag(s->back, LV_OBJ_FLAG_CLICK_FOCUSABLE);
     lv_obj_remove_flag(s->back, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_radius(s->back, 16, 0);
-    lv_obj_set_style_bg_color(s->back, cg_table_ink(CG_INK_IVORY), LV_STATE_PRESSED);
+    pos_cards_obj_paint(s->back, POS_PAINT_BG, POS_CARDS_IVORY, LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(s->back, LV_OPA_20, LV_STATE_PRESSED);
     chevron = pocketui_label(s->back, LV_SYMBOL_LEFT, POS_STYLE_SYMBOL);
     cg_table_style_text(chevron, CG_INK_IVORY);
