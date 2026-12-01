@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "ppc_decode.h"
+#include "ppc_air.h"
 
 #include <string.h>
 
@@ -544,7 +545,7 @@ uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *r)
 
 int ppc_is_plumbing(const struct ppc_record *r)
 {
-    if (r->flags & PPC_F_NONFIRST) {
+    if (r->flags & (PPC_F_NONFIRST | PPC_F_AIR)) {
         return 0;
     }
     if (r->l3 == PPC_L3_ARP || r->info == PPC_INFO_ICMP || r->info == PPC_INFO_ICMP6) {
@@ -630,6 +631,9 @@ const char *ppc_proto_word(const struct ppc_record *r)
     static const char *const app_word[] = { "", "DNS", "mDNS", "LLMNR", "DHCP", "DHCPv6", "NTP",
                                             "NBNS", "SSDP" };
 
+    if (r->flags & PPC_F_AIR) {
+        return ppc_air_word(r);
+    }
     if (r->info == PPC_INFO_RUNT) {
         return "ETH";
     }

@@ -234,6 +234,7 @@ enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg)
     }
     f->start_ns = mono_ns();
     s->ops = &file_ops;
+    s->linktype = f->rd.linktype;
     s->impl = f;
     s->live = 0;
     return PPC_OPEN_OK;

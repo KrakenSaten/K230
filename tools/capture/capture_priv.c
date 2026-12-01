@@ -281,8 +281,12 @@ static const int allow_plain[] = {
     SYS_renameat,
 #endif
     SYS_fsync, SYS_fdatasync, SYS_flock,
-    /* the capture socket's counters, the shell's socket */
-    SYS_getsockopt, SYS_recvfrom,
+    /* the capture socket's counters, the shell's socket; getsockname is
+     * how libpcap tells an interface gone from one down after ENETDOWN
+     * (device_still_exists): refused, it killed the helper when the AIR
+     * adapter was unplugged (G11, Unit B, 2026-12-01). Read only: the
+     * socket's own address. */
+    SYS_getsockopt, SYS_getsockname, SYS_recvfrom,
     /* waiting and time */
     SYS_ppoll,
 #ifdef SYS_poll

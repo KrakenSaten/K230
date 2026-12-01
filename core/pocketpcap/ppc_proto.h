@@ -14,10 +14,18 @@
  * finding line since M7/M8, protocol 3; the sixth finding, the view's
  * diagnosis, the diag and detail lines since M11.1, protocol 4; the network
  * intelligence, the net command and the net lines since M12.1, protocol 5;
- * marks and their evidence since N1.0, protocol 6):
+ * marks and their evidence since N1.0, protocol 6; AIR, passive Wi-Fi
+ * monitoring on a USB adapter, since protocol 8: start's air plan, the air
+ * command, the medium, air and air.* lines, and four evidence kinds;
+ * ADR-016 amendment 4):
  *
  *   shell -> helper
- *     start <iface> <headers|full> <promisc 0|1> <cfilter> <limit_s>
+ *     start <iface> <headers|full> <promisc 0|1> <cfilter> <limit_s> [air <plan>]
+ *                                     with "air", an AIR capture on that
+ *                                     adapter (protocol 8): plan is
+ *                                     <width>:<dwell_ms>:<ch>[,<ch>...]
+ *                                     (struct ppc_air_plan); promisc 0 and
+ *                                     cfilter all
  *     hold <0|1>
  *     stop
  *     discard
@@ -49,6 +57,8 @@
  *                                     against its reference; mark 0 is the
  *                                     newest. Answered by in.begin, two in.vis,
  *                                     five in.cmp and in.end, queued whole
+ *     air <req>                       the access points, stations and
+ *                                     channels as they stand (protocol 8)
  *     stats                           one snapshot now
  *     quit
  *
@@ -142,6 +152,25 @@
  *                                     and up to four packets as <seq>:<alive>
  *                                     (alive: 0 gone, 1 summary, 2 whole) or -
  *     in.end <req>                    the answer to `intel`, queued whole
+ *     medium <eth|air> <plan|->       what the capture is (protocol 8), sent
+ *                                     once START is accepted, before its state
+ *     air <PPC_AIR_FIELDS figures of struct ppc_air_totals, in its order>
+ *                                     an AIR capture's totals, once a second
+ *                                     while capturing, on stop, and before
+ *                                     each answer below
+ *     air.begin <req> <bss> <sta> <chans>
+ *     air.bss <bssid> <freq> <chan> <sec> <rssi> <rssi_max> <beacons> <frames>
+ *             <stations> <leaves> <first_us> <last_us> <flags> <ssid|->
+ *     air.sta <pseudonym> <bssid|-> <freq> <rssi> <frames> <bytes> <probes>
+ *             <joins> <leaves> <first_us> <last_us> <flags>
+ *     air.ch <freq> <chan> <frames> <bytes> <beacons> <mgmt> <data>
+ *            <airtime_us> <dwell_ms> <rssi_max>
+ *     air.end <req>                   the answer to `air`, queued whole: at
+ *                                     most PPC_AIR_WIRE_BSS access points
+ *                                     (strongest first), PPC_AIR_WIRE_STA
+ *                                     stations (most frames first) and every
+ *                                     channel. Stations appear by pseudonym
+ *                                     only (ADR-016 amendment 4, rule 24)
  *     saved <run|done|fail> <packets> <total> <bytes> <name|code>
  *                                     SAVE's progress and outcome (M8); name is
  *                                     the file's name, without its folder
@@ -166,7 +195,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 7
+#define PPC_PROTO_VERSION 8
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -244,7 +273,32 @@ enum ppc_cmd_kind {
     PPC_CMD_MARK, /* N1.0 */
     PPC_CMD_EVID, /* N1.0 */
     PPC_CMD_INTEL, /* N1.2 */
+    PPC_CMD_AIR,   /* protocol 8 */
 };
+
+/* ---- AIR's channel plan (protocol 8; ADR-016 amendment 4, rule 28) ----------------- */
+
+#define PPC_AIR_PLAN_MAX 16u
+#define PPC_AIR_DWELL_MIN_MS 100u
+#define PPC_AIR_DWELL_MAX_MS 5000u
+#define PPC_AIR_PLAN_TEXT 96
+
+/* Where the radio listens: one channel, or up to PPC_AIR_PLAN_MAX hopped in
+ * order with dwell_ms on each. width is 20, or 40 and 80 for one 5 GHz
+ * channel; a wider width listens on that channel's 40 or 80 MHz block. */
+struct ppc_air_plan {
+    uint8_t n;
+    uint8_t chans[PPC_AIR_PLAN_MAX];
+    uint8_t width;
+    uint16_t dwell_ms;
+};
+
+/* "<width>:<dwell_ms>:<ch>[,<ch>...]", e.g. "20:250:1,6,11,36". 0, or -1
+ * when it does not parse or breaks a rule above (a channel outside 1..14
+ * and 32..177, the same channel twice, a wide plan of more than one
+ * channel or on 2.4 GHz). */
+int ppc_air_plan_parse(const char *text, struct ppc_air_plan *p);
+int ppc_air_plan_format(const struct ppc_air_plan *p, char *buf, size_t n);
 
 /* Where a window is anchored. */
 enum ppc_anchor {
@@ -298,6 +352,9 @@ struct ppc_cmd {
     /* evid (N1.0), intel (N1.2) */
     uint32_t mark_id;  /* 0: the newest mark */
     uint8_t pair;      /* intel: 1 after against before, 0 before against its reference */
+    /* start ... air <plan> (protocol 8) */
+    uint8_t air;
+    struct ppc_air_plan plan;
 };
 
 /* An interface name as the kernel allows it: 1..15 characters, no slash,
@@ -331,6 +388,10 @@ int ppc_cmd_format_net(char *buf, size_t n, uint32_t req);
 int ppc_cmd_format_mark(char *buf, size_t n);
 int ppc_cmd_format_evid(char *buf, size_t n, uint32_t req, uint32_t id);
 int ppc_cmd_format_intel(char *buf, size_t n, uint32_t req, uint32_t id, unsigned pair);
+/* An AIR start (protocol 8): HEADERS or FULL, never promiscuous, no filter. */
+int ppc_cmd_format_start_air(char *buf, size_t n, const char *iface, enum ppc_keep keep, uint32_t limit_s,
+                             const struct ppc_air_plan *plan);
+int ppc_cmd_format_air(char *buf, size_t n, uint32_t req);
 
 /* ---- events ---------------------------------------------------------------------- */
 
@@ -375,6 +436,13 @@ enum ppc_evt_kind {
     PPC_EVT_IN_VIS,    /* u.in_vis */
     PPC_EVT_IN_CMP,    /* u.in_cmp */
     PPC_EVT_IN_END,    /* u.ev_req */
+    PPC_EVT_MEDIUM,    /* protocol 8: u.medium */
+    PPC_EVT_AIR,       /* u.air */
+    PPC_EVT_AIR_BEGIN, /* u.air_head */
+    PPC_EVT_AIR_BSS,
+    PPC_EVT_AIR_STA,
+    PPC_EVT_AIR_CH,
+    PPC_EVT_AIR_END,   /* u.air_head (req only) */
 };
 
 #define PPC_FIELD_NAME 24
@@ -607,6 +675,14 @@ enum ppc_ev_kind {
     PPC_EV_DNS_RETRY,    /* the same query sent again */
     PPC_EV_DNS_ANSWER,
     PPC_EV_DNS_FAILURE,  /* an answer with a response code other than NOERROR */
+    /* AIR (protocol 8; ADR-016 amendment 4, rule 29): what 802.11 frames
+     * stated. mac is the station's pseudonym (the BSSID for AIR_BSS_NEW),
+     * ip and ip2 none; a is the frequency << 16 | (uint8_t)rssi << 8 | the
+     * subtype; b is the reason or status code */
+    PPC_EV_AIR_BSS_NEW,  /* an access point heard for the first time */
+    PPC_EV_AIR_STA_NEW,  /* a station heard for the first time */
+    PPC_EV_AIR_JOIN,     /* authentication or (re)association, either way */
+    PPC_EV_AIR_LEAVE,    /* deauthentication or disassociation */
     PPC_EV_KINDS
 };
 
@@ -737,6 +813,72 @@ struct ppc_evt_ev_obs {
     char ip2[PPC_IP_TEXT];
     uint32_t a;
     uint32_t b;
+};
+
+/* ---- AIR (protocol 8; docs/apps/packetshark/WIFI_MONITOR.md) ------------------------- */
+
+/* An AIR capture's totals since START. The `air` line carries them in this
+ * order: four of 32 bits, fourteen of 64, then four of 32. */
+struct ppc_air_totals {
+    uint32_t bss, sta, bss_unlisted, sta_unlisted;
+    uint64_t frames, beacons, probe_req, probe_resp, mgmt, ctrl, data, protected_data, leaves, joins;
+    uint64_t bad_fcs, malformed, rt_partial, truncated;
+    uint32_t cur_freq; /* the tuner's channel now, MHz; 0 unknown */
+    uint32_t hops;     /* channel changes the tuner made */
+    uint32_t tuner;    /* enum ppc_air_tuner_state (ppc_air.h) */
+    uint32_t chans;    /* channels with frames or listening time */
+};
+#define PPC_AIR_FIELDS 22
+#define PPC_AIR_WIRE_BSS 48u
+#define PPC_AIR_WIRE_STA 48u
+#define PPC_AIR_WIRE_CHANS 48u
+#define PPC_AIR_SSID_TEXT 33
+
+/* air.bss's flags */
+#define PPC_AB_HIDDEN 0x01u
+#define PPC_AB_HT 0x02u
+#define PPC_AB_VHT 0x04u
+#define PPC_AB_ALL 0x07u
+/* air.sta's flags */
+#define PPC_AS_RANDOM 0x01u /* its real address was locally administered (a randomised MAC) */
+#define PPC_AS_ALL 0x01u
+
+struct ppc_evt_air_head {
+    uint32_t req;
+    uint32_t bss, sta, chans;
+};
+
+struct ppc_evt_air_bss {
+    char bssid[PPC_MAC_TEXT];
+    uint32_t freq;
+    uint32_t chan;
+    uint8_t sec;           /* enum ppc_air_sec (ppc_air.h) */
+    int8_t rssi, rssi_max; /* dBm, 0 unknown */
+    uint32_t beacons, frames, stations, leaves;
+    uint64_t first_us, last_us;
+    uint8_t flags;         /* PPC_AB_* */
+    char ssid[PPC_AIR_SSID_TEXT]; /* "" when hidden or not heard */
+};
+
+struct ppc_evt_air_sta {
+    char mac[PPC_MAC_TEXT];   /* a pseudonym (0e:...) */
+    char bssid[PPC_MAC_TEXT]; /* "" none */
+    uint32_t freq;
+    int8_t rssi;
+    uint32_t frames;
+    uint64_t bytes;
+    uint32_t probes, joins, leaves;
+    uint64_t first_us, last_us;
+    uint8_t flags;            /* PPC_AS_* */
+};
+
+struct ppc_evt_air_ch {
+    uint32_t freq, chan;
+    uint32_t frames;
+    uint64_t bytes;
+    uint32_t beacons, mgmt, data;
+    uint64_t airtime_us, dwell_ms;
+    int8_t rssi_max;
 };
 
 struct ppc_evt_row {
@@ -878,6 +1020,15 @@ struct ppc_evt {
         struct ppc_evt_in_head in_head;
         struct ppc_evt_in_vis in_vis;
         struct ppc_evt_in_cmp in_cmp;
+        struct {
+            uint8_t air; /* 0 eth, 1 air */
+            struct ppc_air_plan plan;
+        } medium;
+        struct ppc_air_totals air;
+        struct ppc_evt_air_head air_head;
+        struct ppc_evt_air_bss air_bss;
+        struct ppc_evt_air_sta air_sta;
+        struct ppc_evt_air_ch air_ch;
     } u;
 };
 
@@ -939,6 +1090,15 @@ int ppc_evt_format_in_begin(char *buf, size_t n, const struct ppc_evt_in_head *h
 int ppc_evt_format_in_vis(char *buf, size_t n, const struct ppc_evt_in_vis *v);
 int ppc_evt_format_in_cmp(char *buf, size_t n, const struct ppc_evt_in_cmp *m);
 int ppc_evt_format_in_end(char *buf, size_t n, uint32_t req);
+/* AIR (protocol 8). air 0: an Ethernet-framed capture; air 1 with a plan,
+ * or NULL for a replayed radiotap file (no plan). */
+int ppc_evt_format_medium(char *buf, size_t n, int air, const struct ppc_air_plan *plan);
+int ppc_evt_format_air(char *buf, size_t n, const struct ppc_air_totals *t);
+int ppc_evt_format_air_begin(char *buf, size_t n, const struct ppc_evt_air_head *h);
+int ppc_evt_format_air_bss(char *buf, size_t n, const struct ppc_evt_air_bss *b);
+int ppc_evt_format_air_sta(char *buf, size_t n, const struct ppc_evt_air_sta *s);
+int ppc_evt_format_air_ch(char *buf, size_t n, const struct ppc_evt_air_ch *c);
+int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req);
 int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_t packets, uint32_t total,
                          uint64_t bytes, const char *name);
 /* A saved capture's name as the helper makes it: "capture-" then digits

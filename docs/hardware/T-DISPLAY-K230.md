@@ -59,7 +59,7 @@ DOCUMENTED (vendor schematic/source/docs), ASSUMED (inference).
 | LoRa alternates | Schematic also has nets IO4_IRQ and IO3_TCXO_EN with 0R/NC options. BSP reassigns GPIO3/4 to UART1 for the nRF52840 base, so those options are ASSUMED unpopulated. Verify with a meter or by checking DIO1 events on GPIO20. | ASSUMED |
 | LoRa RF | Sub-GHz only for SX1262 (EU868 target). No SDR, no wideband spectrum capability. LR2021 variant adds 2.4 GHz. | DOCUMENTED |
 | LoRa antenna connector | Schematic V1.0: module ANT pin via L8/R102 (0R) to RF3, a Hirose BWIPX-3-001E (IPEX class); no MMCX on the schematic. Unit A carries two MMCX connectors; a controlled A/B test with a MeshCore node showed **MMCX1 is the SX1262 antenna port**, MMCX2 is not in the path (what it feeds is unknown) | VERIFIED (MMCX1 mapping), CONFLICTING (schematic vs fitted connectors) |
-| USB | Two USB-C: one power/UART (CH342K), one K230 USB OTG (usb0/usb1 enabled, configfs gadget: ACM, RNDIS, mass storage, MTP via adb_mtp init) | DOCUMENTED |
+| USB | Two USB-C: one power/UART (CH342K), one K230 USB OTG (usb0/usb1 enabled, configfs gadget: ACM, RNDIS, mass storage, MTP via adb_mtp init). The OTG port works as a host: on unit B a USB Wi-Fi adapter (2357:0138) enumerated at high speed on `usb1` (dwc2 `91500000.usb`) and was powered by the port; the onboard RTL8152 Ethernet is on `usb2` (`91540000.usb`). See USB_WIFI_MONITOR_GATE.md | DOCUMENTED; VERIFIED (host mode, 2026-11-30) |
 
 ## Camera, audio, sensors
 

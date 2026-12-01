@@ -218,6 +218,23 @@ static int u32(const char *s, uint32_t *out)
     return 0;
 }
 
+/* A signed decimal of at most 11 characters ("-128"). */
+static int i32(const char *s, int32_t *out)
+{
+    char *end;
+    long v;
+
+    if (!s || !*s || strlen(s) > 11 || !((s[0] >= '0' && s[0] <= '9') || (s[0] == '-' && s[1] >= '0' && s[1] <= '9'))) {
+        return -1;
+    }
+    v = strtol(s, &end, 10);
+    if (*end || v < INT32_MIN || v > INT32_MAX) {
+        return -1;
+    }
+    *out = (int32_t)v;
+    return 0;
+}
+
 static int copy(char *dst, size_t n, const char *src)
 {
     size_t len = strlen(src);
@@ -308,8 +325,16 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
     if (strcmp(f[0], "start") == 0) {
         int cf;
 
-        if (n != 6 || !ppc_iface_ok(f[1]) || copy(c->iface, sizeof(c->iface), f[1]) != 0) {
+        if ((n != 6 && n != 8) || !ppc_iface_ok(f[1]) || copy(c->iface, sizeof(c->iface), f[1]) != 0) {
             return c->kind;
+        }
+        if (n == 8) {
+            /* protocol 8: an AIR capture, never promiscuous, no filter */
+            if (strcmp(f[6], "air") != 0 || ppc_air_plan_parse(f[7], &c->plan) != 0 || strcmp(f[3], "0") != 0 ||
+                strcmp(f[4], "all") != 0) {
+                return c->kind;
+            }
+            c->air = 1;
         }
         if (strcmp(f[2], "headers") == 0) {
             c->keep = PPC_KEEP_HEADERS;
@@ -345,6 +370,11 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
             return c->kind;
         }
         c->kind = PPC_CMD_NET;
+    } else if (strcmp(f[0], "air") == 0) {
+        if (n != 2 || u32(f[1], &c->req) != 0) {
+            return c->kind;
+        }
+        c->kind = PPC_CMD_AIR;
     } else if (strcmp(f[0], "mark") == 0) {
         c->kind = n == 1 ? PPC_CMD_MARK : PPC_CMD_BAD;
     } else if (strcmp(f[0], "evid") == 0) {
@@ -485,6 +515,124 @@ int ppc_cmd_format_start(char *buf, size_t n, const char *iface, enum ppc_keep k
     }
     return fmt(buf, n, "start\t%s\t%s\t%d\t%s\t%u", iface, keep == PPC_KEEP_FULL ? "full" : "headers",
                promisc ? 1 : 0, ppc_cfilter_id(cf), (unsigned)limit_s);
+}
+
+/* ---- AIR's channel plan (protocol 8) -------------------------------------------------- */
+
+static int chan_ok(unsigned c)
+{
+    return (c >= 1 && c <= 14) || (c >= 32 && c <= 177);
+}
+
+int ppc_air_plan_parse(const char *text, struct ppc_air_plan *p)
+{
+    char buf[PPC_AIR_PLAN_TEXT];
+    char *w;
+    char *d;
+    char *list;
+    char *end;
+    unsigned long v;
+    unsigned i;
+
+    memset(p, 0, sizeof(*p));
+    if (!text || copy(buf, sizeof(buf), text) != 0) {
+        return -1;
+    }
+    w = buf;
+    d = strchr(w, ':');
+    if (!d) {
+        return -1;
+    }
+    *d++ = '\0';
+    list = strchr(d, ':');
+    if (!list) {
+        return -1;
+    }
+    *list++ = '\0';
+    v = strtoul(w, &end, 10);
+    if (*end || w[0] == '\0' || (v != 20 && v != 40 && v != 80)) {
+        return -1;
+    }
+    p->width = (uint8_t)v;
+    v = strtoul(d, &end, 10);
+    if (*end || d[0] == '\0' || v < PPC_AIR_DWELL_MIN_MS || v > PPC_AIR_DWELL_MAX_MS) {
+        return -1;
+    }
+    p->dwell_ms = (uint16_t)v;
+    for (;;) {
+        char *comma = strchr(list, ',');
+
+        if (comma) {
+            *comma = '\0';
+        }
+        if (list[0] < '0' || list[0] > '9') {
+            return -1;
+        }
+        v = strtoul(list, &end, 10);
+        if (*end || !chan_ok((unsigned)v) || p->n >= PPC_AIR_PLAN_MAX) {
+            return -1;
+        }
+        for (i = 0; i < p->n; i++) {
+            if (p->chans[i] == v) {
+                return -1;
+            }
+        }
+        p->chans[p->n++] = (uint8_t)v;
+        if (!comma) {
+            break;
+        }
+        list = comma + 1;
+    }
+    if (p->width != 20 && (p->n != 1 || p->chans[0] < 32)) {
+        return -1;
+    }
+    return 0;
+}
+
+int ppc_air_plan_format(const struct ppc_air_plan *p, char *buf, size_t n)
+{
+    size_t o;
+    unsigned i;
+    int k;
+
+    if (!p || !buf || p->n == 0 || p->n > PPC_AIR_PLAN_MAX || (p->width != 20 && p->width != 40 && p->width != 80) ||
+        p->dwell_ms < PPC_AIR_DWELL_MIN_MS || p->dwell_ms > PPC_AIR_DWELL_MAX_MS ||
+        (p->width != 20 && (p->n != 1 || p->chans[0] < 32))) {
+        return -1;
+    }
+    k = snprintf(buf, n, "%u:%u:", (unsigned)p->width, (unsigned)p->dwell_ms);
+    if (k < 0 || (size_t)k >= n) {
+        return -1;
+    }
+    o = (size_t)k;
+    for (i = 0; i < p->n; i++) {
+        if (!chan_ok(p->chans[i])) {
+            return -1;
+        }
+        k = snprintf(buf + o, n - o, "%s%u", i ? "," : "", (unsigned)p->chans[i]);
+        if (k < 0 || (size_t)k >= n - o) {
+            return -1;
+        }
+        o += (size_t)k;
+    }
+    return (int)o;
+}
+
+int ppc_cmd_format_start_air(char *buf, size_t n, const char *iface, enum ppc_keep keep, uint32_t limit_s,
+                             const struct ppc_air_plan *plan)
+{
+    char pl[PPC_AIR_PLAN_TEXT];
+
+    if (!ppc_iface_ok(iface) || ppc_air_plan_format(plan, pl, sizeof(pl)) < 0) {
+        return -1;
+    }
+    return fmt(buf, n, "start\t%s\t%s\t0\tall\t%u\tair\t%s", iface, keep == PPC_KEEP_FULL ? "full" : "headers",
+               (unsigned)limit_s, pl);
+}
+
+int ppc_cmd_format_air(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "air\t%u", (unsigned)req);
 }
 
 int ppc_cmd_format_hold(char *buf, size_t n, int on)
@@ -823,7 +971,103 @@ int ppc_evt_format_net_evt(char *buf, size_t n, const struct ppc_evt_net_event *
 
 /* ---- marks and their evidence (N1.0) -------------------------------------------------- */
 
-_Static_assert(PPC_EV_KINDS == 19, "the ev.win line carries eighteen counts: a new kind is a new protocol");
+_Static_assert(PPC_EV_KINDS == 23, "the ev.win line carries twenty-two counts (protocol 8): a new kind is a new protocol");
+
+/* ---- AIR (protocol 8) ---------------------------------------------------------------------- */
+
+#define AIR_LIST(X)                                                                                                    \
+    X(bss) X(sta) X(bss_unlisted) X(sta_unlisted) X(frames) X(beacons) X(probe_req) X(probe_resp) X(mgmt) X(ctrl)    \
+    X(data) X(protected_data) X(leaves) X(joins) X(bad_fcs) X(malformed) X(rt_partial) X(truncated) X(cur_freq)       \
+    X(hops) X(tuner) X(chans)
+#define AIR_ONE(name) +1
+_Static_assert((0 AIR_LIST(AIR_ONE)) == PPC_AIR_FIELDS, "the air line names every figure of struct ppc_air_totals");
+#undef AIR_ONE
+
+int ppc_evt_format_medium(char *buf, size_t n, int air, const struct ppc_air_plan *plan)
+{
+    char pl[PPC_AIR_PLAN_TEXT];
+
+    if (!air) {
+        return fmt(buf, n, "medium\teth\t-\n");
+    }
+    if (!plan) {
+        return fmt(buf, n, "medium\tair\t-\n");
+    }
+    if (ppc_air_plan_format(plan, pl, sizeof(pl)) < 0) {
+        return -1;
+    }
+    return fmt(buf, n, "medium\tair\t%s\n", pl);
+}
+
+int ppc_evt_format_air(char *buf, size_t n, const struct ppc_air_totals *t)
+{
+    size_t o;
+    int k;
+
+    if (!buf || n < 8) {
+        return -1;
+    }
+    memcpy(buf, "air", 3);
+    o = 3;
+#define AIR_OUT(name)                                                                                                  \
+    k = snprintf(buf + o, n - o, "\t%llu", (unsigned long long)t->name);                                              \
+    if (k < 0 || (size_t)k >= n - o) {                                                                                 \
+        return -1;                                                                                                     \
+    }                                                                                                                  \
+    o += (size_t)k;
+    AIR_LIST(AIR_OUT)
+#undef AIR_OUT
+    if (o + 2 > n) {
+        return -1;
+    }
+    buf[o++] = '\n';
+    buf[o] = '\0';
+    return (int)o;
+}
+
+int ppc_evt_format_air_begin(char *buf, size_t n, const struct ppc_evt_air_head *h)
+{
+    return fmt(buf, n, "air.begin\t%u\t%u\t%u\t%u\n", (unsigned)h->req, (unsigned)h->bss, (unsigned)h->sta,
+               (unsigned)h->chans);
+}
+
+int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "air.end\t%u\n", (unsigned)req);
+}
+
+int ppc_evt_format_air_bss(char *buf, size_t n, const struct ppc_evt_air_bss *b)
+{
+    char ssid[PPC_AIR_SSID_TEXT];
+
+    if (!b->bssid[0] || !addr_ok(b->bssid, PPC_MAC_TEXT, 1) || (b->flags & ~PPC_AB_ALL) || b->sec > 15) {
+        return -1;
+    }
+    field_text(ssid, sizeof(ssid), b->ssid);
+    return fmt(buf, n, "air.bss\t%s\t%u\t%u\t%u\t%d\t%d\t%u\t%u\t%u\t%u\t%llu\t%llu\t%u\t%s\n", b->bssid,
+               (unsigned)b->freq, (unsigned)b->chan, (unsigned)b->sec, (int)b->rssi, (int)b->rssi_max,
+               (unsigned)b->beacons, (unsigned)b->frames, (unsigned)b->stations, (unsigned)b->leaves,
+               (unsigned long long)b->first_us, (unsigned long long)b->last_us, (unsigned)b->flags, ssid);
+}
+
+int ppc_evt_format_air_sta(char *buf, size_t n, const struct ppc_evt_air_sta *s)
+{
+    if (!s->mac[0] || !addr_ok(s->mac, PPC_MAC_TEXT, 1) || !addr_ok(s->bssid, PPC_MAC_TEXT, 1) || (s->flags & ~PPC_AS_ALL)) {
+        return -1;
+    }
+    return fmt(buf, n, "air.sta\t%s\t%s\t%u\t%d\t%u\t%llu\t%u\t%u\t%u\t%llu\t%llu\t%u\n", s->mac, dash(s->bssid),
+               (unsigned)s->freq, (int)s->rssi, (unsigned)s->frames, (unsigned long long)s->bytes, (unsigned)s->probes,
+               (unsigned)s->joins, (unsigned)s->leaves, (unsigned long long)s->first_us,
+               (unsigned long long)s->last_us, (unsigned)s->flags);
+}
+
+int ppc_evt_format_air_ch(char *buf, size_t n, const struct ppc_evt_air_ch *c)
+{
+    return fmt(buf, n, "air.ch\t%u\t%u\t%u\t%llu\t%u\t%u\t%u\t%llu\t%llu\t%d\n", (unsigned)c->freq,
+               (unsigned)c->chan, (unsigned)c->frames, (unsigned long long)c->bytes, (unsigned)c->beacons,
+               (unsigned)c->mgmt, (unsigned)c->data, (unsigned long long)c->airtime_us, (unsigned long long)c->dwell_ms,
+               (int)c->rssi_max);
+}
 
 int ppc_evt_format_mark(char *buf, size_t n, const struct ppc_evt_mark *m)
 {
@@ -1435,6 +1679,108 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         DIAG_LIST(DIAG_IN)
 #undef DIAG_IN
         e->kind = PPC_EVT_DIAG;
+    } else if (strcmp(f[0], "medium") == 0) {
+        if (n != 3) {
+            return e->kind;
+        }
+        if (strcmp(f[1], "eth") == 0 && strcmp(f[2], "-") == 0) {
+            e->u.medium.air = 0;
+        } else if (strcmp(f[1], "air") == 0 && strcmp(f[2], "-") == 0) {
+            e->u.medium.air = 1; /* a replayed radiotap file: no plan */
+        } else if (strcmp(f[1], "air") == 0 && ppc_air_plan_parse(f[2], &e->u.medium.plan) == 0) {
+            e->u.medium.air = 1;
+        } else {
+            return e->kind;
+        }
+        e->kind = PPC_EVT_MEDIUM;
+    } else if (strcmp(f[0], "air") == 0) {
+        struct ppc_air_totals *t = &e->u.air;
+        uint64_t v64;
+        int k = 1;
+
+        if (n != 1 + PPC_AIR_FIELDS) {
+            return e->kind;
+        }
+#define AIR_IN(name)                                                                                                   \
+    if (u64(f[k++], &v64) != 0 || (sizeof(t->name) == 4 && v64 > 0xffffffffull)) {                                   \
+        return e->kind;                                                                                                \
+    }                                                                                                                  \
+    t->name = (__typeof__(t->name))v64;
+        AIR_LIST(AIR_IN)
+#undef AIR_IN
+        e->kind = PPC_EVT_AIR;
+    } else if (strcmp(f[0], "air.begin") == 0) {
+        struct ppc_evt_air_head *h = &e->u.air_head;
+
+        if (n != 5 || u32(f[1], &h->req) != 0 || u32(f[2], &h->bss) != 0 || u32(f[3], &h->sta) != 0 ||
+            u32(f[4], &h->chans) != 0) {
+            return e->kind;
+        }
+        e->kind = PPC_EVT_AIR_BEGIN;
+    } else if (strcmp(f[0], "air.end") == 0) {
+        if (n != 2 || u32(f[1], &e->u.air_head.req) != 0) {
+            return e->kind;
+        }
+        e->kind = PPC_EVT_AIR_END;
+    } else if (strcmp(f[0], "air.bss") == 0) {
+        struct ppc_evt_air_bss *b = &e->u.air_bss;
+        uint32_t sec;
+        uint32_t flags;
+        int32_t r1;
+        int32_t r2;
+
+        if (n != 15) {
+            return e->kind;
+        }
+        none_dash(f[14]);
+        if (!f[1][0] || !addr_ok(f[1], PPC_MAC_TEXT, 1) || u32(f[2], &b->freq) != 0 || u32(f[3], &b->chan) != 0 ||
+            u32(f[4], &sec) != 0 || sec > 15 || i32(f[5], &r1) != 0 || i32(f[6], &r2) != 0 || r1 < -128 || r1 > 127 ||
+            r2 < -128 || r2 > 127 || u32(f[7], &b->beacons) != 0 || u32(f[8], &b->frames) != 0 ||
+            u32(f[9], &b->stations) != 0 || u32(f[10], &b->leaves) != 0 || u64(f[11], &b->first_us) != 0 ||
+            u64(f[12], &b->last_us) != 0 || u32(f[13], &flags) != 0 || (flags & ~PPC_AB_ALL) ||
+            copy(b->ssid, sizeof(b->ssid), f[14]) != 0) {
+            return e->kind;
+        }
+        copy(b->bssid, sizeof(b->bssid), f[1]);
+        b->sec = (uint8_t)sec;
+        b->rssi = (int8_t)r1;
+        b->rssi_max = (int8_t)r2;
+        b->flags = (uint8_t)flags;
+        ppc_sanitize(b->ssid);
+        e->kind = PPC_EVT_AIR_BSS;
+    } else if (strcmp(f[0], "air.sta") == 0) {
+        struct ppc_evt_air_sta *st = &e->u.air_sta;
+        uint32_t flags;
+        int32_t r1;
+
+        if (n != 13) {
+            return e->kind;
+        }
+        none_dash(f[2]);
+        if (!f[1][0] || !addr_ok(f[1], PPC_MAC_TEXT, 1) || !addr_ok(f[2], PPC_MAC_TEXT, 1) ||
+            u32(f[3], &st->freq) != 0 || i32(f[4], &r1) != 0 || r1 < -128 || r1 > 127 || u32(f[5], &st->frames) != 0 ||
+            u64(f[6], &st->bytes) != 0 || u32(f[7], &st->probes) != 0 || u32(f[8], &st->joins) != 0 ||
+            u32(f[9], &st->leaves) != 0 || u64(f[10], &st->first_us) != 0 || u64(f[11], &st->last_us) != 0 ||
+            u32(f[12], &flags) != 0 || (flags & ~PPC_AS_ALL)) {
+            return e->kind;
+        }
+        copy(st->mac, sizeof(st->mac), f[1]);
+        copy(st->bssid, sizeof(st->bssid), f[2]);
+        st->rssi = (int8_t)r1;
+        st->flags = (uint8_t)flags;
+        e->kind = PPC_EVT_AIR_STA;
+    } else if (strcmp(f[0], "air.ch") == 0) {
+        struct ppc_evt_air_ch *ch = &e->u.air_ch;
+        int32_t r1;
+
+        if (n != 11 || u32(f[1], &ch->freq) != 0 || u32(f[2], &ch->chan) != 0 || u32(f[3], &ch->frames) != 0 ||
+            u64(f[4], &ch->bytes) != 0 || u32(f[5], &ch->beacons) != 0 || u32(f[6], &ch->mgmt) != 0 ||
+            u32(f[7], &ch->data) != 0 || u64(f[8], &ch->airtime_us) != 0 || u64(f[9], &ch->dwell_ms) != 0 ||
+            i32(f[10], &r1) != 0 || r1 < -128 || r1 > 127) {
+            return e->kind;
+        }
+        ch->rssi_max = (int8_t)r1;
+        e->kind = PPC_EVT_AIR_CH;
     } else if (strcmp(f[0], "net") == 0) {
         struct ppc_net_totals *t = &e->u.net;
         int k = 1;

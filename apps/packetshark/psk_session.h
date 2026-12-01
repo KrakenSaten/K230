@@ -116,6 +116,10 @@ int psk_session_marks(struct psk_session *s, struct psk_model *m, uint32_t bucke
 /* The network intelligence's lists as they stand (M12.1); the model takes
  * only the answer to the newest request. */
 int psk_session_net(struct psk_session *s, struct psk_model *m);
+/* An AIR capture on an adapter (protocol 8), and AIR's lists. */
+int psk_session_capture_air(struct psk_session *s, const char *iface, enum ppc_keep keep, uint32_t limit_s,
+                            const struct ppc_air_plan *plan);
+int psk_session_air(struct psk_session *s, struct psk_model *m);
 /* Mark this moment (N1.0): the helper answers with a `mark` line at once. */
 int psk_session_mark(struct psk_session *s);
 /* Ask for a mark's evidence as it stands; id 0 is the newest mark. The

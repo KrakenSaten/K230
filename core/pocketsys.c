@@ -507,6 +507,23 @@ static void add_network(cJSON *o)
         }
         snprintf(path, sizeof(path), "/sys/class/net/%s/address", names[i]);
         add_string_or_null(e, "mac", read_line(path, buf, sizeof(buf)) == 0 ? buf : NULL);
+        /* A Wi-Fi interface's driver, so PacketShark can offer AIR on an
+         * adapter verified for monitor mode (ADR-016 amendment 4). */
+        snprintf(path, sizeof(path), "/sys/class/net/%s/phy80211", names[i]);
+        if (access(path, F_OK) == 0) {
+            char link[160];
+            ssize_t ll;
+
+            snprintf(path, sizeof(path), "/sys/class/net/%s/device/driver", names[i]);
+            ll = readlink(path, link, sizeof(link) - 1);
+            if (ll > 0) {
+                const char *slash;
+
+                link[ll] = '\0';
+                slash = strrchr(link, '/');
+                cJSON_AddStringToObject(e, "wifi_driver", slash ? slash + 1 : link);
+            }
+        }
         add_string_or_null(e, "ipv4", ipv4_of(sock, names[i], ip, sizeof(ip)));
         add_counter_or_null(e, "rx_bytes", names[i], "rx_bytes");
         add_counter_or_null(e, "tx_bytes", names[i], "tx_bytes");

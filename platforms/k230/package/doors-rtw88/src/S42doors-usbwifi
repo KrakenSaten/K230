@@ -1,0 +1,53 @@
+#!/bin/sh
+# Load the rtw88 driver for a USB RTL8822BU Wi-Fi adapter (package
+# doors-rtw88; docs/hardware/USB_WIFI_MONITOR_GATE.md).
+#
+# Runs after S40, which loads the onboard rtl8189fs: the onboard radio has
+# then taken wlan0 and wlan1, so an adapter present at boot, or plugged in
+# later, is named after them and netd (wlan0) never sees it. Loading creates
+# no network configuration: the adapter's interface stays down until
+# PacketShark AIR makes it a monitor-only radio for one capture.
+#
+# DOORS_USBWIFI_ENABLE=0 in /etc/default/doors-usbwifi leaves the driver
+# unloaded. Copyright (c) 2026 PocketOS authors. SPDX-License-Identifier:
+# Apache-2.0
+
+DOORS_USBWIFI_ENABLE=1
+[ -r /etc/default/doors-usbwifi ] && . /etc/default/doors-usbwifi
+
+MODULES="rtw88_core rtw88_usb rtw88_8822b rtw88_8822bu"
+
+loaded() { grep -q "^$1 " /proc/modules; }
+
+start() {
+	if [ "$DOORS_USBWIFI_ENABLE" != 1 ]; then
+		echo "doors-usbwifi: disabled"
+		return 0
+	fi
+	if ! loaded 8189fs; then
+		# The onboard driver failed or is absent: an adapter loaded now
+		# could take wlan0 from netd. Leave it.
+		echo "doors-usbwifi: onboard Wi-Fi not loaded; USB Wi-Fi left off"
+		return 0
+	fi
+	printf "doors-usbwifi: "
+	for m in $MODULES; do
+		loaded "$m" || modprobe "$m" || { echo "FAIL ($m)"; return 1; }
+	done
+	echo "OK"
+}
+
+stop() {
+	printf "doors-usbwifi: "
+	for m in rtw88_8822bu rtw88_8822b rtw88_usb rtw88_core; do
+		loaded "$m" && rmmod "$m"
+	done
+	echo "OK"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	restart) stop; start ;;
+	*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

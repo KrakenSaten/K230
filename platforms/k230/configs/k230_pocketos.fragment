@@ -15,6 +15,12 @@
 # SPDX-License-Identifier: Apache-2.0
 BR2_PACKAGE_POCKETOS=y
 
+# The driver for a USB RTL8822BU Wi-Fi adapter on U1, PacketShark AIR's
+# monitor radio: the kernel tree's own rtw88 built as external modules against
+# the image's kernel (no new kernel image), and its firmware from
+# linux-firmware (docs/hardware/USB_WIFI_MONITOR_GATE.md §7).
+BR2_PACKAGE_DOORS_RTW88=y
+
 # Wi-Fi and Bluetooth for chips the T-Display K230 does not have: its Wi-Fi
 # is the RTL8189FTV (rtl8189fs, kept), and no RTL8723DS or AIC8800 is on the
 # board (docs/hardware/T-DISPLAY-K230.md). Their firmware states no terms,

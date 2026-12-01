@@ -223,5 +223,12 @@ int ppc_evid_from_net(const struct ppc_net_said *s, uint32_t lead_ms, const uint
  * to this device. */
 int ppc_evid_from_dns(const struct ppc_record *r, unsigned diag, uint32_t rtt_us, int to_self, uint32_t lead_ms,
                       uint32_t seq, struct ppc_ev_obs *o);
+/* An AIR frame's event (ppc_air_listen; protocol 8, ADR-016 amendment 4
+ * rule 29): mac is the station's pseudonym, or the BSSID of a new access
+ * point; a carries the frequency, signal and subtype, b the reason or
+ * status code. 0 for an event this history does not keep, or a frame not
+ * stored (no packet to point at). */
+struct ppc_air_said;
+int ppc_evid_from_air(const struct ppc_air_said *s, uint32_t lead_ms, struct ppc_ev_obs *o);
 
 #endif

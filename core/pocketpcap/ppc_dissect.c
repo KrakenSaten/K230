@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "ppc_dissect.h"
+#include "ppc_air.h"
 
 #include "ppc_decode.h"
 #include "ppc_format.h"
@@ -907,6 +908,314 @@ static void frame_layer(struct walk *w)
     }
 }
 
+/* ---- AIR: radiotap and 802.11 (ppc_air.h; ADR-016 amendment 4) ------------------------ */
+
+/* An address of an AIR frame: a pseudonym says so, an access point is an
+ * access point. Every address the record keeps filters (the view matches
+ * the transmitter, the receiver and the BSSID). */
+static void air_addr_field(struct walk *w, const char *name, uint32_t off)
+{
+    char a[24];
+    char f[PPC_DS_FILTER];
+    const uint8_t *m;
+
+    if (!have(w, off, 6)) {
+        return;
+    }
+    m = w->b + off;
+    ppc_format_addr(a, sizeof(a), m, 6);
+    snprintf(f, sizeof(f), "host:%s", a);
+    if (ppc_air_is_pseudo(m)) {
+        char t[24];
+
+        ppc_air_addr_text(m, t, sizeof(t));
+        field(w, name, (int32_t)off, 6, f, "%s · pseudonym", t);
+    } else if (m[0] & 1u) {
+        field(w, name, (int32_t)off, 6, NULL, "%s",
+              memcmp(m, "\xff\xff\xff\xff\xff\xff", 6) == 0 ? "broadcast" : a);
+    } else {
+        field(w, name, (int32_t)off, 6, f, "%s", a);
+    }
+}
+
+static void air_frame_layer(struct walk *w)
+{
+    const struct ppc_record *r = w->r;
+    char notes[96];
+    char cls[16];
+
+    if (layer(w, "Frame", -1, "%u B · 802.11", (unsigned)r->wire_len) != 0) {
+        return;
+    }
+    field(w, "ON THE AIR", -1, 0, NULL, "%u bytes, without radiotap and FCS", (unsigned)r->wire_len);
+    if (w->n == 0 && r->cap_len > 0) {
+        field(w, "STORED", -1, 0, NULL, "summary only · bytes left the buffer");
+    } else {
+        field(w, "STORED", -1, 0, NULL, "%u bytes, radiotap included", (unsigned)w->n);
+    }
+    snprintf(cls, sizeof(cls), "class:%u", (unsigned)r->cls);
+    field(w, "PROTOCOL", -1, 0, r->cls < PPC_CLASS_COUNT ? cls : NULL, "%s · %s", ppc_air_word(r),
+          ppc_air_class_name(r->cls));
+    snprintf(notes, sizeof(notes), "%s%s%s%s%s", (r->flags & PPC_F_TRUNCATED) ? "TRUNCATED " : "",
+             (r->flags & PPC_F_MALFORMED) ? "MALFORMED " : "", (r->b & PPC_AIRF_RETRY) ? "RETRY " : "",
+             (r->b & PPC_AIRF_BAD_FCS) ? "BAD-FCS " : "", (r->b & PPC_AIRF_RT_PARTIAL) ? "RADIOTAP-PARTIAL " : "");
+    if (notes[0]) {
+        notes[strlen(notes) - 1] = '\0';
+        field(w, "NOTES", -1, 0, NULL, "%s", notes);
+    }
+}
+
+static void air_radiotap_layer(struct walk *w, const struct ppc_rtap *rt)
+{
+    const struct ppc_record *r = w->r;
+    char rate[16];
+    unsigned i;
+
+    ppc_air_rate_text(r->a, rate, sizeof(rate));
+    if (layer(w, "Radiotap", -1, "ch %u · %u MHz · %d dBm%s%s", (unsigned)ppc_air_freq_chan(rt->freq),
+              (unsigned)rt->freq, (int)rt->signal, rate[0] ? " · " : "", rate) != 0) {
+        return;
+    }
+    field(w, "LENGTH", 2, 2, NULL, "%u bytes", (unsigned)rt->len);
+    if (rt->has_chan) {
+        field(w, "FREQUENCY", -1, 0, NULL, "%u MHz · channel %u%s", (unsigned)rt->freq,
+              (unsigned)ppc_air_freq_chan(rt->freq), rt->freq < 3000 ? " · 2.4 GHz" : rt->freq < 5925 ? " · 5 GHz" : " · 6 GHz");
+    }
+    if (rt->has_signal) {
+        field(w, "SIGNAL", -1, 0, NULL, "%d dBm", (int)rt->signal);
+    }
+    for (i = 0; i < rt->chains; i++) {
+        char name[16];
+
+        snprintf(name, sizeof(name), "ANTENNA %u", i);
+        field(w, name, -1, 0, NULL, "%d dBm", (int)rt->chain_signal[i]);
+    }
+    if (rate[0]) {
+        field(w, "RATE", -1, 0, NULL, "%s%s", rate,
+              rt->has_mcs && (rt->mcs_flags & 0x03u) == 1 ? " · 40 MHz" : "");
+    }
+    if (rt->has_tsft) {
+        field(w, "RECEIVER TSF", -1, 0, NULL, "%llu us", (unsigned long long)rt->tsft);
+    }
+    if (rt->has_flags) {
+        field(w, "FLAGS", (int32_t)rt->flags_off, 1, NULL, "0x%02x%s%s", (unsigned)rt->flags,
+              (r->b & PPC_AIRF_FCS) ? " · FCS received, removed from the stored copy" : "",
+              (rt->flags & PPC_RT_F_BADFCS) ? " · BAD FCS" : "");
+    }
+}
+
+static void air_ies(struct walk *w, uint32_t off, uint32_t end)
+{
+    unsigned k;
+
+    for (k = 0; k < 64 && off + 2 <= end && have(w, off, 2); k++) {
+        uint32_t l = w->b[off + 1];
+        const uint8_t *v = w->b + off + 2;
+
+        if (off + 2 + l > end || !have(w, off, 2 + l)) {
+            break;
+        }
+        switch (w->b[off]) {
+        case 0: {
+            char name[PPC_AIR_SSID + 1];
+            uint32_t i;
+            int hidden = 1;
+
+            for (i = 0; i < l && i < PPC_AIR_SSID; i++) {
+                name[i] = (char)(v[i] >= 0x20 && v[i] < 0x7f ? v[i] : '.');
+                hidden &= v[i] == 0;
+            }
+            name[i < PPC_AIR_SSID ? i : PPC_AIR_SSID] = '\0';
+            field(w, "SSID", (int32_t)off, 2 + l, NULL, "%s", l == 0 || hidden ? "(hidden)" : name);
+            break;
+        }
+        case 3:
+            if (l >= 1) {
+                field(w, "CHANNEL", (int32_t)off, 3, NULL, "%u (DS parameter set)", (unsigned)v[0]);
+            }
+            break;
+        case 45:
+            field(w, "HT", (int32_t)off, 2 + l, NULL, "capabilities advertised (802.11n)");
+            break;
+        case 191:
+            field(w, "VHT", (int32_t)off, 2 + l, NULL, "capabilities advertised (802.11ac)");
+            break;
+        case 48:
+            field(w, "RSN", (int32_t)off, 2 + l, NULL, "%u bytes", (unsigned)l);
+            break;
+        default:
+            break;
+        }
+        off += 2 + l;
+    }
+}
+
+static void air_body_layer(struct walk *w, uint32_t hdr_end, uint32_t end)
+{
+    const struct ppc_record *r = w->r;
+    unsigned type = (unsigned)r->app >> 4;
+    unsigned sub = (unsigned)r->app & 0x0fu;
+    uint32_t body = end > hdr_end ? end - hdr_end : 0;
+    uint32_t wire_body = 0;
+    uint32_t stored = w->n > hdr_end ? w->n - hdr_end : 0;
+
+    if (w->n >= 4) {
+        uint32_t rtl = rd16(w->b + 2);
+        uint32_t frame_hdr = hdr_end > rtl ? hdr_end - rtl : 0;
+
+        wire_body = r->wire_len > frame_hdr ? r->wire_len - frame_hdr : 0;
+    }
+    (void)body;
+    if (type == PPC_AIR_T_DATA) {
+        if (layer(w, "Data", -1, "%u B%s", (unsigned)wire_body, (r->b & PPC_AIRF_PROTECTED) ? " · encrypted" : "") != 0) {
+            return;
+        }
+        field(w, "BODY", -1, 0, NULL, "%u B · %s", (unsigned)wire_body,
+              stored ? "stored (FULL)" : "not stored (ADR-016 A4, rule 25)");
+        return;
+    }
+    if (type != PPC_AIR_T_MGMT) {
+        return;
+    }
+    if (layer(w, "Management", -1, "%s", ppc_air_subtype_name(type, sub)) != 0) {
+        return;
+    }
+    switch (sub) {
+    case PPC_AIR_ST_BEACON:
+    case PPC_AIR_ST_PROBE_RESP:
+        if (have(w, hdr_end, 12)) {
+            unsigned cap = rd16(w->b + hdr_end + 10);
+
+            field(w, "INTERVAL", (int32_t)hdr_end + 8, 2, NULL, "%u TU", (unsigned)rd16(w->b + hdr_end + 8));
+            field(w, "CAPABILITY", (int32_t)hdr_end + 10, 2, NULL, "0x%04x%s%s", cap, (cap & 1u) ? " · ESS" : "",
+                  (cap & 0x10u) ? " · privacy" : "");
+        }
+        field(w, "SECURITY", -1, 0, NULL, "%s", ppc_air_sec_name((r->b >> PPC_AIR_SEC_SHIFT) & 0x0fu));
+        air_ies(w, hdr_end + 12, w->n);
+        break;
+    case PPC_AIR_ST_PROBE_REQ:
+        /* rule 26: the names a device asks for are never shown as text */
+        field(w, "NAMES ASKED FOR", -1, 0, NULL, "%s",
+              stored ? "kept in the bytes (FULL), not shown" : "not stored (ADR-016 A4, rule 25)");
+        break;
+    case PPC_AIR_ST_DEAUTH:
+    case PPC_AIR_ST_DISASSOC:
+        if (r->b & PPC_AIRF_PROTECTED) {
+            field(w, "REASON", -1, 0, NULL, "protected (802.11w): not readable");
+        } else if (have(w, hdr_end, 2)) {
+            unsigned code = rd16(w->b + hdr_end);
+
+            field(w, "REASON", (int32_t)hdr_end, 2, NULL, "%u · %s", code, ppc_air_reason_text(code));
+        }
+        break;
+    case PPC_AIR_ST_AUTH:
+        if (have(w, hdr_end, 6)) {
+            unsigned alg = rd16(w->b + hdr_end);
+
+            field(w, "ALGORITHM", (int32_t)hdr_end, 2, NULL, "%u%s", alg,
+                  alg == 0 ? " · open system" : alg == 3 ? " · SAE" : alg == 2 ? " · fast transition" : "");
+            field(w, "SEQUENCE", (int32_t)hdr_end + 2, 2, NULL, "%u", (unsigned)rd16(w->b + hdr_end + 2));
+            field(w, "STATUS", (int32_t)hdr_end + 4, 2, NULL, "%u%s", (unsigned)rd16(w->b + hdr_end + 4),
+                  rd16(w->b + hdr_end + 4) == 0 ? " · success" : "");
+        }
+        break;
+    case PPC_AIR_ST_ASSOC_RESP:
+    case PPC_AIR_ST_REASSOC_RESP:
+        if (have(w, hdr_end, 6)) {
+            field(w, "STATUS", (int32_t)hdr_end + 2, 2, NULL, "%u%s", (unsigned)rd16(w->b + hdr_end + 2),
+                  rd16(w->b + hdr_end + 2) == 0 ? " · success" : "");
+            field(w, "AID", (int32_t)hdr_end + 4, 2, NULL, "%u", (unsigned)(rd16(w->b + hdr_end + 4) & 0x3fffu));
+        }
+        break;
+    case PPC_AIR_ST_ASSOC_REQ:
+        air_ies(w, hdr_end + 4, w->n);
+        break;
+    case PPC_AIR_ST_REASSOC_REQ:
+        air_ies(w, hdr_end + 10, w->n);
+        break;
+    case PPC_AIR_ST_ACTION:
+    case PPC_AIR_ST_ACTION_NOACK:
+        if (have(w, hdr_end, 1)) {
+            field(w, "CATEGORY", (int32_t)hdr_end, 1, NULL, "%u", (unsigned)w->b[hdr_end]);
+        }
+        break;
+    default:
+        break;
+    }
+}
+
+static void air_dissect(struct walk *w)
+{
+    const struct ppc_record *r = w->r;
+    unsigned type = (unsigned)r->app >> 4;
+    unsigned sub = (unsigned)r->app & 0x0fu;
+    unsigned fl = r->tcp_flags;
+    struct ppc_rtap rt;
+    uint32_t o;
+    uint32_t hl;
+    char ta[24];
+    char ra[24];
+
+    air_frame_layer(w);
+    if (w->n == 0 || ppc_rtap_parse(w->b, w->n, &rt) != 0) {
+        return;
+    }
+    air_radiotap_layer(w, &rt);
+    o = rt.len;
+    if (!have(w, o, 10)) {
+        return;
+    }
+    ppc_air_addr_text(r->src, ta, sizeof(ta));
+    ppc_air_addr_text(r->dst, ra, sizeof(ra));
+    if (layer(w, "802.11", -1, "%s · %s \xe2\x86\x92 %s", ppc_air_subtype_name(type, sub),
+              (type == PPC_AIR_T_CTRL && (sub == 12 || sub == 13)) ? "-" : ta, ra) != 0) {
+        return;
+    }
+    field(w, "FRAME CONTROL", (int32_t)o, 2, NULL, "type %u, subtype %u%s%s%s%s%s", type, sub,
+          (fl & 0x01u) ? " · to-DS" : "", (fl & 0x02u) ? " · from-DS" : "", (fl & 0x08u) ? " · retry" : "",
+          (fl & 0x10u) ? " · power save" : "", (fl & 0x40u) ? " · protected" : "");
+    field(w, "DURATION", (int32_t)o + 2, 2, NULL, "%u us", (unsigned)(rd16(w->b + o + 2) & 0x7fffu));
+    air_addr_field(w, "RECEIVER", o + 4);
+    hl = 10;
+    if (type == PPC_AIR_T_CTRL) {
+        if (sub != 12 && sub != 13 && sub != 7) {
+            air_addr_field(w, sub == 14 || sub == 15 ? "BSSID" : "TRANSMITTER", o + 10);
+            hl = 16;
+        }
+        return;
+    }
+    if (type == PPC_AIR_T_MGMT || type == PPC_AIR_T_DATA) {
+        unsigned ds = fl & 0x03u;
+
+        air_addr_field(w, "TRANSMITTER", o + 10);
+        if (type == PPC_AIR_T_MGMT) {
+            air_addr_field(w, "BSSID", o + 16);
+        } else {
+            air_addr_field(w, ds == 0 ? "BSSID" : ds == 1 ? "DESTINATION" : ds == 2 ? "SOURCE" : "DESTINATION", o + 16);
+        }
+        if (have(w, o + 22, 2)) {
+            unsigned sc = rd16(w->b + o + 22);
+
+            field(w, "SEQUENCE", (int32_t)o + 22, 2, NULL, "%u · fragment %u", sc >> 4, sc & 0x0fu);
+        }
+        hl = 24;
+        if (type == PPC_AIR_T_DATA && ds == 3) {
+            air_addr_field(w, "SOURCE", o + 24);
+            hl += 6;
+        }
+        if (type == PPC_AIR_T_DATA && (sub & 0x08u)) {
+            if (have(w, o + hl, 2)) {
+                field(w, "QOS", (int32_t)(o + hl), 2, NULL, "TID %u", (unsigned)(w->b[o + hl] & 0x0fu));
+            }
+            hl += 2;
+        }
+        if (fl & 0x80u) {
+            hl += 4;
+        }
+        air_body_layer(w, o + hl, w->n);
+    }
+}
+
 void ppc_dissect(const struct ppc_record *r, const uint8_t *b, uint32_t n, ppc_ds_cb cb, void *ctx)
 {
     struct walk w;
@@ -926,6 +1235,10 @@ void ppc_dissect(const struct ppc_record *r, const uint8_t *b, uint32_t n, ppc_d
     w.cb = cb;
     w.ctx = ctx;
     w.layer = -1;
+    if (r->flags & PPC_F_AIR) {
+        air_dissect(&w);
+        return;
+    }
     frame_layer(&w);
     if (w.n < ETH_HDR) {
         return;
@@ -983,6 +1296,34 @@ static void end_of(const struct ppc_record *r, int dst, struct ppc_endpoint *e)
     const char *svc;
 
     memset(e, 0, sizeof(*e));
+    if (r->flags & PPC_F_AIR) {
+        unsigned type = (unsigned)r->app >> 4;
+        unsigned sub = (unsigned)r->app & 0x0fu;
+        char mac[24];
+
+        if (!dst && type == PPC_AIR_T_CTRL && (sub == 12 || sub == 13)) {
+            snprintf(e->addr, sizeof(e->addr), "-");
+            snprintf(e->sub, sizeof(e->sub), "NOT NAMED BY THE FRAME");
+            return;
+        }
+        ppc_air_addr_text(a, e->addr, sizeof(e->addr));
+        if (a[0] & 1u) {
+            snprintf(e->sub, sizeof(e->sub), "%s", memcmp(a, "\xff\xff\xff\xff\xff\xff", 6) == 0 ? "EVERY STATION" : "GROUP");
+            return;
+        }
+        ppc_format_addr(mac, sizeof(mac), a, 6);
+        if (ppc_air_is_pseudo(a)) {
+            snprintf(e->sub, sizeof(e->sub), "PSEUDONYM%s",
+                     !dst && (r->b & PPC_AIRF_TA_RANDOM) ? " · RANDOMISED MAC" : "");
+        } else {
+            snprintf(e->sub, sizeof(e->sub), "ACCESS POINT");
+        }
+        snprintf(e->filter, sizeof(e->filter), "host:%s", mac);
+        ppc_sanitize(e->addr);
+        ppc_sanitize_marks(e->sub);
+        ppc_sanitize(e->filter);
+        return;
+    }
     switch (r->l3) {
     case PPC_L3_IPV4:
         ppc_format_addr(e->addr, sizeof(e->addr), a, 4);

@@ -316,6 +316,8 @@ static int filter_child(const char *unused)
     int fd;
     int v = 0;
     socklen_t vl = sizeof(v);
+    struct sockaddr_storage ss;
+    socklen_t sl = sizeof(ss);
     void *m;
 
     (void)unused;
@@ -390,7 +392,9 @@ static int filter_child(const char *unused)
     if (m == MAP_FAILED || mprotect(m, 4096, PROT_READ) != 0 || munmap(m, 4096) != 0 ||
         send(STDOUT_FILENO, "line\n", 5, MSG_DONTWAIT | MSG_NOSIGNAL) != 5 || write(STDOUT_FILENO, "w\n", 2) != 2 ||
         write(shell, "cmd\n", 4) != 4 || recv(STDOUT_FILENO, buf, sizeof(buf), MSG_DONTWAIT) != 4 ||
-        getsockopt(capfd, SOL_SOCKET, SO_TYPE, &v, &vl) != 0 || poll(&pf, 1, 0) < 0 ||
+        getsockopt(capfd, SOL_SOCKET, SO_TYPE, &v, &vl) != 0 ||
+        getsockname(capfd, (struct sockaddr *)&ss, &sl) != 0 /* libpcap after ENETDOWN (G11) */ ||
+        poll(&pf, 1, 0) < 0 ||
         fcntl(capfd, F_GETFL) < 0 || fcntl(capfd, F_SETFL, O_NONBLOCK) != 0 ||
         clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || fd < 0 || write(fd, "x", 1) != 1 || fsync(fd) != 0 ||
         close(fd) != 0 || renameat(dfd, ".capture-1.pcap.part", dfd, "capture-1.pcap") != 0 ||

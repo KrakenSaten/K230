@@ -966,6 +966,107 @@ static bool wait_has(const char *needle, int ms)
     return containing_in(app_body, needle) != NULL;
 }
 
+/* ---- AIR (protocol 8; ADR-016 amendment 4) -------------------------------------------- */
+
+/* The simulator's AIR stand-in on the synthetic neighbourhood: never chosen
+ * by default, the channel plan in the third row, the LISTEN sheet on every
+ * START, AIR's legend, NEARBY with access points by name and stations by
+ * pseudonym only, a station's packets, MARK's evidence, STOP. */
+static bool wait_rows(int ms);
+
+static void air_journey(void)
+{
+    struct psk_app *a;
+    lv_obj_t *l;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app_priv;
+    CHECK("AIR: the simulator offers its AIR stand-in", shown("air0") && shown("SIMULATED NEIGHBOURHOOD · AIR"));
+    CHECK("AIR: never chosen by default (rule 22)", strcmp(chosen_iface(), "synth0") == 0 && shown("Capture filter"));
+    CHECK("AIR: Ethernet's PRIVACY words before AIR is chosen",
+          containing_in(app_body, "payload only for DNS") != NULL && containing_in(app_body, "pseudonym") == NULL);
+    tap("air0");
+    CHECK("AIR: chosen by a tap, the third row is the channel plan",
+          strcmp(chosen_iface(), "air0") == 0 && shown("Channels") && shown("SURVEY 2.4 + 5 GHZ"));
+    CHECK("AIR: PRIVACY speaks of pseudonyms and probe names, not Ethernet's payload (rules 24 to 26)",
+          containing_in(app_body, "only by pseudonym") != NULL &&
+              containing_in(app_body, "names devices search for") != NULL &&
+              containing_in(app_body, "payload only for DNS") == NULL);
+    tap("synth0");
+    CHECK("AIR: PRIVACY back to Ethernet's words when Ethernet is chosen again",
+          containing_in(app_body, "payload only for DNS") != NULL && containing_in(app_body, "pseudonym") == NULL);
+    tap("air0");
+    tap("SURVEY 2.4 + 5 GHZ");
+    CHECK("AIR: the plan cycles", shown("2.4 GHZ 1 6 11") && a->air_plan == 1);
+    shot("air-setup");
+    tap("START CAPTURE");
+    CHECK("AIR: START asks first what monitor mode sees", shown("Listen to the air around?") &&
+                                                             containing_in(app_body, "not only yours") != NULL &&
+                                                             no_child());
+    shot("air-sheet");
+    tap("CANCEL");
+    pump(300);
+    CHECK("AIR: CANCEL starts nothing", !shown("Listen to the air around?") && no_child());
+    tap("START CAPTURE");
+    tap("LISTEN");
+    CHECK("AIR: LISTEN starts the capture", wait_for("CAPTURING", 3500));
+    pump(1500);
+    CHECK("AIR: the model is AIR on the chosen plan", a->model->air && a->model->plan.n == 3);
+    CHECK("AIR: LIVE says AIR (the tall shape's line), and NEARBY in place of NETWORK",
+          (a->wide || containing_in(app_body, "AIR0 · AIR") != NULL) && shown("NEARBY") && !shown("NETWORK"));
+    CHECK("AIR: its legend's words, in PROTOCOLS too (none of Ethernet's left)",
+          lv_label_get_text(a->proto_word[0])[0] && strcmp(lv_label_get_text(a->proto_word[0]), "BEACON") == 0 &&
+              strcmp(lv_label_get_text(a->proto_word[5]), "ENCRYPTED") == 0 && !shown("DHCP") && !shown("TCP"));
+    CHECK("AIR: NEARBY's line counts the access points", wait_has("ACCESS POINTS", 2500));
+    shot("air-live");
+    l = shown("NEARBY");
+    tap_obj(l ? clickable_of(l) : NULL);
+    CHECK("AIR: the page is Nearby", wait_for("Nearby", 1500));
+    CHECK("AIR: access points by name, channel and security", wait_has("DOORS-LAB", 3000) &&
+                                                                    containing_in(app_body, "WPA2/3") != NULL);
+    CHECK("AIR: stations by pseudonym", wait_has("STA-", 2000));
+    CHECK("AIR: no real station address on the page (rule 24)",
+          containing_in(app_body, "00:1b:5e") == NULL && containing_in(app_body, "9a:1b:5e") == NULL &&
+              containing_in(app_body, "HOME-NETWORK") == NULL);
+    CHECK("AIR: the channels' lines", containing_in(app_body, "CH 1 · 2412 MHZ") != NULL &&
+                                          containing_in(app_body, "LISTENED") == NULL /* no tuner here */);
+    shot("air-nearby");
+    l = containing_in(app_body, "STA-");
+    tap_obj(l ? clickable_of(l) : NULL);
+    pump(600);
+    CHECK("AIR: a station's row lists its packets", a->cur == PSK_TAB_PACKETS && wait_rows(2000));
+    shot("air-packets");
+    CHECK("AIR: Back to LIVE", app_packetshark.back(app_priv) == 1);
+    tap("MARK");
+    pump(2500);
+    CHECK("AIR: MARK is offered and taken", a->model->nmarks >= 1);
+    if (!shown("STOP")) {
+        printf("note: AIR before STOP: hint '%s', net_view %d, ev_view %d, tab %d\n", g_hint, (int)a->net_view,
+               (int)a->ev_view, (int)a->cur);
+    }
+    tap("STOP");
+    {
+        int64_t end = mono_ms() + 2500;
+
+        while (mono_ms() < end && !hint_is("STOPPED · AIR0")) {
+            pump(20);
+        }
+    }
+    CHECK("AIR: STOP: stopped by you", hint_is("STOPPED · AIR0") && a->model->reason == PPC_REASON_USER);
+    tap("SAVE");
+    CHECK("AIR: SAVE says network names are replaced, devices by pseudonym (rule 26, HEADERS export)",
+          shown("Save this capture?") && containing_in(app_body, "Network names are replaced") != NULL &&
+              containing_in(app_body, "only by pseudonym") != NULL);
+    tap("CANCEL");
+    pump(200);
+    tap("DISCARD");
+    tap_last("DISCARD");
+    pump(400);
+    CHECK("AIR: DISCARD leaves no helper", no_child());
+    app_stop();
+}
+
 static void capture_journey(void)
 {
     lv_obj_t *l;
@@ -5122,6 +5223,14 @@ int main(void)
             printf("packetshark_app_test (journey): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
+        if (only && strcmp(only, "air") == 0) {
+            air_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            air_journey();
+            printf("packetshark_app_test (air): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "back") == 0) {
             /* H6: the wide back slab's reach, and the tall shape as it was. */
             back_reach(true);
@@ -5154,6 +5263,7 @@ int main(void)
     setup_screens();
     wifi_screens();
     capture_journey();
+    air_journey();
     remote_control();
     remote_request();
     m4_live(true);

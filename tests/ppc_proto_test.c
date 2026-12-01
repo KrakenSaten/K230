@@ -529,7 +529,7 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 7 (N1.2 adds intel)", PPC_PROTO_VERSION == 7);
+    check("protocol 8 (AIR adds the air lines and four evidence kinds)", PPC_PROTO_VERSION == 8);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);

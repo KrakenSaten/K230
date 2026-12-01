@@ -1,0 +1,3 @@
+# USB Wi-Fi adapter driver (rtw88, RTL8822BU), loaded by S42doors-usbwifi.
+# 0 leaves it unloaded at the next boot; the onboard Wi-Fi is not affected.
+DOORS_USBWIFI_ENABLE=1

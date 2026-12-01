@@ -2345,7 +2345,7 @@ PPC_DIR := core/pocketpcap
 PPC_APP_OBJS := $(PPC_DIR)/ppc_proto.o
 PPC_CORE_OBJS := $(PPC_APP_OBJS) $(PPC_DIR)/ppc_format.o $(PPC_DIR)/ppc_decode.o $(PPC_DIR)/ppc_pcapfile.o \
                  $(PPC_DIR)/ppc_store.o $(PPC_DIR)/ppc_stats.o $(PPC_DIR)/ppc_view.o $(PPC_DIR)/ppc_dissect.o \
-                 $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o
+                 $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o
 PPC_SRC_OBJS := $(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2360,17 +2360,17 @@ PPC_OBJS := $(PPC_CORE_OBJS) $(PPC_SRC_OBJS) $(PPC_LIVE_OBJ)
 # capture helper since N1.2: the comparisons answer protocol 7's `intel`.
 # Never into the shell, which reads the protocol only.
 PPC_INTEL_OBJS := $(PPC_DIR)/ppc_intel.o
-POS_CAPTURE_OBJS := tools/capture/pos_capture.o tools/capture/capture_priv.o $(PPC_INTEL_OBJS) $(PPC_OBJS) $(PATHS_OBJS) \
+POS_CAPTURE_OBJS := tools/capture/pos_capture.o tools/capture/capture_priv.o tools/capture/capture_tune.o $(PPC_INTEL_OBJS) $(PPC_OBJS) $(PATHS_OBJS) \
                     $(LOG_OBJS)
 PSK_DIR := apps/packetshark
 PSK_OBJS := $(PSK_DIR)/psk_session.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_saves.o \
-            $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o
+            $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_air.o
 PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_store_test \
                      tests/ppc_stats_test tests/ppc_proto_test tests/ppc_fuzz tests/ppc_mkfixtures \
                      tests/ppc_view_test tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test \
-                     tests/ppc_evid_test tests/ppc_evid_mkfixtures tests/pos-capture-testhooks \
-                     tests/psk_model_test tests/psk_net_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
-                     tests/psk_remote_test tests/ppc_intel_test tests/capture_priv_test
+                     tests/ppc_air_test tests/ppc_evid_test tests/ppc_evid_mkfixtures tests/pos-capture-testhooks \
+                     tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
+                     tests/psk_remote_test tests/ppc_intel_test tests/capture_priv_test tests/capture_tune_test
 
 tools/capture/pos-capture: $(POS_CAPTURE_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2386,7 +2386,7 @@ tests/psk_%.o: tests/psk_%.c
 
 tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_store_test tests/ppc_stats_test \
 tests/ppc_proto_test tests/ppc_fuzz tests/ppc_mkfixtures tests/ppc_view_test \
-tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test tests/ppc_evid_test \
+tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test tests/ppc_evid_test tests/ppc_air_test \
 tests/ppc_evid_mkfixtures: tests/%: tests/%.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 
@@ -2407,7 +2407,11 @@ tests/pos_capture_hooks.o: tools/capture/pos_capture.c
 tests/capture_priv_hooks.o: tools/capture/capture_priv.c tools/capture/capture_priv.h
 	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
 
-tests/pos-capture-testhooks: tests/pos_capture_hooks.o tests/capture_priv_hooks.o $(PPC_INTEL_OBJS) $(PPC_OBJS) \
+tests/capture_tune_hooks.o: tools/capture/capture_tune.c tools/capture/capture_tune.h
+	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
+
+tests/pos-capture-testhooks: tests/pos_capture_hooks.o tests/capture_priv_hooks.o tests/capture_tune_hooks.o \
+                             $(PPC_INTEL_OBJS) $(PPC_OBJS) \
                              $(PATHS_OBJS) $(LOG_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 
@@ -2421,7 +2425,16 @@ tests/capture_priv_test.o: tests/capture_priv_test.c tools/capture/capture_priv.
 tests/capture_priv_test: tests/capture_priv_test.o tests/capture_priv_hooks.o $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
+tests/capture_tune_test.o: tests/capture_tune_test.c tools/capture/capture_tune.h
+	$(CC) $(ALL_CFLAGS) -Itools/capture -c -o $@ $<
+
+tests/capture_tune_test: tests/capture_tune_test.o tests/capture_tune_hooks.o $(PPC_OBJS) $(PATHS_OBJS) $(LOG_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
+
 tests/psk_model_test tests/psk_net_test: tests/%: tests/%.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+
+tests/psk_air_test: tests/psk_air_test.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/psk_ev_test: tests/psk_ev_test.o $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
@@ -2443,14 +2456,14 @@ PACKETSHARK_FUZZ_S ?= 5
 PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/ppc_store_test && ./tests/ppc_stats_test && ./tests/ppc_proto_test && \
     ./tests/ppc_view_test && ./tests/ppc_dissect_test && ./tests/ppc_signals_test && ./tests/ppc_net_test && \
-    ./tests/ppc_evid_test && \
+    ./tests/ppc_air_test && ./tests/ppc_evid_test && \
     mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures &&     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
-    ./tests/psk_model_test && ./tests/psk_net_test && ./tests/psk_ev_test tests/data/packetshark && \
+    ./tests/psk_model_test && ./tests/psk_net_test && ./tests/psk_air_test && ./tests/psk_ev_test tests/data/packetshark && \
     ./tests/psk_in_test && ./tests/psk_remote_test && \
     ./tests/psk_session_test tools/capture/pos-capture && \
     bash tests/pos_capture_test.sh tools/capture/pos-capture tests/ppc_mkfixtures && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
-    ./tests/capture_priv_test && \
+    ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     bash tests/packetshark_lint.sh
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
@@ -2483,7 +2496,7 @@ packetshark-san-test:
 	rm -rf $(PSK_SAN_DIR) && mkdir -p $(PSK_SAN_DIR)/tests/data $(PSK_SAN_DIR)/tools/capture
 	cp -r tests/data/packetshark $(PSK_SAN_DIR)/tests/data/
 	set -e; for t in ppc_decode_test ppc_pcapfile_test ppc_store_test ppc_stats_test ppc_proto_test ppc_fuzz ppc_mkfixtures \
-	    ppc_view_test ppc_dissect_test ppc_signals_test ppc_net_test ppc_evid_test ppc_evid_mkfixtures; do \
+	    ppc_view_test ppc_dissect_test ppc_signals_test ppc_net_test ppc_air_test ppc_evid_test ppc_evid_mkfixtures; do \
 	    $(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/$$t tests/$$t.c $(PPC_SAN_SRCS); done
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_intel_test tests/ppc_intel_test.c $(PPC_DIR)/ppc_intel.c \
 	    $(PPC_SAN_SRCS) -lm
@@ -2499,14 +2512,16 @@ packetshark-san-test:
 	    $(PSK_DIR)/psk_session.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_saves.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tools/capture/pos-capture tools/capture/pos_capture.c \
-	    tools/capture/capture_priv.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) core/pocketpaths.c core/pocketlog/pocketlog.c -lm
+	    tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    core/pocketpaths.c core/pocketlog/pocketlog.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/pos-capture-testhooks \
-	    tools/capture/pos_capture.c tools/capture/capture_priv.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 	    ASAN_OPTIONS=allocator_may_return_null=1 ./tests/ppc_store_test && \
 	    ./tests/ppc_stats_test && ./tests/ppc_proto_test && ./tests/ppc_view_test && ./tests/ppc_dissect_test && \
-	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_evid_test && ./tests/ppc_intel_test && \
+	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_air_test && ./tests/ppc_evid_test && \
+	    ./tests/ppc_intel_test && \
 	    ./tests/psk_model_test && \
 	    ./tests/psk_net_test && ./tests/psk_ev_test tests/data/packetshark && ./tests/psk_remote_test && \
 	    mkdir -p fixtures && ./tests/ppc_mkfixtures fixtures && 	    ./tests/ppc_fuzz -seconds $(PACKETSHARK_SAN_FUZZ_S) tests/data/packetshark fixtures

@@ -30,6 +30,7 @@
 
 #define DOT " \xc2\xb7 "
 #define CLS_W 52  /* a protocol's name in the counts */
+#define CLS_W_AIR 84 /* AIR's group words (BEACON, LEAVE) in the counts: protocol 8 */
 #define FIG_W 84  /* a count */
 
 static lv_obj_t *column(lv_obj_t *parent, int32_t gap)
@@ -593,6 +594,9 @@ void psk_evp_paint(struct psk_app *a)
             continue;
         }
         hue = psk_class_hue(counts[i].cls);
+        if (lv_obj_get_style_width(a->ev_count_cls[i], LV_PART_MAIN) != (a->model->air ? CLS_W_AIR : CLS_W)) {
+            lv_obj_set_width(a->ev_count_cls[i], a->model->air ? CLS_W_AIR : CLS_W);
+        }
         psk_text(a->ev_count_cls[i], counts[i].first ? psk_class_word(counts[i].cls) : "");
         psk_tone(a->ev_count_cls[i], hue >= 0 ? -10 - hue : -1, false);
         psk_text(a->ev_count_name[i], counts[i].name);

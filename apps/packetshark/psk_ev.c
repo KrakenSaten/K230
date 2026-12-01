@@ -149,17 +149,40 @@ static uint32_t total(const struct ppc_evt_ev_win *w)
 
 /* ---- what the capture could see ---------------------------------------------------------- */
 
-static const uint8_t ev_order[3] = { PPC_CLASS_DHCP, PPC_CLASS_ARP, PPC_CLASS_DNS };
+static const uint8_t eth_order[3] = { PPC_CLASS_DHCP, PPC_CLASS_ARP, PPC_CLASS_DNS };
+/* AIR (protocol 8): access points (BEACON), stations and joins (MGMT),
+ * leaves (LEAVE), in the AIR legend's class numbers (ppc_air.h) */
+static const uint8_t air_order[3] = { 0, 2, 6 };
+#define AIR_CLASSES ((uint8_t)(1u << 0 | 1u << 2 | 1u << 6))
 
-/* The protocols the capture filter kept out of the capture. */
+static const uint8_t *order_of(const struct psk_evidence *ev)
+{
+    return ev->air ? air_order : eth_order;
+}
+
+/* The groups this evidence counts, as a class mask. */
+static uint8_t classes_of(const struct psk_evidence *ev)
+{
+    return ev->air ? AIR_CLASSES : PPC_EV_CLASSES;
+}
+
+/* The protocols the capture filter kept out of the capture. An AIR capture
+ * has no capture filter. */
 static uint8_t excluded_of(const struct psk_evidence *ev)
 {
+    if (ev->air) {
+        return 0;
+    }
     return (uint8_t)(ppc_cfilter_excludes((enum ppc_cfilter)ev->head.cfilter) & PPC_EV_CLASSES);
 }
 
-/* The protocols captured but not analysed. */
+/* The protocols captured but not analysed. An AIR capture analyses what it
+ * counts; DHCP, ARP and DNS are not in its groups at all. */
 static uint8_t unanalyzed_of(const struct psk_evidence *ev)
 {
+    if (ev->air) {
+        return 0;
+    }
     return (uint8_t)(ev->head.unanalyzed & PPC_EV_CLASSES & ~excluded_of(ev));
 }
 
@@ -170,7 +193,7 @@ static uint8_t blind_of(const struct psk_evidence *ev)
 
 /* "DHCP, ARP OR DNS", "DHCP OR DNS", "DNS": the protocols of mask, in their
  * order, joined by word ("OR", "AND"; "or", "and" inside a sentence). */
-static const char *class_list(uint8_t mask, const char *word, char *buf, size_t buflen)
+static const char *class_list_of(const uint8_t *ev_order, uint8_t mask, const char *word, char *buf, size_t buflen)
 {
     unsigned n = 0;
     unsigned k = 0;
@@ -193,6 +216,18 @@ static const char *class_list(uint8_t mask, const char *word, char *buf, size_t 
         more(buf, buflen, "%s", psk_class_word(ev_order[i]));
     }
     return buf;
+}
+
+static const char *class_list(uint8_t mask, const char *word, char *buf, size_t buflen)
+{
+    return class_list_of(eth_order, mask, word, buf, buflen);
+}
+
+/* The same in the evidence's own groups (AIR's or Ethernet's). */
+static const char *ev_class_list(const struct psk_evidence *ev, uint8_t mask, const char *word, char *buf,
+                                 size_t buflen)
+{
+    return class_list_of(order_of(ev), mask, word, buf, buflen);
 }
 
 /* What is not known of a window's losses: a spell without a counter
@@ -405,7 +440,19 @@ static const struct {
     [PPC_EV_DNS_RETRY] = { PPC_CLASS_DNS, 0, "QUERY AGAIN" },
     [PPC_EV_DNS_ANSWER] = { PPC_CLASS_DNS, 1, "ANSWER" },
     [PPC_EV_DNS_FAILURE] = { PPC_CLASS_DNS, 0, "FAILURE" },
+    /* AIR (protocol 8), in the AIR legend's classes */
+    [PPC_EV_AIR_BSS_NEW] = { 0, 1, "NEW ACCESS POINT" },
+    [PPC_EV_AIR_STA_NEW] = { 2, 1, "NEW STATION" },
+    [PPC_EV_AIR_JOIN] = { 2, 1, "JOIN" },
+    [PPC_EV_AIR_LEAVE] = { 6, 1, "LEAVE" },
 };
+
+/* A kind of this evidence's medium: AIR's four for an AIR capture, the
+ * others for an Ethernet one. */
+static int kind_of_medium(const struct psk_evidence *ev, unsigned k)
+{
+    return (k >= PPC_EV_AIR_BSS_NEW) == (ev->air != 0);
+}
 
 unsigned psk_ev_counts(const struct psk_evidence *ev, struct psk_ev_count *out, unsigned max)
 {
@@ -415,7 +462,9 @@ unsigned psk_ev_counts(const struct psk_evidence *ev, struct psk_ev_count *out, 
     unsigned g;
     unsigned k;
 
-    for (g = 0; g < sizeof(ev_order) / sizeof(ev_order[0]); g++) {
+    const uint8_t *ev_order = order_of(ev);
+
+    for (g = 0; g < 3; g++) {
         uint8_t bit = (uint8_t)(1u << ev_order[g]);
         uint32_t seen = 0;
         unsigned lines = 0;
@@ -436,7 +485,7 @@ unsigned psk_ev_counts(const struct psk_evidence *ev, struct psk_ev_count *out, 
             continue;
         }
         for (k = 1; k < PPC_EV_KINDS; k++) {
-            if (kinds[k].cls == ev_order[g]) {
+            if (kinds[k].cls == ev_order[g] && kind_of_medium(ev, k)) {
                 seen += ev->win[0].count[k] + ev->win[1].count[k];
             }
         }
@@ -446,7 +495,7 @@ unsigned psk_ev_counts(const struct psk_evidence *ev, struct psk_ev_count *out, 
             struct psk_ev_count *o = &out[n];
             char a[24];
 
-            if (kinds[k].cls != ev_order[g] || (!kinds[k].core && b == 0 && f == 0)) {
+            if (kinds[k].cls != ev_order[g] || !kind_of_medium(ev, k) || (!kinds[k].core && b == 0 && f == 0)) {
                 continue;
             }
             memset(o, 0, sizeof(*o));
@@ -544,6 +593,47 @@ static void row_of(const struct psk_evidence *ev, const struct ppc_evt_ev_obs *o
         snprintf(r->held, sizeof(r->held), "ITS BYTES HAVE LEFT THE BUFFER" DOT "THE SUMMARY REMAINS");
     }
     switch (o->kind) {
+    case PPC_EV_AIR_BSS_NEW:
+    case PPC_EV_AIR_STA_NEW:
+    case PPC_EV_AIR_JOIN:
+    case PPC_EV_AIR_LEAVE: {
+        unsigned freq = o->a >> 16;
+        int rssi = (int8_t)((o->a >> 8) & 0xffu);
+        unsigned code = o->b & 0xffffu;
+
+        if (o->mac[0]) {
+            if (strncmp(o->mac, "0e:", 3) == 0 && strlen(o->mac) == 17) {
+                part(r->what, sizeof(r->what), "STA-%c%c%c%c%c%c", o->mac[9], o->mac[10], o->mac[12], o->mac[13],
+                     o->mac[15], o->mac[16]);
+            } else {
+                part(r->what, sizeof(r->what), "%s", o->mac);
+            }
+        } else if (o->kind == PPC_EV_AIR_LEAVE) {
+            part(r->what, sizeof(r->what), "EVERY STATION");
+        }
+        if (o->kind == PPC_EV_AIR_JOIN && code) {
+            more(r->sub, sizeof(r->sub), "Status %u: refused. ", code);
+        } else if (o->kind == PPC_EV_AIR_LEAVE && code) {
+            more(r->sub, sizeof(r->sub), "Reason %u. ", code);
+        } else if (o->kind == PPC_EV_AIR_STA_NEW) {
+            more(r->sub, sizeof(r->sub), "Its first frame in this capture. ");
+        } else if (o->kind == PPC_EV_AIR_BSS_NEW) {
+            more(r->sub, sizeof(r->sub), "Its first beacon or probe response in this capture. ");
+        }
+        if (freq) {
+            more(r->sub, sizeof(r->sub), "%u MHz", freq);
+        }
+        if (rssi) {
+            more(r->sub, sizeof(r->sub), "%s%d dBm", freq ? ", " : "", rssi);
+        }
+        if (freq || rssi) {
+            more(r->sub, sizeof(r->sub), ".");
+        }
+        if (has(o, PPC_EVF_BCAST)) {
+            more(r->sub, sizeof(r->sub), " Sent to every station.");
+        }
+        break;
+    }
     case PPC_EV_DHCP_DISCOVER:
         part(r->what, sizeof(r->what), "%s", who(o));
         if (o->ip[0]) {
@@ -698,7 +788,7 @@ const char *psk_ev_side(const struct psk_evidence *ev, unsigned side, char *buf,
     uint32_t all = total(w);
     uint32_t rows = ev->nobs[side ? 1 : 0];
     uint8_t blind = blind_of(ev);
-    uint8_t visible = (uint8_t)(PPC_EV_CLASSES & ~blind);
+    uint8_t visible = (uint8_t)(classes_of(ev) & ~blind);
     const char *yet = (side && (w->flags & PPC_EVW_OPEN)) ? " YET" : "";
     char a[24];
     char c[40];
@@ -708,7 +798,7 @@ const char *psk_ev_side(const struct psk_evidence *ev, unsigned side, char *buf,
         if (!visible) {
             part(buf, buflen, "NOTHING COULD BE OBSERVED");
         } else if (blind) {
-            part(buf, buflen, "NO %s SEEN%s", class_list(visible, "OR", c, sizeof(c)), yet);
+            part(buf, buflen, "NO %s SEEN%s", ev_class_list(ev, visible, "OR", c, sizeof(c)), yet);
         } else {
             part(buf, buflen, "NONE SEEN%s", yet);
         }
@@ -846,7 +936,7 @@ const char *psk_ev_nothing(const struct psk_evidence *ev, char *buf, size_t bufl
     uint8_t excluded = excluded_of(ev);
     uint8_t unanalyzed = unanalyzed_of(ev);
     uint8_t blind = blind_of(ev);
-    uint8_t visible = (uint8_t)(PPC_EV_CLASSES & ~blind);
+    uint8_t visible = (uint8_t)(classes_of(ev) & ~blind);
     const char *filter = psk_cfilter_label((enum ppc_cfilter)ev->head.cfilter);
     char c[40];
     char d[40];
@@ -860,7 +950,7 @@ const char *psk_ev_nothing(const struct psk_evidence *ev, char *buf, size_t bufl
         snprintf(buf, buflen, "Nothing of DHCP, ARP or DNS could be observed in this capture.");
         return buf;
     }
-    snprintf(buf, buflen, "No %s message was seen in either window.", class_list(visible, "or", c, sizeof(c)));
+    snprintf(buf, buflen, "No %s message was seen in either window.", ev_class_list(ev, visible, "or", c, sizeof(c)));
     if (b->span_ms == 0 && f->span_ms == 0) {
         more(buf, buflen, " Neither window has any length yet.");
         return buf;

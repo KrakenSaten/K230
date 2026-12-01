@@ -266,6 +266,7 @@ cp platforms/k230/configs/k230_pocketos.fragment "$GUARD/repo/platforms/k230/con
 cp platforms/k230/vendor_lvgl_commit.txt "$GUARD/repo/platforms/k230/"
 cp platforms/k230/package/pocketos/Config.in platforms/k230/package/pocketos/pocketos.mk \
    platforms/k230/package/pocketos/pocketos.hash "$GUARD/repo/platforms/k230/package/pocketos/"
+cp -R platforms/k230/package/doors-rtw88 "$GUARD/repo/platforms/k230/package/"
 # The kernel patches (ADR-011) come out of the same snapshot, and git archive
 # fails on a pathspec that matches nothing - so without them the run dies
 # before "[1/5]" and every "gets past the guard" case below fails.
@@ -535,11 +536,30 @@ check "no first-party build input is installed from the working tree" \
       $([ -z "$wt" ] && echo 1 || echo 0)
 [ -n "$wt" ] && printf '%s\n' "$wt" | head -5
 
-for f in package/pocketos/Config.in package/pocketos/pocketos.mk package/pocketos/pocketos.hash; do
+for f in package/pocketos/Config.in package/pocketos/pocketos.mk package/pocketos/pocketos.hash \
+         package/doors-rtw88/Config.in package/doors-rtw88/doors-rtw88.mk package/doors-rtw88/doors-rtw88.hash; do
     check "$(basename "$f") is installed from the snapshot" \
           $(grep -qF "install -m 0644 \"\${SNAPSHOT_DIR}/platforms/k230/$f\"" "$APPLY" \
             && echo 1 || echo 0)
 done
+# The rtw88 firmware's licence goes into the image with the firmware
+# (Buildroot's linux-firmware gives it to legal-info only), from a copy that
+# matches the hash Buildroot pins for it (ADR-016 amendment 4, Consequences).
+RTWP=platforms/k230/package/doors-rtw88
+check "doors-rtw88 installs the rtw88 firmware's licence into the image, and hands it to legal-info" \
+      $(grep -qF '$(TARGET_DIR)/usr/share/licenses/doors-rtw88/LICENCE.rtlwifi_firmware.txt' "$RTWP/doors-rtw88.mk" &&
+        grep -qE '^DOORS_RTW88_POST_INSTALL_TARGET_HOOKS \+= DOORS_RTW88_INSTALL_LICENCE$' "$RTWP/doors-rtw88.mk" &&
+        grep -qE '^DOORS_RTW88_LICENSE_FILES = LICENCE.rtlwifi_firmware.txt$' "$RTWP/doors-rtw88.mk" \
+        && echo 1 || echo 0)
+check "its licence line has no single quote (legal-info writes the manifest in single quotes)" \
+      $(! sed -n '/^DOORS_RTW88_LICENSE = /,/[^\\]$/p' "$RTWP/doors-rtw88.mk" | grep -q "'" && echo 1 || echo 0)
+check "its copy is linux-firmware 20250211's (the hash Buildroot 2025.02.1 pins), and travels from the snapshot" \
+      $([ "$(sha256sum "$RTWP/src/LICENCE.rtlwifi_firmware.txt" | cut -c1-64)" = \
+          a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e ] &&
+        grep -qF 'a61351665b4f264f6c631364f85b907d8f8f41f8b369533ef4021765f9f3b62e  LICENCE.rtlwifi_firmware.txt' \
+          "$RTWP/doors-rtw88.hash" &&
+        grep -qF '"${SNAPSHOT_DIR}/platforms/k230/package/doors-rtw88/src/LICENCE.rtlwifi_firmware.txt"' "$APPLY" \
+        && echo 1 || echo 0)
 # The defconfig is composed (B3, docs/licensing/APACHE_2_READINESS.md): the
 # vendor board defconfig read from the pinned BSP commit, then the Doors
 # fragment out of the snapshot; the composition is what gets installed.

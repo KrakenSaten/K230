@@ -1,0 +1,23 @@
+config BR2_PACKAGE_DOORS_RTW88
+	bool "Doors USB Wi-Fi adapter driver (rtw88, RTL8822BU)"
+	depends on BR2_LINUX_KERNEL
+	# The adapter's firmware, rtw88/rtw8822b_fw.bin, from Buildroot's
+	# linux-firmware (which carries LICENCE.rtlwifi_firmware.txt into
+	# legal-info). This installs the rtw88 set; the driver uses one file.
+	select BR2_PACKAGE_LINUX_FIRMWARE
+	select BR2_PACKAGE_LINUX_FIRMWARE_RTL_RTW88
+	help
+	  The kernel's own rtw88 driver for USB RTL8822BU adapters (for
+	  example the TP-Link Archer T3U Plus, 2357:0138), built from the
+	  image's kernel tree as external modules against that kernel: no
+	  new kernel image. PacketShark AIR uses such an adapter as a
+	  monitor-only radio (docs/apps/packetshark/WIFI_MONITOR.md,
+	  docs/hardware/USB_WIFI_MONITOR_GATE.md).
+
+	  /etc/init.d/S42doors-usbwifi loads the modules after the onboard
+	  Wi-Fi (rtl8189fs, S40), so the onboard radio keeps wlan0 and
+	  wlan1. DOORS_USBWIFI_ENABLE=0 in /etc/default/doors-usbwifi
+	  turns it off.
+
+comment "doors-rtw88 needs a Linux kernel to be built"
+	depends on !BR2_LINUX_KERNEL

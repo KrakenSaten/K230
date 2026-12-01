@@ -63,6 +63,9 @@ enum psk_exit {
 #define PSK_CHANGED_MARK 0x8000u    /* a mark was set (N1.0) */
 #define PSK_CHANGED_EVID 0x10000u   /* a mark's evidence arrived whole (N1.0) */
 #define PSK_CHANGED_INTEL 0x20000u  /* a mark's comparisons arrived whole (N1.2, protocol 7) */
+#define PSK_CHANGED_MEDIUM 0x40000u /* the capture said what it is: Ethernet-framed or AIR (protocol 8) */
+#define PSK_CHANGED_AIR 0x80000u    /* AIR's totals */
+#define PSK_CHANGED_AIRLIST 0x100000u /* AIR's access points, stations and channels arrived whole */
 
 /* The inspector's packet, as text (M6). */
 struct psk_layer {
@@ -122,10 +125,22 @@ struct psk_net_lists {
     struct ppc_evt_net_event evt[PPC_NET_WIRE_EVENTS];
 };
 
+/* AIR's lists as the helper last told them (protocol 8): one whole answer
+ * to `air`. Stations are pseudonyms (ADR-016 amendment 4, rule 24). */
+struct psk_air_lists {
+    uint32_t nbss;
+    struct ppc_evt_air_bss bss[PPC_AIR_WIRE_BSS];
+    uint32_t nsta;
+    struct ppc_evt_air_sta sta[PPC_AIR_WIRE_STA];
+    uint32_t nch;
+    struct ppc_evt_air_ch ch[PPC_AIR_WIRE_CHANS];
+};
+
 /* A mark's evidence as the helper last told it (N1.0, docs/apps/
  * PACKETSHARK.md §4d): one whole answer to `evid`. Figures and the helper's
  * own address text only, like the rest of the model. */
 struct psk_evidence {
+    uint8_t air;                              /* an AIR capture's mark (protocol 8): AIR's groups and words */
     struct ppc_evt_ev_head head;
     struct ppc_evt_ev_win win[2];             /* before the mark, after it */
     uint32_t nobs[2];
@@ -237,6 +252,18 @@ struct psk_model {
     bool ev_open;
     bool have_ev;
     struct psk_evidence ev;
+
+    /* AIR (protocol 8): what the capture is, its totals, and the lists of
+     * the newest `air` request's answer (filled in air_next, copied whole) */
+    bool air;
+    struct ppc_air_plan plan; /* n 0: a replayed file */
+    bool have_air;
+    struct ppc_air_totals at;
+    uint32_t want_air;
+    bool air_open;
+    bool have_air_lists;
+    struct psk_air_lists airl;
+    struct psk_air_lists air_next;
     struct psk_evidence ev_next;
     /* A mark's comparisons (N1.2, protocol 7), by pair (0 before the mark,
      * 1 after it): the newest request's answer, filled in in_next[] and
@@ -295,6 +322,11 @@ int32_t psk_graph_height_of(uint64_t n);
 int psk_class_hue(unsigned cls);
 /* "TCP", "UDP", "DNS", "DHCP", "ARP", "ICMP", "IPV6", "OTHER". */
 const char *psk_class_word(unsigned cls);
+/* The class words of AIR captures (BEACON, PROBE, MGMT, CTRL, DATA,
+ * ENCRYPTED, LEAVE, OTHER) from the `medium` line on, Ethernet's before and
+ * after it: one legend at a time, the capture's (protocol 8). */
+void psk_class_legend(bool air);
+bool psk_class_legend_air(void);
 
 /* The last PSK_GRAPH_SECONDS bins, oldest first: per-class counts, held
  * counts, whether the second was watched at all (a second before the capture

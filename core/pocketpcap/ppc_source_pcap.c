@@ -43,6 +43,7 @@ struct pcap_src {
     int nano;
     uint8_t mac[6];
     int have_mac;
+    int air;     /* radiotap 802.11: no Ethernet direction to read */
     ppc_frame_fn fn;
     void *ctx;
 };
@@ -72,7 +73,7 @@ static void on_packet(u_char *user, const struct pcap_pkthdr *h, const u_char *b
      * another host (N1.2: the comparisons count this device's frames in and
      * out, and N1.0's own DNS answers are those addressed to it). */
     f.pkttype = PPC_PKT_UNKNOWN;
-    if (ps->have_mac && h->caplen >= 14) {
+    if (!ps->air && ps->have_mac && h->caplen >= 14) {
         static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
         if (memcmp(bytes + 6, ps->mac, 6) == 0) {
@@ -240,7 +241,17 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
             return fail(s, ps, PPC_OPEN_OTHER, why);
         }
     }
-    if (pcap_datalink(ps->p) != DLT_EN10MB) {
+    if (o->air) {
+        /* AIR (protocol 8): the tuner made this a monitor interface; radiotap
+         * is the only link type such an interface offers (gate §4). */
+        if (pcap_datalink(ps->p) != DLT_IEEE802_11_RADIO) {
+            return fail(s, ps, PPC_OPEN_NOTRADIO, "not a radiotap monitor interface");
+        }
+        if (o->cfilter != PPC_CFILTER_ALL || o->promisc) {
+            return fail(s, ps, PPC_OPEN_BADARG, "an AIR capture has no capture filter and no promiscuous mode");
+        }
+        ps->air = 1;
+    } else if (pcap_datalink(ps->p) != DLT_EN10MB) {
         return fail(s, ps, PPC_OPEN_NOTETHER, "not an Ethernet-framed interface");
     }
     ps->nano = pcap_get_tstamp_precision(ps->p) == PCAP_TSTAMP_PRECISION_NANO;
@@ -271,6 +282,7 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
     s->ops = &pcap_ops;
     s->impl = ps;
     s->live = 1;
+    s->linktype = ps->air ? 127u : 1u;
     return PPC_OPEN_OK;
 }
 

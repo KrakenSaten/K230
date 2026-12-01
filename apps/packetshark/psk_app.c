@@ -60,7 +60,8 @@ static int64_t now_us(void)
 
 bool psk_iface_usable(const struct psk_iface *f)
 {
-    return f->carrier;
+    /* an AIR adapter is down until a capture makes it a monitor radio */
+    return f->carrier || f->air;
 }
 
 static bool capture_name(const char *n)
@@ -115,7 +116,18 @@ static void read_ifaces(struct psk_app *a)
         a->ifs[0].wifi = false;
         a->ifs[0].ipv4[0] = '\0';
         a->ifs[0].ssid[0] = '\0';
+        a->ifs[0].air = false;
         a->nifs = 1;
+        /* and an AIR stand-in: the helper's synthetic source in its AIR form */
+        snprintf(a->ifs[1].name, sizeof(a->ifs[1].name), "air0");
+        a->ifs[1].synthetic = true;
+        a->ifs[1].up = false;
+        a->ifs[1].carrier = false;
+        a->ifs[1].wifi = true;
+        a->ifs[1].air = true;
+        a->ifs[1].ipv4[0] = '\0';
+        a->ifs[1].ssid[0] = '\0';
+        a->nifs = 2;
     } else {
         st = shell_ipc_call_timeout("sysd", "system.status", NULL, SHELL_IPC_UI_TIMEOUT_MS, err, sizeof(err));
         net = st ? cJSON_GetObjectItemCaseSensitive(st, "network") : NULL;
@@ -125,18 +137,25 @@ static void read_ifaces(struct psk_app *a)
             const cJSON *op = cJSON_GetObjectItemCaseSensitive(it, "operstate");
             const cJSON *carrier = cJSON_GetObjectItemCaseSensitive(it, "carrier");
             const cJSON *ip = cJSON_GetObjectItemCaseSensitive(it, "ipv4");
+            const cJSON *drv = cJSON_GetObjectItemCaseSensitive(it, "wifi_driver");
             struct psk_iface *f;
+            bool stale;
 
-            if (a->nifs >= PSK_IFACES || !cJSON_IsString(name) || !ppc_iface_ok(name->valuestring) ||
-                !capture_name(name->valuestring)) {
+            if (a->nifs >= PSK_IFACES || !cJSON_IsString(name) || !ppc_iface_ok(name->valuestring)) {
+                continue;
+            }
+            stale = cJSON_IsString(drv) && psk_air_stale_monitor(name->valuestring, drv->valuestring);
+            if (!capture_name(name->valuestring) && !stale) {
                 continue;
             }
             f = &a->ifs[a->nifs++];
             memset(f, 0, sizeof(*f));
             snprintf(f->name, sizeof(f->name), "%s", name->valuestring);
-            f->wifi = strncmp(f->name, "wlan", 4) == 0;
+            f->wifi = strncmp(f->name, "wlan", 4) == 0 || stale;
+            f->stale = stale;
             f->up = cJSON_IsString(op) && strcmp(op->valuestring, "down") != 0;
             f->carrier = cJSON_IsTrue(carrier);
+            f->air = f->wifi && cJSON_IsString(drv) && psk_air_driver_ok(drv->valuestring);
             if (cJSON_IsString(ip)) {
                 snprintf(f->ipv4, sizeof(f->ipv4), "%s", ip->valuestring);
             }
@@ -163,7 +182,9 @@ static void read_ifaces(struct psk_app *a)
         }
     }
     for (i = 0; i < a->nifs && a->sel < 0; i++) {
-        if (psk_iface_usable(&a->ifs[i])) {
+        /* never AIR by default: it listens to other people's networks and
+         * is chosen by a tap (ADR-016 amendment 4, rule 22) */
+        if (psk_iface_usable(&a->ifs[i]) && !a->ifs[i].air) {
             a->sel = i;
         }
     }
@@ -207,6 +228,8 @@ static const char *refusal(const char *code)
         { "down", "THE INTERFACE IS DOWN" },
         { "perm", "NOT PERMITTED TO CAPTURE" },
         { "notether", "THIS INTERFACE CANNOT BE CAPTURED" },
+        { "notradio", "THE ADAPTER DID NOT BECOME A MONITOR RADIO" },
+        { "tuner", "THE WI-FI ADAPTER COULD NOT BE TUNED" },
         { "nobackend", "THIS BUILD CANNOT CAPTURE LIVE TRAFFIC" },
         { "filter", "THE CAPTURE FILTER WAS REFUSED" },
         { "nomem", "NOT ENOUGH MEMORY FOR THE CAPTURE" },
@@ -696,7 +719,7 @@ static void net_poll(struct psk_app *a)
     if (now - a->net_sent_ms < 200) {
         return; /* one asked for a moment ago is on its way */
     }
-    if (psk_session_net(a->session, a->model) == 0) {
+    if ((m->air ? psk_session_air(a->session, a->model) : psk_session_net(a->session, a->model)) == 0) {
         a->net_due = false;
         a->net_asked = true;
         a->net_sent_ms = now;
@@ -863,8 +886,18 @@ static void react(struct psk_app *a, unsigned changed)
          * rows take no tap from START on, psk_option). */
         a->run_full = a->keep == PPC_KEEP_FULL;
         a->run_limit_s = psk_limit_min[a->limit_idx] * 60u;
-        if (!f || psk_session_capture(a->session, f->name, a->run_full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS, 0,
-                                      a->cfilter, a->run_limit_s) != 0) {
+        if (f && f->air) {
+            /* AIR (protocol 8): the plan chosen on setup, no filter, never promiscuous */
+            struct ppc_air_plan plan;
+
+            if (psk_air_plan_of(a->air_plan, &plan) != 0 ||
+                psk_session_capture_air(a->session, f->name, a->run_full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS,
+                                        a->run_limit_s, &plan) != 0) {
+                f = NULL;
+            }
+        }
+        if (!f || (!f->air && psk_session_capture(a->session, f->name, a->run_full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS,
+                                                  0, a->cfilter, a->run_limit_s) != 0)) {
             snprintf(a->notice, sizeof(a->notice), "THE CAPTURE COULD NOT START");
             a->starting = false;
             start_failed(a);
@@ -881,7 +914,17 @@ static void react(struct psk_app *a, unsigned changed)
     if ((changed & PSK_CHANGED_ERROR) && a->starting) {
         /* The helper refused to start: say why on the setup screen and let
          * the idle helper go. */
-        snprintf(a->notice, sizeof(a->notice), "%s", refusal(m->err_code));
+        if (strcmp(m->err_code, "tuner") == 0 && m->err_text[0]) {
+            /* the tuner's own reason: an adapter in use, a driver not verified */
+            snprintf(a->notice, sizeof(a->notice), "%s: %.48s", refusal(m->err_code), m->err_text);
+            for (char *c = a->notice; *c; c++) {
+                if (*c >= 'a' && *c <= 'z') {
+                    *c = (char)(*c - 'a' + 'A');
+                }
+            }
+        } else {
+            snprintf(a->notice, sizeof(a->notice), "%s", refusal(m->err_code));
+        }
         LOG_WARN("packetshark: capture refused (%s)", m->err_code);
         a->starting = false;
         a->pending_start = false;
@@ -960,8 +1003,11 @@ static void react(struct psk_app *a, unsigned changed)
         a->net_due = true; /* a capture that stopped: its last word */
         a->ev_due = true;  /* and its windows close where it stopped */
     }
-    if (changed & PSK_CHANGED_NETLIST) {
+    if (changed & (PSK_CHANGED_NETLIST | PSK_CHANGED_AIRLIST)) {
         a->net_asked = false;
+    }
+    if ((changed & (PSK_CHANGED_AIR | PSK_CHANGED_AIRLIST | PSK_CHANGED_MEDIUM)) && psk_net_shown(a)) {
+        psk_net_paint(a);
     }
     if ((changed & (PSK_CHANGED_DIAG | PSK_CHANGED_STATE | PSK_CHANGED_EXITED | PSK_CHANGED_NET | PSK_CHANGED_NETLIST)) &&
         psk_dsheet_shown(a)) {
@@ -1271,6 +1317,7 @@ void psk_select_iface(struct psk_app *a, int index)
     if (index >= 0 && index < a->nifs && psk_iface_usable(&a->ifs[index])) {
         a->sel = index;
         snprintf(a->chosen, sizeof(a->chosen), "%s", a->ifs[index].name);
+        psk_paint_options(a); /* the third row is the filter, or AIR's channels */
         psk_live_paint(a, PSK_CHANGED_STATE);
     }
 }
@@ -1300,7 +1347,12 @@ void psk_option(struct psk_app *a, int which)
         a->limit_idx = (a->limit_idx + 1) % PSK_LIMITS;
         break;
     case 2:
-        a->cfilter = (enum ppc_cfilter)((a->cfilter + 1) % PPC_CFILTER_COUNT);
+        if (a->sel >= 0 && a->sel < a->nifs && a->ifs[a->sel].air) {
+            /* AIR: the row is the channel plan (rule 28) */
+            a->air_plan = (a->air_plan + 1u) % PSK_AIR_PLANS;
+        } else {
+            a->cfilter = (enum ppc_cfilter)((a->cfilter + 1) % PPC_CFILTER_COUNT);
+        }
         break;
     default:
         return; /* promiscuous mode: not offered in this version */
@@ -1379,6 +1431,11 @@ void psk_do(struct psk_app *a, enum psk_action act)
             psk_sheet_hide(a);
         }
         request_over(a, 0);
+        if (a->sel >= 0 && a->sel < a->nifs && a->ifs[a->sel].air) {
+            /* AIR: every START says what monitor mode sees (rule 22) */
+            psk_sheet_show(a, PSK_SHEET_AIR);
+            return;
+        }
         start_capture(a);
         break;
     case PSK_ACT_HOLD:
@@ -1432,7 +1489,7 @@ static void request_answer(struct psk_app *a, bool go)
     int limit = -1;
 
     for (i = 0; go && i < a->nifs; i++) {
-        if (strcmp(a->ifs[i].name, a->req_iface) == 0 && psk_iface_usable(&a->ifs[i])) {
+        if (strcmp(a->ifs[i].name, a->req_iface) == 0 && psk_iface_usable(&a->ifs[i]) && !a->ifs[i].air) {
             idx = i;
         }
     }
@@ -1482,6 +1539,11 @@ void psk_sheet_answer(struct psk_app *a, bool go)
         return;
     }
     switch (kind) {
+    case PSK_SHEET_AIR:
+        if (!a->starting) {
+            start_capture(a);
+        }
+        break;
     case PSK_SHEET_FULL:
         if (!a->starting) {
             a->keep = PPC_KEEP_FULL;
@@ -2431,7 +2493,8 @@ static int psk_ipc_ask(struct psk_app *a, const cJSON *params, cJSON **result, c
         return POCKETIPC_ERR_POLICY;
     }
     for (i = 0; i < a->nifs; i++) {
-        offered |= strcmp(a->ifs[i].name, iface->valuestring) == 0 && psk_iface_usable(&a->ifs[i]);
+        /* a companion never asks for AIR (ADR-016 amendment 4, rule 22) */
+        offered |= strcmp(a->ifs[i].name, iface->valuestring) == 0 && psk_iface_usable(&a->ifs[i]) && !a->ifs[i].air;
     }
     if (!offered) {
         *message = "that interface is not offered";

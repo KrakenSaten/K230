@@ -177,6 +177,28 @@ int psk_session_marks(struct psk_session *s, struct psk_model *m, uint32_t bucke
     return 0;
 }
 
+int psk_session_capture_air(struct psk_session *s, const char *iface, enum ppc_keep keep, uint32_t limit_s,
+                            const struct ppc_air_plan *plan)
+{
+    char line[PPC_LINE_MAX];
+    int n = ppc_cmd_format_start_air(line, sizeof(line), iface, keep, limit_s, plan);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
+int psk_session_air(struct psk_session *s, struct psk_model *m)
+{
+    char line[32];
+    uint32_t req = ++s->next_req ? s->next_req : ++s->next_req;
+    int n = ppc_cmd_format_air(line, sizeof(line), req);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_air = req;
+    return 0;
+}
+
 int psk_session_net(struct psk_session *s, struct psk_model *m)
 {
     char line[32];

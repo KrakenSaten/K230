@@ -175,7 +175,8 @@ static const char *kind_name(unsigned k)
     static const char *const n[PPC_EV_KINDS] = { "-",        "DISCOVER", "OFFER",   "REQUEST",  "ACK",
                                                  "NAK",      "DECLINE",  "RELEASE", "INFORM",   "ARP-REQ",
                                                  "ARP-REPLY", "ARP-PROBE", "ARP-ANN", "ARP-CHANGED", "ARP-TWO-MACS",
-                                                 "DNS-QUERY", "DNS-RETRY", "DNS-ANSWER", "DNS-FAILURE" };
+                                                 "DNS-QUERY", "DNS-RETRY", "DNS-ANSWER", "DNS-FAILURE",
+                                                 "AIR-AP",   "AIR-STA",  "AIR-JOIN", "AIR-LEAVE" };
 
     return k < PPC_EV_KINDS ? n[k] : "?";
 }
@@ -661,13 +662,18 @@ static void coverage(void)
     check("coverage: a filter out of range is ALL, a mask is cut to DHCP, ARP and DNS",
           ev.cfilter == PPC_CFILTER_ALL && ev.unanalyzed == PPC_EV_CLASSES);
     ppc_evid_free(&ev);
-    /* Every kind belongs to one of the three. */
+    /* Every Ethernet kind belongs to one of the three; AIR's kinds (protocol
+     * 8) to none: an AIR capture marks all three unanalysed and keeps its own. */
     ppc_evid_init(&ev);
     ppc_evid_coverage(&ev, PPC_CFILTER_ALL, PPC_EV_CLASSES);
-    for (i = 1; i < PPC_EV_KINDS; i++) {
+    for (i = 1; i <= PPC_EV_DNS_FAILURE; i++) {
         note_at(&ev, 100 + i, i, 0, i);
     }
-    check("coverage: with all three unanalysed no observation of any kind is taken", ev.count == 0);
+    check("coverage: with all three unanalysed no Ethernet observation is taken", ev.count == 0);
+    for (i = PPC_EV_AIR_BSS_NEW; i < PPC_EV_KINDS; i++) {
+        note_at(&ev, 200 + i, i, 0, i);
+    }
+    check("coverage: AIR's observations are taken all the same", ev.count == PPC_EV_KINDS - PPC_EV_AIR_BSS_NEW);
     ppc_evid_free(&ev);
 }
 

@@ -215,8 +215,8 @@ check "before START there is nothing to mark: both are refused, and nothing is c
 #   11 filter 12 unanalysed (hex mask: 4 DNS, 8 DHCP, 10 ARP) 13 lost at the mark
 #   (- not known) 14 from 15 to: the readings around it (- none)
 # Fields of ev.win: 2 side 3 flags 4 span 5 watched 6 held 7 shed 8 lost; counts
-#   DHCP 11-18, ARP 19-24, DNS 25-28; 29 lost near its far end 30 losses not
-#   known since (- known).
+#   DHCP 11-18, ARP 19-24, DNS 25-28, AIR 29-32 (protocol 8); 33 lost near its
+#   far end 34 losses not known since (- known).
 win_sum() { # <evidence> <side> <from> <to>: the counts of fields from..to
     awk -F'\t' -v s="$2" -v a="$3" -v b="$4" '$1 == "ev.win" && $2 == s { for (i = a; i <= b; i++) n += $i } END { print n + 0 }' "$1"
 }
@@ -306,7 +306,7 @@ if [ -n "$HOOKS" ] && [ -x "$HOOKS" ]; then
     check "the shipped helper has no such switches: the same environment changes nothing (field 12 is 0, losses known)" \
         "$([ "$(mask "$T/eno-shipped")" = "0" ] && [ "$(win_sum "$T/eno-shipped" 0 25 28)" -gt 0 ] &&
            awk -F'\t' '$1 == "ev.begin" && $13 == "0" && $14 == "-" { ok = 1 } END { exit !ok }' "$T/eno-shipped" &&
-           [ "$(awk -F'\t' '$1 == "ev.win" && $30 != "-"' "$T/eno-shipped" | wc -l)" = "0" ] && echo 1 || echo 0)"
+           [ "$(awk -F'\t' '$1 == "ev.win" && $34 != "-"' "$T/eno-shipped" | wc -l)" = "0" ] && echo 1 || echo 0)"
 
     # The follow-up review of PR #188 (2026-11-25): what is lost is known only
     # where the counters were read. The test-hooks helper fails the readings
@@ -328,15 +328,15 @@ if [ -n "$HOOKS" ] && [ -x "$HOOKS" ]; then
     check "stats failing at the mark: its losses are not known (field 13 -) since the last good reading (${sf_from:-?} ms)" \
         "$([ "$(hd "$T/esf1" 13)" = "-" ] && [ "${sf_from:-0}" -ge 400 ] && [ "$sf_from" -le 1000 ] &&
            [ "$(hd "$T/esf1" 15)" = "-" ] && grep -qP '^mark\t1\t1\t\d+\tcapturing\t' "$T/sf" && echo 1 || echo 0)"
-    check "and neither window counts a loss or says its losses are known: both not known since then (field 30)" \
-        "$([ "$(wn "$T/esf1" 0 30)" = "$sf_from" ] && [ "$(wn "$T/esf1" 1 30)" = "$sf_from" ] &&
+    check "and neither window counts a loss or says its losses are known: both not known since then (field 34)" \
+        "$([ "$(wn "$T/esf1" 0 34)" = "$sf_from" ] && [ "$(wn "$T/esf1" 1 34)" = "$sf_from" ] &&
            [ "$(wn "$T/esf1" 0 8)" = "0" ] && [ "$(wn "$T/esf1" 1 8)" = "0" ] && echo 1 || echo 0)"
     check "recovered a second later: the 40 are counted at the mark, between the readings (${sf_from:-?} < ${sf_at:-?} < ${sf_to:-?} ms)" \
         "$([ "$(hd "$T/esf2" 13)" = "40" ] && [ "$(hd "$T/esf2" 14)" = "$sf_from" ] && [ "${sf_at:-0}" -gt "$sf_from" ] &&
            [ "${sf_to:-0}" -gt "$sf_at" ] && [ "$sf_to" -ge 2900 ] && [ "$sf_to" -le 3700 ] && echo 1 || echo 0)"
     check "and in neither window: both count none, both now known" \
-        "$([ "$(wn "$T/esf2" 0 8)" = "0" ] && [ "$(wn "$T/esf2" 1 8)" = "0" ] && [ "$(wn "$T/esf2" 0 30)" = "-" ] &&
-           [ "$(wn "$T/esf2" 1 30)" = "-" ] && [ "$(wn "$T/esf2" 0 29)" = "0" ] && [ "$(wn "$T/esf2" 1 29)" = "0" ] &&
+        "$([ "$(wn "$T/esf2" 0 8)" = "0" ] && [ "$(wn "$T/esf2" 1 8)" = "0" ] && [ "$(wn "$T/esf2" 0 34)" = "-" ] &&
+           [ "$(wn "$T/esf2" 1 34)" = "-" ] && [ "$(wn "$T/esf2" 0 33)" = "0" ] && [ "$(wn "$T/esf2" 1 33)" = "0" ] &&
            echo 1 || echo 0)"
     # Three readings in a row failing, all before the mark.
     {
@@ -347,7 +347,7 @@ if [ -n "$HOOKS" ] && [ -x "$HOOKS" ]; then
     ev_of "$T/sr" 1 > "$T/esr"
     check "repeated failures over before the mark: their 25 are the window before's, nothing at the mark, all known" \
         "$([ "$(hd "$T/esr" 13)" = "0" ] && [ "$(hd "$T/esr" 14)" = "-" ] && [ "$(wn "$T/esr" 0 8)" = "25" ] &&
-           [ "$(wn "$T/esr" 1 8)" = "0" ] && [ "$(wn "$T/esr" 0 30)" = "-" ] && [ "$(wn "$T/esr" 1 30)" = "-" ] &&
+           [ "$(wn "$T/esr" 1 8)" = "0" ] && [ "$(wn "$T/esr" 0 34)" = "-" ] && [ "$(wn "$T/esr" 1 34)" = "-" ] &&
            echo 1 || echo 0)"
     # STOP while the counters cannot be read: never known, nor later.
     {
@@ -362,15 +362,15 @@ if [ -n "$HOOKS" ] && [ -x "$HOOKS" ]; then
     ss_from=$(hd "$T/ess1" 14)
     check "STOP while failing: the mark's losses stay not known (since ${ss_from:-?} ms), its window after cut and not known" \
         "$([ "$(hd "$T/ess1" 13)" = "-" ] && [ "${ss_from:-0}" -ge 400 ] && [ "$ss_from" -le 1000 ] &&
-           [ "$(wn "$T/ess1" 1 3)" = "2" ] && [ "$(wn "$T/ess1" 1 30)" = "$ss_from" ] &&
-           [ "$(wn "$T/ess1" 0 30)" = "$ss_from" ] && echo 1 || echo 0)"
+           [ "$(wn "$T/ess1" 1 3)" = "2" ] && [ "$(wn "$T/ess1" 1 34)" = "$ss_from" ] &&
+           [ "$(wn "$T/ess1" 0 34)" = "$ss_from" ] && echo 1 || echo 0)"
     check "and so they stay after STOP: no reading is made, none is invented" \
         "$(diff <(grep -vP '^ev\.begin' "$T/ess1" | sed 's/^\(ev\.[a-z]*\)\t[0-9]*/\1/') \
                 <(grep -vP '^ev\.begin' "$T/ess2" | sed 's/^\(ev\.[a-z]*\)\t[0-9]*/\1/') > /dev/null &&
            [ "$(hd "$T/ess2" 13)" = "-" ] && [ "$(hd "$T/ess2" 14)" = "$ss_from" ] && echo 1 || echo 0)"
     check "a mark set after STOP stands in the same spell: its losses are not known either" \
         "$(grep -qP '^mark\t2\t1\t\d+\tstopped\t' "$T/ss" && [ "$(hd "$T/ess3" 13)" = "-" ] &&
-           [ "$(hd "$T/ess3" 14)" = "$ss_from" ] && [ "$(wn "$T/ess3" 0 30)" = "$ss_from" ] && echo 1 || echo 0)"
+           [ "$(hd "$T/ess3" 14)" = "$ss_from" ] && [ "$(wn "$T/ess3" 0 34)" = "$ss_from" ] && echo 1 || echo 0)"
 else
     echo "note: no pos-capture-testhooks given: the analyses that could not start are not tried here"
 fi

@@ -38,6 +38,7 @@ struct synth_src {
     uint64_t start_mono;
     uint64_t start_wall;
     uint64_t made;
+    int air;               /* synthair: radiotap 802.11 frames (protocol 8) */
     uint8_t buf[1600];
 };
 
@@ -685,7 +686,8 @@ static int synth_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *
             struct ppc_frame f;
 
             f.data = g->buf;
-            f.cap_len = ppc_synth_frame(g->burst_made, g->seed + 1u, g->buf);
+            f.cap_len = g->air ? ppc_synth_air_frame(g->burst_made, g->seed + 1u, g->buf)
+                               : ppc_synth_frame(g->burst_made, g->seed + 1u, g->buf);
             f.wire_len = f.cap_len;
             f.ts_ns = g->start_wall + g->burst_ms * 1000000u;
             f.pkttype = PPC_PKT_UNKNOWN;
@@ -710,11 +712,17 @@ static int synth_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *
             ts = (uint64_t)((int64_t)ts + g->step_ns);
         }
         f.data = g->buf;
-        f.cap_len = ppc_synth_frame(g->made, g->seed, g->buf);
+        f.cap_len = g->air ? ppc_synth_air_frame(g->made, g->seed, g->buf) : ppc_synth_frame(g->made, g->seed, g->buf);
         f.wire_len = f.cap_len;
         f.ts_ns = ts;
         f.pkttype = PPC_PKT_UNKNOWN;
-        if (memcmp(g->buf + 6, mac_self, 6) == 0) {
+        if (g->air && f.cap_len > 8 && g->made % 997u == 996u) {
+            /* now and then a frame the capture cut short, as a real
+             * snapshot length or a damaged radio would */
+            f.wire_len = f.cap_len;
+            f.cap_len = 30;
+        }
+        if (!g->air && memcmp(g->buf + 6, mac_self, 6) == 0) {
             f.pkttype = PPC_PKT_OUTGOING;
         }
         g->made++;
@@ -825,5 +833,314 @@ enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
     s->ops = &synth_ops;
     s->impl = g;
     s->live = 0;
+    s->linktype = 1;
     return PPC_OPEN_OK;
+}
+
+/* synthair:<pps>[:<seed>] (protocol 8): the same generator's clock and
+ * options, with radiotap 802.11 frames. */
+enum ppc_open_err ppc_source_open_synthair(struct ppc_source *s, const char *arg)
+{
+    enum ppc_open_err e = ppc_source_open_synth(s, arg);
+
+    if (e == PPC_OPEN_OK) {
+        ((struct synth_src *)s->impl)->air = 1;
+        s->linktype = 127;
+    }
+    return e;
+}
+
+/* ---- the AIR neighbourhood --------------------------------------------------------- */
+
+/* Six access points and twelve stations, all locally administered addresses
+ * made up here. Names are ASCII; one network hides its name. */
+static const struct {
+    uint8_t bssid[6];
+    const char *ssid;
+    uint8_t chan;
+    uint8_t rsn; /* 0 open, 1 WPA2-PSK, 2 WPA3-SAE, 3 WPA2/3, 4 OWE */
+    int8_t rssi;
+} synth_aps[6] = {
+    { { 0x02, 0xd0, 0x0a, 0x00, 0x00, 0x01 }, "DOORS-LAB", 1, 3, -48 },
+    { { 0x02, 0xd0, 0x0a, 0x00, 0x00, 0x02 }, "Cafe Guest", 6, 0, -67 },
+    { { 0x02, 0xd0, 0x0a, 0x00, 0x00, 0x03 }, "", 11, 1, -74 },
+    { { 0x02, 0xd0, 0x0a, 0x00, 0x00, 0x04 }, "DOORS-LAB-5G", 36, 2, -52 },
+    { { 0x02, 0xd0, 0x0a, 0x00, 0x00, 0x05 }, "Neighbour", 44, 1, -80 },
+    { { 0x02, 0xd0, 0x0a, 0x00, 0x00, 0x06 }, "Library-OWE", 149, 4, -71 },
+};
+
+#define SYNTH_STAS 12u
+
+static void synth_sta(unsigned i, uint8_t m[6])
+{
+    /* even stations: a universal-looking address (globally administered
+     * bit clear); odd ones: a randomised one (locally administered) */
+    m[0] = (i & 1u) ? 0x9a : 0x00;
+    m[1] = 0x1b;
+    m[2] = 0x5e;
+    m[3] = 0x70;
+    m[4] = 0x00;
+    m[5] = (uint8_t)(0x10 + i);
+}
+
+static uint32_t synth_rand(uint64_t n, uint32_t seed)
+{
+    uint64_t x = n * 0x9e3779b97f4a7c15ull ^ ((uint64_t)seed << 32 | seed);
+
+    x ^= x >> 33;
+    x *= 0xff51afd7ed558ccdull;
+    x ^= x >> 33;
+    return (uint32_t)x;
+}
+
+/* radiotap: TSFT, flags (FCS at the end), rate, channel, antenna signal */
+static uint32_t synth_rtap(uint8_t *b, uint64_t n, unsigned chan, unsigned rate, int8_t rssi)
+{
+    unsigned freq = chan <= 14 ? 2407u + 5u * chan : 5000u + 5u * chan;
+    uint64_t tsf = n * 1024u;
+    int i;
+
+    memset(b, 0, 24);
+    b[0] = 0;
+    b[2] = 24; /* length */
+    b[4] = 0x2f; /* present: bits 0, 1, 2, 3, 5 */
+    for (i = 0; i < 8; i++) {
+        b[8 + i] = (uint8_t)(tsf >> (8 * i));
+    }
+    b[16] = 0x10; /* flags: FCS at the end */
+    b[17] = (uint8_t)rate;
+    b[18] = (uint8_t)freq;
+    b[19] = (uint8_t)(freq >> 8);
+    b[20] = (uint8_t)(chan <= 14 ? 0xa0 : 0x40); /* 2 GHz + CCK/OFDM, or 5 GHz OFDM, low byte of flags... */
+    b[21] = chan <= 14 ? 0x00 : 0x01;
+    b[22] = (uint8_t)rssi;
+    return 24;
+}
+
+static uint32_t put_hdr(uint8_t *f, unsigned type, unsigned sub, unsigned flags, const uint8_t *a1, const uint8_t *a2,
+                        const uint8_t *a3, uint16_t seq)
+{
+    f[0] = (uint8_t)(type << 2 | sub << 4);
+    f[1] = (uint8_t)flags;
+    f[2] = 0x3a;
+    f[3] = 0x01;
+    memcpy(f + 4, a1, 6);
+    if (!a2) {
+        return 10;
+    }
+    memcpy(f + 10, a2, 6);
+    if (!a3) {
+        return 16;
+    }
+    memcpy(f + 16, a3, 6);
+    f[22] = (uint8_t)(seq << 4);
+    f[23] = (uint8_t)(seq >> 4);
+    return 24;
+}
+
+static uint32_t put_ies(uint8_t *f, unsigned ap)
+{
+    uint32_t o = 0;
+    size_t l = strlen(synth_aps[ap].ssid);
+    static const uint8_t rates[] = { 1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c };
+
+    f[o++] = 0;
+    f[o++] = (uint8_t)l;
+    memcpy(f + o, synth_aps[ap].ssid, l);
+    o += (uint32_t)l;
+    memcpy(f + o, rates, sizeof(rates));
+    o += sizeof(rates);
+    f[o++] = 3;
+    f[o++] = 1;
+    f[o++] = synth_aps[ap].chan;
+    if (synth_aps[ap].rsn) {
+        /* RSN: version 1, group CCMP, one pairwise CCMP, the AKMs */
+        uint8_t akm[2];
+        unsigned na = 0;
+        unsigned i;
+
+        switch (synth_aps[ap].rsn) {
+        case 1:
+            akm[na++] = 2;
+            break;
+        case 2:
+            akm[na++] = 8;
+            break;
+        case 3:
+            akm[na++] = 2;
+            akm[na++] = 8;
+            break;
+        default:
+            akm[na++] = 18;
+            break;
+        }
+        f[o++] = 48;
+        f[o++] = (uint8_t)(2 + 4 + 2 + 4 + 2 + 4 * na + 2);
+        f[o++] = 1;
+        f[o++] = 0;
+        f[o++] = 0x00;
+        f[o++] = 0x0f;
+        f[o++] = 0xac;
+        f[o++] = 4;
+        f[o++] = 1;
+        f[o++] = 0;
+        f[o++] = 0x00;
+        f[o++] = 0x0f;
+        f[o++] = 0xac;
+        f[o++] = 4;
+        f[o++] = (uint8_t)na;
+        f[o++] = 0;
+        for (i = 0; i < na; i++) {
+            f[o++] = 0x00;
+            f[o++] = 0x0f;
+            f[o++] = 0xac;
+            f[o++] = akm[i];
+        }
+        f[o++] = 0;
+        f[o++] = 0;
+    }
+    f[o++] = 45; /* HT capabilities, zeroed */
+    f[o++] = 26;
+    memset(f + o, 0, 26);
+    o += 26;
+    return o;
+}
+
+uint32_t ppc_synth_air_frame(uint64_t n, uint32_t seed, uint8_t *buf)
+{
+    static const uint8_t bcast[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+    uint32_t r = synth_rand(n, seed);
+    unsigned pick = r % 100u;
+    unsigned ap = (r >> 8) % 6u;
+    unsigned st = (r >> 12) % SYNTH_STAS;
+    uint8_t sta[6];
+    uint8_t *f;
+    uint32_t o;
+    uint16_t seq = (uint16_t)(n & 0xfffu);
+    int8_t rssi = (int8_t)(synth_aps[ap].rssi - (int)((r >> 20) % 7u));
+    unsigned rate = synth_aps[ap].chan <= 14 ? 2 : 12;
+
+    synth_sta(st, sta);
+    /* a station belongs to the access point its number picks */
+    if (pick >= 40) {
+        ap = st % 6u;
+        rssi = (int8_t)(synth_aps[ap].rssi - 6 - (int)(st % 9u));
+    }
+    o = synth_rtap(buf, n, synth_aps[ap].chan, rate, rssi);
+    f = buf + o;
+    if (pick < 40) {
+        /* a beacon */
+        uint32_t h = put_hdr(f, 0, 8, 0, bcast, synth_aps[ap].bssid, synth_aps[ap].bssid, seq);
+
+        memset(f + h, 0, 12);
+        f[h + 8] = 100; /* interval: 100 TU */
+        f[h + 10] = (uint8_t)(0x01 | (synth_aps[ap].rsn ? 0x10 : 0)); /* ESS, privacy */
+        h += 12;
+        h += put_ies(f + h, ap);
+        o += h;
+    } else if (pick < 48) {
+        /* a probe request: wildcard SSID or a remembered network's name */
+        uint32_t h = put_hdr(f, 0, 4, 0, bcast, sta, bcast, seq);
+        const char *want = (st % 3u) == 0 ? "HOME-NETWORK" : "";
+        size_t l = strlen(want);
+
+        f[h++] = 0;
+        f[h++] = (uint8_t)l;
+        memcpy(f + h, want, l);
+        h += (uint32_t)l;
+        o += h;
+    } else if (pick < 54) {
+        /* a probe response to it */
+        uint32_t h = put_hdr(f, 0, 5, 0, sta, synth_aps[ap].bssid, synth_aps[ap].bssid, seq);
+
+        memset(f + h, 0, 12);
+        f[h + 8] = 100;
+        f[h + 10] = (uint8_t)(0x01 | (synth_aps[ap].rsn ? 0x10 : 0));
+        h += 12;
+        h += put_ies(f + h, ap);
+        o += h;
+    } else if (pick < 79) {
+        /* protected data, either way (to-DS from the station, from-DS to it) */
+        int up = (r >> 24) & 1u;
+        uint32_t h = up ? put_hdr(f, 2, 8, 0x41, synth_aps[ap].bssid, sta, bcast, seq)
+                        : put_hdr(f, 2, 8, 0x42, sta, synth_aps[ap].bssid, synth_aps[ap].bssid, seq);
+        uint32_t body = 64 + (r >> 16) % 900u;
+
+        f[h++] = 0; /* QoS control */
+        f[h++] = 0;
+        memset(f + h, 0x5a, body);
+        h += body;
+        o += h;
+    } else if (pick < 82) {
+        /* QoS null from the station (power save) */
+        uint32_t h = put_hdr(f, 2, 12, 0x11, synth_aps[ap].bssid, sta, synth_aps[ap].bssid, seq);
+
+        f[h++] = 0;
+        f[h++] = 0;
+        o += h;
+    } else if (pick < 94) {
+        /* control: RTS from the station, CTS and ACK to it, a block ack */
+        unsigned k = (r >> 16) % 4u;
+
+        if (k == 0) {
+            o += put_hdr(f, 1, 11, 0, synth_aps[ap].bssid, sta, NULL, 0);
+        } else if (k == 1) {
+            o += put_hdr(f, 1, 12, 0, sta, NULL, NULL, 0);
+        } else if (k == 2) {
+            o += put_hdr(f, 1, 13, 0, sta, NULL, NULL, 0);
+        } else {
+            uint32_t h = put_hdr(f, 1, 9, 0, sta, synth_aps[ap].bssid, NULL, 0);
+
+            memset(f + h, 0, 12); /* BA control, starting sequence, bitmap */
+            o += h + 12;
+        }
+    } else if (pick < 97) {
+        /* joining: authentication, then association request and response */
+        unsigned k = (r >> 16) % 3u;
+
+        if (k == 0) {
+            uint32_t h = put_hdr(f, 0, 11, 0, synth_aps[ap].bssid, sta, synth_aps[ap].bssid, seq);
+
+            memset(f + h, 0, 6);
+            f[h + 2] = 1; /* transaction 1, status 0 */
+            o += h + 6;
+        } else if (k == 1) {
+            uint32_t h = put_hdr(f, 0, 0, 0, synth_aps[ap].bssid, sta, synth_aps[ap].bssid, seq);
+
+            f[h] = 0x01;
+            f[h + 1] = 0;
+            f[h + 2] = 10;
+            f[h + 3] = 0;
+            h += 4;
+            h += put_ies(f + h, ap);
+            o += h;
+        } else {
+            uint32_t h = put_hdr(f, 0, 1, 0, sta, synth_aps[ap].bssid, synth_aps[ap].bssid, seq);
+
+            memset(f + h, 0, 6);
+            f[h] = 0x01;
+            f[h + 4] = 1; /* AID */
+            o += h + 6;
+        }
+    } else if (pick < 98) {
+        /* leaving: a deauthentication from the station, reason 3 */
+        uint32_t h = put_hdr(f, 0, 12, 0, synth_aps[ap].bssid, sta, synth_aps[ap].bssid, seq);
+
+        f[h++] = 3;
+        f[h++] = 0;
+        o += h;
+    } else {
+        /* an action frame (block ack set-up), from the access point */
+        uint32_t h = put_hdr(f, 0, 13, 0, sta, synth_aps[ap].bssid, synth_aps[ap].bssid, seq);
+
+        f[h++] = 3; /* block ack category */
+        f[h++] = 0;
+        memset(f + h, 0, 7);
+        h += 7;
+        o += h;
+    }
+    /* the FCS the radiotap flags announce (not checked by anything here) */
+    memset(buf + o, 0, 4);
+    o += 4;
+    return o;
 }

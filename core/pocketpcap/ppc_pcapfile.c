@@ -35,6 +35,11 @@ static int write_all(int fd, const void *buf, size_t n)
 
 int ppc_pcap_write_header(int fd, uint32_t snaplen)
 {
+    return ppc_pcap_write_header_linktype(fd, snaplen, PPC_PCAP_LINKTYPE_ETHERNET);
+}
+
+int ppc_pcap_write_header_linktype(int fd, uint32_t snaplen, uint32_t linktype)
+{
     struct {
         uint32_t magic;
         uint16_t major;
@@ -43,8 +48,12 @@ int ppc_pcap_write_header(int fd, uint32_t snaplen)
         uint32_t sigfigs;
         uint32_t snaplen;
         uint32_t network;
-    } h = { PPC_PCAP_MAGIC_NS, 2, 4, 0, 0, snaplen, PPC_PCAP_LINKTYPE_ETHERNET };
+    } h = { PPC_PCAP_MAGIC_NS, 2, 4, 0, 0, snaplen, linktype };
 
+    if (linktype != PPC_PCAP_LINKTYPE_ETHERNET && linktype != PPC_PCAP_LINKTYPE_RADIOTAP) {
+        errno = EINVAL;
+        return -1;
+    }
     _Static_assert(sizeof(h) == PPC_PCAP_HEADER_LEN, "pcap header is 24 bytes");
     return write_all(fd, &h, sizeof(h));
 }
@@ -105,8 +114,8 @@ int ppc_pcap_open(struct ppc_pcap_reader *r, const char *path)
     r->nano = host32(r, h[0]) == PPC_PCAP_MAGIC_NS;
     r->snaplen = host32(r, h[4]);
     r->linktype = host32(r, h[5]);
-    if (r->linktype != PPC_PCAP_LINKTYPE_ETHERNET) {
-        snprintf(r->err, sizeof(r->err), "link type %u is not Ethernet", (unsigned)r->linktype);
+    if (r->linktype != PPC_PCAP_LINKTYPE_ETHERNET && r->linktype != PPC_PCAP_LINKTYPE_RADIOTAP) {
+        snprintf(r->err, sizeof(r->err), "link type %u is neither Ethernet nor radiotap 802.11", (unsigned)r->linktype);
         goto fail;
     }
     r->buf = malloc(PPC_PCAP_RECORD_MAX);

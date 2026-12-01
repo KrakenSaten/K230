@@ -772,6 +772,20 @@ static void build_status(struct psk_app *a, lv_obj_t *p)
 
 static const char *const opt_key[4] = { "Stored bytes", "Stop after", "Capture filter", "Promiscuous mode" };
 
+/* The PRIVACY panel's words: Ethernet's (ADR-016 rule 7) and AIR's
+ * (amendment 4, rules 24 to 26), set by psk_paint_options for the chosen
+ * interface. */
+static const char priv_ether[] =
+    "Packets stay in memory on this device and are discarded when you leave, unless you save "
+    "them. Nothing is sent anywhere. HEADERS keeps addresses, ports and protocol fields; "
+    "payload only for DNS, DHCP, ARP, ICMP and NTP.";
+static const char priv_air[] =
+    "Frames stay in memory on this device and are discarded when you leave, unless you save "
+    "them. Nothing is sent anywhere. Nearby devices appear only by pseudonym; networks by the "
+    "name and address they broadcast. HEADERS keeps radiotap, 802.11 headers and what management "
+    "frames say about networks: not the names devices search for, no data payload. A saved file "
+    "replaces network names with pseudonyms.";
+
 static void build_setup(struct psk_app *a, lv_obj_t *p)
 {
     lv_obj_t *opts;
@@ -826,6 +840,7 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
         lv_obj_set_user_data(r, (void *)(intptr_t)i);
         lv_obj_add_event_cb(r, on_option, LV_EVENT_CLICKED, a);
         k = one_line(r, opt_key[i], POS_STYLE_TEXT_SECONDARY);
+        a->opt_key[i] = k;
         grow(k);
         a->opt_val[i] = one_line(r, "", POS_STYLE_VALUE);
         chev = pocketui_label(r, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
@@ -838,11 +853,7 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
     psk_set_hidden(lv_obj_get_child(a->opt_row[3], 2), true);
 
     priv = panel(a->setup_r, "PRIVACY", NULL);
-    wrapping(priv,
-             "Packets stay in memory on this device and are discarded when you leave, unless you save "
-             "them. Nothing is sent anywhere. HEADERS keeps addresses, ports and protocol fields; "
-             "payload only for DNS, DHCP, ARP, ICMP and NTP.",
-             POS_STYLE_TEXT_SECONDARY);
+    a->priv_text = wrapping(priv, priv_ether, POS_STYLE_TEXT_SECONDARY);
 
     /* The saved captures (M8, ADR-016 rule 10): how many, and the way to
      * their list. */
@@ -1185,6 +1196,7 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
             top = row(left, 10);
             lv_obj_add_flag(top, LV_OBJ_FLAG_EVENT_BUBBLE);
             w = one_line(top, k < PSK_DIAG_KINDS ? psk_class_word(cls) : "NETWORK", POS_STYLE_CAPTION);
+            a->diag_word[k] = w;
             if (hue >= 0) {
                 lv_obj_add_style(w, pos_style_identity((unsigned)hue), 0);
             }
@@ -1626,9 +1638,22 @@ void psk_paint_ifaces(struct psk_app *a)
             continue;
         }
         psk_text(r->name, f->name);
-        if (f->synthetic) {
+        if (f->synthetic && f->air) {
+            snprintf(sub, sizeof(sub), "SIMULATED NEIGHBOURHOOD · AIR");
+            chip_set(r->chip, CHIP_ACTIVE, "AIR");
+        } else if (f->synthetic) {
             snprintf(sub, sizeof(sub), "SIMULATED TRAFFIC · NO NETWORK");
             chip_set(r->chip, CHIP_ACTIVE, "READY");
+        } else if (f->air && f->stale) {
+            /* left listening by a tuner that was killed: START recovers it
+             * (ADR-016 amendment 4, rule 27) */
+            snprintf(sub, sizeof(sub), "USB WI-FI ADAPTER · LEFT LISTENING · START RESTORES IT");
+            chip_set(r->chip, CHIP_WARN, "AIR");
+        } else if (f->air) {
+            /* A USB adapter verified for monitor mode (protocol 8): it listens
+             * to every network around, not only this device's */
+            snprintf(sub, sizeof(sub), "USB WI-FI ADAPTER · PASSIVE MONITOR");
+            chip_set(r->chip, f->up ? CHIP_WARN : CHIP_ACTIVE, f->up ? "IN USE" : "AIR");
         } else if (f->wifi && f->carrier) {
             /* Managed mode: this device's own traffic and the network's
              * broadcast and multicast, as on a switch port (§2). */
@@ -1671,7 +1696,17 @@ void psk_paint_options(struct psk_app *a)
         snprintf(lim, sizeof(lim), "NO LIMIT");
     }
     psk_text(a->opt_val[1], lim);
-    psk_text(a->opt_val[2], psk_cfilter_label(a->cfilter));
+    if (a->sel >= 0 && a->sel < a->nifs && a->ifs[a->sel].air) {
+        /* AIR (protocol 8): no capture filter; the row is where the radio
+         * listens (ADR-016 amendment 4, rule 28) */
+        psk_text(a->opt_key[2], "Channels");
+        psk_text(a->opt_val[2], psk_air_plan_label(a->air_plan));
+        psk_text(a->priv_text, priv_air);
+    } else {
+        psk_text(a->opt_key[2], "Capture filter");
+        psk_text(a->opt_val[2], psk_cfilter_label(a->cfilter));
+        psk_text(a->priv_text, priv_ether);
+    }
     psk_text(a->opt_val[3], "OFF");
 }
 
@@ -1990,6 +2025,9 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             snprintf(text, sizeof(text), "%s · %s", iface, reason_word(m->reason));
         } else if (m->speed) {
             snprintf(text, sizeof(text), "%s · %u MBIT/S · %s", iface, (unsigned)m->speed, sz);
+        } else if (m->air) {
+            /* AIR: the adapter as a monitor radio, on its plan (protocol 8) */
+            snprintf(text, sizeof(text), "%s · AIR · %s", iface, sz);
         } else if (strncmp(m->iface, "wlan", 4) == 0) {
             /* A Wi-Fi interface reports no speed (sysfs answers EINVAL). */
             snprintf(text, sizeof(text), "%s · WI-FI · %s", iface, sz);
@@ -2083,9 +2121,23 @@ static void paint_counters(struct psk_app *a)
     }
     /* The DNS and TCP diagnosis (M11.1): its line, and a word for how it
      * reads - OK in status_ok, NOTE plain, ! CHECK in status_warn. */
+    /* AIR (protocol 8): the Ethernet findings and the DNS and TCP lines
+     * have nothing to read; the network's line becomes NEARBY's */
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        psk_set_hidden(a->sig_cell[i], m->air);
+    }
     for (i = 0; i < PSK_LIVE_DIAGS; i++) {
         char t[96];
-        unsigned sev = psk_diag_summary(m, i < PSK_DIAG_KINDS ? i : (unsigned)PSK_DIAG_NET, t, sizeof(t));
+        unsigned sev;
+
+        if (i < PSK_DIAG_KINDS) {
+            psk_set_hidden(a->diag_row[i], m->air);
+        } else {
+            psk_text(a->diag_word[i], m->air ? "NEARBY" : "NETWORK");
+        }
+        sev = m->air && i >= PSK_DIAG_KINDS
+                  ? psk_air_summary(m, t, sizeof(t))
+                  : psk_diag_summary(m, i < PSK_DIAG_KINDS ? i : (unsigned)PSK_DIAG_NET, t, sizeof(t));
 
         psk_text(a->diag_text[i], t);
         psk_text(a->diag_sev[i], sev == PSK_SEV_WARN ? "! CHECK" : sev == PSK_SEV_NOTE ? "NOTE" : "OK");
@@ -2107,6 +2159,11 @@ static void paint_traffic(struct psk_app *a)
     char b[64];
     unsigned c;
 
+    /* The class words follow the capture's legend: Ethernet's, or AIR's
+     * from the medium line on (protocol 8). Set where they differ only. */
+    for (c = 0; c < PPC_CLASS_COUNT; c++) {
+        psk_text(a->proto_word[c], psk_class_word(c));
+    }
     psk_model_graph(m, &w);
     psk_graph_set(a->graph, &w);
     psk_text(a->readout, psk_model_readout(m, psk_graph_selected(a->graph), b, sizeof(b)));
