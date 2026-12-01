@@ -5810,3 +5810,89 @@ Meaningful differences between what is built and the Concept C mockups.
 | Lobby | four player-slot rings | left out | owner decision 4: no player count |
 | Lobby buttons | rounded dashed outline | square-cornered dashed outline | LVGL dashes straight horizontal and vertical lines only; drawn live so the widget can become real |
 | Focus frame | drawn on Fleet in the landscape mockup | shown once a key is used, starting on RotorTerror; also while a finger holds a poster | the launcher's rule for the key focus (§39.5) |
+
+## 61. Amendment AR — Game inks and colour by name [ACCEPTED]
+
+**Accepted by the product owner, 2026-12-01,** with PR 202 (`fix/style-lint-cards-zabbix`): both decisions below, as built.
+The acceptance rests on host evidence only (61.4); nothing here was
+checked on a unit.
+
+**Why.** §4 and §8 let colours be written only in the theme engine
+(`ui/pocketui/pos_theme.c`, `pos_styles.c`), and `tests/style_lint.sh`
+holds it. Two things landed that broke the rule without a decision: the
+Lamplight card table wrote its palette in `ui/cards`, and both it and the
+Zabbix console set colours straight on objects. The lint had failed on
+master since, and with it the RIFT workflow that runs it. This amendment
+says where such colours belong; it changes no colour.
+
+### 61.1 A game's inks are the theme engine's
+
+A game with authored art keeps its palette in the theme engine as a named
+set of inks, the same in every theme and mode: Relay Nine's
+(`pos_game_color`), the Kestrel's cockpit, and now **Lamplight's**
+(`pos_cards_color`, `pos_cards_rgb`; `enum pos_cards_ink`): the table's
+five (ivory, gold, dim, dark, room), a shade for shadows and the night's
+dimming, the court cards' seven, the three cloths lit and deep, the four
+chips body and rim. The game's sources name an ink and never a colour.
+
+The cards' own paper and suit inks stay what they were: each game's art
+file (`apps/<game>/art/cards_palette.txt`), generated into the build. A
+second generated file for the table was the alternative and was not taken:
+one mechanism for a game's interface inks, the one Relay Nine set.
+
+Game inks are not tokens. They carry no meaning outside their game, are not
+offered to any other screen, and do not follow a theme; Night dims the card
+table's scene by its own rule (the Lamplight table's, not §8's).
+
+### 61.2 Colour on one object, by name
+
+Some objects are coloured by what they say: the stripe of a problem by its
+severity, a dot by a host's state, the arc of a gauge. A role style (§8)
+cannot carry a colour that is data. For these alone the engine offers
+
+- `pos_obj_paint(obj, what, token, dim, selector)` and
+- `pos_cards_obj_paint(obj, what, ink, selector)`,
+
+where `what` is the background, the text, the border or the arc. The app
+names a **token** - whole, or `dim`: half way to `surface`, a quieter shade
+of the same meaning (an acknowledged problem; the lower of two severities
+that share a tone) - or, in a card game, an **ink**. The engine sets the
+colour. No app writes one, and `tests/style_lint.sh` forbids every raw
+colour as before; `pos_theme_color_dim` gives the dim shade for a draw
+callback.
+
+Rules:
+
+- Not a way round roles. Where a role exists or a new one would do - a
+  panel, a button, a caption - it is a role. `pos_obj_paint` is for a
+  colour that changes with the data shown.
+- A colour set this way is the object's own and **does not follow a theme
+  change by itself**. The app sets it again when the theme changes
+  (`pos_event_theme_changed`, or by reading the tokens on its next paint, as
+  Zabbix does). A game ink needs no such care: it is the same in every theme.
+- Tokens only for system screens. Inks only inside their game.
+
+### 61.3 What uses it
+
+| | |
+| --- | --- |
+| `ui/cards` (Blackjack, Hold'em, Klondike) | every colour an ink; the room, the labels, the buttons and the back mark painted with `pos_cards_obj_paint` |
+| `apps/zabbix` | stripes, dots, severity bars and the availability ring painted with `pos_obj_paint` from a token and a dim flag |
+
+### 61.4 Evidence
+
+- `tests/style_lint.sh`: 0 failures (2 on master before).
+- Simulator, against master: 19 screens of the three card games (both
+  orientations, Night) byte-identical; `zabbix_app_test`'s 27 screens
+  byte-identical but for two, which differ only in the last digits of the
+  age column (30s / 31s: the wall clock; every differing pixel is in that
+  column).
+- A theme changed while the app is open, against the same screen started
+  fresh in that theme (Neon, Outdoor, Night): the card games pixel-identical;
+  Zabbix OVERVIEW and HOSTS identical but for one digit of "3s ago".
+- `zabbix_app_test` 137, `bj_app_test` 211, `sol_app_test` 261,
+  `poker_app_test` 57562 checks, no failure; the games' and Zabbix's lints
+  clean.
+- Not validated: anything on a unit; the cross build; Zabbix's PROBLEMS and
+  STATUS tabs across a live theme change (their rows are painted by the
+  code OVERVIEW's and HOSTS' are); motion frames.

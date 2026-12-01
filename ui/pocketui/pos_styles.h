@@ -264,7 +264,7 @@ enum pos_game_ink {
 lv_color_t pos_game_color(enum pos_game_ink ink);
 
 /* The Lamplight card table's authored palette (ui/cards: Blackjack, Hold'em,
- * Klondike). Like Relay Nine's inks above, these are a game's art and not
+ * Klondike; DS §61.1). Like Relay Nine's inks above, these are a game's art and not
  * system tokens: the same in every theme and mode. The cards' own paper and
  * suit inks stay each game's art file (apps/<game>/art/cards_palette.txt). */
 enum pos_cards_ink {
@@ -304,7 +304,7 @@ lv_color_t pos_cards_color(enum pos_cards_ink ink);
 /* The same as 0xRRGGBB, for a renderer that works in pixels of its own. */
 uint32_t pos_cards_rgb(enum pos_cards_ink ink);
 
-/* Colour put on one object, by name. For the few objects whose colour is
+/* Colour put on one object, by name (DS §61.2). For the few objects whose colour is
  * what they say - a severity's stripe, a state's dot, a gauge's arc - and so
  * cannot be a role: the app names a token (or a card ink) and the engine
  * sets it, so no app writes a colour. `dim` is the token half way to the
