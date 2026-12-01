@@ -1212,6 +1212,61 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
     }
 }
 
+/* The session summary (R1.1): a line each for how long, how much was seen,
+ * what, the findings, the marks, the limits and the record SAVE writes.
+ * First on LIVE once the capture has stopped, so STOP is answered with what
+ * the capture amounts to; SAVE stays where it is, in the capture bar. */
+static void build_summary(struct psk_app *a, lv_obj_t *parent)
+{
+    lv_obj_t *p = panel(parent, "SESSION SUMMARY", NULL);
+    unsigned i;
+
+    a->summary = p;
+    lv_obj_set_style_pad_hor(p, 14, 0);
+    lv_obj_set_style_pad_bottom(p, 14, 0);
+    lv_obj_set_style_pad_row(p, 6, 0);
+    for (i = 0; i < PSK_SUM_LINES; i++) {
+        lv_obj_t *r = row(p, 12);
+
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        a->sum_cap[i] = one_line(r, "", POS_STYLE_CAPTION);
+        pos_style_add(a->sum_cap[i], POS_STYLE_TEXT_SECONDARY, 0);
+        lv_obj_set_style_min_width(a->sum_cap[i], 104, 0);
+        a->sum_text[i] = wrapping(r, "", POS_STYLE_CAPTION);
+        grow(a->sum_text[i]);
+    }
+    psk_set_hidden(p, true);
+}
+
+bool psk_summary_shown(const struct psk_app *a)
+{
+    return a->summary && !lv_obj_has_flag(a->summary, LV_OBJ_FLAG_HIDDEN) && a->view == PSK_VIEW_LIVE &&
+           !a->net_view && !a->ev_view;
+}
+
+static void paint_summary(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    bool on = psk_capture_present(a) && (m->state == PPC_STATE_STOPPED || m->state == PPC_STATE_SAVING);
+    struct psk_sum_setup set;
+    struct psk_sum s;
+    unsigned i;
+
+    psk_set_hidden(a->summary, !on);
+    if (!on) {
+        return;
+    }
+    set.full = a->run_full;
+    set.cfilter = (unsigned)a->cfilter;
+    set.simulated = a->simulated;
+    psk_summary(m, &set, &s);
+    for (i = 0; i < PSK_SUM_LINES; i++) {
+        psk_text(a->sum_cap[i], s.caption[i]);
+        psk_text(a->sum_text[i], s.text[i]);
+        tone(a->sum_text[i], s.sev[i] == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
+    }
+}
+
 static void build_live(struct psk_app *a, lv_obj_t *p)
 {
     lv_obj_t *r;
@@ -1221,6 +1276,7 @@ static void build_live(struct psk_app *a, lv_obj_t *p)
     let_titles_out(a->live);
     a->live_l = column(a->live, PSK_PANEL_GAP);
     a->live_r = column(a->live, PSK_PANEL_GAP);
+    build_summary(a, a->live_l);
     build_traffic(a, a->live_l);
     build_protocols(a, a->live_r);
 
@@ -2224,6 +2280,7 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
     paint_status(a, v);
     paint_hint(a, v);
     if (v == PSK_VIEW_LIVE) {
+        paint_summary(a);
         paint_counters(a);
         paint_traffic(a);
     } else if (v == PSK_VIEW_ERROR) {

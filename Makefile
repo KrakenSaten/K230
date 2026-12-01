@@ -2360,17 +2360,22 @@ PPC_OBJS := $(PPC_CORE_OBJS) $(PPC_SRC_OBJS) $(PPC_LIVE_OBJ)
 # capture helper since N1.2: the comparisons answer protocol 7's `intel`.
 # Never into the shell, which reads the protocol only.
 PPC_INTEL_OBJS := $(PPC_DIR)/ppc_intel.o
-POS_CAPTURE_OBJS := tools/capture/pos_capture.o tools/capture/capture_priv.o tools/capture/capture_tune.o $(PPC_INTEL_OBJS) $(PPC_OBJS) $(PATHS_OBJS) \
+# The session record (R1.0, ppc_report.h): written by the helper beside a
+# saved capture. It reads the intelligence engine's comparisons, so it links
+# with it, and never into the shell.
+PPC_REPORT_OBJS := $(PPC_DIR)/ppc_report.o
+POS_CAPTURE_OBJS := tools/capture/pos_capture.o tools/capture/capture_priv.o tools/capture/capture_tune.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS) $(PATHS_OBJS) \
                     $(LOG_OBJS)
 PSK_DIR := apps/packetshark
 PSK_OBJS := $(PSK_DIR)/psk_session.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_saves.o \
-            $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_air.o
+            $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_summary.o
 PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_store_test \
                      tests/ppc_stats_test tests/ppc_proto_test tests/ppc_fuzz tests/ppc_mkfixtures \
                      tests/ppc_view_test tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test \
                      tests/ppc_air_test tests/ppc_evid_test tests/ppc_evid_mkfixtures tests/pos-capture-testhooks \
                      tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
-                     tests/psk_remote_test tests/ppc_intel_test tests/capture_priv_test tests/capture_tune_test
+                     tests/psk_remote_test tests/ppc_intel_test tests/ppc_report_test tests/psk_summary_test \
+                     tests/capture_priv_test tests/capture_tune_test
 
 tools/capture/pos-capture: $(POS_CAPTURE_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2397,6 +2402,9 @@ tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 
 tests/ppc_intel_test.o: tests/ppc_intel_fixtures.h tests/ppc_evid_fixtures.h
 
+tests/ppc_report_test: tests/ppc_report_test.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
+
 # A pos-capture that can be told to run without an analyser, as a capture
 # whose table could not be allocated does (POS_CAPTURE_TEST_NO_ANALYZER=dns,
 # net), for tests/pos_capture_evid_test.sh. Only this object carries the
@@ -2411,7 +2419,7 @@ tests/capture_tune_hooks.o: tools/capture/capture_tune.c tools/capture/capture_t
 	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
 
 tests/pos-capture-testhooks: tests/pos_capture_hooks.o tests/capture_priv_hooks.o tests/capture_tune_hooks.o \
-                             $(PPC_INTEL_OBJS) $(PPC_OBJS) \
+                             $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS) \
                              $(PATHS_OBJS) $(LOG_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 
@@ -2443,6 +2451,9 @@ tests/psk_ev_test: tests/psk_ev_test.o $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_model.
 tests/psk_in_test: tests/psk_in_test.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
+tests/psk_summary_test: tests/psk_summary_test.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+
 tests/psk_remote_test: tests/psk_remote_test.o $(PSK_DIR)/psk_remote.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lcjson -lm
 
@@ -2456,13 +2467,14 @@ PACKETSHARK_FUZZ_S ?= 5
 PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/ppc_store_test && ./tests/ppc_stats_test && ./tests/ppc_proto_test && \
     ./tests/ppc_view_test && ./tests/ppc_dissect_test && ./tests/ppc_signals_test && ./tests/ppc_net_test && \
-    ./tests/ppc_air_test && ./tests/ppc_evid_test && \
+    ./tests/ppc_air_test && ./tests/ppc_evid_test && ./tests/ppc_report_test && \
     mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures &&     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
     ./tests/psk_model_test && ./tests/psk_net_test && ./tests/psk_air_test && ./tests/psk_ev_test tests/data/packetshark && \
-    ./tests/psk_in_test && ./tests/psk_remote_test && \
+    ./tests/psk_in_test && ./tests/psk_remote_test && ./tests/psk_summary_test && \
     ./tests/psk_session_test tools/capture/pos-capture && \
     bash tests/pos_capture_test.sh tools/capture/pos-capture tests/ppc_mkfixtures && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
+    bash tests/pos_capture_record_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
     ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     bash tests/packetshark_lint.sh
@@ -2500,10 +2512,14 @@ packetshark-san-test:
 	    $(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/$$t tests/$$t.c $(PPC_SAN_SRCS); done
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_intel_test tests/ppc_intel_test.c $(PPC_DIR)/ppc_intel.c \
 	    $(PPC_SAN_SRCS) -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_report_test tests/ppc_report_test.c $(PPC_DIR)/ppc_report.c \
+	    $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_model_test tests/psk_model_test.c \
 	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_net_test tests/psk_net_test.c \
 	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_summary_test tests/psk_summary_test.c \
+	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_ev_test tests/psk_ev_test.c \
 	    $(PSK_DIR)/psk_ev.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_remote_test tests/psk_remote_test.c \
@@ -2512,24 +2528,27 @@ packetshark-san-test:
 	    $(PSK_DIR)/psk_session.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_saves.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tools/capture/pos-capture tools/capture/pos_capture.c \
-	    tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/pos-capture-testhooks \
-	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 	    ASAN_OPTIONS=allocator_may_return_null=1 ./tests/ppc_store_test && \
 	    ./tests/ppc_stats_test && ./tests/ppc_proto_test && ./tests/ppc_view_test && ./tests/ppc_dissect_test && \
 	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_air_test && ./tests/ppc_evid_test && \
-	    ./tests/ppc_intel_test && \
+	    ./tests/ppc_intel_test && ./tests/ppc_report_test && \
 	    ./tests/psk_model_test && \
 	    ./tests/psk_net_test && ./tests/psk_ev_test tests/data/packetshark && ./tests/psk_remote_test && \
+	    ./tests/psk_summary_test && \
 	    mkdir -p fixtures && ./tests/ppc_mkfixtures fixtures && 	    ./tests/ppc_fuzz -seconds $(PACKETSHARK_SAN_FUZZ_S) tests/data/packetshark fixtures
 	cd $(PSK_SAN_DIR) && ASAN_OPTIONS=handle_segv=0 ./tests/psk_session_test tools/capture/pos-capture
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_evid_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/ppc_evid_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_record_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 
 # The intelligence engine's first slice alone (N1.1): its six replay
 # fixtures against their expected ledgers, determinism, replay parity from

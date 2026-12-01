@@ -224,6 +224,12 @@ struct psk_model {
     uint64_t save_bytes;
     char save_name[PPC_SAVE_NAME]; /* the file's name once it is whole */
     char save_fail[16];            /* why it failed: nospace, nodir, io, empty, name */
+    /* its session record (R1.0, protocol 9): DONE with its name, FAILED
+     * with why (nospace, io, toolarge, refs), NONE until SAVE says */
+    enum psk_save rec;
+    uint64_t rec_bytes;
+    char rec_name[PPC_SAVE_NAME];
+    char rec_fail[16];
 
     /* the DNS and TCP diagnosis (M11.1): the helper's last diag line */
     bool have_diag;

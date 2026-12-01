@@ -1401,6 +1401,14 @@ int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_
                (unsigned long long)bytes, nm);
 }
 
+int ppc_evt_format_record(char *buf, size_t n, int written, uint64_t bytes, const char *name)
+{
+    char nm[PPC_SAVE_NAME];
+
+    field_text(nm, sizeof(nm), name);
+    return fmt(buf, n, "record\t%s\t%llu\t%s\n", written ? "done" : "fail", (unsigned long long)bytes, nm);
+}
+
 const char *ppc_captures_dir(char *buf, size_t n)
 {
     const char *env = getenv("POCKETOS_CAPTURES_DIR");
@@ -1433,6 +1441,39 @@ int ppc_save_name_ok(const char *name)
         }
     }
     return 1;
+}
+
+int ppc_record_name_of(const char *pcap, char *out, size_t outlen)
+{
+    size_t len;
+
+    if (!out || outlen == 0) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (!ppc_save_name_ok(pcap)) {
+        return -1;
+    }
+    len = strlen(pcap); /* ".pcap" and ".json" are both five bytes */
+    if (len >= outlen) {
+        return -1;
+    }
+    memcpy(out, pcap, len - 5);
+    memcpy(out + len - 5, ".json", 6);
+    return 0;
+}
+
+int ppc_record_name_ok(const char *name)
+{
+    char as_pcap[PPC_SAVE_NAME];
+    size_t len = name ? strlen(name) : 0;
+
+    if (len < 5 || len >= sizeof(as_pcap) || strcmp(name + len - 5, ".json") != 0) {
+        return 0;
+    }
+    memcpy(as_pcap, name, len - 5);
+    memcpy(as_pcap + len - 5, ".pcap", 6);
+    return ppc_save_name_ok(as_pcap);
 }
 
 enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
@@ -2113,6 +2154,21 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         }
         e->u.saved.phase = (uint8_t)ph;
         e->kind = PPC_EVT_SAVED;
+    } else if (strcmp(f[0], "record") == 0) {
+        if (n != 4) {
+            return e->kind;
+        }
+        if (strcmp(f[1], "done") == 0) {
+            e->u.saved.phase = PPC_SAVE_DONE;
+        } else if (strcmp(f[1], "fail") == 0) {
+            e->u.saved.phase = PPC_SAVE_FAIL;
+        } else {
+            return e->kind;
+        }
+        if (u64(f[2], &e->u.saved.bytes) != 0 || copy(e->u.saved.name, sizeof(e->u.saved.name), f[3]) != 0) {
+            return e->kind;
+        }
+        e->kind = PPC_EVT_RECORD;
     } else {
         e->kind = PPC_EVT_NONE;
     }

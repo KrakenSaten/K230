@@ -68,7 +68,7 @@ void psk_sheet_build(struct psk_app *a)
 void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
 {
     char n[32];
-    char text[400];
+    char text[640];
     const char *title = "";
     const char *safe = "STAY";
     const char *go = "";
@@ -132,6 +132,7 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         title = "Save this capture?";
         snprintf(text, sizeof(text),
                  "The %s packets in the buffer are written to a .pcap file in Captures on this device, with %s.%s "
+                 "A summary of the session goes beside it as .json: figures, findings and addresses, %s. "
                  "Files in /root can be read over SSH on this image until a device password is set.",
                  psk_fmt_count(in_buffer, held, sizeof(held)),
                  a->keep == PPC_KEEP_FULL ? "everything that was captured of them" : "their headers",
@@ -140,14 +141,19 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
                  : a->run_full  ? " It holds nearby networks' names and addresses and whole frames, which can "
                                   "name devices; in the headers devices appear only by pseudonym."
                                 : " Network names are replaced by pseudonyms; access points keep their "
-                                  "addresses; devices appear only by pseudonym.");
+                                  "addresses; devices appear only by pseudonym.",
+                 /* R1.0 (ADR-016 amendment 5, proposed): what the record never holds */
+                 a->model->air ? "no network name and devices only by pseudonym" : "no names and no payload");
         safe = "CANCEL";
         go = "SAVE";
         break;
     }
     case PSK_SHEET_DELETE:
         title = "Delete this capture?";
-        snprintf(text, sizeof(text), "%s is removed from this device. This cannot be undone.", a->del_name);
+        snprintf(text, sizeof(text),
+                 "%s is removed from this device, with its session record (.json) if it has one. "
+                 "This cannot be undone.",
+                 a->del_name);
         safe = "KEEP";
         go = "DELETE";
         break;

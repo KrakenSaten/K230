@@ -47,6 +47,7 @@ authoritative.
 | [018](ADR-018-fleet-link-profile-and-saves.md) | Fleet link profiles and a match save per transport | Accepted, 2026-11-20 |
 | [016-A1](ADR-016-amendment-1-companion.md) | PacketShark and a paired companion (amends rules 1 and 11 of ADR-016) | Proposed |
 | [016-A4](ADR-016-amendment-4-air.md) | PacketShark AIR: passive Wi-Fi monitoring on a USB adapter (adds rules 22 to 30: pseudonyms, minimisation, the tuner) | Accepted, 2026-12-01 (proposed 2026-11-30; implemented by PR #198, Unit B gate G1 to G14 run, G9 partial) |
+| [016-A5](ADR-016-amendment-5-session-record.md) | PacketShark R1: the session record SAVE writes beside a capture (adds rules 31 to 35: only by SAVE, no packet text, no network name, bounded, written whole) | **Proposed**, 2026-12-01 (R1 draft PR, host-tested only; not accepted) |
 | [019](ADR-019-companion-gateway.md) | An authenticated Companion Gateway (`gatewayd`) | Accepted, 2026-11-21 (`services/gatewayd`, M2 to M4.2; off by default, not in the image) |
 | [019-A2](ADR-019-amendment-2-product-integration.md) | Companion in the image, its Settings switch (sysd `companion.*`), the device password and SSH hardening | Accepted, 2026-11-25 (implemented by PR #190; hardware gate PASS on Units B and A, 2026-11-27) |
 | [019-A3](ADR-019-amendment-3-relay.md) | An optional self-hosted DOORS Relay: outbound TCP 443, local-first, end-to-end gateway TLS (amends rules 2, 3, 5 and 13) | Accepted, 2026-11-27 (phase 1 relay server in `relay/`, PR #194; the unit and app phases not started) |

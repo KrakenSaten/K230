@@ -17,7 +17,8 @@
  * marks and their evidence since N1.0, protocol 6; AIR, passive Wi-Fi
  * monitoring on a USB adapter, since protocol 8: start's air plan, the air
  * command, the medium, air and air.* lines, and four evidence kinds;
- * ADR-016 amendment 4):
+ * ADR-016 amendment 4; the session record SAVE writes beside the capture,
+ * and the record line, since protocol 9, R1.0):
  *
  *   shell -> helper
  *     start <iface> <headers|full> <promisc 0|1> <cfilter> <limit_s> [air <plan>]
@@ -174,6 +175,12 @@
  *     saved <run|done|fail> <packets> <total> <bytes> <name|code>
  *                                     SAVE's progress and outcome (M8); name is
  *                                     the file's name, without its folder
+ *     record <done|fail> <bytes> <name|code>
+ *                                     the session record SAVE writes beside
+ *                                     the capture (protocol 9, R1.0), sent just
+ *                                     before `saved done`: its name, or why it
+ *                                     was not written (the capture is saved
+ *                                     either way)
  *     error <code> <text>
  *     note <key> <value>
  *     bye
@@ -195,7 +202,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 8
+#define PPC_PROTO_VERSION 9
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -443,6 +450,7 @@ enum ppc_evt_kind {
     PPC_EVT_AIR_STA,
     PPC_EVT_AIR_CH,
     PPC_EVT_AIR_END,   /* u.air_head (req only) */
+    PPC_EVT_RECORD,    /* protocol 9: u.saved (phase PPC_SAVE_DONE or PPC_SAVE_FAIL, bytes, name) */
 };
 
 #define PPC_FIELD_NAME 24
@@ -1101,9 +1109,18 @@ int ppc_evt_format_air_ch(char *buf, size_t n, const struct ppc_evt_air_ch *c);
 int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req);
 int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_t packets, uint32_t total,
                          uint64_t bytes, const char *name);
+/* The session record's outcome (protocol 9): written (name) or not (code). */
+int ppc_evt_format_record(char *buf, size_t n, int written, uint64_t bytes, const char *name);
 /* A saved capture's name as the helper makes it: "capture-" then digits
  * and dashes, ".pcap"; nothing else is ever shown or deleted. */
 int ppc_save_name_ok(const char *name);
+/* A capture's session record (R1.0, ppc_report.h) has the capture's name
+ * with ".json" for ".pcap": "capture-X.pcap" gives "capture-X.json". 0, or
+ * -1 when pcap is not a name the helper makes or out is too small. */
+int ppc_record_name_of(const char *pcap, char *out, size_t outlen);
+/* A record's name as the helper makes it: "capture-" then digits and
+ * dashes, ".json". */
+int ppc_record_name_ok(const char *name);
 /* The folder SAVE writes to and the app lists (ADR-016 rule 9):
  * $POCKETOS_CAPTURES_DIR for the simulator and the tests, else
  * $HOME/Captures, which is /root/Captures on the unit. Returns buf, or NULL

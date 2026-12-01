@@ -28,6 +28,7 @@
 #include "psk_remote.h"
 #include "psk_saves.h"
 #include "psk_session.h"
+#include "psk_summary.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -275,6 +276,11 @@ struct psk_app {
     lv_obj_t *diag_sev[PSK_LIVE_DIAGS];  /* and the network's line (M12.1) */
     lv_obj_t *diag_word[PSK_LIVE_DIAGS]; /* their words: NETWORK becomes NEARBY for AIR */
     lv_obj_t *diag_text[PSK_LIVE_DIAGS];
+    /* the session summary (R1.1): on LIVE above its panels once the capture
+     * has stopped; its lines from psk_summary() */
+    lv_obj_t *summary;
+    lv_obj_t *sum_cap[PSK_SUM_LINES];
+    lv_obj_t *sum_text[PSK_SUM_LINES];
     lv_obj_t *saves_row; /* setup: the saved captures (M8) */
     lv_obj_t *saves_val;
 
@@ -607,7 +613,8 @@ struct psk_app {
  * "evpage", "evtitle", "evwhen", "evprev", "evnext", "evclose", "evwin0",
  * "evwin1", "evcounts", "evnothing", "evcount0".."evcount17", "evobs",
  * "evside0", "evside1", "evat", "evrow0".."evrow23" (a side's twelve
- * together), "evlist", "evlimits"), and the measured costs. */
+ * together), "evlist", "evlimits"; R1.1: "summary", "sum0".."sum6", the
+ * texts of its lines in enum psk_sum_line's order), and the measured costs. */
 lv_obj_t *psk_app_part(void *priv, const char *name);
 void psk_app_cost(void *priv, int64_t *worst_poll_us, int64_t *worst_frame_us, int reset);
 
@@ -685,6 +692,9 @@ void psk_back_reach_place(struct psk_app *a);
  * (owner, 2026-11-25); the count of marks stays, and with it the evidence.
  * The tall shape offers MARK on a stopped capture too. */
 bool psk_mark_offered(const struct psk_app *a);
+/* Whether the session summary (R1.1) is on LIVE: a capture has stopped (or
+ * is being saved) and LIVE shows it, not its overview or a mark. */
+bool psk_summary_shown(const struct psk_app *a);
 /* MARK's strip in the tall shape: MARK as wide as two of the capture bar's
  * buttons and the marks' button as wide as the third, so the two rows line
  * up. Compares before it sets: called at every poll. */

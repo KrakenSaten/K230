@@ -135,6 +135,10 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             m->save = PSK_SAVE_NONE;
             m->save_name[0] = '\0';
             m->save_fail[0] = '\0';
+            m->rec = PSK_SAVE_NONE;
+            m->rec_name[0] = '\0';
+            m->rec_fail[0] = '\0';
+            m->rec_bytes = 0;
             memset(&m->d, 0, sizeof(m->d));
             m->have_diag = false;
             memset(&m->nt, 0, sizeof(m->nt));
@@ -439,10 +443,34 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
         m->marks_buckets = e->u.marks.buckets;
         m->marks_mask = e->u.marks.mask;
         return PSK_CHANGED_MARKS;
+    case PPC_EVT_RECORD:
+        /* The session record beside the capture (protocol 9, R1.0): its
+         * name, only one the helper could have made, or why it is not
+         * there. */
+        if (e->u.saved.phase == PPC_SAVE_DONE && ppc_record_name_ok(e->u.saved.name)) {
+            m->rec = PSK_SAVE_DONE;
+            m->rec_bytes = e->u.saved.bytes;
+            snprintf(m->rec_name, sizeof(m->rec_name), "%s", e->u.saved.name);
+            m->rec_fail[0] = '\0';
+        } else {
+            m->rec = PSK_SAVE_FAILED;
+            m->rec_bytes = 0;
+            m->rec_name[0] = '\0';
+            snprintf(m->rec_fail, sizeof(m->rec_fail), "%.*s", (int)sizeof(m->rec_fail) - 1,
+                     e->u.saved.phase == PPC_SAVE_FAIL ? e->u.saved.name : "io");
+        }
+        return PSK_CHANGED_SAVE;
     case PPC_EVT_SAVED:
         m->save_packets = e->u.saved.packets;
         m->save_total = e->u.saved.total;
         m->save_bytes = e->u.saved.bytes;
+        if (e->u.saved.phase == PPC_SAVE_RUN && m->save != PSK_SAVE_RUNNING) {
+            /* a new save: its record is not known yet */
+            m->rec = PSK_SAVE_NONE;
+            m->rec_name[0] = '\0';
+            m->rec_fail[0] = '\0';
+            m->rec_bytes = 0;
+        }
         if (e->u.saved.phase == PPC_SAVE_FAIL) {
             m->save = PSK_SAVE_FAILED;
             snprintf(m->save_fail, sizeof(m->save_fail), "%.*s", (int)sizeof(m->save_fail) - 1, e->u.saved.name);

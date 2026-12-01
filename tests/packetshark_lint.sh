@@ -106,10 +106,22 @@ check "AIR: the fake tuner exists in the test build alone" \
 
 # ---- nothing written (D10, ADR-016 rules 8-9) -------------------------------------
 hits=$(code $H $C/*.c | grep -nE 'O_CREAT|fopen\([^)]*"[wa]')
-check "the helper creates two files: its lock, and SAVE's capture, new and never followed (M8)" \
+check "the helper creates files in two places: its lock, and SAVE's files, new and never followed (M8)" \
     "$([ "$(echo "$hits" | grep -c .)" = "2" ] && echo "$hits" | grep -q 'O_RDWR | O_CREAT' &&
        echo "$hits" | grep -q 'O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600' && echo 1 || echo 0)"
 [ "$(echo "$hits" | grep -c .)" != "2" ] && echo "$hits" | head -5
+# R1.0: SAVE makes two files through that one place, the capture and its
+# session record, both under a part name, renamed when whole; the record is
+# made by nothing but SAVE's last step.
+hits=$(code $H | grep -nE '\bsave_create\(h, ' | grep -vE 'save_create\(h, h->(save_part|rec_part)\)')
+check "SAVE creates the capture and its record, and nothing else (R1.0)" \
+    "$([ -z "$hits" ] && [ "$(code $H | grep -cE 'save_create\(h, h->save_part\)')" = "1" ] &&
+       code $H | grep -q 'openat(h->cap_dirfd, part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)' &&
+       [ "$(code $H | grep -cE '\brec_write\(h, ')" = "1" ] &&
+       sed -n -E '/^static void save_step\(/,/^}/p' $H | grep -q 'rec_write(h, &rec_code)' && echo 1 || echo 0)"
+hits=$(code $H | grep -nE 'ppc_report_write\(' | grep -vE 'ppc_report_write\(&in, rec_buf, sizeof\(rec_buf\)\)')
+check "the record is written only into its bounded buffer, and from there only to its part file" \
+    "$([ -z "$hits" ] && [ "$(code $H | grep -cE 'rec_buf \+ off')" = "1" ] && echo 1 || echo 0)"
 hits=$(code $H | grep -nE 'ppc_pcap_write_(header|record)\(' | grep -vE 'save_fd')
 check "packets are written to SAVE's file and nowhere else" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(code $H | grep -cE 'case PPC_CMD_SAVE:')
@@ -167,6 +179,31 @@ hits=$(code $C/ppc_intel.c | grep -nE 'qname|->name\b|payload|->data\b|ppc_store
 check "nothing of a packet's bytes, a name or an address reaches the engine: counts, times and packet numbers" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
+# R1.0: the session record's writer. No allocation, no file, no clock, no
+# socket; no text from a packet: a DHCP host name (->name) is never read,
+# a network name (->ssid) only to make its pseudonym, and only the helper
+# links it. Its words are checked at run time (tests/ppc_report_test.c).
+R=$C/ppc_report.c
+hits=$(code $R | grep -nE '\b(malloc|calloc|realloc|free|fopen|open|openat|write|fwrite|printf|fprintf|puts|time|clock_gettime|gettimeofday|localtime|gmtime|socket)\(|#include <(sys/socket|netinet|arpa|unistd|time|fcntl)')
+check "the record's writer allocates nothing, writes no file, reads no clock and opens nothing (R1.0)" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $R | grep -nE -- '->name\b|qname|->data\b|ppc_store_copy|ppc_dissect|ppc_format_row' |
+       grep -vF 'k_u64(w, "data", ch[i]->data);')
+check "no host name, DNS name or packet byte reaches the record" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $R | grep -nE -- '->ssid\b' | grep -vE 'ppc_air_ssid_pseudonym\(a->key, \(const uint8_t \*\)b->ssid, b->ssid_len, ps\)')
+check "a network name is read only to make its pseudonym (ADR-016 amendment 4, rule 26)" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+hits=$(code $R | grep -nE '"verdict"|ppc_in_verdict_id|\.verdict\b')
+check "WHEN goes into the record without a verdict (N1.2: observation-only)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+hits=$(grep -lE 'ppc_report' $A/*.c $A/*.h $A/ui/*.c ui/shell/*.c ui/shell/CMakeLists.txt 2>/dev/null | tr '\n' ' ')
+check "the record's writer is in the helper alone ($hits)" \
+    "$([ -z "$hits" ] && grep -q '^POS_CAPTURE_OBJS := .*\$(PPC_REPORT_OBJS)' Makefile &&
+       ! sed -n '/^PPC_CORE_OBJS/,/^PPC_SRC_OBJS/p' Makefile | grep -q ppc_report && echo 1 || echo 0)"
+check "the record's test switch is in the test build alone" \
+    "$([ "$(code $H | grep -c 'POS_CAPTURE_TEST_RECORD_FAIL')" = "1" ] &&
+       sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'getenv("POS_CAPTURE_TEST_RECORD_FAIL")' && echo 1 || echo 0)"
 # N1.2: the engine is linked into the helper alone. The shell reads its
 # comparisons as protocol 7 lines and never links it; Companion's
 # capture.status says nothing of them (D7).
@@ -283,9 +320,11 @@ check "writes and sendto are refused on the capture socket, sendto to any addres
        hbody stop_capture | grep -n 'ppc_source_close(&h->src);\|capture_reserve_fd(h->conf_fd)' | cut -d: -f2 | tr '\n' ' ' |
        grep -q 'ppc_source_close(&h->src);.*capture_reserve_fd(h->conf_fd)' && echo 1 || echo 0)"
 hits=$(code $H | grep -nE '\b(open|unlink|rename|lstat|statvfs)\(h->save_' )
+hits2=$(code $H | grep -nE '\b(open|unlink|rename|lstat|statvfs)\(h->rec_')
 check "SAVE writes, renames and removes only through the captures folder's descriptor" \
-    "$([ -z "$hits" ] && code $H | grep -q 'openat(h->cap_dirfd, h->save_part' &&
-       code $H | grep -q 'renameat(h->cap_dirfd, h->save_part, h->cap_dirfd, h->save_path)' && echo 1 || echo 0)"
+    "$([ -z "$hits" ] && [ -z "$hits2" ] && code $H | grep -q 'openat(h->cap_dirfd, part,' &&
+       code $H | grep -q 'renameat(h->cap_dirfd, h->save_part, h->cap_dirfd, h->save_path)' &&
+       code $H | grep -q 'renameat(h->cap_dirfd, h->rec_part, h->cap_dirfd, h->rec_name)' && echo 1 || echo 0)"
 check "the privilege-failure switch is in the test build alone" \
     "$([ "$(code $H | grep -c 'POS_CAPTURE_TEST_DROP_FAIL')" = "1" ] &&
        sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'POS_CAPTURE_TEST_DROP_FAIL' &&

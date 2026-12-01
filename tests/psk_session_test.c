@@ -276,6 +276,18 @@ static void test_findings_and_save(void)
     n = psk_saves_list(list, 4, &count, &bytes);
     check("the app lists it: its name and its size", n == 1 && count == 1 && strcmp(list[0].name, m.save_name) == 0 &&
                                                          list[0].bytes == m.save_bytes && bytes == m.save_bytes);
+    {
+        /* R1.0: the record beside it, named in the model, not listed */
+        char rec[PPC_SAVE_NAME];
+        char rpath[600];
+
+        check("R1.0: the model has the session record's name, the capture's with .json",
+              m.rec == PSK_SAVE_DONE && ppc_record_name_of(m.save_name, rec, sizeof(rec)) == 0 &&
+                  strcmp(m.rec_name, rec) == 0 && m.rec_bytes > 100);
+        snprintf(rpath, sizeof(rpath), "%s/%s", caps, rec);
+        check("R1.0: the record is in the folder and is not listed as a capture",
+              access(rpath, F_OK) == 0 && n == 1 && count == 1);
+    }
     psk_session_discard(&s);
     POLL_UNTIL(&s, &m, !s.running, 2000);
     check("the file outlives the helper", psk_saves_list(list, 4, &count, NULL) == 1 && no_child());
@@ -294,8 +306,16 @@ static void test_findings_and_save(void)
           psk_saves_delete("../psk_session_test") == -1 && psk_saves_delete("notes.txt") == -1 &&
               psk_saves_delete("capture-99999999-999999.pcap") == -1 && psk_saves_delete("capture-1.pcap") == -1 &&
               psk_saves_delete(NULL) == -1 && access(path, F_OK) == 0);
-    check("the capture is deleted by its name", psk_saves_delete(list[0].name) == 0 &&
-                                                    psk_saves_list(list, 4, &count, NULL) == 0 && count == 0);
+    {
+        char rec[PPC_SAVE_NAME];
+        char rpath[600];
+
+        ppc_record_name_of(list[0].name, rec, sizeof(rec));
+        snprintf(rpath, sizeof(rpath), "%s/%s", caps, rec);
+        check("the capture is deleted by its name", psk_saves_delete(list[0].name) == 0 &&
+                                                        psk_saves_list(list, 4, &count, NULL) == 0 && count == 0);
+        check("R1.0: and its session record with it", rec[0] && access(rpath, F_OK) != 0);
+    }
     {
         char b[24];
 

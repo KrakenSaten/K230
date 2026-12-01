@@ -473,6 +473,7 @@ set(PACKETSHARK_APP_SOURCES
     ${REPO_DIR}/apps/packetshark/psk_air.c
     ${REPO_DIR}/apps/packetshark/psk_in.c
     ${REPO_DIR}/apps/packetshark/psk_saves.c
+    ${REPO_DIR}/apps/packetshark/psk_summary.c
     ${REPO_DIR}/apps/packetshark/psk_remote.c
     ${REPO_DIR}/apps/packetshark/ui/psk_live.c
     ${REPO_DIR}/apps/packetshark/ui/psk_netview.c

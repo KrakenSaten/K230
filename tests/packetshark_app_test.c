@@ -728,6 +728,47 @@ static int saved_files(void)
     return n;
 }
 
+/* The session records in the folder (R1.0): capture-*.json. */
+static int record_files(void)
+{
+    DIR *d = opendir(captures_dir);
+    struct dirent *e;
+    int n = 0;
+
+    while (d && (e = readdir(d)) != NULL) {
+        size_t len = strlen(e->d_name);
+
+        n += e->d_name[0] != '.' && len > 5 && strcmp(e->d_name + len - 5, ".json") == 0;
+    }
+    if (d) {
+        closedir(d);
+    }
+    return n;
+}
+
+/* The session summary is on LIVE (R1.1), and the text of one of its lines. */
+static bool summary_on(void)
+{
+    lv_obj_t *o = psk_app_part(app_priv, "summary");
+
+    for (; o && o != app_body; o = lv_obj_get_parent(o)) {
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) {
+            return false;
+        }
+    }
+    return o != NULL;
+}
+
+static bool summary_says(unsigned line, const char *needle)
+{
+    char name[8];
+    lv_obj_t *o;
+
+    snprintf(name, sizeof(name), "sum%u", line);
+    o = psk_app_part(app_priv, name);
+    return o && strstr(lv_label_get_text(o), needle) != NULL;
+}
+
 static bool saved_modes_ok(void)
 {
     DIR *d = opendir(captures_dir);
@@ -1054,6 +1095,14 @@ static void air_journey(void)
         }
     }
     CHECK("AIR: STOP: stopped by you", hint_is("STOPPED · AIR0") && a->model->reason == PPC_REASON_USER);
+    /* The summary is on LIVE's own face; the capture stopped on another. */
+    tap_obj(psk_app_part(app_priv, "tab0"));
+    pump(300);
+    CHECK("AIR R1.1: the summary: networks and devices by pseudonym, no finding drawn, a mark",
+          summary_on() && summary_says(PSK_SUM_SEEN, "NETWORKS") && summary_says(PSK_SUM_SEEN, "BY PSEUDONYM") &&
+              summary_says(PSK_SUM_FINDINGS, "NONE DRAWN IN AIR") && summary_says(PSK_SUM_MARKS, "MARK") &&
+              summary_says(PSK_SUM_LIMITS, "DEVICES BY PSEUDONYM"));
+    shot("air-r1-summary");
     tap("SAVE");
     CHECK("AIR: SAVE says network names are replaced, devices by pseudonym (rule 26, HEADERS export)",
           shown("Save this capture?") && containing_in(app_body, "Network names are replaced") != NULL &&
@@ -1107,11 +1156,24 @@ static void capture_journey(void)
                                                             containing_in(app_body, "FOLLOWING THE NEWEST") != NULL);
     shot("packets");
     CHECK("Back from PACKETS returns to LIVE", app_packetshark.back(app_priv) == 1 && shown("TRAFFIC"));
+    CHECK("R1.1: no session summary while capturing", !summary_on());
     tap("STOP");
     /* (The wide shape's line begins with the mark that a companion is
      * reading while the checks above are fresh, so it is looked for whole.) */
     CHECK("STOP: stopped by you", wait_has("SYNTH0 · BY YOU", 2000) && hint_is("STOPPED · SYNTH0"));
     CHECK("SAVE is offered on a stopped capture", shown("SAVE") && enabled("SAVE") && enabled("DISCARD"));
+    /* R1.1: STOP is answered with what the capture amounts to, first on
+     * LIVE, SAVE still in the capture bar. */
+    pump(300);
+    CHECK("R1.1: STOP shows the session summary: how long, and why it stopped",
+          summary_on() && shown("SESSION SUMMARY") && summary_says(PSK_SUM_DURATION, "STOPPED BY YOU"));
+    CHECK("R1.1: its coverage, what was seen, the findings, the marks and the limits",
+          summary_says(PSK_SUM_COVERAGE, " PACKETS") && summary_says(PSK_SUM_SEEN, " DEVICE") &&
+              summary_says(PSK_SUM_FINDINGS, "IN PACKETS") && summary_says(PSK_SUM_MARKS, "NONE") &&
+              summary_says(PSK_SUM_LIMITS, "REPLAYED OR SIMULATED") && summary_says(PSK_SUM_LIMITS, "HEADERS ONLY"));
+    CHECK("R1.1: and what SAVE writes: the capture and its record",
+          summary_says(PSK_SUM_RECORD, "ON SAVE: THE .PCAP AND THIS SUMMARY AS .JSON"));
+    shot("r1-summary");
     pump(300);
     CHECK("capture.status when stopped: by the user, and the screen's figures",
           remote_is("stopped", "user") && remote_matches_screen(false));
@@ -1142,6 +1204,8 @@ static void capture_journey(void)
     CHECK("SAVE asks first: the folder, and that /root is readable over SSH (ADR-016 rule 16)",
           shown("Save this capture?") && containing_in(app_body, "Captures on this device") != NULL &&
               containing_in(app_body, "read over SSH") != NULL);
+    CHECK("R1.0: the sheet says a summary goes beside it as .json, and what it never holds",
+          containing_in(app_body, "beside it as .json") != NULL && containing_in(app_body, "no names and no payload") != NULL);
     shot("m8-sheet-save");
     tap("CANCEL");
     pump(300);
@@ -1150,10 +1214,14 @@ static void capture_journey(void)
     tap_last("SAVE");
     CHECK("SAVE: saved, with the packets, the size and the file's name",
           wait_for("SAVED · ", 5000) && containing_in(app_body, "capture-") != NULL);
-    CHECK("one file in the captures folder, 0600 in a 0700 folder", saved_files() == 1 && saved_modes_ok());
+    CHECK("the capture and its record in the captures folder, 0600 in a 0700 folder",
+          saved_files() == 2 && record_files() == 1 && saved_modes_ok());
     CHECK("the capture is still there, SAVE is done, and nothing else changed",
           shown("SAVED") && !enabled("SAVED") && enabled("DISCARD") && shown("STOPPED") &&
               containing_in(app_body, "This capture is saved.") != NULL);
+    pump(200);
+    CHECK("R1.1: the summary names the record SAVE wrote", summary_on() && summary_says(PSK_SUM_RECORD, "capture-") &&
+                                                              summary_says(PSK_SUM_RECORD, ".json"));
     shot("m8-saved");
     tap("DISCARD");
     CHECK("DISCARD now says the file stays", containing_in(app_body, "The file you saved stays in Captures.") != NULL);
@@ -1173,12 +1241,14 @@ static void capture_journey(void)
     shot("m8-saved-list");
     tap_obj(psk_app_part(app_priv, "save0"));
     CHECK("a tap asks before deleting", shown("Delete this capture?") && containing_in(app_body, "cannot be undone"));
+    CHECK("R1.0: and that its session record goes with it", containing_in(app_body, "with its session record") != NULL);
     tap("KEEP");
-    CHECK("KEEP deletes nothing", saved_files() == 1 && !shown("Delete this capture?"));
+    CHECK("KEEP deletes nothing", saved_files() == 2 && !shown("Delete this capture?"));
     tap_obj(psk_app_part(app_priv, "save0"));
     tap_last("DELETE");
     pump(200);
-    CHECK("DELETE removes the file and the row", saved_files() == 0 && containing_in(app_body, "No capture has been saved"));
+    CHECK("DELETE removes the file, its record and the row",
+          saved_files() == 0 && record_files() == 0 && containing_in(app_body, "No capture has been saved"));
     CHECK("Back closes the list", app_packetshark.back(app_priv) == 1 && !shown("Saved captures"));
     CHECK("and setup says NONE", containing_in(psk_app_part(app_priv, "saves"), "NONE") != NULL);
 
