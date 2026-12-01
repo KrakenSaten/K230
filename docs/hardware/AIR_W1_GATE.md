@@ -114,6 +114,33 @@ State left on Unit B:
   The fixed paths themselves (a bandwidth-signalling TA, a refused
   channel) were not provoked on the unit: nothing was saved to inspect,
   and no channel was refused.
+- **G11, first unplug (2026-12-01 07:29 UTC, kit `f80dd092`), PARTIAL.**
+  The owner unplugged and replugged the adapter with no capture running
+  (the smoke run had ended 2 min before). Unplug: rtw88 logged three
+  `status -104` and `USB disconnect`; no oops, warning or trace. Replug
+  4 s later: device 3 (2357:0138), firmware 27.2.0, `wlan2` back, down;
+  rtw88 stayed loaded, `doors-shell` ran on, `wlan0` stayed associated.
+  So the replug half (step 4) passes; the unplug during a capture
+  (steps 1 to 3 and 5) is still to run.
+- **G11, unplug during a survey (07:33 UTC, kit `f80dd092`), FAIL.**
+  The capture ran on `wlan2` (tuner and helper as in G5); the owner pulled
+  the adapter. Two defects:
+  - the app said "Capture ended unexpectedly · FILTERED (SIG 31)", not
+    LINK LOST: the audit log shows the helper killed by its own filter on
+    system call 204, `getsockname`, which libpcap 1.10.5 calls after
+    ENETDOWN to tell an interface gone from one down
+    (`device_still_exists`). An Ethernet capture whose interface goes away
+    or down would end the same way;
+  - `WARNING ... net/wireless/core.c:1103 wiphy_unregister` (an interface
+    still on the adapter as the kernel unregistered it), and an orphaned
+    `wlan2` left in `/sys/class/net` with no device; the replugged adapter
+    came up as `wlan3`. The tuner's restore had made the station again in
+    the moment between mac80211 removing the adapter's interfaces and
+    unregistering it.
+  No oops; `doors-shell`, `sysd` and `wlan0` ran on; the replug itself
+  enumerated and loaded firmware. Fixed in `63461d77` (the filter allows
+  `getsockname`; the tuner puts nothing back after ENODEV), each with a
+  test that fails without the fix. To be run again on kit `63461d77`.
 - **G11, still to run.** It needs a person at Unit B:
   1. Start a SURVEY capture on `wlan2` and wait for CAPTURING.
   2. Pull the TP-Link adapter out of U1.
