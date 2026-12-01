@@ -24,14 +24,14 @@
 #define DASH_OFF 7
 #define BACKDROP_OPA LV_OPA_80
 
-static void line(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2,
-                 lv_color_t color)
+static void line_w(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2, lv_color_t color,
+                   int32_t width)
 {
     lv_draw_line_dsc_t dsc;
 
     lv_draw_line_dsc_init(&dsc);
     dsc.color = color;
-    dsc.width = LINE_W;
+    dsc.width = width;
     dsc.opa = LV_OPA_COVER;
     dsc.round_start = 1;
     dsc.round_end = 1;
@@ -40,6 +40,13 @@ static void line(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t 
     dsc.p2.x = x2;
     dsc.p2.y = y2;
     lv_draw_line(layer, &dsc);
+}
+
+/* A leg: the line, on a casing of the surface so it reads on any map. */
+static void line(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2, lv_color_t color)
+{
+    line_w(layer, x1, y1, x2, y2, pos_theme_color(POS_COLOR_SURFACE), LINE_W + 4);
+    line_w(layer, x1, y1, x2, y2, color, LINE_W);
 }
 
 /* Dashes by hand: the line drawer dashes only straight-across lines. */
@@ -138,8 +145,20 @@ static int place(const struct rift_model *m, const char *key, const struct rift_
     return 1;
 }
 
+/* The length of a leg between two placed waypoints, by what each claims. */
+static double leg_m(const struct rift_model *m, const char *from, const char *to)
+{
+    const struct rift_node *a = from ? rift_model_find(m, from) : NULL;
+    const struct rift_node *b = to ? rift_model_find(m, to) : NULL;
+
+    if (!a || !b || !a->have_location || !b->have_location) {
+        return 0;
+    }
+    return rift_map_distance_m(a->lat, a->lon, b->lat, b->lon);
+}
+
 void rift_route_draw(const struct rift_app *app, lv_layer_t *layer, const lv_area_t *ar,
-                     const struct rift_map_view *view, lv_obj_t *canvas, int *marks, int *lines)
+                     const struct rift_map_view *view, lv_obj_t *canvas, int32_t words_y, int *marks, int *lines)
 {
     const struct rift_model *m;
     const struct rift_route_draft *d;
@@ -148,6 +167,7 @@ void rift_route_draw(const struct rift_app *app, lv_layer_t *layer, const lv_are
     double py[RIFT_ROUTE_MAX + 2];
     int at[RIFT_ROUTE_MAX + 2];
     char text[96];
+    double metres = 0;
     int unplaced = 0;
     int last;
     int i;
@@ -182,6 +202,8 @@ void rift_route_draw(const struct rift_app *app, lv_layer_t *layer, const lv_are
             line(layer, (int32_t)px[i], (int32_t)py[i], (int32_t)px[i + 1], (int32_t)py[i + 1],
                  accent);
         }
+        metres += leg_m(m, i == 0 ? (m->have_identity ? m->self_key : NULL) : d->via[i - 1],
+                        i + 1 == last ? d->to : d->via[i]);
         (*lines)++;
     }
     if (at[last]) {
@@ -209,10 +231,23 @@ void rift_route_draw(const struct rift_app *app, lv_layer_t *layer, const lv_are
     {
         const lv_font_t *font = lv_obj_get_style_text_font(canvas, LV_PART_MAIN);
         int32_t lh = font ? lv_font_get_line_height(font) : 16;
-        int32_t y = ar->y1 + 8 + lh + 8;
+        int32_t y = ar->y1 + words_y;
 
         words(layer, canvas, ar->x1 + 12, y, "PLANNED ROUTE, NOT A RADIO LINK",
               pos_theme_color(POS_COLOR_TEXT_PRIMARY), 1, 0);
+        if (*lines > 0 && metres >= 1) {
+            /* How long the legs drawn are - between the places the nodes
+             * claim, which is all a map can know of them. */
+            if (metres >= 1000) {
+                snprintf(text, sizeof(text), "%d LEG%s DRAWN" "  %.1f KM BETWEEN CLAIMED POSITIONS", *lines,
+                         *lines == 1 ? "" : "S", metres / 1000.0);
+            } else {
+                snprintf(text, sizeof(text), "%d LEG%s DRAWN" "  %.0f M BETWEEN CLAIMED POSITIONS", *lines,
+                         *lines == 1 ? "" : "S", metres);
+            }
+            y += lh + 6;
+            words(layer, canvas, ar->x1 + 12, y, text, pos_theme_color(POS_COLOR_TEXT_PRIMARY), 1, 0);
+        }
         if (unplaced) {
             snprintf(text, sizeof(text), "%d RELAY%s WITH NO LOCATION: IN THE LIST ONLY", unplaced,
                      unplaced == 1 ? "" : "S");

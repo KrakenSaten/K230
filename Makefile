@@ -1328,7 +1328,7 @@ RIFT_MODEL_OBJS := $(RIFT_DIR)/rift_model.o $(RIFT_DIR)/rift_clock.o $(RIFT_DIR)
 RIFT_TESTS := tests/rift_format_test tests/rift_model_test tests/rift_comms_test tests/rift_reliability_test \
               tests/rift_ipc_test tests/rift_notify_test tests/rift_rxlog_test tests/rift_tiles_test \
               tests/rift_route_test tests/rift_scope_test tests/rift_autocap_test tests/fake-meshcored \
-              tests/rift_tropo_test tests/rift_organize_test
+              tests/rift_tropo_test tests/rift_organize_test tests/rift_maplay_test
 
 $(RIFT_DIR)/%.o: $(RIFT_DIR)/%.c
 	$(CC) $(ALL_CFLAGS) -I$(RIFT_DIR) -c -o $@ $<
@@ -1357,6 +1357,10 @@ tests/rift_route_test: tests/rift_route_test.o $(RIFT_MODEL_OBJS)
 # is not a travelled path, the live path and the counts (rift_scope.h).
 tests/rift_scope_test: tests/rift_scope_test.o $(RIFT_MODEL_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+# MAP's marker layout: roles and ages, filters, clusters, names (rift_maplay.h).
+tests/rift_maplay_test: tests/rift_maplay_test.o $(RIFT_DIR)/rift_maplay.o $(RIFT_MODEL_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS) -lm
 
 # The automatic capital: where a sentence starts (rift_autocap.h).
 tests/rift_autocap_test: tests/rift_autocap_test.o $(RIFT_DIR)/rift_autocap.o
@@ -2866,6 +2870,7 @@ test: all $(TEST_BINS)
 	./tests/wave_sim_test
 	./tests/rift_format_test
 	./tests/rift_scope_test
+	./tests/rift_maplay_test
 	./tests/rift_model_test
 	./tests/rift_route_test
 	./tests/rift_autocap_test

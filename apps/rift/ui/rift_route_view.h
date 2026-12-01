@@ -54,11 +54,11 @@ unsigned rift_route_view_refresh(struct rift_route_view *v);
 
 /* MAP's canvas, after its markers: the route over them. */
 void rift_route_view_draw(struct rift_route_view *v, lv_layer_t *layer, const lv_area_t *ar,
-                          const struct rift_map_view *view, lv_obj_t *canvas);
+                          const struct rift_map_view *view, lv_obj_t *canvas, int32_t words_y);
 /* The drawing itself (ui/rift_route_draw.c): what it placed goes to marks
  * (relays numbered on the map) and lines (legs drawn). */
 void rift_route_draw(const struct rift_app *app, lv_layer_t *layer, const lv_area_t *ar,
-                     const struct rift_map_view *view, lv_obj_t *canvas, int *marks, int *lines);
+                     const struct rift_map_view *view, lv_obj_t *canvas, int32_t words_y, int *marks, int *lines);
 /* Whether a node's marker is one the builder dims: not a relay it could
  * take and not the recipient. */
 int rift_route_view_dimmed(const struct rift_app *app, const struct rift_node *n);

@@ -75,6 +75,18 @@ int rift_map_fit(struct rift_map_view *v, const struct rift_model *m, int32_t w,
  * out). TRAFFIC's SHOW PATH fits a packet's located hops this way. */
 int rift_map_fit_nodes(struct rift_map_view *v, const struct rift_model *m, const int *which,
                        int count, int32_t w, int32_t h);
+/* The part of the area that is covered - by the controls floating over
+ * the map, a card, a sheet - and so is not where a fitted node may land. */
+struct rift_map_inset {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+};
+/* As rift_map_fit_nodes, into what the inset leaves of the area: the nodes
+ * are fitted to the clear part and centred in it. NULL is no inset. */
+int rift_map_fit_nodes_in(struct rift_map_view *v, const struct rift_model *m, const int *which, int count,
+                          int32_t w, int32_t h, const struct rift_map_inset *inset);
 /* Keep the centre and zoom for a new area size (a turn of the panel). */
 void rift_map_resize(struct rift_map_view *v, int32_t w, int32_t h);
 
@@ -91,6 +103,15 @@ void rift_map_centre(const struct rift_map_view *v, double *lat, double *lon);
 /* Zoom by whole levels (1 is in, -1 out) about the area's centre, held
  * between RIFT_MAP_ZOOM_MIN and RIFT_MAP_ZOOM_MAX. */
 void rift_map_zoom(struct rift_map_view *v, int levels);
+/* Zoom by whole levels with the place under (x, y) staying under it: a
+ * double tap zooms in on what was tapped, not on the middle of the map. */
+void rift_map_zoom_at(struct rift_map_view *v, int levels, double x, double y);
+/* Put a location under (x, y), at the zoom the view has. */
+void rift_map_place_at(struct rift_map_view *v, double lat, double lon, double x, double y);
+/* The great-circle distance between two locations, in metres (a sphere of
+ * the equator's radius: within half a percent, which is finer than a
+ * claimed position is). */
+double rift_map_distance_m(double lat1, double lon1, double lat2, double lon2);
 /* Move the map by dx, dy pixels (a drag): longitude wraps, the centre stays
  * inside the world north to south. */
 void rift_map_pan(struct rift_map_view *v, double dx, double dy);

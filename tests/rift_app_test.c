@@ -43,6 +43,8 @@
 #include "rift_net.h"
 #include "rift_basemap.h"
 #include "rift_map.h"
+#include "rift_maplay.h"
+#include "rift_mapview_int.h"
 #include "rift_mapsrc.h"
 #include "rift_mapview.h"
 #include "rift_tiles.h"
@@ -64,6 +66,7 @@
 #include "rift_tropo_view.h"
 #include "shell_notice.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -4441,22 +4444,80 @@ static void give_located(const char *key, const char *name, int type, const char
     give_node_json(json);
 }
 
+/* Where the map drew this node's marker (its own, or the cluster it is
+ * in), on the screen; 0 when it is not on the map. */
+static int marker_at(const char *key, int32_t *x, int32_t *y, int *count)
+{
+    const struct rift_node *n = rift_model_find(&app->model, key);
+    const struct rift_map_layout *l;
+    lv_area_t a;
+    int k;
+
+    lv_refr_now(NULL);
+    l = rift_map_view_layout(app);
+    if (!n || !l || (k = l->mark_of[n - app->model.nodes]) < 0) {
+        return 0;
+    }
+    lv_obj_get_coords(rift_map_view_canvas(app), &a);
+    *x = a.x1 + l->mark[k].x;
+    *y = a.y1 + l->mark[k].y;
+    if (count) {
+        *count = l->mark[k].count;
+    }
+    return 1;
+}
+
 /* Tap the marker of this node, where the map put it. */
 static void tap_marker(const char *key)
 {
-    const struct rift_node *n = rift_model_find(&app->model, key);
-    const struct rift_map_view *v = rift_map_view_geometry(app);
-    lv_area_t a;
-    double x;
-    double y;
+    int32_t x;
+    int32_t y;
 
-    if (!n || !v) {
-        return;
+    if (marker_at(key, &x, &y, NULL)) {
+        tap_at(x, y);
+        pump(80);
     }
-    lv_obj_get_coords(rift_map_view_canvas(app), &a);
-    rift_map_project(v, n->lat, n->lon, &x, &y);
-    tap_at(a.x1 + (int32_t)x, a.y1 + (int32_t)y);
-    pump(80);
+}
+
+static lv_obj_t *map_part(enum rift_map_part part)
+{
+    return rift_map_view_part(app, part);
+}
+
+static int part_shown(enum rift_map_part part)
+{
+    return map_part(part) && visible(map_part(part));
+}
+
+/* MAP's LAYERS sheet, where the map says what it is: opened, read, put away. */
+static void layers_open(void)
+{
+    if (!part_shown(RIFT_MAP_PART_LAYERS)) {
+        tap(action_of(find_exact(map_part(RIFT_MAP_PART_BAR), "LAYERS")));
+        pump(120);
+    }
+}
+
+static void layers_close(void)
+{
+    if (part_shown(RIFT_MAP_PART_LAYERS)) {
+        tap(action_of(find_exact(map_part(RIFT_MAP_PART_LAYERS), "DONE")));
+        pump(120);
+    }
+}
+
+/* A button of the sheet, by its word: ATLAS, ONLINE, GRID, REPEATERS, 1 H ... */
+static void layers_press(const char *word)
+{
+    layers_open();
+    tap(action_of(find_exact(map_part(RIFT_MAP_PART_LAYERS), word)));
+    pump(120);
+}
+
+static void choose_map(const char *which)
+{
+    layers_press(which);
+    layers_close();
 }
 
 #define KEY_M1 "81aa000000000000000000000000000000000000000000000000000000000081"
@@ -4535,11 +4596,15 @@ static void map_session(void)
         check(what, app->section == RIFT_SEC_MAP);
         snprintf(what, sizeof(what), "%s: with no location to place, it says so and draws none",
                  tag);
+        layers_open();
         check(what, find_text(content(), "No node has said where it is") != NULL &&
                         rift_map_view_markers(app) == 0 &&
                         find_text(content(), "0 OF 5 KNOWN NODES HAVE A LOCATION") != NULL);
+        layers_close();
         snprintf(what, sizeof(what), "%s: and says this device has none", tag);
+        layers_open();
         check(what, find_text(content(), "THIS DEVICE HAS NONE") != NULL);
+        layers_close();
 
         give_located(KEY_M1, "RPT-HOLMEN", 2, "\"lat\":59.9672,\"lon\":10.6650");
         give_located(KEY_M2, "Kari-T", 1, "\"lat\":59.9139,\"lon\":10.7522");
@@ -4557,9 +4622,11 @@ static void map_session(void)
                         !rift_model_find(&app->model, KEY_M5)->have_location);
         lv_refr_now(NULL);
         snprintf(what, sizeof(what), "%s: two markers, for the two that said where they are", tag);
+        layers_open();
         check(what, rift_map_view_markers(app) == 2 &&
                         find_text(content(), "2 OF 10 KNOWN NODES HAVE A LOCATION") != NULL &&
                         find_text(content(), "No node has said where it is") == NULL);
+        layers_close();
         snprintf(what, sizeof(what), "%s: the map is inside the body", tag);
         check(what, inside_body(content()) && labels_overflowing(content()) == 0);
 
@@ -4640,12 +4707,26 @@ static void map_session(void)
         tap(tab(RIFT_SEC_MAP));
         pump(200);
         objects = count_objects(app->map_root);
-        t0 = rift_mono_ms();
-        lv_obj_invalidate(rift_map_view_canvas(app));
-        lv_refr_now(NULL);
-        spent = rift_mono_ms() - t0;
-        printf("     MAP with %d placed nodes: %d markers drawn, %lld ms a full draw, %u objects\n",
-               RIFT_MAX_NODES, rift_map_view_markers(app), (long long)spent, (unsigned)objects);
+        {
+            struct rift_map_view_stats st;
+            struct timespec a;
+            struct timespec b;
+
+            /* The machine's clock: the app's is the test's, and stands still here. */
+            clock_gettime(CLOCK_MONOTONIC, &a);
+            lv_obj_invalidate(rift_map_view_canvas(app));
+            lv_refr_now(NULL);
+            clock_gettime(CLOCK_MONOTONIC, &b);
+            spent = (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000;
+            rift_map_view_stats(app, &st);
+            printf("     MAP with %d placed nodes: %d markers (%d of them clusters), %d names, %.2f ms a full draw, "
+                   "%u objects\n",
+                   RIFT_MAX_NODES, st.marks, st.clusters, st.names,
+                   (double)(b.tv_sec - a.tv_sec) * 1000.0 + (double)(b.tv_nsec - a.tv_nsec) / 1e6, (unsigned)objects);
+            check("and drawn as far fewer markers than nodes, with their names kept apart",
+                  st.marks < RIFT_MAX_NODES && st.clusters > 0 && st.names <= RIFT_MAPLAY_LABELS_MAX);
+        }
+        (void)t0;
         check("1000 located nodes are all placed", rift_map_view_markers(app) == RIFT_MAX_NODES);
         check("and drawn in one object, not one each", objects < 40);
         check("a full draw stays well under a second on the host", spent < 1000);
@@ -4769,13 +4850,15 @@ static void basemap_session(void)
         pump(200);
         snprintf(what, sizeof(what), "%s: BASEMAP is there, off by default, and nothing runs or is fetched",
                  tag);
+        layers_open();
         check(what, find_exact(content(), "BASEMAP") != NULL && !app->prefs.basemap && !bm_running() &&
                         !rift_map_view_attribution(app, NULL) &&
                         find_text(content(), "BASEMAP OFF: NOTHING IS FETCHED") != NULL);
+        layers_close();
         snprintf(what, sizeof(what), "%s: and the bar still fits beside it", tag);
         check(what, inside_body(content()) && labels_overflowing(content()) == 0);
 
-        tap(action_of(find_exact(content(), "BASEMAP")));
+        choose_map("ONLINE");
         snprintf(what, sizeof(what), "%s: on, the tiles in view arrive and are drawn under the markers", tag);
         check(what, pump_until(bm_shown, 6000) && app->prefs.basemap && bm_running() &&
                         rift_map_view_markers(app) == 2);
@@ -4786,7 +4869,9 @@ static void basemap_session(void)
                         at.y1 >= canvas.y1 && at.y2 <= canvas.y2 && canvas.x2 - at.x2 < 40 &&
                         canvas.y2 - at.y2 < 40);
         snprintf(what, sizeof(what), "%s: the panel names the map", tag);
+        layers_open();
         check(what, find_text(content(), "BASEMAP: OPENSTREETMAP") != NULL);
+        layers_close();
         tap_marker(KEY_M1);
         snprintf(what, sizeof(what), "%s: a marker on the basemap is still where a tap finds it", tag);
         check(what, app->have_selected && strcmp(app->selected, KEY_M1) == 0);
@@ -4807,7 +4892,7 @@ static void basemap_session(void)
         snprintf(what, sizeof(what), "%s: back on MAP the tiles come again, from the cache", tag);
         check(what, pump_until(bm_shown, 6000));
 
-        tap(action_of(find_exact(content(), "BASEMAP")));
+        choose_map("GRID");
         pump(60);
         lv_refr_now(NULL);
         snprintf(what, sizeof(what), "%s: off again stops the helper, and the map is the graticule", tag);
@@ -4816,16 +4901,18 @@ static void basemap_session(void)
 
         /* No network: kept tiles only; at a zoom never seen, none. */
         setenv("POCKETOS_RIFT_TILE_URL", "https://offline.doors.test/{z}/{x}/{y}.png", 1);
-        tap(action_of(find_exact(content(), "BASEMAP")));
+        choose_map("ONLINE");
         tap(action_of(find_exact(content(), "\xE2\x88\x92")));
         tap(action_of(find_exact(content(), "\xE2\x88\x92")));
         pump_until(bm_settled, 6000);
         lv_refr_now(NULL);
         snprintf(what, sizeof(what), "%s: with no network it says so over the map, and the graticule shows", tag);
+        layers_open();
         check(what, rift_tiles_status(bm_tiles(), NULL) == RIFT_TILES_OFFLINE &&
                         strstr(rift_map_view_basemap_line(app), "OFFLINE") != NULL &&
                         rift_map_view_attribution(app, NULL) &&
                         find_text(content(), "BASEMAP: NO NETWORK") != NULL);
+        layers_close();
         shot(k ? "landscape-map-offline" : "portrait-map-offline");
         unsetenv("POCKETOS_RIFT_TILE_URL");
 
@@ -4839,7 +4926,7 @@ static void basemap_session(void)
             tap(tab(RIFT_SEC_MAP));
             snprintf(what, sizeof(what), "%s: the choice is kept, and the basemap comes back with RIFT", tag);
             check(what, app->prefs.basemap && pump_until(bm_running, 3000));
-            tap(action_of(find_exact(content(), "BASEMAP")));
+            choose_map("GRID");
             pump(60);
             app_stop();
         }
@@ -4946,9 +5033,11 @@ static void atlas_session(void)
                         strstr(rift_basemap_attribution(rift_map_view_basemap(app)), "OpenStreetMap contributors") &&
                         strstr(rift_basemap_attribution(rift_map_view_basemap(app)), "ATLAS"));
         snprintf(what, sizeof(what), "%s: atlas: the panel names the pack, its zooms, and that nothing is fetched", tag);
+        layers_open();
         check(what, find_text(content(), "ATLAS PACK OSLO-NIGHT-Z10-11") != NULL &&
                         find_text(content(), "Z10-11") != NULL && find_text(content(), "NOTHING IS FETCHED") != NULL &&
                         find_text(content(), "OPENSTREETMAP, LOADING") == NULL);
+        layers_close();
         tap_marker(KEY_M1);
         snprintf(what, sizeof(what), "%s: atlas: a marker on the pack's map is where a tap finds it", tag);
         check(what, app->have_selected && strcmp(app->selected, KEY_M1) == 0);
@@ -4976,7 +5065,7 @@ static void atlas_session(void)
                         rift_map_view_attribution(app, NULL) && rift_map_view_markers(app) == 2);
         tap(action_of(find_exact(content(), "FIT")));
         pump(120);
-        check("atlas: (FIT brings the pack's map back)", pump_until(bm_atlas_shown, 4000));
+        check("atlas: (FIT brings the pack's map back)", pump_until(bm_atlas_drawn, 4000));
         lv_obj_get_coords(rift_map_view_canvas(app), &canvas);
         for (i = 0; i < 8; i++) {
             drag_by((canvas.x1 + canvas.x2) / 2 + 150, (canvas.y1 + canvas.y2) / 2, -300, 0);
@@ -4988,7 +5077,7 @@ static void atlas_session(void)
                         bm_running());
         shot(k ? "landscape-map-atlas-edge" : "portrait-map-atlas-edge");
 
-        tap(action_of(find_exact(content(), "BASEMAP")));
+        choose_map("GRID");
         pump(120);
         snprintf(what, sizeof(what), "%s: atlas: BASEMAP off is the graticule: the helper stops, and the choice is kept",
                  tag);
@@ -4997,7 +5086,7 @@ static void atlas_session(void)
                         helper_dirs_left() == 0);
         tap(action_of(find_exact(content(), "FIT")));
         pump(120);
-        tap(action_of(find_exact(content(), "BASEMAP")));
+        choose_map("ATLAS");
         snprintf(what, sizeof(what), "%s: atlas: on again is the pack again - the network is not turned on for it", tag);
         check(what, pump_until(bm_atlas_shown, 6000) && app->prefs.map_source == RIFT_MAP_CHOICE_ATLAS &&
                         !app->prefs.basemap);
@@ -5016,10 +5105,12 @@ static void atlas_session(void)
         tap(tab(RIFT_SEC_MAP));
         pump(300);
         snprintf(what, sizeof(what), "%s: atlas: with the pack gone MAP is the graticule, and no helper runs", tag);
+        layers_open();
         check(what, app->prefs.map_source == RIFT_MAP_CHOICE_ATLAS && !bm_running() &&
                         rift_basemap_source(rift_map_view_basemap(app)) == RIFT_MAP_GRID &&
                         rift_map_view_markers(app) == 2 &&
                         find_text(content(), "BASEMAP OFF: NOTHING IS FETCHED") != NULL);
+        layers_close();
         app_stop();
         check("atlas: (the pack is put back)", rename(away, atlas) == 0);
 
@@ -5038,9 +5129,11 @@ static void atlas_session(void)
         tap(tab(RIFT_SEC_MAP));
         pump(200);
         snprintf(what, sizeof(what), "%s: atlas: a pack that cannot be read is said to be so, over the graticule", tag);
+        layers_open();
         check(what, pump_until(bm_bad_pack, 4000) && rift_map_view_tiles_drawn(app) == 0 &&
                         strstr(rift_map_view_basemap_line(app), "MAP PACK UNREADABLE") != NULL &&
                         find_text(content(), "COULD NOT BE READ") != NULL && rift_map_view_markers(app) == 2);
+        layers_close();
         tap_marker(KEY_M2);
         snprintf(what, sizeof(what), "%s: atlas: and the map goes on working without it", tag);
         check(what, app->have_selected && strcmp(app->selected, KEY_M2) == 0 && inside_body(content()));
@@ -7985,6 +8078,21 @@ static void traffic_session(void)
     check("traffic: and that RSSI/SNR are this device's",
           find_text(content(), "AT THIS DEVICE") != NULL);
     shot("traffic-portrait-large-live");
+    {
+        struct rift_map_view_stats st;
+
+        rift_map_view_stats(app, &st);
+        check("traffic: a path newly heard gets one pulse along its line", st.pulses >= 1);
+        pump(2000);
+        rift_map_view_stats(app, &st);
+        check("traffic: which ends by itself, and the map is still again", !st.pulsing);
+        {
+            unsigned draws = rift_map_view_draws(app);
+
+            pump(1200);
+            check("traffic: with nothing new heard, nothing is drawn again", rift_map_view_draws(app) == draws);
+        }
+    }
 
     /* ---- a moved map stays moved; the map and panel hold still ---- */
     {
@@ -7994,6 +8102,7 @@ static void traffic_session(void)
 
         lv_obj_get_coords(canvas, &canvas_at);
         drag_by(canvas_at.x1 + 120, canvas_at.y1 + 120, 60, 40);
+        pump(1200); /* a flick glides on for a moment: until it has stopped */
         g = rift_map_view_geometry(app);
         before = *g;
         lv_obj_get_coords(rift_scope_view_panel(sv), &panel_at);
@@ -9040,6 +9149,610 @@ static void ux_session(void)
     rmdir(state_dir);
 }
 
+/* ---- MAP 2.0: the map first ------------------------------------------------------
+ *
+ * The screen's own behaviour (docs/apps/RIFT.md, "MAP"): the map has the
+ * whole of MAP until something is asked for; markers that would overlap are
+ * one marker with their number, and open when tapped; names never collide;
+ * a node's card comes with its marker and goes again; a flick glides and a
+ * double tap zooms on the place tapped; LAYERS hides and says that it does;
+ * FIND takes the map to a node and never to one that said no place. With
+ * $RIFT_ATLAS_REAL (an `atlas` folder ATLAS exported) and a helper that
+ * decodes it, the screens are taken over that map. */
+
+#define MESH_NODES 150
+
+/* A town's mesh: a dense middle, sparser round it, every node inside what
+ * ATLAS's Oslo pack covers. Repeaters, companions, rooms and sensors; heard
+ * from a minute to a day and a half ago; some never said where they are. */
+static void give_mesh(void)
+{
+    unsigned seed = 20261201u;
+    int i;
+
+    app->model.node_count = MESH_NODES;
+    for (i = 0; i < MESH_NODES; i++) {
+        struct rift_node *n = &app->model.nodes[i];
+        static const char *const stem[4] = { "OSL", "RPT", "ROOM", "MET" };
+        double spread;
+        int type;
+
+        seed = seed * 1103515245u + 12345u;
+        type = i % 9 == 0 ? 3 : i % 7 == 0 ? 4 : i % 4 == 0 ? 2 : 1;
+        spread = i % 3 == 0 ? 1.0 : 0.28; /* a third of them out of town */
+        memset(n, 0, sizeof(*n));
+        snprintf(n->key, sizeof(n->key), "%064x", i + 0x4000);
+        snprintf(n->hash, sizeof(n->hash), "%02x", (i * 7 + 3) & 0xff);
+        snprintf(n->name, sizeof(n->name), "%s-%03d", stem[type - 1], i);
+        n->have_name = 1;
+        n->have_type = 1;
+        n->type = type;
+        n->have_location = i % 25 != 24; /* six that never said */
+        n->lat = 59.925 + ((int)((seed >> 4) % 2000) - 1000) / 1000.0 * 0.085 * spread;
+        n->lon = 10.745 + ((int)((seed >> 15) % 2000) - 1000) / 1000.0 * 0.19 * spread;
+        n->have_heard = 1;
+        n->heard_mono_ms = rift_mono_ms() - (int64_t)(60 + (seed >> 9) % (36 * 3600)) * 1000;
+        if (i % 5 == 0) {
+            n->heard_mono_ms = rift_mono_ms() - (int64_t)(60 + i) * 1000; /* some heard just now */
+        }
+        n->seq = (uint32_t)i + 1;
+    }
+    app->model.seq += MESH_NODES + 1;
+}
+
+/* The machine's own clock: the app's is the test's to move, and stands
+ * still while a frame is drawn. */
+static double real_ms(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec * 1000.0 + (double)t.tv_nsec / 1e6;
+}
+
+static struct rift_map_view_stats map_stats(void)
+{
+    struct rift_map_view_stats st;
+
+    lv_refr_now(NULL);
+    rift_map_view_stats(app, &st);
+    return st;
+}
+
+/* No two names drawn over each other, and none outside the map. */
+static int names_apart(void)
+{
+    const struct rift_map_layout *l = rift_map_view_layout(app);
+    const struct rift_map_view *v = rift_map_view_geometry(app);
+    int i;
+    int j;
+
+    for (i = 0; l && i < l->labels; i++) {
+        const struct rift_map_label *a = &l->label[i];
+
+        if (!(l->mark[a->mark].flags & RIFT_MARK_SELECTED) &&
+            (a->x1 < 0 || a->y1 < 0 || a->x2 > v->w || a->y2 > v->h)) {
+            return 0;
+        }
+        for (j = i + 1; j < l->labels; j++) {
+            const struct rift_map_label *b = &l->label[j];
+
+            if (a->x1 <= b->x2 && a->x2 >= b->x1 && a->y1 <= b->y2 && a->y2 >= b->y1 &&
+                !((l->mark[a->mark].flags | l->mark[b->mark].flags) & RIFT_MARK_SELECTED)) {
+                return 0;
+            }
+        }
+    }
+    return l != NULL;
+}
+
+/* A marker of the kind asked for that a finger can reach: clear of the
+ * controls, not under the card. Its place on the screen and its node. */
+static int reachable_mark(int cluster, int32_t *x, int32_t *y, int *node)
+{
+    const struct rift_map_layout *l = rift_map_view_layout(app);
+    const struct rift_map_view *v = rift_map_view_geometry(app);
+    lv_area_t a;
+    int i;
+
+    lv_obj_get_coords(rift_map_view_canvas(app), &a);
+    for (i = 0; l && i < l->marks; i++) {
+        const struct rift_map_mark *k = &l->mark[i];
+
+        /* Clear of the bar and the map's words (top), the rail (right) and
+         * where the card comes up: along the bottom in portrait, at the lower
+         * right in landscape. */
+        if ((k->count > 1) == !!cluster && k->x > 60 && k->x < v->w - 140 && k->y > 150 &&
+            (v->w > v->h ? k->y < v->h - 60 && k->x < v->w - 500 : k->y < v->h - 320)) {
+            *x = a.x1 + k->x;
+            *y = a.y1 + k->y;
+            if (node) {
+                *node = k->node;
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void mapux_session(void)
+{
+    static const enum pos_rotation shapes[2] = { POS_ROTATION_0, POS_ROTATION_270 };
+    const char *helper = getenv("RIFT_TILE_HELPER");
+    const char *real = getenv("RIFT_ATLAS_REAL");
+    int on_atlas = real && *real && helper && access(helper, X_OK) == 0;
+    int k;
+
+    if (on_atlas) {
+        setenv("POCKETOS_BROWSER_HELPER", helper, 1);
+        unsetenv("POCKETOS_RIFT_TILES");
+        setenv(RIFT_ATLAS_ENV, real, 1);
+    } else {
+        setenv(RIFT_ATLAS_ENV, "/nonexistent/no-atlas", 1);
+    }
+    for (k = 0; k < 2; k++) {
+        const char *tag = k ? "landscape" : "portrait";
+        struct rift_map_view_stats st;
+        const struct rift_map_layout *l;
+        struct rift_map_view was;
+        lv_area_t stage;
+        lv_area_t canvas;
+        lv_area_t body;
+        lv_area_t part;
+        char what[220];
+        char name[64];
+        int32_t x;
+        int32_t y;
+        int node = -1;
+        int before;
+        int i;
+
+        unlink(rift_store_path());
+        use_display(shapes[k], PANEL_CORNER);
+        app_start();
+        quiet_client();
+        give_service();
+        give_mesh();
+        tap(tab(RIFT_SEC_MAP));
+        pump(300);
+        if (on_atlas) {
+            pump_until(bm_atlas_drawn, 8000);
+        }
+
+        /* ---- the map has MAP ---- */
+        lv_obj_get_coords(map_part(RIFT_MAP_PART_STAGE), &stage);
+        lv_obj_get_coords(rift_map_view_canvas(app), &canvas);
+        lv_obj_get_coords(content(), &body);
+        snprintf(what, sizeof(what), "%s: map2: with nothing picked the map is all of MAP, edge to edge", tag);
+        check(what, same_area(&stage, &canvas) && same_area(&canvas, &body) && !part_shown(RIFT_MAP_PART_CARD) &&
+                        !part_shown(RIFT_MAP_PART_LAYERS) && !part_shown(RIFT_MAP_PART_FIND));
+        snprintf(what, sizeof(what), "%s: map2: three controls at its top left, three down its right edge, all on it",
+                 tag);
+        lv_obj_get_coords(map_part(RIFT_MAP_PART_BAR), &part);
+        i = part.x1 >= canvas.x1 && part.y1 >= canvas.y1 && part.x2 <= canvas.x2 && part.y1 - canvas.y1 < 40;
+        lv_obj_get_coords(map_part(RIFT_MAP_PART_RAIL), &part);
+        check(what, i && part.x2 <= canvas.x2 && canvas.x2 - part.x2 < 40 && part.y2 <= canvas.y2 &&
+                        find_exact(map_part(RIFT_MAP_PART_BAR), "FIND") && find_exact(map_part(RIFT_MAP_PART_BAR), "TRAFFIC") &&
+                        find_exact(map_part(RIFT_MAP_PART_BAR), "LAYERS") && find_exact(map_part(RIFT_MAP_PART_RAIL), "+") &&
+                        find_exact(map_part(RIFT_MAP_PART_RAIL), "FIT"));
+        snprintf(what, sizeof(what), "%s: map2: every control is a finger's size", tag);
+        check(what, lv_obj_get_height(action_of(find_exact(content(), "FIND"))) >= 56 &&
+                        lv_obj_get_width(action_of(find_exact(content(), "+"))) >= 56 &&
+                        lv_obj_get_height(action_of(find_exact(content(), "FIT"))) >= 56);
+        snprintf(what, sizeof(what), "%s: map2: the whole screen is still few objects", tag);
+        check(what, count_objects(app->map_root) < 40);
+
+        /* ---- a crowded map: clusters, and names that keep apart ---- */
+        st = map_stats();
+        l = rift_map_view_layout(app);
+        {
+            double t0 = real_ms();
+
+            for (i = 0; i < 20; i++) {
+                lv_obj_invalidate(rift_map_view_canvas(app));
+                lv_refr_now(NULL);
+            }
+            printf("     %s: %d located, %d in view: %d markers (%d clusters), %d names, %.2f ms a whole draw%s\n", tag,
+                   l->located, l->in_view, st.marks, st.clusters, st.names, (real_ms() - t0) / 20.0,
+                   on_atlas ? " over ATLAS tiles" : "");
+        }
+        snprintf(what, sizeof(what), "%s: map2: 144 located nodes are all on the map, in fewer markers than nodes", tag);
+        check(what, l->located == 144 && rift_map_view_markers(app) == 144 && st.clusters > 0 && st.marks < 144 &&
+                        l->clustered + (l->marks - l->clusters) >= l->in_view);
+        snprintf(what, sizeof(what), "%s: map2: names are drawn for some, never one over another, never off the map",
+                 tag);
+        check(what, st.names > 3 && st.names <= RIFT_MAPLAY_LABELS_MAX && names_apart());
+        snprintf(what, sizeof(what), "%s: map2: the nodes that never said where they are are not on it", tag);
+        check(what, l->mark_of[24] == -1 && l->mark_of[49] == -1);
+        shot(k ? "map2-landscape-mesh" : "map2-portrait-mesh");
+
+        /* ---- a cluster opens ---- */
+        snprintf(what, sizeof(what), "%s: map2: (a cluster in reach)", tag);
+        check(what, reachable_mark(1, &x, &y, NULL));
+        before = rift_map_view_geometry(app)->zoom;
+        i = l->clusters;
+        tap_at(x, y);
+        pump(160);
+        st = map_stats();
+        snprintf(what, sizeof(what), "%s: map2: a tap on a cluster comes closer, and picks nothing", tag);
+        check(what, rift_map_view_geometry(app)->zoom > before && !app->have_selected &&
+                        !part_shown(RIFT_MAP_PART_CARD));
+        tap(action_of(find_exact(content(), "FIT")));
+        pump(160);
+        snprintf(what, sizeof(what), "%s: map2: FIT brings the whole mesh back", tag);
+        check(what, rift_map_view_geometry(app)->zoom == before && rift_map_view_markers(app) == 144);
+
+        /* ---- a node's card ---- */
+        tap(action_of(find_exact(content(), "+")));
+        pump(160);
+        snprintf(what, sizeof(what), "%s: map2: (a node of its own in reach)", tag);
+        check(what, reachable_mark(0, &x, &y, &node));
+        tap_at(x, y);
+        pump(200);
+        rift_fmt_label(&app->model.nodes[node < 0 ? 0 : node], name, sizeof(name));
+        snprintf(what, sizeof(what), "%s: map2: a tap on a marker picks the node and brings its card", tag);
+        check(what, node >= 0 && app->have_selected && strcmp(app->selected, app->model.nodes[node].key) == 0 &&
+                        part_shown(RIFT_MAP_PART_CARD) && find_text(map_part(RIFT_MAP_PART_CARD), name) != NULL);
+        snprintf(what, sizeof(what), "%s: map2: the card says where its adverts say it is, and offers DETAIL and CENTRE",
+                 tag);
+        check(what, find_text(map_part(RIFT_MAP_PART_CARD), "AS ITS ADVERTS SAY") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_CARD), "HEARD ") != NULL &&
+                        find_exact(map_part(RIFT_MAP_PART_CARD), "DETAIL \xE2\x80\xBA") != NULL &&
+                        find_exact(map_part(RIFT_MAP_PART_CARD), "CENTRE") != NULL);
+        lv_obj_get_coords(map_part(RIFT_MAP_PART_CARD), &part);
+        snprintf(what, sizeof(what), "%s: map2: the card is on the map, inside it, and not over its own marker", tag);
+        check(what, marker_at(app->selected, &x, &y, &i) && i == 1 && part.x1 >= canvas.x1 && part.x2 <= canvas.x2 &&
+                        part.y2 <= canvas.y2 && !(x >= part.x1 && x <= part.x2 && y >= part.y1 && y <= part.y2) &&
+                        inside_body(content()) && labels_overflowing(content()) == 0);
+        st = map_stats();
+        snprintf(what, sizeof(what), "%s: map2: the picked node is its own marker and named, whatever is round it", tag);
+        l = rift_map_view_layout(app);
+        check(what, l->mark[l->mark_of[node < 0 ? 0 : node]].label >= 0 &&
+                        (l->mark[l->mark_of[node < 0 ? 0 : node]].flags & RIFT_MARK_SELECTED));
+        shot(k ? "map2-landscape-card" : "map2-portrait-card");
+        tap(action_of(find_exact(map_part(RIFT_MAP_PART_CARD), "\xC3\x97")));
+        pump(160);
+        snprintf(what, sizeof(what), "%s: map2: its close puts the card away and leaves the selection NODES shares", tag);
+        check(what, !part_shown(RIFT_MAP_PART_CARD) && app->have_selected);
+        tap_marker(app->selected);
+        snprintf(what, sizeof(what), "%s: map2: the same marker tapped again brings it back", tag);
+        check(what, part_shown(RIFT_MAP_PART_CARD));
+        key(LV_KEY_ESC);
+        snprintf(what, sizeof(what), "%s: map2: Esc puts it away too, and stays on MAP", tag);
+        check(what, !part_shown(RIFT_MAP_PART_CARD) && app->section == RIFT_SEC_MAP);
+
+        /* ---- a finger on the bare map ---- */
+        {
+            double lat0;
+            double lon0;
+            double lat1;
+            double lon1;
+            int32_t px = canvas.x1 + 90;
+            int32_t py = canvas.y2 - 150;
+
+            rift_map_unproject(rift_map_view_geometry(app), px - canvas.x1, py - canvas.y1, &lat0, &lon0);
+            before = rift_map_view_geometry(app)->zoom;
+            tap_at(px, py);
+            pump(60);
+            snprintf(what, sizeof(what), "%s: map2: one tap on the bare map zooms nothing", tag);
+            check(what, rift_map_view_geometry(app)->zoom == before);
+            tap_at(px, py);
+            pump(120);
+            rift_map_unproject(rift_map_view_geometry(app), px - canvas.x1, py - canvas.y1, &lat1, &lon1);
+            snprintf(what, sizeof(what), "%s: map2: a double tap comes one level closer, on the place tapped", tag);
+            check(what, rift_map_view_geometry(app)->zoom == before + 1 && fabs(lat1 - lat0) < 1e-6 &&
+                            fabs(lon1 - lon0) < 1e-6);
+            pump(600);
+            tap_at(px, py);
+            pump(600);
+            tap_at(px, py);
+            pump(120);
+            snprintf(what, sizeof(what), "%s: map2: two taps far apart in time are not one", tag);
+            check(what, rift_map_view_geometry(app)->zoom == before + 1);
+        }
+        was = *rift_map_view_geometry(app);
+        st = map_stats();
+        i = (int)st.glides;
+        drag_by((canvas.x1 + canvas.x2) / 2, (canvas.y1 + canvas.y2) / 2, -160, 40);
+        st = map_stats();
+        snprintf(what, sizeof(what), "%s: map2: a drag moves the map with the finger, and a flick lets it glide on", tag);
+        check(what, (int)st.glides == i + 1 && st.gliding &&
+                        (rift_map_view_geometry(app)->cx != was.cx || rift_map_view_geometry(app)->cy != was.cy));
+        was = *rift_map_view_geometry(app);
+        pump(200);
+        snprintf(what, sizeof(what), "%s: map2: gliding, it goes on the way it was going", tag);
+        check(what, rift_map_view_geometry(app)->cx > was.cx);
+        pump(1200);
+        st = map_stats();
+        was = *rift_map_view_geometry(app);
+        pump(300);
+        snprintf(what, sizeof(what), "%s: map2: and stops by itself within the second", tag);
+        check(what, !st.gliding && rift_map_view_geometry(app)->cx == was.cx);
+        drag_by((canvas.x1 + canvas.x2) / 2, (canvas.y1 + canvas.y2) / 2, -160, 40);
+        finger_point.x = (canvas.x1 + canvas.x2) / 2;
+        finger_point.y = (canvas.y1 + canvas.y2) / 2;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(60);
+        st = map_stats();
+        was = *rift_map_view_geometry(app);
+        pump(200);
+        snprintf(what, sizeof(what), "%s: map2: a finger put down on a gliding map holds it", tag);
+        check(what, !st.gliding && rift_map_view_geometry(app)->cx == was.cx);
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(700);
+        {
+            int32_t step = 8;
+
+            was = *rift_map_view_geometry(app);
+            finger_point.x = (canvas.x1 + canvas.x2) / 2;
+            finger_point.y = (canvas.y1 + canvas.y2) / 2;
+            finger_state = LV_INDEV_STATE_PRESSED;
+            pump(40);
+            for (i = 1; i <= 10; i++) {
+                finger_point.x += step;
+                pump(20);
+            }
+            pump(400); /* held still before it is let go */
+            finger_state = LV_INDEV_STATE_RELEASED;
+            pump(60);
+            st = map_stats();
+            snprintf(what, sizeof(what), "%s: map2: a drag that ends at rest is not a flick: the map stays put", tag);
+            check(what, !st.gliding);
+        }
+
+        /* ---- keys ---- */
+        was = *rift_map_view_geometry(app);
+        key(LV_KEY_RIGHT);
+        snprintf(what, sizeof(what), "%s: map2: an arrow key moves the map", tag);
+        check(what, rift_map_view_geometry(app)->cx > was.cx);
+        key('+');
+        snprintf(what, sizeof(what), "%s: map2: + and - zoom", tag);
+        i = rift_map_view_geometry(app)->zoom == was.zoom + 1;
+        key('-');
+        check(what, i && rift_map_view_geometry(app)->zoom == was.zoom);
+        key('f');
+        pump(160);
+        snprintf(what, sizeof(what), "%s: map2: F fits", tag);
+        check(what, rift_map_view_markers(app) == 144);
+
+        /* ---- LAYERS: what is shown ---- */
+        layers_open();
+        lv_obj_get_coords(map_part(RIFT_MAP_PART_LAYERS), &part);
+        snprintf(what, sizeof(what), "%s: map2: LAYERS opens over the map, inside it, with the map still there", tag);
+        check(what, part_shown(RIFT_MAP_PART_LAYERS) && part.x1 >= canvas.x1 && part.x2 <= canvas.x2 &&
+                        part.y1 >= canvas.y1 && part.y2 <= canvas.y2 && same_area(&stage, &canvas) &&
+                        lv_area_get_size(&part) < lv_area_get_size(&canvas) * 7 / 10);
+        snprintf(what, sizeof(what), "%s: map2: it offers the three basemaps, what to show and how lately heard", tag);
+        check(what, find_exact(map_part(RIFT_MAP_PART_LAYERS), "ATLAS") && find_exact(map_part(RIFT_MAP_PART_LAYERS), "ONLINE") &&
+                        find_exact(map_part(RIFT_MAP_PART_LAYERS), "GRID") &&
+                        find_exact(map_part(RIFT_MAP_PART_LAYERS), "REPEATERS") &&
+                        find_exact(map_part(RIFT_MAP_PART_LAYERS), "FAVOURITES") &&
+                        find_exact(map_part(RIFT_MAP_PART_LAYERS), "12 H") && find_exact(map_part(RIFT_MAP_PART_LAYERS), "DONE"));
+        snprintf(what, sizeof(what), "%s: map2: and says what the markers mean and what a position is", tag);
+        check(what, find_text(map_part(RIFT_MAP_PART_LAYERS), "SQUARE REPEATER") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_LAYERS), "HOLLOW: NOT SINCE") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_LAYERS), "144 OF 150 KNOWN NODES HAVE A LOCATION") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_LAYERS), "NOT A MEASUREMENT") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_LAYERS), "THIS DEVICE HAS NONE") != NULL);
+        if (!on_atlas) {
+            snprintf(what, sizeof(what), "%s: map2: with no pack on the device ATLAS is not offered, and it says there is none",
+                     tag);
+            check(what, lv_obj_has_state(action_of(find_exact(map_part(RIFT_MAP_PART_LAYERS), "ATLAS")), LV_STATE_DISABLED) &&
+                            find_text(map_part(RIFT_MAP_PART_LAYERS), "NO ATLAS MAP PACK ON THIS DEVICE") != NULL &&
+                            !app->prefs.basemap);
+        }
+        shot(k ? "map2-landscape-layers" : "map2-portrait-layers");
+        layers_press("REPEATERS");
+        l = rift_map_view_layout(app);
+        st = map_stats();
+        snprintf(what, sizeof(what), "%s: map2: REPEATERS shows the repeaters and no other node", tag);
+        i = 1;
+        for (before = 0; before < MESH_NODES; before++) {
+            if (l->mark_of[before] >= 0 && app->model.nodes[before].type != 2) {
+                i = 0;
+            }
+        }
+        check(what, i && l->passing > 0 && l->passing < l->located && rift_map_view_filter(app)->roles != 0 &&
+                        find_text(map_part(RIFT_MAP_PART_LAYERS), " SHOWN") != NULL);
+        before = l->passing;
+        layers_press("1 H");
+        l = rift_map_view_layout(app);
+        snprintf(what, sizeof(what), "%s: map2: with 1 H only those heard within the hour", tag);
+        i = 1;
+        for (node = 0; node < MESH_NODES; node++) {
+            if (l->mark_of[node] >= 0 && rift_mono_ms() - app->model.nodes[node].heard_mono_ms > 3600 * 1000) {
+                i = 0;
+            }
+        }
+        check(what, i && l->passing > 0 && l->passing < before);
+        layers_close();
+        {
+            char words[96];
+
+            rift_map_filter_words(rift_map_view_filter(app), words, sizeof(words));
+            snprintf(what, sizeof(what), "%s: map2: a map that shows less than the mesh says what it shows", tag);
+            check(what, strcmp(words, "REPEATERS" RIFT_SEP "HEARD 1 H") == 0);
+        }
+        shot(k ? "map2-landscape-filter" : "map2-portrait-filter");
+        layers_press("ALL");
+        layers_press("ANY TIME");
+        layers_close();
+        snprintf(what, sizeof(what), "%s: map2: ALL and ANY TIME show the whole mesh again", tag);
+        check(what, !rift_map_filter_active(rift_map_view_filter(app)) && rift_map_view_layout(app)->passing == 144);
+
+        /* ---- FIND ---- */
+        tap(action_of(find_exact(map_part(RIFT_MAP_PART_BAR), "FIND")));
+        pump(160);
+        snprintf(what, sizeof(what), "%s: map2: FIND opens with a field, and the nodes most lately heard", tag);
+        check(what, part_shown(RIFT_MAP_PART_FIND) && find_textarea(map_part(RIFT_MAP_PART_FIND)) != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_FIND), "MOST LATELY HEARD") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_FIND), "ON THE MAP") != NULL);
+        lv_textarea_add_text(find_textarea(map_part(RIFT_MAP_PART_FIND)), "rpt-10");
+        pump(200);
+        snprintf(what, sizeof(what), "%s: map2: typing narrows it to the nodes of that name", tag);
+        check(what, find_text(map_part(RIFT_MAP_PART_FIND), "RPT-100") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_FIND), "RPT-104") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_FIND), "2 MATCHES") != NULL &&
+                        find_text(map_part(RIFT_MAP_PART_FIND), "OSL-") == NULL);
+        shot(k ? "map2-landscape-find" : "map2-portrait-find");
+        tap(lv_obj_get_parent(find_text(map_part(RIFT_MAP_PART_FIND), "RPT-104")));
+        pump(240);
+        lv_obj_get_coords(map_part(RIFT_MAP_PART_CARD), &part);
+        snprintf(what, sizeof(what), "%s: map2: a row tapped closes FIND, picks the node and takes the map to it", tag);
+        check(what, !part_shown(RIFT_MAP_PART_FIND) && app->have_selected &&
+                        strcmp(app->selected, app->model.nodes[104].key) == 0 && part_shown(RIFT_MAP_PART_CARD) &&
+                        marker_at(app->selected, &x, &y, &i) && i == 1 && x > canvas.x1 + 40 && x < canvas.x2 - 100 &&
+                        y > canvas.y1 + 80 && y < canvas.y2 - 40 &&
+                        !(x >= part.x1 && x <= part.x2 && y >= part.y1 && y <= part.y2) &&
+                        rift_map_view_geometry(app)->zoom >= 13);
+        was = *rift_map_view_geometry(app);
+        tap(action_of(find_exact(map_part(RIFT_MAP_PART_BAR), "FIND")));
+        pump(160);
+        {
+            /* Typed small, so the row is not mistaken for the field that holds what was typed. */
+            char typed[RIFT_NAME_MAX];
+
+            for (i = 0; app->model.nodes[49].name[i]; i++) {
+                typed[i] = (char)tolower((unsigned char)app->model.nodes[49].name[i]);
+            }
+            typed[i] = '\0';
+            lv_textarea_add_text(find_textarea(map_part(RIFT_MAP_PART_FIND)), typed);
+        }
+        pump(200);
+        snprintf(what, sizeof(what), "%s: map2: a node that never said where it is can be found, and is said to have no location",
+                 tag);
+        check(what, find_text(map_part(RIFT_MAP_PART_FIND), "NO LOCATION") != NULL);
+        tap(lv_obj_get_parent(find_text(map_part(RIFT_MAP_PART_FIND), app->model.nodes[49].name)));
+        pump(240);
+        snprintf(what, sizeof(what), "%s: map2: picked, its card says so - and the map does not move for it", tag);
+        check(what, strcmp(app->selected, app->model.nodes[49].key) == 0 &&
+                        find_text(map_part(RIFT_MAP_PART_CARD), "NO LOCATION: ITS ADVERTS CARRY NONE") != NULL &&
+                        rift_map_view_geometry(app)->cx == was.cx && rift_map_view_geometry(app)->zoom == was.zoom &&
+                        rift_map_view_layout(app)->mark_of[49] == -1);
+        tap(action_of(find_exact(map_part(RIFT_MAP_PART_BAR), "FIND")));
+        pump(160);
+        lv_textarea_add_text(find_textarea(map_part(RIFT_MAP_PART_FIND)), "zzzz");
+        pump(200);
+        snprintf(what, sizeof(what), "%s: map2: a name nobody has is said to be nobody's", tag);
+        check(what, find_text(map_part(RIFT_MAP_PART_FIND), "NO NODE BY THAT NAME OR HASH") != NULL);
+        key(LV_KEY_ESC);
+        snprintf(what, sizeof(what), "%s: map2: Esc closes FIND, and the next search starts empty", tag);
+        check(what, !part_shown(RIFT_MAP_PART_FIND) && app->section == RIFT_SEC_MAP);
+        key(LV_KEY_ESC); /* the card */
+        key(LV_KEY_ESC);
+        snprintf(what, sizeof(what), "%s: map2: with nothing left to put away, Esc leaves MAP", tag);
+        check(what, app->section == RIFT_SEC_ACTIVITY);
+
+        /* ---- what moving the map costs ---- */
+        tap(tab(RIFT_SEC_MAP));
+        pump(160);
+        tap(action_of(find_exact(content(), "FIT")));
+        pump(200);
+        if (on_atlas) {
+            pump_until(bm_atlas_drawn, 8000);
+        }
+        {
+            struct rift_map_view v = *rift_map_view_geometry(app);
+            unsigned layouts = map_stats().layouts;
+            double t0 = real_ms();
+            double spent;
+
+            for (i = 0; i < 60; i++) {
+                rift_map_pan(&v, -6, 2);
+                rift_map_view_place(app, &v);
+                lv_refr_now(NULL);
+            }
+            spent = real_ms() - t0;
+            st = map_stats();
+            printf("     %s: 60 pan steps of the mesh%s: %.2f ms a frame on this machine, %u layouts\n", tag,
+                   on_atlas ? " over ATLAS tiles" : "", spent / 60.0, st.layouts - layouts);
+            snprintf(what, sizeof(what), "%s: map2: a pan step of the whole mesh is drawn well inside a frame here", tag);
+            check(what, spent < 60 * 16 && st.layouts - layouts <= 61);
+            layouts = st.layouts;
+            rift_app_refresh(app);
+            pump(1500);
+            snprintf(what, sizeof(what), "%s: map2: and a map nobody touches is not laid out again", tag);
+            check(what, map_stats().layouts == layouts);
+        }
+        app->model.node_count = 0;
+        app_stop();
+    }
+    /* Every text size: nothing MAP floats on the map cuts a word. (Unit A
+     * runs a larger size than the default, and its LAYERS sheet cut
+     * REPEATERS and COMPANIONS, 2026-12-01.) */
+    for (k = 0; k < 2; k++) {
+        int z;
+
+        for (z = POS_TEXT_SIZE_SMALL; z <= POS_TEXT_SIZE_LARGE; z++) {
+            static const char *const size_name[] = { "small", "medium", "large" };
+            char what[200];
+            char name[64];
+            lv_area_t canvas;
+            lv_area_t part;
+            int32_t x;
+            int32_t y;
+            int node;
+
+            pos_theme_select_text_size((enum pos_text_size)z);
+            unlink(rift_store_path());
+            use_display(shapes[k], PANEL_CORNER);
+            app_start();
+            quiet_client();
+            give_service();
+            give_mesh();
+            tap(tab(RIFT_SEC_MAP));
+            pump(300);
+            lv_obj_get_coords(rift_map_view_canvas(app), &canvas);
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_BAR), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: the bar's and the rail's words are whole, and the bar clear of the rail",
+                     k ? "landscape" : "portrait", size_name[z]);
+            x = part.x2;
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_RAIL), &part);
+            check(what, labels_overflowing(map_part(RIFT_MAP_PART_BAR)) == 0 &&
+                            labels_overflowing(map_part(RIFT_MAP_PART_RAIL)) == 0 && x < part.x1);
+            layers_open();
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_LAYERS), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: every word in LAYERS is whole, and the sheet inside the map",
+                     k ? "landscape" : "portrait", size_name[z]);
+            check(what, labels_overflowing(map_part(RIFT_MAP_PART_LAYERS)) == 0 && part.x1 >= canvas.x1 &&
+                            part.x2 <= canvas.x2 && part.y1 >= canvas.y1 && part.y2 <= canvas.y2 &&
+                            find_exact(map_part(RIFT_MAP_PART_LAYERS), "REPEATERS") != NULL &&
+                            find_exact(map_part(RIFT_MAP_PART_LAYERS), "COMPANIONS") != NULL);
+            if (z == POS_TEXT_SIZE_LARGE) {
+                snprintf(name, sizeof(name), "map2-%s-layers-large", k ? "landscape" : "portrait");
+                shot(name);
+            }
+            layers_close();
+            tap(action_of(find_exact(content(), "+")));
+            pump(160);
+            if (reachable_mark(0, &x, &y, &node)) {
+                tap_at(x, y);
+                pump(200);
+            }
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_CARD), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: every word on the card is whole, and the card inside the map",
+                     k ? "landscape" : "portrait", size_name[z]);
+            check(what, part_shown(RIFT_MAP_PART_CARD) && labels_overflowing(map_part(RIFT_MAP_PART_CARD)) == 0 &&
+                            part.x1 >= canvas.x1 && part.x2 <= canvas.x2 && part.y1 >= canvas.y1 && part.y2 <= canvas.y2);
+            key(LV_KEY_ESC);
+            tap(action_of(find_exact(map_part(RIFT_MAP_PART_BAR), "FIND")));
+            pump(160);
+            lv_obj_get_coords(map_part(RIFT_MAP_PART_FIND), &part);
+            snprintf(what, sizeof(what), "%s, %s text: map2: every word in FIND is whole, and the sheet inside the map",
+                     k ? "landscape" : "portrait", size_name[z]);
+            check(what, part_shown(RIFT_MAP_PART_FIND) && labels_overflowing(map_part(RIFT_MAP_PART_FIND)) == 0 &&
+                            part.x1 >= canvas.x1 && part.x2 <= canvas.x2 && part.y1 >= canvas.y1 && part.y2 <= canvas.y2);
+            key(LV_KEY_ESC);
+            app->model.node_count = 0;
+            app_stop();
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    unsetenv(RIFT_ATLAS_ENV);
+    unlink(rift_store_path());
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+}
+
 int main(void)
 {
     lv_indev_t *indev;
@@ -9107,6 +9820,15 @@ int main(void)
     if (getenv("RIFT_APP_TEST_ONLY") && strcmp(getenv("RIFT_APP_TEST_ONLY"), "ux") == 0) {
         ux_banner_burst_session();
         ux_session();
+        if (shots_dir) {
+            printf("rift_app_test: %d screenshot(s) in %s\n", shots_taken, shots_dir);
+        }
+        printf("rift_app_test: %d checks, %d failure(s)\n", checks, failed);
+        return failed ? 1 : 0;
+    }
+    /* $RIFT_APP_TEST_ONLY=map2: the map-first MAP alone. */
+    if (getenv("RIFT_APP_TEST_ONLY") && strcmp(getenv("RIFT_APP_TEST_ONLY"), "map2") == 0) {
+        mapux_session();
         if (shots_dir) {
             printf("rift_app_test: %d screenshot(s) in %s\n", shots_taken, shots_dir);
         }
@@ -10531,6 +11253,7 @@ int main(void)
     route_builder_session();
     /* feat/meshscope: MAP's TRAFFIC, live. */
     traffic_session();
+    mapux_session();
     /* feature/rift-ux-tropo: banners, TROPO, COMMS' groups, favourites. */
     ux_banner_burst_session();
     ux_session();

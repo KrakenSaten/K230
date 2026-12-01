@@ -25,10 +25,6 @@
  * in portrait, this share of MAP's height, whatever its words come to. */
 #define PANEL_W_WIDE 400
 #define PANEL_H_PCT 46
-#define LINE_W 4
-#define HOP_RING_PX 25
-/* A projected point further out than this is not handed to the rasteriser. */
-#define FAR_PX 30000
 
 struct rift_scope_view {
     struct rift_app *app;
@@ -240,18 +236,14 @@ static void on_to_list(lv_event_t *e)
 static void on_show_path(lv_event_t *e)
 {
     struct rift_scope_view *v = lv_event_get_user_data(e);
-    const struct rift_map_view *g = rift_map_view_geometry(v->app);
     int path[RIFT_RXLOG_PATH_MAX];
     int n;
 
     v->detail_open = 0;
     n = rift_scope_path(&v->app->model, &v->picked, path);
-    if (v->have_picked && g && n > 0) {
-        struct rift_map_view fitted;
-
-        if (rift_map_fit_nodes(&fitted, &v->app->model, path, n, g->w, g->h) > 0) {
-            rift_map_view_place(v->app, &fitted);
-        }
+    if (v->have_picked && n > 0) {
+        /* Into what MAP's own controls leave clear of the map. */
+        rift_map_view_fit_nodes(v->app, path, n);
     }
     rift_app_refresh(v->app);
 }
@@ -715,103 +707,35 @@ unsigned rift_scope_view_refresh(struct rift_scope_view *v)
 
 /* ---- drawing -------------------------------------------------------------------- */
 
-static void line(lv_layer_t *layer, double x1, double y1, double x2, double y2, lv_color_t c)
+int rift_scope_view_path(const struct rift_scope_view *v, int *path)
 {
-    lv_draw_line_dsc_t d;
-
-    lv_draw_line_dsc_init(&d);
-    d.color = c;
-    d.width = LINE_W;
-    d.opa = LV_OPA_COVER;
-    d.round_start = 1;
-    d.round_end = 1;
-    d.p1.x = (lv_value_precise_t)x1;
-    d.p1.y = (lv_value_precise_t)y1;
-    d.p2.x = (lv_value_precise_t)x2;
-    d.p2.y = (lv_value_precise_t)y2;
-    lv_draw_line(layer, &d);
+    if (!v || !rift_scope_view_on(v->app)) {
+        return 0;
+    }
+    return rift_scope_path(&v->app->model, drawn_packet(v), path);
 }
 
-static void ring(lv_layer_t *layer, int32_t cx, int32_t cy, lv_color_t c)
+uint32_t rift_scope_view_live_uid(const struct rift_scope_view *v)
 {
-    lv_draw_rect_dsc_t d;
-    lv_area_t a = { cx - HOP_RING_PX / 2, cy - HOP_RING_PX / 2, cx + HOP_RING_PX / 2,
-                    cy + HOP_RING_PX / 2 };
+    const struct rift_rx_entry *p;
 
-    lv_draw_rect_dsc_init(&d);
-    d.radius = LV_RADIUS_CIRCLE;
-    d.bg_opa = LV_OPA_TRANSP;
-    d.border_width = 3;
-    d.border_color = c;
-    d.border_opa = LV_OPA_COVER;
-    lv_draw_rect(layer, &d, &a);
+    if (!v || v->have_picked || !rift_scope_view_on(v->app)) {
+        return 0;
+    }
+    p = drawn_packet(v);
+    return p ? p->uid : 0;
 }
 
 void rift_scope_view_draw(struct rift_scope_view *v, lv_layer_t *layer, const lv_area_t *ar,
-                          const struct rift_map_view *view)
+                          const struct rift_map_view *view, int pulse)
 {
-    const struct rift_model *m;
-    const struct rift_rx_entry *p;
-    lv_color_t ink;
-    int path[RIFT_RXLOG_PATH_MAX];
-    int n;
-    int i;
-
     if (!v) {
         return;
     }
     v->segments = 0;
     v->hops_drawn = 0;
-    if (!rift_scope_view_on(v->app)) {
-        return;
-    }
-    m = &v->app->model;
-    p = drawn_packet(v);
-    n = rift_scope_path(m, p, path);
-    ink = pos_theme_color(POS_COLOR_RADIO_RX);
-    /* Adjacent hops, each resolved to one located node: never across an
-     * unknown, ambiguous or unlocated hop, and never to this device or to
-     * the sender, whose places the path does not give. */
-    for (i = 1; i < n; i++) {
-        const struct rift_node *a;
-        const struct rift_node *b;
-        double x1;
-        double y1;
-        double x2;
-        double y2;
-
-        if (path[i - 1] < 0 || path[i] < 0) {
-            continue;
-        }
-        a = &m->nodes[path[i - 1]];
-        b = &m->nodes[path[i]];
-        if (!a->have_location || !b->have_location) {
-            continue;
-        }
-        rift_map_project(view, a->lat, a->lon, &x1, &y1);
-        rift_map_project(view, b->lat, b->lon, &x2, &y2);
-        if (fabs(x1) > FAR_PX || fabs(y1) > FAR_PX || fabs(x2) > FAR_PX || fabs(y2) > FAR_PX) {
-            continue;
-        }
-        line(layer, ar->x1 + x1, ar->y1 + y1, ar->x1 + x2, ar->y1 + y2, ink);
-        v->segments++;
-    }
-    for (i = 0; i < n; i++) {
-        const struct rift_node *a;
-        double x;
-        double y;
-
-        if (path[i] < 0 || !m->nodes[path[i]].have_location) {
-            continue;
-        }
-        a = &m->nodes[path[i]];
-        rift_map_project(view, a->lat, a->lon, &x, &y);
-        if (x < -HOP_RING_PX || y < -HOP_RING_PX || x > view->w + HOP_RING_PX ||
-            y > view->h + HOP_RING_PX) {
-            continue;
-        }
-        ring(layer, ar->x1 + (int32_t)x, ar->y1 + (int32_t)y, ink);
-        v->hops_drawn++;
+    if (rift_scope_view_on(v->app)) {
+        rift_scope_draw(v->app, drawn_packet(v), layer, ar, view, pulse, &v->segments, &v->hops_drawn);
     }
 }
 

@@ -751,10 +751,10 @@ unsigned rift_route_view_refresh(struct rift_route_view *v)
 }
 
 void rift_route_view_draw(struct rift_route_view *v, lv_layer_t *layer, const lv_area_t *ar,
-                          const struct rift_map_view *view, lv_obj_t *canvas)
+                          const struct rift_map_view *view, lv_obj_t *canvas, int32_t words_y)
 {
     if (v) {
-        rift_route_draw(v->app, layer, ar, view, canvas, &v->marks, &v->lines);
+        rift_route_draw(v->app, layer, ar, view, canvas, words_y, &v->marks, &v->lines);
     }
 }
 
