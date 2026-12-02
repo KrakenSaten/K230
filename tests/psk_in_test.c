@@ -61,7 +61,7 @@ static void words(void)
     CHECK("answer time: medians in milliseconds, before and after, and how many answers",
           !strcmp(psk_in_figures(&c, b, sizeof(b)), "MEDIAN 31 MS \xe2\x86\x92 120 MS \xc2\xb7 60 \xe2\x86\x92 25 ANSWERS"));
     CHECK("watched whole, and no word of a verdict while automatic verdicts are off",
-          !strcmp(psk_in_evidence(&c, b, sizeof(b), &lim), "WATCHED WHOLE") && !lim && !PSK_IN_VERDICTS &&
+          !strcmp(psk_in_evidence(&c, b, sizeof(b), &lim), "WATCHED \xc2\xb7 NO LOSS COUNTED") && !lim && !PSK_IN_VERDICTS &&
               !strcmp(psk_in_verdict(&c, true), ""));
     c = cmp(PSK_INM_DNS_ANSWERED, PSK_INV_CANT_TELL, PSK_INQ_INSUFFICIENT, 9);
     c.n[0] = 60;
@@ -85,7 +85,7 @@ static void words(void)
     c.k[1] = 31;
     CHECK("watched whole but fewer answers seen: the other path is said, and it counts as a limit",
           !strcmp(psk_in_evidence(&c, b, sizeof(b), &lim),
-                  "WATCHED WHOLE \xc2\xb7 AN ANSWER BY ANOTHER PATH IS NOT SEEN HERE") &&
+                  "WATCHED \xc2\xb7 NO LOSS COUNTED \xc2\xb7 AN ANSWER BY ANOTHER PATH IS NOT SEEN HERE") &&
               lim);
     c.k[1] = 50;
     CHECK("as many answers seen as before: no word of another path",
@@ -172,7 +172,7 @@ static void seeing(void)
     CHECK("seeing, both windows watched whole",
           !strcmp(psk_in_seeing(&in, b, sizeof(b), &lim), "BEFORE 60 S WATCHED \xc2\xb7 AFTER 60 S WATCHED") && !lim);
     CHECK("the summary: all observed, all seen well",
-          !strcmp(psk_in_summary(&in, b, sizeof(b)), "5 OBSERVED \xc2\xb7 ALL WATCHED WHOLE"));
+          !strcmp(psk_in_summary(&in, b, sizeof(b)), "5 OBSERVED \xc2\xb7 ALL WATCHED \xc2\xb7 NO LOSS COUNTED"));
     in.vis[1].watched_s = 39;
     in.vis[1].held_s = 21;
     in.vis[1].lost_lo = 56;

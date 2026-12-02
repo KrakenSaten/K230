@@ -224,7 +224,7 @@ static void fixtures(void)
     sev = psk_ev_window(ev, 0, b, 64, c, sizeof(c), d, sizeof(d));
     check("dhcp-repeat: the window before is 60 S BEFORE, every frame seen", sev == PSK_SEV_OK &&
                                                                               strcmp(b, "60 S BEFORE") == 0 && !c[0] &&
-                                                                              strcmp(d, "EVERY FRAME SEEN") == 0);
+                                                                              strcmp(d, "NO LOSS COUNTED") == 0);
     sev = psk_ev_window(ev, 1, b, 64, c, sizeof(c), d, sizeof(d));
     check("dhcp-repeat: the window after is NOTHING AFTER, the capture had stopped", sev == PSK_SEV_NOTE &&
                                                                                     strcmp(b, "NOTHING AFTER") == 0 &&
@@ -438,7 +438,7 @@ static void built(void)
     sev = psk_ev_window(&E, 1, b, 64, c, sizeof(c), d, sizeof(d));
     check("open: 19 S AFTER, STILL OPEN, every frame seen so far", sev == PSK_SEV_OK && strcmp(b, "19 S AFTER") == 0 &&
                                                                         strcmp(c, "STILL OPEN") == 0 &&
-                                                                        strcmp(d, "EVERY FRAME SEEN") == 0);
+                                                                        strcmp(d, "NO LOSS COUNTED") == 0);
     check("open: nothing seen in it yet is NONE SEEN YET", strcmp(psk_ev_side(&E, 1, b, 64), "AFTER THE MARK" DOT "NONE SEEN YET") == 0);
     psk_ev_limits(&E, b, sizeof(b));
     check("open: the limits say it is still filling", strstr(b, "The window after the mark is still filling: what follows will be added.") != NULL);
@@ -687,7 +687,7 @@ static void review(void)
               count_is(counts, n, PPC_CLASS_DHCP, "DISCOVER", "1", "0") && has_line(counts, n, PPC_CLASS_DNS, "NONE SEEN"));
     sev = psk_ev_window(&E, 0, b, 64, c, sizeof(c), d, sizeof(d));
     check("filter DNS AND DHCP: the window says every captured frame was seen and that ARP was not captured, a note",
-          sev == PSK_SEV_NOTE && strcmp(d, "EVERY CAPTURED FRAME SEEN" DOT "ARP NOT CAPTURED") == 0);
+          sev == PSK_SEV_NOTE && strcmp(d, "NO LOSS COUNTED" DOT "ARP NOT CAPTURED") == 0);
     psk_ev_limits(&E, b, sizeof(b));
     check("filter DNS AND DHCP: the limits name the filter and what it kept out",
           strstr(b, "The capture filter (DNS AND DHCP) kept ARP out of this capture: no such message was captured, so "
@@ -718,7 +718,7 @@ static void review(void)
     check("filter IP AND ARP: ARP is counted as ever; the window qualifies its frames as captured ones, and nothing is "
           "said missing",
           count_is(counts, n, PPC_CLASS_ARP, "REQUEST", "1", "0") && sev == PSK_SEV_OK &&
-              strcmp(d, "EVERY CAPTURED FRAME SEEN") == 0 && !has_line(counts, n, PPC_CLASS_ARP, "NOT CAPTURED"));
+              strcmp(d, "NO LOSS COUNTED") == 0 && !has_line(counts, n, PPC_CLASS_ARP, "NOT CAPTURED"));
     psk_ev_nothing(&E, b, sizeof(b));
     check("filter IP AND ARP: something was seen, so there is no nothing-seen sentence", b[0] == '\0');
 
@@ -730,7 +730,7 @@ static void review(void)
     sev = psk_ev_window(&E, 1, b, 64, c, sizeof(c), d, sizeof(d));
     check("DNS analysis failed: DNS is NOT ANALYZED with no figure, never NONE SEEN; the window says so, a note",
           count_is(counts, n, PPC_CLASS_DNS, "NOT ANALYZED", "-", "-") && !has_line(counts, n, PPC_CLASS_DNS, "NONE SEEN") &&
-              sev == PSK_SEV_NOTE && strcmp(d, "EVERY FRAME SEEN" DOT "DNS NOT ANALYZED") == 0);
+              sev == PSK_SEV_NOTE && strcmp(d, "NO LOSS COUNTED" DOT "DNS NOT ANALYZED") == 0);
     psk_ev_limits(&E, b, sizeof(b));
     check("DNS analysis failed: the limits say its packets were captured but not examined",
           strstr(b, "The DNS analysis could not be set up for this capture: those packets were captured and are in "
@@ -743,7 +743,7 @@ static void review(void)
     psk_ev_nothing(&E, b, sizeof(b));
     check("DHCP and ARP analysis failed: both NOT ANALYZED; the window names them together; quiet is said of DNS alone",
           has_line(counts, n, PPC_CLASS_DHCP, "NOT ANALYZED") && has_line(counts, n, PPC_CLASS_ARP, "NOT ANALYZED") &&
-              has_line(counts, n, PPC_CLASS_DNS, "NONE SEEN") && strcmp(d, "EVERY FRAME SEEN" DOT "DHCP AND ARP NOT ANALYZED") == 0 &&
+              has_line(counts, n, PPC_CLASS_DNS, "NONE SEEN") && strcmp(d, "NO LOSS COUNTED" DOT "DHCP AND ARP NOT ANALYZED") == 0 &&
               strstr(b, "No DNS message was seen in either window.") && strstr(b, "for DNS the segment was quiet") &&
               strstr(b, "DHCP and ARP were not analyzed.") && !strstr(b, "filter") && !strstr(b, "kept out"));
     check("DHCP and ARP analysis failed: an empty side names DNS", strcmp(psk_ev_side(&E, 1, b, 64),
@@ -936,7 +936,7 @@ static void readings(void)
     sev = psk_ev_window(&E, 0, b, 64, c, sizeof(c), d, sizeof(d));
     sev1 = psk_ev_window(&E, 1, b, 64, c, sizeof(c), d1, sizeof(d1));
     check("a spell after the mark: the window before saw every frame; the one after's losses not known",
-          sev == PSK_SEV_OK && strcmp(d, "EVERY FRAME SEEN") == 0 && sev1 == PSK_SEV_WARN &&
+          sev == PSK_SEV_OK && strcmp(d, "NO LOSS COUNTED") == 0 && sev1 == PSK_SEV_WARN &&
               strcmp(d1, "LOSSES UNKNOWN") == 0);
     psk_ev_limits(&E, b, sizeof(b));
     check("a spell after the mark: the limits say what the window after lost since then is not known",
@@ -988,7 +988,7 @@ static void readings(void)
     psk_ev_limits(&E, b, sizeof(b));
     psk_ev_nothing(&E, e, sizeof(e));
     check("read late over the mark, none lost: known; every frame seen, no sentence of it, and quiet may be said",
-          sev == PSK_SEV_OK && strcmp(d, "EVERY FRAME SEEN") == 0 && !strstr(b, "counters") && strstr(e, "quiet"));
+          sev == PSK_SEV_OK && strcmp(d, "NO LOSS COUNTED") == 0 && !strstr(b, "counters") && strstr(e, "quiet"));
 
     /* All at once: the seen line fits the page's. */
     fresh();

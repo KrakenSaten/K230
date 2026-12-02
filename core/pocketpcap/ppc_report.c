@@ -567,6 +567,29 @@ static void sec_coverage(struct jw *w, const struct ppc_report_in *in)
     k_u64(w, "frames_lost", lost);
     k_u64(w, "loss_permille", base ? (lost * 1000u + base - 1u) / base : 0);
     k_bool(w, "losses_known", in->losses_known);
+    /* What frames_lost covers, and what it cannot (R3): the drops the
+     * capture's socket reports (and the interface counters libpcap reads,
+     * which the unit's drivers do not set). A frame lost before the socket
+     * - on the air, at a mirror port's source, in the interface, its driver
+     * or its bus - is counted nowhere. A replay has no such place. */
+    if (in->replay) {
+        k_null(w, "loss_counted_at");
+    } else {
+        k_str(w, "loss_counted_at", "capture_socket");
+    }
+    k_arr(w, "losses_not_counted");
+    if (!in->replay) {
+        if (in->air || in->wireless) {
+            v_str(w, "radio");
+        }
+        if (in->promisc) {
+            v_str(w, "mirror_source");
+        }
+        v_str(w, "nic");
+        v_str(w, "driver");
+        v_str(w, "bus");
+    }
+    close_(w, ']');
     k_u64(w, "counted_only", st->shed);
     k_u64(w, "held", st->held);
     k_arr(w, "excluded_by_filter");
@@ -650,6 +673,9 @@ static void sec_limitations(struct jw *w, const struct ppc_report_in *in, const 
         v_str(w, "replayed_source");
     } else if (!in->air && !in->promisc) {
         v_str(w, "switch_port_view");
+    }
+    if (!in->replay) {
+        v_str(w, "losses_before_capture_not_counted");
     }
     if (in->air) {
         if (in->plan && in->plan->n > 1) {

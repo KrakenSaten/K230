@@ -8,7 +8,10 @@
  * and says devices appear by pseudonym; the RECORD line before SAVE, while
  * saving, once written and when not written; the record line of the
  * protocol is taken only with a name the helper could have made, and a new
- * save forgets the last one's record.
+ * save forgets the last one's record; no line ever says every frame was
+ * seen, and LIMITS says where a loss is not counted (R3): before the
+ * capture for an interface, the radio and driver for AIR, nowhere for a
+ * replay.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -89,7 +92,8 @@ int main(void)
     check("ethernet: every line has a caption and one line of text", clean(&s));
     check("ethernet: duration and why it stopped",
           strcmp(s.text[PSK_SUM_DURATION], "04:13 \xc2\xb7 STOPPED BY YOU") == 0);
-    check("ethernet: every frame seen", strcmp(s.text[PSK_SUM_COVERAGE], "EVERY FRAME SEEN \xc2\xb7 48 417 PACKETS") == 0 &&
+    check("ethernet: no loss counted, never every frame seen",
+          strcmp(s.text[PSK_SUM_COVERAGE], "NO LOSS COUNTED \xc2\xb7 48 417 PACKETS") == 0 &&
                                             s.sev[PSK_SUM_COVERAGE] == PSK_SEV_OK);
     check("ethernet: devices and DHCP servers",
           strcmp(s.text[PSK_SUM_SEEN], "14 DEVICES \xc2\xb7 1 DHCP SERVER") == 0);
@@ -97,9 +101,19 @@ int main(void)
           strncmp(s.text[PSK_SUM_FINDINGS], "! 2 TO CHECK \xc2\xb7 1 NOTE \xc2\xb7 41 IN PACKETS", 38) == 0 &&
               s.sev[PSK_SUM_FINDINGS] == PSK_SEV_WARN);
     check("ethernet: the marks", strcmp(s.text[PSK_SUM_MARKS], "2 MARKS \xc2\xb7 THE NEWEST AT 03:10") == 0);
-    check("ethernet: the limits", strcmp(s.text[PSK_SUM_LIMITS], "SWITCH PORT VIEW \xc2\xb7 HEADERS ONLY") == 0);
+    check("ethernet: the limits", strcmp(s.text[PSK_SUM_LIMITS], "SWITCH PORT VIEW \xc2\xb7 LOSS BEFORE CAPTURE NOT COUNTED \xc2\xb7 HEADERS ONLY") == 0);
     check("ethernet: before SAVE, what SAVE writes",
           strcmp(s.text[PSK_SUM_RECORD], "ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)") == 0);
+
+    {
+        unsigned k;
+        int every = 0;
+
+        for (k = 0; k < PSK_SUM_LINES; k++) {
+            every |= strstr(s.text[k], "EVERY") != NULL || strstr(s.text[k], "ALL FRAMES") != NULL;
+        }
+        check("no line claims every frame was seen (R3)", !every);
+    }
 
     /* losses, counting only, HOLD, a filter, packets gone */
     m.c.kdrop = 1;
@@ -114,7 +128,7 @@ int main(void)
               s.sev[PSK_SUM_COVERAGE] == PSK_SEV_WARN);
     check("limits: the filter and the packets that left the buffer",
           strcmp(s.text[PSK_SUM_LIMITS],
-                 "SWITCH PORT VIEW \xc2\xb7 HEADERS ONLY \xc2\xb7 FILTER DNS AND DHCP \xc2\xb7 1 204 LEFT THE BUFFER") == 0);
+                 "SWITCH PORT VIEW \xc2\xb7 LOSS BEFORE CAPTURE NOT COUNTED \xc2\xb7 HEADERS ONLY \xc2\xb7 FILTER DNS AND DHCP \xc2\xb7 1 204 LEFT THE BUFFER") == 0);
     set.cfilter = PPC_CFILTER_ALL;
 
     /* SAVE and the record's line (protocol 9) */
@@ -163,8 +177,8 @@ int main(void)
           strcmp(s.text[PSK_SUM_SEEN], "6 NETWORKS \xc2\xb7 12 DEVICES BY PSEUDONYM") == 0);
     check("air: no finding is drawn (rule 29)",
           strcmp(s.text[PSK_SUM_FINDINGS], "NONE DRAWN IN AIR \xc2\xb7 55 JOINS \xc2\xb7 19 LEAVES") == 0);
-    check("air: one channel at a time, devices by pseudonym, headers only",
-          strcmp(s.text[PSK_SUM_LIMITS], "ONE CHANNEL AT A TIME \xc2\xb7 DEVICES BY PSEUDONYM \xc2\xb7 HEADERS ONLY") == 0);
+    check("air: one channel at a time, radio and driver loss not counted, devices by pseudonym, headers only",
+          strcmp(s.text[PSK_SUM_LIMITS], "ONE CHANNEL AT A TIME \xc2\xb7 RADIO AND DRIVER LOSS NOT COUNTED \xc2\xb7 DEVICES BY PSEUDONYM \xc2\xb7 HEADERS ONLY") == 0);
 
     /* empty, simulated, FULL */
     psk_model_init(&m);
@@ -176,10 +190,10 @@ int main(void)
     check("empty: every line is there", clean(&s));
     check("empty: a replay that ended, no packet, no mark, nothing analysed",
           strcmp(s.text[PSK_SUM_DURATION], "00:00 \xc2\xb7 THE REPLAYED FILE ENDED") == 0 &&
-              strcmp(s.text[PSK_SUM_COVERAGE], "EVERY FRAME SEEN \xc2\xb7 0 PACKETS") == 0 &&
+              strcmp(s.text[PSK_SUM_COVERAGE], "NO LOSS COUNTED \xc2\xb7 0 PACKETS") == 0 &&
               strcmp(s.text[PSK_SUM_MARKS], "NONE") == 0 && strcmp(s.text[PSK_SUM_SEEN], "NOT ANALYZED") == 0 &&
               strcmp(s.text[PSK_SUM_FINDINGS], "NONE") == 0);
-    check("empty: simulated, and FULL keeps more than headers",
+    check("empty: simulated, no interface or radio to lose in, and FULL keeps more than headers",
           strcmp(s.text[PSK_SUM_LIMITS], "REPLAYED OR SIMULATED") == 0);
     check("record failure words", strcmp(psk_record_fail_text("toolarge"), "IT WOULD BE TOO LARGE") == 0 &&
                                       strcmp(psk_record_fail_text("io"), "IT COULD NOT BE WRITTEN") == 0 &&
