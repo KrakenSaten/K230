@@ -335,6 +335,76 @@ lv_color_t pos_term_ink(enum pos_term_palette palette, unsigned ink);
 const char *pos_term_palette_id(enum pos_term_palette palette);
 const char *pos_term_palette_name(enum pos_term_palette palette);
 
+/* RetroAmp's skins (docs/apps/RETROAMP.md, DS §62). RetroAmp is one of a
+ * family - the Windows and Android players of the same name - and it is
+ * recognised by that family's look, not by the Doors theme: a gun-metal
+ * chassis with a phosphor display in it, the same in every theme, as the
+ * Terminal's authored palettes and the card table's cloth are. The chassis
+ * inks are the same in every skin; a skin changes the phosphor, the glass
+ * behind it and the one counter-accent. CLASSIC is the family's own green
+ * and amber. Dimmed and warmed in Night and lifted in Outdoor, as the
+ * Terminal's palettes are. For RetroAmp's draw callbacks only. */
+enum pos_amp_skin {
+    POS_AMP_SKIN_CLASSIC = 0,
+    POS_AMP_SKIN_AMBER,
+    POS_AMP_SKIN_ICE,
+    POS_AMP_SKIN_RUBY,
+    POS_AMP_SKIN_COUNT
+};
+enum pos_amp_ink {
+    /* The chassis: the same in every skin. */
+    POS_AMP_FRAME = 0,
+    POS_AMP_FRAME_HI,
+    POS_AMP_FRAME_LO,
+    POS_AMP_GROOVE,
+    POS_AMP_EDGE,
+    POS_AMP_HEADER_LINE,
+    POS_AMP_HEADER_TEXT,
+    POS_AMP_TEXT,
+    POS_AMP_TEXT_DIM,
+    POS_AMP_BUTTON_TOP,
+    POS_AMP_BUTTON_BOTTOM,
+    POS_AMP_BUTTON_TOP_PRESSED,
+    POS_AMP_BUTTON_BOTTOM_PRESSED,
+    POS_AMP_BUTTON_HIGHLIGHT,
+    POS_AMP_TOGGLE_OFF,
+    POS_AMP_LED_OFF,
+    POS_AMP_THUMB_TOP,
+    POS_AMP_THUMB_BOTTOM,
+    POS_AMP_PEAK,          /* the peak-hold caps */
+    POS_AMP_BLACK,
+    POS_AMP_WHITE,
+    /* The VU meter's lit dial. */
+    POS_AMP_GAUGE_TOP,
+    POS_AMP_GAUGE_BOTTOM,
+    POS_AMP_GAUGE_INK,
+    POS_AMP_GAUGE_RED,
+    POS_AMP_GAUGE_LAMP,
+    POS_AMP_GAUGE_LAMP_OFF,
+    /* The skin. */
+    POS_AMP_LCD,           /* lit phosphor */
+    POS_AMP_LCD_HINT,      /* captions on the glass */
+    POS_AMP_LCD_DIM,       /* unlit segments */
+    POS_AMP_GLASS_TOP,
+    POS_AMP_GLASS_BOTTOM,
+    POS_AMP_GLASS,         /* the visualiser's ground, and the gaps between LEDs */
+    POS_AMP_MARQUEE_BG,
+    POS_AMP_ACCENT,        /* the seek fill, the current track's marker, a lit toggle */
+    POS_AMP_LIST_TEXT,
+    POS_AMP_ROW_ALT,
+    POS_AMP_SPEC_BASE,     /* the spectrum's LEDs, bottom to top */
+    POS_AMP_SPEC_LOW,
+    POS_AMP_SPEC_MID,
+    POS_AMP_SPEC_HOT,
+    POS_AMP_SPEC_TOP,
+    POS_AMP_TRACE,         /* the oscilloscope's beam */
+    POS_AMP_INK_COUNT
+};
+lv_color_t pos_amp_ink(enum pos_amp_skin skin, enum pos_amp_ink ink);
+/* "classic", "amber", "ice", "ruby": the stored id; and the name shown. */
+const char *pos_amp_skin_id(enum pos_amp_skin skin);
+const char *pos_amp_skin_name(enum pos_amp_skin skin);
+
 /* Colour put on one object, by name (DS §61.2). For the few objects whose colour is
  * what they say - a severity's stripe, a state's dot, a gauge's arc - and so
  * cannot be a role: the app names a token (or a card ink) and the engine

@@ -175,7 +175,7 @@ the unit's gateway service, `gatewayd`, and no APK is published
 - **Network and system**: PacketShark, Browser, Zabbix (read-only), Terminal,
   Files (the card and USB drives) and Settings (Wi-Fi, display, seven themes,
   three text sizes, rotation and System status).
-- **Camera and media**: Vision, Camera, Photo, Video, MP3 and Recorder.
+- **Camera and media**: Vision, Camera, Photo, Video, RetroAmp (the music player) and Recorder.
 - **Everyday**: DeskBuddy, Clock, Calendar, Calculator and Notes.
 - **Games**: RotorTerror, Relay Nine, Fleet, Radar, Timber, Solitaire,
   Blackjack, Poker and 2048.

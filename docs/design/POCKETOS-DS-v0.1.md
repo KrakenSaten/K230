@@ -3786,6 +3786,9 @@ Games; repeated open and close without a crash, and the shell's RSS and
 
 ## 40. Amendment X — MP3 [PROPOSED]
 
+> The screen of this section is replaced by §62 (RetroAmp, PROPOSED
+> 2026-12-02). §40.4 stands.
+
 **PROPOSED 2026-09-29** on branch `feat/audio-player`, validated on the
 host (§40.5). It adds one app and changes no existing screen; outside the
 app it adds a cell to DEVICE on the launcher (§40.4). Nothing in §1-§39 is
@@ -5947,3 +5950,103 @@ Rules:
 - Not validated: anything on a unit; the cross build; Zabbix's PROBLEMS and
   STATUS tabs across a live theme change (their rows are painted by the
   code OVERVIEW's and HOSTS' are); motion frames.
+
+## 62. Amendment AS — RetroAmp [PROPOSED]
+
+**PROPOSED 2026-12-02** on branch `claude/retroamp-doors-a9fcfb`, validated
+on the host only (§62.6). It replaces the MP3 screen of §40 (§40.1-§40.3 and
+§40.5; §40.4, the launcher place and icon, stands, with the label now
+`RetroAmp`). Nothing else is renumbered. The app is described in
+`docs/apps/RETROAMP.md`.
+
+**Why.** MP3 becomes the Doors edition of an existing product, the RetroAmp
+players for Windows and Android, and is to be recognised as one of them.
+That family's identity is a drawn piece of hi-fi - a chassis, a phosphor
+display, LED meters - which no Doors theme can be: the decisions below are
+what that costs the system, for the owner to accept or refuse.
+
+### 62.1 An app with a look of its own
+
+RetroAmp does not take its colours from the Doors theme. Its chassis and
+display are the same in Carbon, Ice, Olive, Slate, Brass and Neon, as a
+record player on a desk is the same in any room. Precedents: the Terminal's
+authored palettes (§49.6) and the card table (§61). The shell's header
+above it, and everything outside the app's body, stay the theme's.
+
+Display modes are still honoured: every ink is dimmed and warmed in Night
+and what is drawn in is lifted in Outdoor, by the same rule as the
+Terminal's palettes.
+
+### 62.2 Skin inks are the theme engine's
+
+The colours live in `ui/pocketui/pos_styles.c` as `pos_amp_ink(skin, ink)`
+(§61.1's rule: an app writes no colour). The chassis inks are RetroAmp for
+Android's `RetroColors`, unchanged, and the same in every skin. A skin
+changes the phosphor, the glass, the spectrum's LEDs and one counter-accent:
+
+| Skin | Phosphor | Accent | Note |
+| --- | --- | --- | --- |
+| CLASSIC | `#3df574` green | `#ffb32e` amber | the family's own; the default |
+| AMBER | `#ffb648` | `#7fe0ff` | new here |
+| ICE | `#62e8ff` | `#ffb32e` | new here |
+| RUBY | `#ff6f80` | `#ffc857` | new here |
+
+The app's choice is remembered in its own state folder, not in Settings.
+Text on the glass is the phosphor on its skin's glass: computed contrast
+is 13.1:1 (CLASSIC), 11.0 (AMBER), 13.3 (ICE) and 7.3 (RUBY); the captions
+(`LCD_HINT`) are 5.6, 5.2, 5.4 and 5.1; list titles are over 10:1 in all.
+
+### 62.3 Drawn parts, not components
+
+The display, the buttons, the sliders, the toggles and the list rows are
+painted in draw callbacks (`apps/mp3/mp3_draw.c`) rather than built from
+`POS_STYLE_*` roles: bevelled caps, LED pills, a seven-segment clock and a
+milled slider thumb are not in the component set and are not proposed for
+it. They are RetroAmp's alone. What they keep of the system:
+
+- **C1 targets.** Every control is at least 64 px in both directions,
+  inside the safe area, none overlapping (`tests/mp3_app_test.c`). The
+  visible cap may be smaller than its target, as in the family.
+- **Faces.** Only the system's faces, through `pos_type_font()`: mono for
+  the display, sans for titles and button words.
+- **States.** Pressed (the cap sinks), disabled (dimmed glyph), on (amber
+  LED, amber word and edge): each said by shape or word as well as colour.
+
+### 62.4 Fixed type
+
+The screen is laid out to fit exactly and does not follow the text-size
+setting (§46.4's exception, as Fleet): the clock, the display's words and
+the rows keep their size. The smallest text is 14 px mono (the value under
+VIS and SKIN, the visualiser's name); row titles are 22 px.
+
+### 62.5 Motion
+
+The visualiser, the turning record and the passing title are the app's
+content, not decoration. With reduced motion (§12) the record stands still,
+the title does not pass, and the fullscreen picture does not change by
+itself; the visualiser, being a meter of what plays, still moves. Nothing
+moves when nothing plays: the animation timer redraws nothing once the
+meters have come to rest.
+
+The fullscreen visualiser uses `pocketos_shell_set_fullscreen()`: its
+picture runs under the panel's corners on purpose; its bar - which holds
+pause and the way out - keeps to the safe area. Back leaves it first.
+
+### 62.6 Validation on the host
+
+- `mp3_app_test` 86 checks, `make mp3-test` (decoder 59, library 64,
+  session 55, controller 82, lint), `style_lint` clean; the shell and
+  `pos-mp3` (with FFmpeg) cross-built for the K230.
+- Pictures of both orientations, the seven visualisations, fullscreen and
+  the four skins: `docs/apps/RETROAMP.md`, Tests.
+- Not validated: anything on a unit (`docs/apps/RETROAMP.md`, the last
+  section); Night and Outdoor were not pictured; contrast figures are
+  computed, not measured.
+
+### 62.7 For the owner to decide
+
+1. An app with its own look, outside the theme (62.1).
+2. The three new skins, or CLASSIC only (62.2).
+3. The visible name `RetroAmp` on the launcher (the id stays `mp3`).
+4. Resume: the folder of the track last played comes back before the
+   folder last shown (`docs/apps/RETROAMP.md`, Remembered).

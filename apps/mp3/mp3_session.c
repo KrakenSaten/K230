@@ -254,6 +254,45 @@ int mp3_session_parse_line(const char *line, struct mp3_event *ev)
     return 0;
 }
 
+static int hex_bytes(const char *p, uint8_t *out, int n)
+{
+    int i;
+
+    for (i = 0; i < 2 * n; i++) {
+        char c = p[i];
+        int v = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+
+        if (v < 0) {
+            return 0;
+        }
+        out[i / 2] = (uint8_t)(i % 2 ? out[i / 2] | v : v << 4);
+    }
+    return 1;
+}
+
+int mp3_session_parse_vis(const char *line, struct mp3_vis_data *out)
+{
+    struct mp3_vis_data v;
+    const char *a = after(line, "vis");
+    int64_t rms;
+    int64_t peak;
+
+    if (!a) {
+        return 0;
+    }
+    a = number(a, &rms);
+    a = number(a, &peak);
+    if (!a || rms > 255 || peak > 255 || strlen(a) != 2 * MP3_VIS_BANDS + 1 + 2 * MP3_VIS_SCOPE ||
+        a[2 * MP3_VIS_BANDS] != ' ' || !hex_bytes(a, v.bands, MP3_VIS_BANDS) ||
+        !hex_bytes(a + 2 * MP3_VIS_BANDS + 1, v.scope, MP3_VIS_SCOPE)) {
+        return 0;
+    }
+    v.rms = (uint8_t)rms;
+    v.peak = (uint8_t)peak;
+    *out = v;
+    return 1;
+}
+
 static void feed(struct mp3_session *s, const char *buf, size_t n)
 {
     size_t i;
@@ -272,8 +311,13 @@ static void feed(struct mp3_session *s, const char *buf, size_t n)
             } else {
                 s->line[s->line_len] = '\0';
                 /* Unknown or malformed lines are ignored: a newer helper may
-                 * say more, and a broken one ends with EXITED anyway. */
-                if (mp3_session_parse_line(s->line, &ev)) {
+                 * say more, and a broken one ends with EXITED anyway. A
+                 * picture is not an event: the newest replaces the last. */
+                if (strncmp(s->line, "vis ", 4) == 0) {
+                    if (mp3_session_parse_vis(s->line, &s->vis)) {
+                        s->vis_seq++;
+                    }
+                } else if (mp3_session_parse_line(s->line, &ev)) {
                     push(s, &ev);
                 }
             }
@@ -430,8 +474,8 @@ int mp3_session_start_play(struct mp3_session *s, const char *helper, const char
 {
     char ms[24];
     char pct[16];
-    char *argv[] = { (char *)helper, "play", "--events", NULL, NULL, NULL, NULL, NULL, NULL };
-    int n = 3;
+    char *argv[] = { (char *)helper, "play", "--events", "--vis", NULL, NULL, NULL, NULL, NULL, NULL };
+    int n = 4;
 
     if (!valid_path(path) || start_ms < 0 || volume_percent < 1 || volume_percent > 100) {
         say(err, errlen, "invalid playback request");

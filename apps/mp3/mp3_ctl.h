@@ -14,6 +14,16 @@
  * change it. NEXT and PREV move in it; at its end playback stops. PREV more
  * than MP3_PREV_RESTART_MS into a track starts the track again.
  *
+ * SHUFFLE plays the queue in a drawn order - every track once, the chosen
+ * one first - and draws a new one when REPEAT ALL takes it round again.
+ * REPEAT is OFF (the queue's end stops), ALL (the queue again; NEXT and PREV
+ * wrap) or ONE (the track again at its end; NEXT and PREV still move). Both
+ * are remembered (mp3_prefs.h).
+ *
+ * RESUME: the current track and the place in it are remembered when the app
+ * is left, a track is paused or one starts. The next visit opens that
+ * folder with the track chosen, and PLAY carries on from there.
+ *
  * END OF A TRACK: the next one starts. A track that fails to play is said on
  * screen and playback stops - unless it was reached by the previous track's
  * end, in which case it is skipped and the one after it tried, at most once
@@ -35,6 +45,7 @@
 
 #include "mp3_library.h"
 #include "mp3_player.h"
+#include "mp3_prefs.h"
 
 #include <stdint.h>
 
@@ -88,10 +99,19 @@ struct mp3_ctl {
     struct mp3_track *queue;        /* MP3_LIST_MAX entries */
     int q_n;
     int q_index;                    /* -1 before a track is chosen */
+    int32_t *q_ms;                  /* each queued track's length once it has played; 0 not known */
     int advancing;                  /* the running track followed the last one's end */
     int skipped;                    /* failed tracks skipped in a row */
     unsigned notices_seen;
     int vol_sent;                   /* the volume the helper was last given; 0 muted */
+
+    struct mp3_prefs prefs;
+    uint8_t order[MP3_LIST_MAX];    /* the queue's playing order: indexes into queue */
+    int o_pos;                      /* where q_index is in it */
+    uint32_t rng;
+    int64_t resume_ms;              /* PLAY starts the chosen track from here; 0 its start */
+    struct mp3_resume resume;       /* what the last visit left, until the first folder is read */
+    int resume_pending;
 
     char message[320];
     enum mp3_tone tone;
@@ -120,12 +140,30 @@ void mp3_ctl_prev(struct mp3_ctl *c, int64_t now_ms);
 void mp3_ctl_seek_permille(struct mp3_ctl *c, int permille);
 /* One step up (+1) or down (-1). Up also unmutes. */
 void mp3_ctl_volume_step(struct mp3_ctl *c, int dir, int64_t now_ms);
+/* To a level, rounded to a step and kept in MP3_VOLUME_MIN..MAX; unmutes. */
+void mp3_ctl_volume_set(struct mp3_ctl *c, int percent, int64_t now_ms);
+/* Forwards or back in the track by delta_ms (a held NEXT or PREV). */
+void mp3_ctl_seek_relative(struct mp3_ctl *c, int64_t delta_ms);
+
+/* The owner's choices, remembered at once. */
+void mp3_ctl_toggle_shuffle(struct mp3_ctl *c, int64_t now_ms);
+void mp3_ctl_cycle_repeat(struct mp3_ctl *c);
+void mp3_ctl_toggle_remaining(struct mp3_ctl *c);
+void mp3_ctl_set_skin(struct mp3_ctl *c, const char *id);
+void mp3_ctl_set_vis(struct mp3_ctl *c, const char *id, int automatic);
 
 /* For a destroyed app: the helper is stopped (bounded by
  * MP3_DESTROY_GRACE_MS), the scan abandoned, everything freed. */
 void mp3_ctl_close(struct mp3_ctl *c);
 
 /* ---- for the view ---------------------------------------------------------- */
+
+/* Whether NEXT / PREV have somewhere to go from the current track. */
+int mp3_ctl_has_next(const struct mp3_ctl *c);
+int mp3_ctl_has_prev(const struct mp3_ctl *c);
+/* The newest picture of what is being heard, and a number that changes with
+ * every one. NULL while nothing plays. */
+const struct mp3_vis_data *mp3_ctl_vis(const struct mp3_ctl *c, unsigned *seq);
 
 /* Whether a helper runs that the owner has not stopped. */
 int mp3_ctl_active(const struct mp3_ctl *c);

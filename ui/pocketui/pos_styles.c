@@ -238,6 +238,85 @@ const char *pos_term_palette_name(enum pos_term_palette palette)
     return term_palettes[palette >= 0 && palette < POS_TERM_PALETTE_COUNT ? palette : 0].name;
 }
 
+/* ---- RetroAmp's skins (pos_styles.h) ------------------------------------- */
+
+/* The chassis: the family's own colours (RetroAmp for Android,
+ * ui/Theme.kt RetroColors), the same in every skin. */
+static const uint32_t amp_chassis[POS_AMP_LCD] = {
+    [POS_AMP_FRAME] = 0x1b1c23,          [POS_AMP_FRAME_HI] = 0x2e3039,
+    [POS_AMP_FRAME_LO] = 0x14151a,       [POS_AMP_GROOVE] = 0x06070a,
+    [POS_AMP_EDGE] = 0x50535f,           [POS_AMP_HEADER_LINE] = 0x4a4d5a,
+    [POS_AMP_HEADER_TEXT] = 0xb9bccb,    [POS_AMP_TEXT] = 0xd9dbe6,
+    [POS_AMP_TEXT_DIM] = 0x8b8e9d,       [POS_AMP_BUTTON_TOP] = 0x4b4e5b,
+    [POS_AMP_BUTTON_BOTTOM] = 0x22232b,  [POS_AMP_BUTTON_TOP_PRESSED] = 0x17181d,
+    [POS_AMP_BUTTON_BOTTOM_PRESSED] = 0x2b2d37, [POS_AMP_BUTTON_HIGHLIGHT] = 0x7d8192,
+    [POS_AMP_TOGGLE_OFF] = 0x7c7f8e,     [POS_AMP_LED_OFF] = 0x12140f,
+    [POS_AMP_THUMB_TOP] = 0xe2e4ee,      [POS_AMP_THUMB_BOTTOM] = 0x6e7181,
+    [POS_AMP_PEAK] = 0xe9ecf5,           [POS_AMP_BLACK] = 0x000000,
+    [POS_AMP_WHITE] = 0xffffff,          [POS_AMP_GAUGE_TOP] = 0xffe7a8,
+    [POS_AMP_GAUGE_BOTTOM] = 0xc98a36,   [POS_AMP_GAUGE_INK] = 0x1b1408,
+    [POS_AMP_GAUGE_RED] = 0xc0281a,      [POS_AMP_GAUGE_LAMP] = 0xff3b25,
+    [POS_AMP_GAUGE_LAMP_OFF] = 0x5a1a10,
+};
+
+static const struct {
+    const char *id;
+    const char *name;
+    uint32_t ink[POS_AMP_INK_COUNT - POS_AMP_LCD];
+} amp_skins[POS_AMP_SKIN_COUNT] = {
+    /* The family's: green phosphor, amber accent. */
+    [POS_AMP_SKIN_CLASSIC] = { "classic", "CLASSIC",
+        { 0x3df574, 0x22a04c, 0x0b2b15, 0x07130b, 0x030805, 0x050d08, 0x051a0c, 0xffb32e, 0x8fe3a8, 0x060b08,
+          0x12b34a, 0x22d95a, 0xf2d43a, 0xffb32e, 0xff4a38, 0x54edca } },
+    /* A nixie-warm display with a cool accent. */
+    [POS_AMP_SKIN_AMBER] = { "amber", "AMBER",
+        { 0xffb648, 0xb07a2c, 0x2e1d08, 0x140d05, 0x080502, 0x0d0905, 0x1c1205, 0x7fe0ff, 0xecc88c, 0x0b0805,
+          0xb86c12, 0xe58e1f, 0xffd24a, 0xffe9a0, 0xff4a38, 0xffdc94 } },
+    /* A vacuum-fluorescent blue with the family's amber. */
+    [POS_AMP_SKIN_ICE] = { "ice", "ICE",
+        { 0x62e8ff, 0x2f93ad, 0x0b2530, 0x061016, 0x03080b, 0x050b0f, 0x06171f, 0xffb32e, 0xa4deec, 0x06090b,
+          0x1f8fc0, 0x2cb9e8, 0x8af0ff, 0xe0fbff, 0xff6fb0, 0xbcf5ff } },
+    /* A red LED display with a gold accent. */
+    [POS_AMP_SKIN_RUBY] = { "ruby", "RUBY",
+        { 0xff6f80, 0xd25a6e, 0x320b13, 0x15070a, 0x090304, 0x0e0507, 0x1e080d, 0xffc857, 0xf2aab4, 0x0b0607,
+          0xb5243c, 0xe2354f, 0xff8a5a, 0xffc857, 0xfff0c0, 0xffb4c0 } },
+};
+
+lv_color_t pos_amp_ink(enum pos_amp_skin skin, enum pos_amp_ink ink)
+{
+    enum pos_mode m = pos_theme_current_mode();
+    uint32_t rgb;
+
+    if (ink < 0 || ink >= POS_AMP_INK_COUNT) {
+        ink = POS_AMP_TEXT;
+    }
+    if (skin < 0 || skin >= POS_AMP_SKIN_COUNT) {
+        skin = POS_AMP_SKIN_CLASSIC;
+    }
+    rgb = ink < POS_AMP_LCD ? amp_chassis[ink] : amp_skins[skin].ink[ink - POS_AMP_LCD];
+    if (m == POS_MODE_NIGHT) {
+        rgb = pos_mix(pos_mix(rgb, 0x000000, 0.50), 0xffb060, rgb ? 0.15 : 0.0);
+    } else if (m == POS_MODE_OUTDOOR) {
+        /* What is drawn in is lifted; the grounds stay as dark as they are. */
+        unsigned luma = (((rgb >> 16) & 255u) * 3u + ((rgb >> 8) & 255u) * 6u + (rgb & 255u)) / 10u;
+
+        if (luma > 72u) {
+            rgb = pos_mix(rgb, 0xffffff, 0.15);
+        }
+    }
+    return lv_color_hex(rgb);
+}
+
+const char *pos_amp_skin_id(enum pos_amp_skin skin)
+{
+    return amp_skins[skin >= 0 && skin < POS_AMP_SKIN_COUNT ? skin : 0].id;
+}
+
+const char *pos_amp_skin_name(enum pos_amp_skin skin)
+{
+    return amp_skins[skin >= 0 && skin < POS_AMP_SKIN_COUNT ? skin : 0].name;
+}
+
 static void paint(lv_obj_t *obj, enum pos_paint what, lv_color_t c, lv_style_selector_t selector)
 {
     if (!obj) {
