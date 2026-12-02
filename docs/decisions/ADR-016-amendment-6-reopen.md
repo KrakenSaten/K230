@@ -1,9 +1,9 @@
 # ADR-016 amendment 6: reopening a saved capture
 
-Status: **Proposed**, 2026-12-02. It stays Proposed until the product owner explicitly accepts its final text. The owner's decisions it is written from are below.
+Status: **Accepted**, 2026-12-02, by the product owner, who accepted this final text (proposed the same day). It is binding for reopening saved captures from that date. The owner's decisions it is written from are below.
 
 - **What changes:** rule 10 of ADR-016, which says the app lists and deletes saved captures and never opens them. ADR-016 says a change to its rules "is a change to this ADR and needs the owner again"; this is that change, kept in its own file as amendments 1, 4 and 5 were.
-- **Implementation:** PacketShark R5, draft pull request. It is host-tested only.
+- **Implementation:** PacketShark R5, draft pull request #206. Acceptance is of the rules; the implementation is host-tested only and stays a draft until its hardware validation (`docs/apps/packetshark/REOPEN.md` §7).
 
 Date: 2026-12-02
 Deciders: product owner (final), AI engineering partner (author)
@@ -118,7 +118,7 @@ Rules 1 to 35 of ADR-016 and amendments 1 to 5 stand, except rule 10's "never op
   - marks are listed from the record, but their evidence and WHEN are not recomputed;
   - a reopened capture cannot be saved again or exported.
 
-## Open questions for acceptance
+## Open questions at acceptance (answered by the text as accepted)
 
 1. **Captures saved by root before amendment 2:** should root-owned files stay reopenable? The text allows it.
 2. **A record that does not match:** should a mismatched or another capture's record be shown at all, beyond being said to be set aside? The text does not show it.
@@ -140,3 +140,4 @@ Nothing has been run on Unit A or Unit B.
 | Date | Event |
 | --- | --- |
 | 2026-12-02 | The owner chose HEADERS and FULL, with the requirements above. Proposed. |
+| 2026-12-02 | **Accepted** by the owner as written, including the author's choices (a missing record opens; marks listed, not replayed; nothing to a companion). The two open questions stand as the text answers them: root-owned pre-amendment-2 captures are reopenable; a record set aside is only said to be. |

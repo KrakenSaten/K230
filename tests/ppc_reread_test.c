@@ -1,6 +1,6 @@
 /*
  * A saved capture's record, read back (core/pocketpcap/ppc_reread.c; R5;
- * docs/apps/packetshark/REOPEN.md; ADR-016 amendment 6, proposed).
+ * docs/apps/packetshark/REOPEN.md; ADR-016 amendment 6, accepted 2026-12-02).
  *
  * What is checked: a record the writer made reads back with its figures;
  * a version 1 record (no loss scope) reads too; a newer version, another

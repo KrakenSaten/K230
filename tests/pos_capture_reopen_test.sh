@@ -1,6 +1,6 @@
 #!/bin/bash
 # Reopening a saved capture (R5; docs/apps/packetshark/REOPEN.md; ADR-016
-# amendment 6, proposed), end to end through pos-capture, driven through pipes.
+# amendment 6, accepted 2026-12-02), end to end through pos-capture, driven through pipes.
 #
 #   tests/pos_capture_reopen_test.sh <pos-capture> <ppc_mkfixtures> <pos-capture-testhooks>
 #

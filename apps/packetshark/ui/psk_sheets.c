@@ -498,7 +498,7 @@ bool psk_fsheet_shown(const struct psk_app *a)
  * The newest PSK_SAVES_ROWS files of the captures folder, each with its size
  * and age, OPEN and DELETE. The app lists and deletes (psk_saves.c); since
  * R5 OPEN has the helper reopen one, read-only (ADR-016 amendment 6,
- * proposed): the shell itself never reads a capture or its record. */
+ * accepted 2026-12-02): the shell itself never reads a capture or its record. */
 
 static void on_ss_open(lv_event_t *e)
 {

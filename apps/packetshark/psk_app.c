@@ -1250,7 +1250,7 @@ static void log_cost(struct psk_app *a)
 static void remote_figures(const struct psk_app *a, struct psk_remote_figures *f)
 {
     /* R5: a reopened capture is local and offline: a listener is told of
-     * none (ADR-016 amendment 6, proposed). */
+     * none (ADR-016 amendment 6, accepted 2026-12-02). */
     enum psk_remote_phase phase = a->failed_view                                ? PSK_REMOTE_ENDED
                                   : psk_capture_present(a) && !psk_reopened(a) ? PSK_REMOTE_CAPTURE
                                                                               : PSK_REMOTE_IDLE;

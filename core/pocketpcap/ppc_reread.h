@@ -1,6 +1,6 @@
 /*
  * A saved capture's session record, read back (R5, "reopen"; ADR-016
- * amendment 6, proposed; docs/apps/packetshark/REOPEN.md).
+ * amendment 6, accepted 2026-12-02; docs/apps/packetshark/REOPEN.md).
  *
  * The record (ppc_report.h, schema `doors.packetshark.session`) is written
  * by the helper beside its capture. When a saved capture is reopened, the

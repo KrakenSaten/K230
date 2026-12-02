@@ -703,7 +703,7 @@ bool psk_inspect_visible(const struct psk_app *a);
 void psk_saves_refresh(struct psk_app *a);
 void psk_saved_delete_ask(struct psk_app *a, int index);
 /* R5: reopen a saved capture, read-only and offline (ADR-016 amendment 6,
- * proposed): a new helper replays it; nothing is written or sent. */
+ * accepted 2026-12-02): a new helper replays it; nothing is written or sent. */
 void psk_reopen(struct psk_app *a, int index);
 /* A reopened capture is on the screen (or being read). */
 bool psk_reopened(const struct psk_app *a);

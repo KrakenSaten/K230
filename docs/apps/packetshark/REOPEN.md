@@ -1,6 +1,6 @@
 # PacketShark R5: reopening a saved capture
 
-R5 lets PacketShark open a capture it saved earlier, read-only and offline. Its rules are ADR-016 amendment 6, which is **Proposed** until the owner accepts its final text. Host-tested only; no unit was touched.
+R5 lets PacketShark open a capture it saved earlier, read-only and offline. Its rules are ADR-016 amendment 6, **accepted** by the owner on 2026-12-02. Host-tested only; no unit was touched.
 
 ## 1. What the person does
 

@@ -5539,7 +5539,7 @@ static void r4(bool portrait)
     CHECK("R4: the captures folder is empty again", saved_files() == 0);
 }
 
-/* ---- R5: a saved capture reopened (ADR-016 amendment 6, proposed) ------------------------ *
+/* ---- R5: a saved capture reopened (ADR-016 amendment 6, accepted 2026-12-02) ------------------------ *
  *
  * A capture saved through the app; the saved captures' OPEN and DELETE;
  * OPEN reopens it as a stopped capture of the file's packets with its

@@ -2595,7 +2595,7 @@ static int save_writes(const struct helper *h, const struct ppc_record *r)
 
 static char rec_buf[PPC_REPORT_MAX]; /* (tentative: defined with the record, below) */
 
-/* ---- reopening a saved capture (R5; ADR-016 amendment 6, proposed) ----------------------- *
+/* ---- reopening a saved capture (R5; ADR-016 amendment 6, accepted 2026-12-02) ----------------------- *
  *
  * `reopen <name>`: a capture SAVE wrote, replayed into this helper's tables
  * as a stopped capture, read-only and offline. Before anything is read, as
