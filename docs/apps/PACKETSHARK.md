@@ -45,7 +45,7 @@ The design package these milestones implement (product spec, architecture, UI/UX
 | R1.1 | The session summary: after STOP, LIVE opens with SESSION SUMMARY (duration and why it stopped, coverage and loss, devices or networks, findings, marks, limits, and the record SAVE writes or wrote), in both shapes; SAVE unchanged (§4f) | Done, host-tested; on Unit B in both shapes at Large (§9.19). Draft pull request #199 |
 | R2 | Vantage and trust: what the measurements cover and where they stop; the losses PacketShark cannot count (below the packet socket, on the air, at a mirror port); limitations, suspicions, ranked fixes and a hardware gate ([packetshark/R2_VANTAGE_TRUST.md](packetshark/R2_VANTAGE_TRUST.md), [../hardware/PACKETSHARK_R2_GATE.md](../hardware/PACKETSHARK_R2_GATE.md)) | Research, host only; its fixes 1 and 6 done in R3; of its gate, H-PERSIST passed on Unit B (§9.21), the rest not run |
 | R3 | Trust and durability: no screen or record claims every frame was seen. `NO LOSS COUNTED` replaces `EVERY FRAME SEEN` (summary, evidence windows), WHEN says `WATCHED · NO LOSS COUNTED`, LIMITS names where a loss is not counted, and the record (schema version 2) says where losses are counted (`loss_counted_at`) and where not (`losses_not_counted`). SAVE publishes with `RENAME_NOREPLACE` and syncs the folder, and a failed folder sync is a failed save. START removes abandoned part files, narrowly (§4f, [packetshark/SESSION_RECORD.md](packetshark/SESSION_RECORD.md) §2) | Done, host-tested (§9.20); on Unit B, H-PERSIST passed (§9.21). Schema version 2 and the wording accepted by the owner 2026-12-02. Pull request #204 |
-| R4 | Findings and navigation: three tabs, LIVE, NETWORK and PACKETS (INSPECT is PACKETS' second page in the tall shape); NETWORK is the network overview, or NEARBY for AIR, as a tab of its own; every finding in one list - the events, the diagnosis worth a look and the per-packet findings - each with its observation and severity, its evidence (or that it has left the buffer), its limits and what else it could be; a device opens what names it; Back from a way to packets returns where it was taken from, the sheet, the scroll and the person's own list filter back; the summary's lines lead to their details ([packetshark/R4_NAVIGATION.md](packetshark/R4_NAVIGATION.md)) | Done, host-tested (§9.22); not run on a device. Navigation accepted by the owner 2026-12-02. No helper, protocol or record change. Pull request #205 |
+| R4 | Findings and navigation: three tabs, LIVE, NETWORK and PACKETS (INSPECT is PACKETS' second page in the tall shape); NETWORK is the network overview, or NEARBY for AIR, as a tab of its own; every finding in one list - the events, the diagnosis worth a look and the per-packet findings - each with its observation and severity, its evidence (or that it has left the buffer), its limits and what else it could be; a device opens what names it; Back from a way to packets returns where it was taken from, the sheet, the scroll and the person's own list filter back; the summary's lines lead to their details ([packetshark/R4_NAVIGATION.md](packetshark/R4_NAVIGATION.md)) | Done, host-tested (§9.22); the owner's finger test on Unit B passed (§9.23). Navigation accepted by the owner 2026-12-02. No helper, protocol or record change. Pull request #205 |
 | Line-rate gate | Unit A at line rate (numbered M10 until 2026-11-18; unnumbered since, owner's decision) | Not started |
 
 Out of scope for PacketShark v0.1 altogether: Wi-Fi monitor mode (the driver does not offer it, §2a), LoRa, any transmit path.
@@ -851,6 +851,21 @@ On the build host (WSL Ubuntu 22.04, GCC 11.4):
 - `make packetshark-san-test` passes.
 
 What was checked, design and figures: [packetshark/R4_NAVIGATION.md](packetshark/R4_NAVIGATION.md) §8. Nothing was run on Unit A or Unit B; what needs the hardware is in its §9.
+
+### 9.23 R4 on Unit B: the owner's finger test (2026-12-02)
+
+R4 (`8ed3a0b5`) was installed on Unit B over R3 with the owner's approval: doors-shell `de6dcc1b`, `pos-capture` `3092b195`. The rollback, `/root/r4/kit-8ed3a0b5/RESTORE.sh`, puts back R3's pair. A screenshot after the install showed LIVE, NETWORK and PACKETS in the wide top row at text size Large.
+
+The owner ran the finger test of [packetshark/R4_NAVIGATION.md](packetshark/R4_NAVIGATION.md) §9 and reported **all passed** (2026-12-02):
+
+1. the three tabs' targets, the wide ones included;
+2. the wide top row after STOP, with the state's line whole;
+3. a finding to its packets and a packet, then Back and Back to NETWORK as it was left, with the list's filter back;
+4. the summary's lines as targets;
+5. a device's sheet and its packets;
+6. AIR's Nearby on the NETWORK tab.
+
+What the owner tapped item by item, the orientations and the text sizes were not recorded beyond that report. NETWORK's CPU cost on the C908 was not measured.
 
 ### 9.6 Integration into master (2026-11-16)
 

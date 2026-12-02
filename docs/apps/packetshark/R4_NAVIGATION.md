@@ -188,6 +188,8 @@ DURATION, COVERAGE and LIMITS lead nowhere.
 
 ## 9. What needs the hardware
 
+**Done 2026-12-02:** the owner's finger test on Unit B passed (items 1, 2 and 4; PACKETSHARK.md §9.23). Item 3, the cost on the C908, was not measured.
+
 On Unit A or Unit B, with the owner's fingers, both shapes, text size Large:
 
 1. **The three tabs' targets,** above all the wide shape's narrower ones. Two things to watch:
