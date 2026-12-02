@@ -1,0 +1,57 @@
+# PacketShark R2: the vantage and trust gate (hardware)
+
+**Status:** H-PERSIST run on Unit B for R3 on 2026-12-02 and passed (PACKETSHARK.md §9.21). One gap: no power cut left a part file, so the sweep was shown only on parts left by `kill -9`. Every other test is planned and not run.
+
+**Why:** [R2_VANTAGE_TRUST.md](../apps/packetshark/R2_VANTAGE_TRUST.md) §3 lists the suspicions this gate settles.
+
+**Hardware:**
+- Unit B, or Unit A where the test says so;
+- an **authorised, isolated** traffic source: a PC on a dedicated switch or a direct cable, never the owner's production LAN at line rate;
+- a managed switch with a mirror port;
+- a 30 cm USB 2.0 extension;
+- a PC with a second RTL8822BU (or another monitor-capable adapter) as the AIR reference.
+
+**General rules:**
+
+- **Approval first.** Each install needs the owner's approval. Use a kit with `INSTALL.sh` and `RESTORE.sh` checked by hash, as for AIR W1 and R1.
+- **Base state.** Every test starts from a recorded state: the binary hashes, `wlan0`, `eth0` and `wlan2` state, and `dmesg | tail`.
+- **Rollback.**
+  - Every test restores its own changes: interface state, modules loaded, files in `/root/Captures`.
+  - It ends with the base state compared.
+  - The whole gate ends with the kit's `RESTORE.sh` printing `OK`, if a kit was installed.
+- **What is recorded.** Results are counts and rates only, with no captured address, network name or payload; captures taken for the gate are deleted after counting.
+- **Receive only.** Nothing is transmitted from `psk-mon0`. The traffic generator is the PC, on the isolated segment only.
+- **Classes.** A result is VERIFIED only for the unit and image it ran on.
+
+| ID | Purpose | Procedure | Expected result | Acceptance criteria | Rollback |
+| --- | --- | --- | --- | --- | --- |
+| **H-ETH-1** Ethernet throughput | Find where loss starts and whether PacketShark counts it (S6) | PC → unit eth0 on an isolated link, UDP at 1k, 8k (≈ full-size 100 Mb/s), 30k, 80k, ~148k fps, 60 s each, frame sizes 1518 and 64; capture ALL and `DNS AND DHCP`; read PacketShark's seen, kdrop, ifdrop, shed, and alongside: `/sys/class/net/eth0/statistics/rx_packets`, `rx_dropped`, `ethtool -S eth0` if present, the PC's sent count; `top` for helper, shell, softirq | Full-size line rate: 0 loss, helper ≤ 3 % of the hart. Small frames: loss starts below the helper (sent > `rx_packets`) before kdrop | **Pass**: at every rate, sent = PacketShark seen + kdrop + shed-accounted, or the gap is shown by a NIC counter, documented as a fact of the unit; the shell keeps answering (`shell.ping` < 100 ms); no helper death. **Record** the rate at which seen < sent with `LOST 0` | Stop the generator; STOP and DISCARD; no capture saved; base state compared |
+| **H-ETH-2** GRO and timestamps | Whether merged records appear (S7) and how gaps look | TCP bulk (iperf-like) PC → unit for 30 s; capture HEADERS; count `[GRO]` rows and records over 1514 B; histogram of inter-arrival gaps | Either no `[GRO]` row, or some at bulk rates | **Pass** if the count is recorded and PACKETSHARK.md §10 states it; a `[GRO]` record never yields a TCP finding (retransmission or gap) the PC's capture does not show | STOP, DISCARD; base state |
+| **H-PROMISC** promiscuous reversion (ADR-016 condition) | Verify that the flag leaves with the socket on the RTL8152 (S9) | A build of the helper that requests promiscuous on eth0 (test kit only; the app still shows OFF); read `ip -d link` / sysfs `flags` and `/proc/net/packet` before START, during, after STOP, after `kill -9` of the helper, after unplugging the cable mid-capture, after leaving the app | `PROMISC` set during and gone in every case; `promiscuity 0` after | **Pass**: the flag is clear within 1 s in all five endings, ten times each; no other interface flag changes | RESTORE kit; `ip link set eth0 promisc off` only if a run left it set (then the test FAILS) |
+| **H-SPAN** mirror-port visibility | What a mirror port shows and loses | Unit eth0 on the switch's mirror port, source = one PC port, then several ports, with the promiscuous test build; known traffic between two other PCs; then a source faster than 100 Mb/s | Unicast between others visible with promiscuous, absent without; at over-subscription, the switch's own drop counter rises while PacketShark shows `LOST 0` | **Pass** = the record of what is seen and what is silently lost; accepted when PACKETSHARK.md §2 can state SPAN behaviour as VERIFIED | Switch config back to its saved file; RESTORE kit |
+| **H-AIR-1** 2.4 GHz reception | Isolate the 62 % shortfall (S1, S2) | Fixed CH 1 HT20, 60 s, owner's AP beacons scored against its TSF (method of USB_WIFI_MONITOR_GATE.md §4), in five conditions: (a) as in the gate; (b) wlan0 down; (c) wlan0 associated on 5 GHz; (d) dongle on the 30 cm extension; (e) the PC reference at the same spot and time. Repeat on CH 6 and 11 | 5 GHz-like (> 90 %) in some condition, or (e) also low | **Pass** = the cause narrowed to one of: onboard radio, U1 placement, channel, driver; result written as VERIFIED with conditions. **No driver change** whatever the result | wlan0 back to its network (`wpa_cli reconnect`), extension removed, base state |
+| **H-AIR-2** 5 GHz and radiotap | Repeat 5 GHz reception; check fields and `rx_dropped` (S11) | Fixed CH 36 and 149, 120 s; beacons vs TSF; per-frame radiotap freq = set channel; FCS-bad frames counted; netdev `rx_dropped` before and after | ≥ 95 %; freq always the set one; `rx_dropped` explained by FCS-bad or 0 | **Pass**: reception ≥ 90 % of the driver gate figure; 0 frames with another freq | STOP, DISCARD |
+| **H-AIR-3** hop timing and labels | Dwell accuracy and channel labels at a hop (S3) | Survey 1/6/11/36/40/44/48/149 at 250 ms for 5 min; per channel: tuner listening time vs the planned share; for each AP with a DS IE, count frames whose radiotap channel ≠ DS channel, by time since the last retune | Listening share within ±5 % of plan; mislabelled frames, if any, within ~20 ms after a retune | **Pass**: share within ±5 %; mislabelled < 1 % of an AP's frames, or measured and fix 7 of the report scheduled | STOP, DISCARD |
+| **H-AIR-4** AIR under load | Driver-level loss at high frame rates (S4, S5) | Fixed channel on the busiest channel available, and a controlled load: an owner's test access point and client running a bulk transfer (ordinary associated traffic, no frame injection), 10 min; reference sniffer counts vs unit; dynamic debug for `rtw_usb` overflow messages if the image allows | Unit ≥ 95 % of the reference's frames on a channel both hear; no overflow message | **Pass**: no unexplained step-down in rate; any overflow seen is counted and recorded; S5 refuted if the rate recovers after bursts | STOP; `echo` dynamic debug back off; RESTORE kit |
+| **H-WHEN** cost and figures (G1) | WHEN's cost on the C908 and its counts on the device (S10) | `pos-capture bench` on the unit; then eth0 at 1k and 8k fps (from H-ETH-1's setup) with eight marks vs none; controlled DNS (8 queries, 6 answers, 2 failures) and one DHCP exchange around a mark, as N1.0's Unit A run | Helper CPU difference within noise; counts equal the controlled traffic | **Pass**: WHEN adds < 1 % of the hart at 8k fps; counts exact; nothing reads as a verdict; E2 wording appears where fewer answers are seen | STOP, DISCARD, base state |
+| **H-PERSIST** SAVE under load and power loss | The record and capture after a loaded run; what a crash leaves (report fix 6) | After an 8k-fps capture with full rings and marks: SAVE; check pcap frame count and every record reference (R1 method). Then: cut power 0.5 s into a SAVE of a full buffer, five times; boot; list `/root/Captures` including dot files | Saved pair valid; after power cuts either the complete pair, or nothing visible plus `.part` files | **Pass**: no visible file that is incomplete or unreadable; every leftover `.part` found and counted (fix 6 then scheduled); SAVE time recorded | Delete all test captures and `.part` files; base state |
+| **H-STAB-1** driver soak | rtw88 and AIR stability over hours | 4 h survey, screen on; RSS, MemAvailable, Slab every minute; dmesg | Flat after the first 10 min; no warning | **Pass**: helper RSS ≤ 32 MiB; MemAvailable and Slab within ±2 MB of minute 10; no oops or warning from rtw88 | STOP, DISCARD |
+| **H-STAB-2** `8189fs` baseline | Attribute the onboard warning (S8) | 2 h with the dongle unplugged and rtw88 unloaded (`DOORS_USBWIFI_ENABLE=0` or `S42doors-usbwifi stop`), wlan0 in normal use; then 2 h with the dongle in and idle; then 2 h AIR survey; count `rtw_lps_state_chk` warnings | Either the same rate without the adapter (onboard, unrelated) or only with it | **Pass** = attribution written as VERIFIED with counts; no driver change | `S42doors-usbwifi start`; default file back; base state |
+| **H-IMG** the image with `doors-rtw88` | Packaging in a real image | Only after the owner approves an image build and flash: build `k230_pocketos_defconfig`; check `/lib/modules/6.6.36/updates/rtw88/*.ko`, `modules.dep`, `/lib/firmware/rtw88/rtw8822b_fw.bin` sha256 `378ff7b4…`, `/usr/share/licenses/doors-rtw88/`, `S42doors-usbwifi` order after S40; cold boot with and without the dongle | Driver loaded after `8189fs`; `wlan0` onboard; adapter `wlan2`, down | **Pass**: all present by hash; AIR W1 G2-G3 pass on the image | Reflash the previous image (owner) |
+
+## Order and stop rules
+
+- **Order:**
+  1. H-ETH-1 and H-ETH-2;
+  2. H-PROMISC, then H-SPAN;
+  3. H-AIR-1, H-AIR-2, H-AIR-3, H-AIR-4;
+  4. H-WHEN;
+  5. H-PERSIST;
+  6. H-STAB-1 and H-STAB-2;
+  7. H-IMG, when approved.
+- **Stop rules:**
+  - A helper killed by its filter: stop.
+  - A kernel oops: stop.
+  - An interface left in an unexpected state, such as promiscuous or monitor: stop.
+  - Any change on the owner's LAN beyond the test segment: stop.
+  - After a stop, restore and report before going on.
