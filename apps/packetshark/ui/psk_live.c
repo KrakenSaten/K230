@@ -1364,6 +1364,8 @@ static void paint_summary(struct psk_app *a)
     set.full = a->run_full;
     set.cfilter = (unsigned)a->cfilter;
     set.simulated = a->simulated;
+    set.reopened = psk_reopened(a);
+    set.ro = m->reopened ? &m->ro : NULL;
     psk_summary(m, &set, &s);
     for (i = 0; i < PSK_SUM_LINES; i++) {
         bool leads = sum_leads(a, i);
@@ -1768,7 +1770,8 @@ bool psk_mark_offered(const struct psk_app *a)
 {
     enum ppc_state s = a->model->state;
 
-    return psk_capture_present(a) && !(a->wide && (s == PPC_STATE_STOPPED || s == PPC_STATE_SAVING));
+    /* R5: a reopened capture is not running; its record's marks are listed */
+    return psk_capture_present(a) && !psk_reopened(a) && !(a->wide && (s == PPC_STATE_STOPPED || s == PPC_STATE_SAVING));
 }
 
 /* MARK and the way to the marks (N1.0): on LIVE while a capture is on the
@@ -1975,6 +1978,13 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
         bool en[] = { !a->starting && a->sel >= 0 };
 
         set_bar(a, 1, acts, words, en, 0);
+    } else if (psk_reopened(a) && !(m->state == PPC_STATE_STOPPED)) {
+        /* R5: the file is being read: only CLOSE */
+        static const enum psk_action acts[] = { PSK_ACT_DISCARD };
+        static const char *const words[] = { "CLOSE" };
+        static const bool en[] = { true };
+
+        set_bar(a, 1, acts, words, en, -1);
     } else {
         /* The first button is the tab's own: FILTER on LIVE and on a list
          * that follows, LIVE and the count of newer packets on a held list,
@@ -2021,6 +2031,10 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
             if (!hold) {
                 primary = 0;
             }
+        } else if (a->cur == PSK_TAB_LIVE && stopped && psk_reopened(a)) {
+            /* R5: saved already, and never written: FILTER, as on a list */
+            acts[0] = PSK_ACT_FILTER;
+            words[0] = "FILTER";
         } else if (a->cur == PSK_TAB_LIVE && stopped) {
             /* SAVE is the step forward of a stopped capture (M8): primary
              * until it has been saved. */
@@ -2035,7 +2049,7 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
             acts[1] = PSK_ACT_NEW;
             words[1] = "NEW CAPTURE";
             acts[2] = PSK_ACT_DISCARD;
-            words[2] = "DISCARD";
+            words[2] = psk_reopened(a) ? "CLOSE" : "DISCARD"; /* R5: the file stays */
             /* The file is being written: nothing ends the helper from here. */
             en[1] = !saving;
             en[2] = !saving;
@@ -2061,6 +2075,9 @@ static void paint_hint(struct psk_app *a, enum psk_view v)
         snprintf(h, sizeof(h), "CAPTURE ENDED");
     } else if (v == PSK_VIEW_SETUP) {
         snprintf(h, sizeof(h), "%s", a->simulated ? "SIMULATED" : "NOT CAPTURING");
+    } else if (psk_reopened(a)) {
+        /* R5: what is on the screen is a file, not a capture running */
+        snprintf(h, sizeof(h), "%s", a->model->reopened ? "REOPENED · SAVED CAPTURE" : "REOPENING · SAVED CAPTURE");
     } else {
         switch (a->model->state) {
         case PPC_STATE_HOLD:
@@ -2099,6 +2116,10 @@ static void paint_status(struct psk_app *a, enum psk_view v)
 
     snprintf(iface, sizeof(iface), "%s", m->iface);
     upper(iface);
+    if (psk_reopened(a)) {
+        /* R5: a file, not an interface (the helper calls its source "saved") */
+        snprintf(iface, sizeof(iface), "REOPENED");
+    }
     psk_fmt_elapsed(m->c.elapsed_ms, el, sizeof(el));
     if (v == PSK_VIEW_ERROR) {
         chip_set(a->chip, CHIP_ERROR, "STOPPED");
@@ -2249,6 +2270,21 @@ static void paint_status(struct psk_app *a, enum psk_view v)
     if (v == PSK_VIEW_SETUP && a->notice[0]) {
         snprintf(text, sizeof(text), "! %s", a->notice);
         warn = true;
+    } else if (v == PSK_VIEW_LIVE && psk_reopened(a)) {
+        /* R5: which file, and - in the warning tone - when it holds more
+         * than headers: FULL, or not known without its record */
+        if (!m->reopened) {
+            snprintf(text, sizeof(text), "READING %s", a->reopen_name);
+        } else if (m->ro.keep == PPC_KEEP_FULL) {
+            snprintf(text, sizeof(text), "! REOPENED FULL CAPTURE: PAYLOAD%s, AS SAVED · %s",
+                     m->air ? " AND NETWORK NAMES" : "", m->ro.name);
+            warn = true;
+        } else if (m->ro.keep == PPC_REOPEN_KEEP_UNKNOWN) {
+            snprintf(text, sizeof(text), "! REOPENED WITHOUT ITS RECORD: IT MAY HOLD PAYLOAD · %s", m->ro.name);
+            warn = true;
+        } else {
+            snprintf(text, sizeof(text), "REOPENED · HEADERS ONLY · %s", m->ro.name);
+        }
     } else if (v == PSK_VIEW_LIVE && m->c.kdrop + m->c.ifdrop > 0) {
         char n[32];
 

@@ -89,16 +89,11 @@ static uint32_t host32(const struct ppc_pcap_reader *r, uint32_t v)
     return r->swapped ? sw32(v) : v;
 }
 
-int ppc_pcap_open(struct ppc_pcap_reader *r, const char *path)
+/* The header of an open stream: magic, link type, the record buffer. */
+static int open_stream(struct ppc_pcap_reader *r)
 {
     uint32_t h[6];
 
-    memset(r, 0, sizeof(*r));
-    r->f = fopen(path, "rb");
-    if (!r->f) {
-        snprintf(r->err, sizeof(r->err), "cannot open: %s", strerror(errno));
-        return -1;
-    }
     if (fread(h, 4, 6, r->f) != 6) {
         snprintf(r->err, sizeof(r->err), "not a capture file: shorter than its header");
         goto fail;
@@ -128,6 +123,31 @@ fail:
     fclose(r->f);
     r->f = NULL;
     return -1;
+}
+
+int ppc_pcap_open(struct ppc_pcap_reader *r, const char *path)
+{
+    memset(r, 0, sizeof(*r));
+    r->f = fopen(path, "rb");
+    if (!r->f) {
+        snprintf(r->err, sizeof(r->err), "cannot open: %s", strerror(errno));
+        return -1;
+    }
+    return open_stream(r);
+}
+
+int ppc_pcap_open_fd(struct ppc_pcap_reader *r, int fd)
+{
+    memset(r, 0, sizeof(*r));
+    r->f = fd >= 0 ? fdopen(fd, "rb") : NULL;
+    if (!r->f) {
+        snprintf(r->err, sizeof(r->err), "cannot read: %s", fd >= 0 ? strerror(errno) : "no file");
+        if (fd >= 0) {
+            close(fd);
+        }
+        return -1;
+    }
+    return open_stream(r);
 }
 
 int ppc_pcap_next(struct ppc_pcap_reader *r, struct ppc_frame *out)

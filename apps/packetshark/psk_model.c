@@ -36,6 +36,9 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms)
     /* a new helper: Ethernet's words until its medium line says otherwise */
     m->air = false;
     memset(&m->plan, 0, sizeof(m->plan));
+    m->reopening = false; /* R5: the app says so when this helper reopens a file */
+    m->reopened = false;
+    memset(&m->ro, 0, sizeof(m->ro));
     psk_class_legend(false);
     psk_model_clear_packets(m);
 }
@@ -460,6 +463,12 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
                      e->u.saved.phase == PPC_SAVE_FAIL ? e->u.saved.name : "io");
         }
         return PSK_CHANGED_SAVE;
+    case PPC_EVT_REOPENED:
+        /* R5: only a name the helper could have made (the parser checked
+         * it); the figures are the record's, already checked by the helper */
+        m->reopened = true;
+        m->ro = e->u.reopened;
+        return PSK_CHANGED_REOPEN | PSK_CHANGED_STATE;
     case PPC_EVT_SAVED:
         m->save_packets = e->u.saved.packets;
         m->save_total = e->u.saved.total;

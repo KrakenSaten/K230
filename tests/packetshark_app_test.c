@@ -1266,12 +1266,12 @@ static void capture_journey(void)
           shown("Saved captures") && containing_in(psk_app_part(app_priv, "save0"), "capture-") != NULL &&
               containing_in(psk_app_part(app_priv, "save0"), "B · JUST NOW") != NULL);
     shot("m8-saved-list");
-    tap_obj(psk_app_part(app_priv, "save0"));
+    tap_obj(((struct psk_app *)app_priv)->ss_del[0]); /* R5: DELETE beside OPEN */
     CHECK("a tap asks before deleting", shown("Delete this capture?") && containing_in(app_body, "cannot be undone"));
     CHECK("R1.0: and that its session record goes with it", containing_in(app_body, "with its session record") != NULL);
     tap("KEEP");
     CHECK("KEEP deletes nothing", saved_files() == 2 && !shown("Delete this capture?"));
-    tap_obj(psk_app_part(app_priv, "save0"));
+    tap_obj(((struct psk_app *)app_priv)->ss_del[0]); /* R5: DELETE beside OPEN */
     tap_last("DELETE");
     pump(200);
     CHECK("DELETE removes the file, its record and the row",
@@ -3749,6 +3749,34 @@ static lv_obj_t *finding_row(const char *title)
     return l ? clickable_of(l) : NULL;
 }
 
+/* A finding by its title, as a finger opens it: its row, or - once the
+ * capture has found more warnings than the page has rows (R4: eight, then
+ * AND n MORE) and this one is past them - its sheet, as the row opens it. */
+static void open_finding(const char *title, const struct ppc_evt_net_event *seen)
+{
+    lv_obj_t *r = finding_row(title);
+    const struct psk_model *m = app()->model;
+    uint32_t i;
+
+    if (r) {
+        tap_obj(r);
+        return;
+    }
+    if (seen && seen->kind) {
+        /* the very finding opened before, as its row would open it */
+        app()->ds_event = *seen;
+        psk_dsheet_show(app(), PSK_DIAG_FINDING);
+        return;
+    }
+    for (i = 0; i < m->net.nevents; i++) {
+        if (strcmp(psk_net_event_title(m->net.evt[i].kind), title) == 0) {
+            app()->ds_event = m->net.evt[i];
+            psk_dsheet_show(app(), PSK_DIAG_FINDING);
+            return;
+        }
+    }
+}
+
 static void m12(bool portrait)
 {
     struct psk_app *a;
@@ -3756,6 +3784,7 @@ static void m12(bool portrait)
     char sum[96];
     char b[64];
     uint32_t seq;
+    struct ppc_evt_net_event two_macs;
     int64_t poll = 0;
     int64_t frame = 0;
     unsigned sev;
@@ -3764,6 +3793,7 @@ static void m12(bool portrait)
     int ok;
     int bad;
 
+    memset(&two_macs, 0, sizeof(two_macs));
     setenv("POCKETOS_CAPTURE_SOURCE", "synth:2000:1", 1);
     app_start();
     a = app();
@@ -3873,6 +3903,7 @@ static void m12(bool portrait)
          containing_in(a->dsheet, "EVIDENCE") && containing_in(a->dsheet, "OPEN") && containing_in(a->dsheet, "LIST") &&
          containing_in(a->dsheet, "Passive: nothing was sent to check");
     CHECK("a finding opens its sheet: what was seen, what it may mean, its evidence, and how far to trust it", ok);
+    two_macs = a->ds_event; /* the same finding, should its row later be past the page's eight */
     CHECK("nothing in the finding's sheet is clipped or broken", dots_wrapped(a->dsheet) == 0);
     shot("m12-finding");
     seq = a->insp_shown;
@@ -3887,7 +3918,7 @@ static void m12(bool portrait)
     CHECK("R4: Back again closes the sheet: NETWORK as it was left",
           app_packetshark.back(app_priv) == 1 && !psk_dsheet_shown(a) && psk_net_shown(a) &&
               !lv_obj_has_flag(net_page(), LV_OBJ_FLAG_HIDDEN));
-    tap_obj(finding_row("TWO MACS CLAIM ONE ADDRESS"));
+    open_finding("TWO MACS CLAIM ONE ADDRESS", &two_macs);
     pump(150);
     tap_obj(clickable_of(containing_in(a->dsheet, "ARP PACKETS OF 192.0.2.77")));
     pump(300);
@@ -4074,7 +4105,7 @@ static void m12(bool portrait)
     pump(900);
     seq = a->insp_shown;
     ok = m->state == PPC_STATE_STOPPED && psk_net_shown(a) && a->nv_nfinds > 0;
-    tap_obj(finding_row("SECOND DHCP SERVER ANSWERING"));
+    open_finding("SECOND DHCP SERVER ANSWERING", NULL);
     pump(150);
     ok = ok && psk_dsheet_shown(a) && containing_in(a->dsheet, "DHCP answers came from 192.0.2.254") &&
          containing_in(a->dsheet, "Not proof of a fault");
@@ -5508,6 +5539,195 @@ static void r4(bool portrait)
     CHECK("R4: the captures folder is empty again", saved_files() == 0);
 }
 
+/* ---- R5: a saved capture reopened (ADR-016 amendment 6, proposed) ------------------------ *
+ *
+ * A capture saved through the app; the saved captures' OPEN and DELETE;
+ * OPEN reopens it as a stopped capture of the file's packets with its
+ * record read; the header, the banner and the summary say it is a file and
+ * what it holds; no SAVE, no MARK, nothing to a companion; NETWORK,
+ * PACKETS and INSPECT work on it; CLOSE asks nothing and leaves both files
+ * as they were; without its record it says what is not known; FULL is said
+ * in the warning tone; a damaged file is refused on setup with why. */
+
+static bool wait_reopened(int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    while (mono_ms() < end) {
+        if (app()->model->reopened && app()->model->state == PPC_STATE_STOPPED) {
+            return true;
+        }
+        pump(20);
+    }
+    return false;
+}
+
+static int saved_index(const char *name)
+{
+    int i;
+
+    for (i = 0; i < app()->nsaves; i++) {
+        if (strcmp(app()->saves[i].name, name) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool file_as(const char *name, const struct stat *was)
+{
+    char path[600];
+    struct stat sb;
+
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, name);
+    return stat(path, &sb) == 0 && sb.st_size == was->st_size && sb.st_mtime == was->st_mtime &&
+           (sb.st_mode & 0777) == (was->st_mode & 0777);
+}
+
+static void r5(bool portrait)
+{
+    struct psk_app *a;
+    struct psk_model *m;
+    char pcap[PPC_SAVE_NAME];
+    char json[PPC_SAVE_NAME];
+    char path[600];
+    struct stat sp;
+    struct stat sj;
+    uint32_t packets;
+    int k;
+    int ok;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:2000:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(2500);
+    psk_do(a, PSK_ACT_STOP);
+    wait_for("STOPPED", 2000);
+    tap("SAVE");
+    tap_last("SAVE");
+    wait_for("SAVED · ", 5000);
+    pump(300);
+    snprintf(pcap, sizeof(pcap), "%s", m->save_name);
+    ppc_record_name_of(pcap, json, sizeof(json));
+    packets = m->save_packets;
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, pcap);
+    ok = stat(path, &sp) == 0;
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, json);
+    ok = ok && stat(path, &sj) == 0;
+    CHECK("R5: a capture and its record saved to reopen", ok && packets > 0);
+    psk_do(a, PSK_ACT_NEW);
+    pump(100);
+    psk_sheet_answer(a, true);
+    pump(800);
+    psk_ssheet_show(a);
+    pump(200);
+    k = saved_index(pcap);
+    CHECK("R5: each saved capture offers OPEN and DELETE",
+          k >= 0 && a->ss_open[k] && containing_in(a->ss_open[k], "OPEN") && containing_in(a->ss_del[k], "DELETE") &&
+              target_ok(a->ss_open[k], 56, "OPEN"));
+    shot("r5-saved");
+    tap_obj(k >= 0 ? a->ss_open[k] : NULL);
+    ok = wait_reopened(6000);
+    CHECK("R5: OPEN reopens it: a stopped capture of the file's packets, its record read and its own",
+          ok && m->ro.rec == 1 && m->ro.version == 2 && strcmp(m->ro.name, pcap) == 0 && m->c.seen == packets &&
+              !psk_ssheet_shown(a));
+    pump(400);
+    CHECK("R5: the header says a saved capture is reopened", hint_is("REOPENED · SAVED CAPTURE"));
+    CHECK("R5: the banner names the file and says HEADERS ONLY",
+          containing_in(app_body, "REOPENED · HEADERS ONLY · ") != NULL);
+    ok = summary_on() && summary_says(PSK_SUM_RECORD, "RECORD READ (SCHEMA 2)") &&
+         summary_says(PSK_SUM_LIMITS, "REOPENED FROM A FILE") && summary_says(PSK_SUM_COVERAGE, "PACKETS IN THE FILE") &&
+         summary_says(PSK_SUM_DURATION, "STOPPED BY YOU");
+    CHECK("R5: the summary takes how it was made and seen from the record", ok);
+    CHECK("R5: no SAVE and no MARK; CLOSE in DISCARD's place",
+          !shown("SAVE") && !part_shown("mark") && shown("CLOSE") && !psk_key(a, 'm') && !psk_mark_offered(a));
+    CHECK("R5: a companion is told of no capture", remote_is("idle", "none"));
+    shot("r5-reopened");
+
+    /* NETWORK, PACKETS and INSPECT on the file */
+    tap_obj(part("tab3"));
+    pump(200);
+    wait_net(2500);
+    CHECK("R5: NETWORK reads the file's network", psk_net_shown(a) && m->have_net_lists && m->net.nhosts > 0);
+    tap_obj(part("tab1"));
+    pump(300);
+    ok = wait_rows(2000);
+    tap_obj(part("row0"));
+    CHECK("R5: PACKETS lists it, and a packet opens in INSPECT", ok && wait_packet(0, 1500) && psk_inspect_visible(a));
+    if (!a->wide) {
+        app_packetshark.back(app_priv);
+    }
+    app_packetshark.back(app_priv);
+    pump(100);
+
+    /* FULL said in the warning tone (the record's keep, as the helper read it) */
+    m->ro.keep = PPC_KEEP_FULL;
+    psk_live_paint(a, PSK_CHANGED_STATE);
+    pump(60);
+    CHECK("R5: a FULL capture is said to be one, in the warning tone",
+          containing_in(app_body, "! REOPENED FULL CAPTURE: PAYLOAD, AS SAVED") != NULL);
+    m->ro.keep = PPC_KEEP_HEADERS;
+
+    /* CLOSE: nothing asked, nothing lost */
+    psk_select_tab(a, PSK_TAB_LIVE);
+    tap("CLOSE");
+    pump(800);
+    CHECK("R5: CLOSE asks nothing and returns to setup", a->sheet_kind == PSK_SHEET_NONE && shown("START CAPTURE") &&
+                                                           !psk_reopened(a));
+    CHECK("R5: both files are as they were", file_as(pcap, &sp) && file_as(json, &sj));
+
+    /* Without its record */
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, json);
+    unlink(path);
+    psk_ssheet_show(a);
+    pump(200);
+    k = saved_index(pcap);
+    tap_obj(k >= 0 ? a->ss_open[k] : NULL);
+    ok = wait_reopened(6000);
+    pump(300);
+    CHECK("R5: without its record it opens, and says what is not known",
+          ok && m->ro.rec == 0 && summary_says(PSK_SUM_RECORD, "! NO RECORD BESIDE IT") &&
+              summary_says(PSK_SUM_COVERAGE, "NOT KNOWN WITHOUT ITS RECORD") &&
+              containing_in(app_body, "! REOPENED WITHOUT ITS RECORD: IT MAY HOLD PAYLOAD") != NULL);
+    shot("r5-norecord");
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(800);
+
+    /* A damaged file */
+    snprintf(path, sizeof(path), "%s/capture-20200101-000001.pcap", captures_dir);
+    {
+        FILE *f = fopen(path, "wb");
+
+        if (f) {
+            fputs("not a capture, not at all, and long enough to be read as one", f);
+            fclose(f);
+        }
+        chmod(path, 0600);
+    }
+    psk_ssheet_show(a);
+    pump(200);
+    k = saved_index("capture-20200101-000001.pcap");
+    tap_obj(k >= 0 ? a->ss_open[k] : NULL);
+    {
+        int64_t end = mono_ms() + 4000;
+
+        while (mono_ms() < end && !a->notice[0]) {
+            pump(20);
+        }
+    }
+    pump(300);
+    CHECK("R5: a damaged file is refused on setup, saying why, and nothing of it shown",
+          strstr(a->notice, "NOT REOPENED: THE FILE IS DAMAGED") != NULL && shown("START CAPTURE") && !m->reopened);
+    shot("r5-refused");
+    (void)portrait;
+    app_stop();
+    CHECK("R5: closing leaves no helper", no_child());
+    clear_saved();
+}
+
 int main(void)
 {
     lv_indev_t *finger;
@@ -5627,6 +5847,7 @@ int main(void)
     back_reach(true);
     m12(true);
     r4(true);
+    r5(true);
     n1(true);
     faults();
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
@@ -5642,6 +5863,7 @@ int main(void)
     back_reach(false);
     m12(false);
     r4(false);
+    r5(false);
     n1(false);
     shot_orientation = "portrait";
     use_display(POS_ROTATION_0);

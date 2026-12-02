@@ -546,7 +546,7 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 9 (R1.0 adds the session record's line; AIR was 8)", PPC_PROTO_VERSION == 9);
+    check("protocol 10 (R5 adds reopen; R1.0 brought the record line, AIR 8)", PPC_PROTO_VERSION == 10);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);

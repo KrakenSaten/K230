@@ -66,6 +66,7 @@ enum psk_exit {
 #define PSK_CHANGED_MEDIUM 0x40000u /* the capture said what it is: Ethernet-framed or AIR (protocol 8) */
 #define PSK_CHANGED_AIR 0x80000u    /* AIR's totals */
 #define PSK_CHANGED_AIRLIST 0x100000u /* AIR's access points, stations and channels arrived whole */
+#define PSK_CHANGED_REOPEN 0x200000u /* a saved capture was read to its end, and what its record said (R5) */
 
 /* The inspector's packet, as text (M6). */
 struct psk_layer {
@@ -230,6 +231,13 @@ struct psk_model {
     uint64_t rec_bytes;
     char rec_name[PPC_SAVE_NAME];
     char rec_fail[16];
+
+    /* R5: a saved capture reopened - this helper replays it read-only;
+     * reopened once it has been read to its end, with what its record said
+     * (protocol 10, `reopened`) */
+    bool reopening;
+    bool reopened;
+    struct ppc_evt_reopened ro;
 
     /* the DNS and TCP diagnosis (M11.1): the helper's last diag line */
     bool have_diag;

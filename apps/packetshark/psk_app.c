@@ -202,6 +202,7 @@ static void start_capture(struct psk_app *a)
         return;
     }
     a->notice[0] = '\0';
+    a->reopen_name[0] = '\0';
     if (psk_session_active(a->session)) {
         /* A spent helper (a stopped capture) is never reused: a helper
          * captures once (ADR-016 rule 17). */
@@ -233,6 +234,14 @@ static const char *refusal(const char *code)
         { "nobackend", "THIS BUILD CANNOT CAPTURE LIVE TRAFFIC" },
         { "filter", "THE CAPTURE FILTER WAS REFUSED" },
         { "nomem", "NOT ENOUGH MEMORY FOR THE CAPTURE" },
+        /* R5: a saved capture that is not reopened, and why */
+        { "nofile", "THE SAVED CAPTURE IS NOT THERE" },
+        { "unsafe", "NOT REOPENED: NOT A PLAIN FILE ONLY PACKETSHARK MAY WRITE" },
+        { "notours", "NOT REOPENED: NOT A FILE PACKETSHARK SAVED" },
+        { "toolarge", "NOT REOPENED: LARGER THAN A SAVED CAPTURE CAN BE" },
+        { "badfile", "NOT REOPENED: THE FILE IS DAMAGED, CUT SHORT OR NOT A CAPTURE" },
+        { "nodir", "THE CAPTURES FOLDER CANNOT BE USED" },
+        { "badarg", "NOT REOPENED: NOT A SAVED CAPTURE'S NAME" },
     };
     unsigned i;
 
@@ -998,11 +1007,24 @@ static void ev_poll(struct psk_app *a)
 
 /* What the poll brought, beyond painting. */
 static void start_failed(struct psk_app *a);
+static void back_to_setup(struct psk_app *a);
 
 static void react(struct psk_app *a, unsigned changed)
 {
     struct psk_model *m = a->model;
 
+    if (a->pending_start && m->hello && m->state == PPC_STATE_IDLE && a->reopen_name[0]) {
+        /* R5: a saved capture, by its name, instead of an interface */
+        a->pending_start = false;
+        a->run_full = false;
+        a->run_limit_s = 0;
+        if (psk_session_reopen(a->session, a->reopen_name) != 0) {
+            snprintf(a->notice, sizeof(a->notice), "THE SAVED CAPTURE COULD NOT BE REOPENED");
+            a->starting = false;
+            a->reopen_name[0] = '\0';
+            psk_session_discard(a->session);
+        }
+    }
     if (a->pending_start && m->hello && m->state == PPC_STATE_IDLE) {
         const struct psk_iface *f = a->sel >= 0 ? &a->ifs[a->sel] : NULL;
 
@@ -1036,6 +1058,17 @@ static void react(struct psk_app *a, unsigned changed)
         reset_list(a);
         send_view(a);
     }
+    if ((changed & PSK_CHANGED_ERROR) && !a->starting && a->reopen_name[0] && strcmp(m->err_code, "badfile") == 0) {
+        /* R5: the file was cut short or damaged part of the way: rejected,
+         * nothing of it offered as whole; back to setup, saying why */
+        snprintf(a->notice, sizeof(a->notice), "%s", refusal(m->err_code));
+        LOG_WARN("packetshark: a saved capture was rejected (badfile)");
+        a->reopen_name[0] = '\0';
+        psk_session_discard(a->session);
+        a->discarding = psk_session_active(a->session);
+        back_to_setup(a);
+        return;
+    }
     if ((changed & PSK_CHANGED_ERROR) && a->starting) {
         /* The helper refused to start: say why on the setup screen and let
          * the idle helper go. */
@@ -1052,6 +1085,7 @@ static void react(struct psk_app *a, unsigned changed)
         }
         LOG_WARN("packetshark: capture refused (%s)", m->err_code);
         a->starting = false;
+        a->reopen_name[0] = '\0';
         a->pending_start = false;
         start_failed(a);
         psk_session_discard(a->session);
@@ -1215,8 +1249,11 @@ static void log_cost(struct psk_app *a)
  * them): the error panel, a capture, or setup. */
 static void remote_figures(const struct psk_app *a, struct psk_remote_figures *f)
 {
-    enum psk_remote_phase phase =
-        a->failed_view ? PSK_REMOTE_ENDED : psk_capture_present(a) ? PSK_REMOTE_CAPTURE : PSK_REMOTE_IDLE;
+    /* R5: a reopened capture is local and offline: a listener is told of
+     * none (ADR-016 amendment 6, proposed). */
+    enum psk_remote_phase phase = a->failed_view                                ? PSK_REMOTE_ENDED
+                                  : psk_capture_present(a) && !psk_reopened(a) ? PSK_REMOTE_CAPTURE
+                                                                              : PSK_REMOTE_IDLE;
 
     psk_remote_take(a->model, phase, a->run_full, a->run_limit_s, a->by_companion, f);
     if (f->state == PSK_RS_IDLE && a->req_outcome) {
@@ -1489,6 +1526,9 @@ void psk_option(struct psk_app *a, int which)
 
 static void back_to_setup(struct psk_app *a)
 {
+    a->reopen_name[0] = '\0';
+    a->model->reopening = false; /* R5: the file is closed; the helper goes on its own */
+    a->model->reopened = false;
     psk_saves_refresh(a);
     a->failed_view = false;
     a->starting = false;
@@ -1501,6 +1541,58 @@ static void back_to_setup(struct psk_app *a)
         a->limit_idx = LIMIT_DEFAULT;
     }
     read_ifaces(a);
+    psk_live_paint(a, PSK_CHANGED_STATE);
+}
+
+/* ---- reopening a saved capture (R5) ---------------------------------------------------------- *
+ *
+ * OPEN on a saved capture starts a new helper and asks it to replay the
+ * file by its name (`reopen`, protocol 10); the helper checks it, confines
+ * itself and reads it to its end, then says what its record held. The app
+ * shows it as a stopped capture: LIVE's summary from the record, NETWORK,
+ * PACKETS and INSPECT from the packets. Nothing is written (no SAVE), no
+ * mark is taken, nothing is said to a companion, and closing it confirms
+ * nothing: the file stays as it was. */
+
+bool psk_reopened(const struct psk_app *a)
+{
+    return a->reopen_name[0] != '\0' || a->model->reopening || a->model->reopened;
+}
+
+static void close_reopened(struct psk_app *a)
+{
+    psk_session_discard(a->session);
+    a->discarding = psk_session_active(a->session);
+    back_to_setup(a);
+}
+
+void psk_reopen(struct psk_app *a, int index)
+{
+    struct psk_session_config cfg = { NULL, NULL };
+    char err[128];
+
+    if (index < 0 || index >= a->nsaves || !ppc_save_name_ok(a->saves[index].name) || a->starting ||
+        psk_capture_present(a)) {
+        return;
+    }
+    psk_ssheet_hide(a);
+    a->notice[0] = '\0';
+    if (psk_session_active(a->session)) {
+        psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
+    }
+    if (psk_session_start(a->session, &cfg, psk_now(), err, sizeof(err)) != 0) {
+        LOG_WARN("packetshark: could not start the helper: %s", err);
+        snprintf(a->notice, sizeof(a->notice), "THE CAPTURE HELPER COULD NOT START");
+        psk_live_paint(a, PSK_CHANGED_STATE);
+        return;
+    }
+    psk_model_helper_started(a->model, psk_now());
+    a->model->reopening = true;
+    snprintf(a->reopen_name, sizeof(a->reopen_name), "%s", a->saves[index].name);
+    a->keep = PPC_KEEP_HEADERS;
+    a->starting = true;
+    a->pending_start = true;
+    LOG_INFO("packetshark: reopening a saved capture");
     psk_live_paint(a, PSK_CHANGED_STATE);
 }
 
@@ -1571,11 +1663,19 @@ void psk_do(struct psk_app *a, enum psk_action act)
         capture_command(a, act);
         return;
     case PSK_ACT_DISCARD:
+        if (psk_reopened(a)) {
+            close_reopened(a); /* the file stays: nothing to confirm */
+            return;
+        }
         psk_sheet_show(a, PSK_SHEET_DISCARD);
         return;
     case PSK_ACT_NEW:
         if (a->failed_view || !psk_model_has_packets(a->model)) {
             back_to_setup(a);
+            return;
+        }
+        if (psk_reopened(a)) {
+            close_reopened(a);
             return;
         }
         psk_sheet_show(a, PSK_SHEET_NEW);
@@ -1592,7 +1692,7 @@ void psk_do(struct psk_app *a, enum psk_action act)
         }
         return;
     case PSK_ACT_SAVE:
-        if (a->model->state == PPC_STATE_STOPPED && a->model->save != PSK_SAVE_RUNNING) {
+        if (a->model->state == PPC_STATE_STOPPED && a->model->save != PSK_SAVE_RUNNING && !psk_reopened(a)) {
             psk_sheet_show(a, PSK_SHEET_SAVE);
         }
         return;
@@ -2170,7 +2270,7 @@ static int psk_back(void *priv)
         psk_select_tab(a, PSK_TAB_LIVE);
         return 1;
     }
-    if (psk_model_has_packets(a->model) && !a->discarding && !a->failed_view) {
+    if (psk_model_has_packets(a->model) && !a->discarding && !a->failed_view && !psk_reopened(a)) {
         psk_sheet_show(a, PSK_SHEET_LEAVE);
         return 1;
     }

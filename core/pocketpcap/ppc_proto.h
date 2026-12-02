@@ -202,7 +202,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 9
+#define PPC_PROTO_VERSION 10 /* R5: reopen, reopened */
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -281,6 +281,7 @@ enum ppc_cmd_kind {
     PPC_CMD_EVID, /* N1.0 */
     PPC_CMD_INTEL, /* N1.2 */
     PPC_CMD_AIR,   /* protocol 8 */
+    PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
 };
 
 /* ---- AIR's channel plan (protocol 8; ADR-016 amendment 4, rule 28) ----------------- */
@@ -331,6 +332,7 @@ enum ppc_anchor {
 struct ppc_cmd {
     enum ppc_cmd_kind kind;
     char iface[PPC_IFACE_MAX];
+    char name[48];     /* reopen (R5): the saved capture's name */
     uint8_t keep;      /* enum ppc_keep */
     uint8_t promisc;
     uint8_t cfilter;   /* enum ppc_cfilter */
@@ -451,6 +453,7 @@ enum ppc_evt_kind {
     PPC_EVT_AIR_CH,
     PPC_EVT_AIR_END,   /* u.air_head (req only) */
     PPC_EVT_RECORD,    /* protocol 9: u.saved (phase PPC_SAVE_DONE or PPC_SAVE_FAIL, bytes, name) */
+    PPC_EVT_REOPENED,  /* protocol 10: u.reopened */
 };
 
 #define PPC_FIELD_NAME 24
@@ -460,6 +463,29 @@ enum ppc_evt_kind {
 #define PPC_ASCII_TEXT 12
 #define PPC_MARK_BUCKETS 64u
 #define PPC_SAVE_NAME 48
+
+/* A saved capture reopened (protocol 10, R5): which file, what became of its
+ * session record, and the record's figures when it was taken (all 0 and
+ * unknown otherwise). Sent once the file has been read to its end. */
+#define PPC_REOPEN_KEEP_UNKNOWN 0xffu
+struct ppc_evt_reopened {
+    char name[PPC_SAVE_NAME];   /* "capture-X.pcap" */
+    uint8_t rec;                /* enum ppc_rr (ppc_reread.h) */
+    uint8_t version;            /* the record's schema_version, 0 when none */
+    uint8_t keep;               /* enum ppc_keep, or PPC_REOPEN_KEEP_UNKNOWN */
+    uint8_t air;                /* the record says AIR */
+    uint8_t losses_known;
+    uint8_t stopped_by;         /* enum ppc_reason */
+    uint64_t frames_lost;
+    uint64_t counted_only;
+    uint64_t held;
+    uint64_t records_expired;
+    uint64_t bytes_expired;
+    uint32_t marks;
+    uint64_t duration_ms;
+    char started_utc[24];       /* "2026-12-01T10:00:00Z" or "" */
+    char iface[PPC_IFACE_MAX];  /* a plain name or "" */
+};
 
 /* SAVE's phases (the `saved` line). */
 enum ppc_save_phase { PPC_SAVE_RUN = 0, PPC_SAVE_DONE, PPC_SAVE_FAIL };
@@ -1013,6 +1039,7 @@ struct ppc_evt {
             uint64_t bytes;
             char name[PPC_SAVE_NAME]; /* the file's name, or the failure's code */
         } saved;
+        struct ppc_evt_reopened reopened;
         struct ppc_diag diag;
         struct ppc_net_totals net;
         uint32_t net_req;
@@ -1111,6 +1138,9 @@ int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_
                          uint64_t bytes, const char *name);
 /* The session record's outcome (protocol 9): written (name) or not (code). */
 int ppc_evt_format_record(char *buf, size_t n, int written, uint64_t bytes, const char *name);
+/* R5 (protocol 10): `reopen <name>`, and its answer. */
+int ppc_cmd_format_reopen(char *buf, size_t n, const char *name);
+int ppc_evt_format_reopened(char *buf, size_t n, const struct ppc_evt_reopened *r);
 /* A saved capture's name as the helper makes it: "capture-" then digits
  * and dashes, ".pcap"; nothing else is ever shown or deleted. */
 int ppc_save_name_ok(const char *name);

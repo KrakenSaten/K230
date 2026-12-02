@@ -39,6 +39,11 @@ struct psk_sum_setup {
     bool full;          /* stored bytes FULL */
     unsigned cfilter;   /* enum ppc_cfilter the capture was started with */
     bool simulated;     /* a synthetic or replayed source */
+    /* R5: a saved capture reopened; ro is what its record said once the
+     * file has been read (NULL until then). How it was seen comes from the
+     * record, never from the replay, which loses nothing of a file. */
+    bool reopened;
+    const struct ppc_evt_reopened *ro;
 };
 
 struct psk_sum {
@@ -49,6 +54,10 @@ struct psk_sum {
 
 /* The lines of a stopped (or saving) capture. */
 void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struct psk_sum *out);
+
+/* What became of a reopened capture's record (R5), as words: "RECORD READ
+ * (SCHEMA 2)", "NO RECORD", "RECORD OF ANOTHER CAPTURE", ... */
+const char *psk_reopen_record_text(unsigned rec, unsigned version, char *buf, size_t buflen);
 
 /* Why a session record was not written, as a sentence in upper case. */
 const char *psk_record_fail_text(const char *code);
