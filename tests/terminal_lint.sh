@@ -21,7 +21,7 @@ check "and its portal icon is in the manifest" \
     "$(grep -q 'ui/assets/doors/icon-terminal.bin' ui/assets/doors/MANIFEST.txt && [ -s ui/assets/doors/icon-terminal.bin ] &&
        echo 1 || echo 0)"
 check "the shell builds every Terminal source" \
-    "$(for f in terminal_app term_session term_screen term_keys term_pty; do
+    "$(for f in terminal_app term_session term_screen term_keys term_clip term_pty; do
            grep -q "apps/terminal/$f.c" ui/shell/CMakeLists.txt || { echo 0; exit; }; done; echo 1)"
 
 # One place starts processes, and it is the PTY's.
@@ -42,8 +42,8 @@ check "the end is seen without reaping, so the session id stays reserved" \
 
 # Nothing on the LVGL thread's path waits, except the bounded close.
 hits=$(grep -nE '\b(sleep|usleep|nanosleep|poll|select|pause)\s*\(|waitpid\([^)]*, 0\)' \
-           $T/terminal_app.c $T/term_session.c $T/term_screen.c $T/term_keys.c)
-check "the app, the session, the screen and the keys never wait" "$([ -z "$hits" ] && echo 1 || echo 0)"
+           $T/terminal_app.c $T/term_session.c $T/term_screen.c $T/term_keys.c $T/term_clip.c)
+check "the app, the session, the screen, the keys and the clipboard never wait" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits"
 check "the screen allocates only in its init" \
     "$([ "$(grep -cE '\b(malloc|calloc|realloc)\(' $T/term_screen.c)" = "1" ] && echo 1 || echo 0)"
@@ -65,10 +65,27 @@ check "the Doors shell ends the session on its way out" \
     "$(grep -q '\.shutdown = terminal_shutdown' $T/terminal_app.c && grep -q 'apps\[i\]->shutdown()' ui/shell/shell.c &&
        echo 1 || echo 0)"
 
+# Nothing pasted can press Enter (TERMINAL.md): text reaches the PTY from the
+# app only as keys or through the one call that takes sanitised text, and the
+# app sanitises on that path.
+check "pasted text goes down the PTY only through term_session_text" \
+    "$([ "$(grep -c 'term_session_text(' $T/terminal_app.c)" = "1" ] &&
+       awk '/^static void paste_send\(/,/^}/' $T/terminal_app.c | grep -q 'term_session_text(' && echo 1 || echo 0)"
+check "and only after term_clip_sanitize joined it into one line" \
+    "$(awk '/^static void paste_send\(/,/^}/' $T/terminal_app.c |
+       grep -q 'term_clip_sanitize(str, n, true' && echo 1 || echo 0)"
+check "the clipboard code allocates nothing and starts nothing" \
+    "$([ -z "$(grep -nE '\b(malloc|calloc|realloc|open|write|read)\(' $T/term_clip.c)" ] && echo 1 || echo 0)"
+# The palettes are the theme engine's (tests/style_lint.sh): the app names
+# none of their colours.
+check "the Terminal's palettes live in the theme engine" \
+    "$(grep -q 'term_palettes\[POS_TERM_PALETTE_COUNT\]' ui/pocketui/pos_styles.c &&
+       ! grep -qE '0x[0-9a-fA-F]{6}\b' $T/terminal_app.c && echo 1 || echo 0)"
+
 check "make test runs the Terminal suites and this lint" \
     "$(grep -q 'TERMINAL_TEST_RUN' Makefile && grep -q 'bash tests/terminal_lint.sh' Makefile && echo 1 || echo 0)"
 check "the test binaries are ignored" \
-    "$(for b in term_screen_test term_keys_test term_session_test; do
+    "$(for b in term_screen_test term_keys_test term_clip_test term_session_test; do
            grep -qx "/tests/$b" .gitignore || { echo 0; exit; }; done; echo 1)"
 
 echo "terminal_lint: $failed failure(s)"

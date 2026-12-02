@@ -154,6 +154,90 @@ lv_color_t pos_cards_color(enum pos_cards_ink ink)
     return lv_color_hex(pos_cards_rgb(ink));
 }
 
+/* ---- the Terminal's palettes (pos_styles.h) ------------------------------ */
+
+static const struct {
+    const char *id;
+    const char *name;
+    uint32_t ink[POS_TERM_INK_COUNT];
+} term_palettes[POS_TERM_PALETTE_COUNT] = {
+    [POS_TERM_PALETTE_DOORS] = { "doors", "DOORS", { 0 } }, /* the theme's: term_doors_ink() */
+    /* P1 phosphor: a soft green that is easy to read for hours, not the
+     * saturated #33ff66 of a film prop. */
+    [POS_TERM_PALETTE_GREEN] = { "green", "GREEN",
+        { 0x2a5a3a, 0xff7468, 0x3ddc6e, 0xd7e35a, 0x58b9e0, 0xcf98ee, 0x4fe0c0, 0xa9e8bd,
+          0x5c9370, 0xff9a90, 0x8dffae, 0xf0f58a, 0x8cd6f2, 0xe0b8f8, 0x8af5dc, 0xe6ffee,
+          0x62f08e, 0x000000, 0x8dffae, 0x001a08, 0x1b5230, 0x0f2417 } },
+    /* P3 phosphor: amber. */
+    [POS_TERM_PALETTE_AMBER] = { "amber", "AMBER",
+        { 0x5e4420, 0xff7663, 0xb9d466, 0xffd24a, 0x7cbbe0, 0xeaa0d4, 0x7fd6c2, 0xf0cf9a,
+          0x9a7440, 0xff9a8a, 0xd4ea8a, 0xffe27a, 0xa4d2ee, 0xf4bfe5, 0xa8e8d8, 0xfff1d6,
+          0xffb454, 0x000000, 0xffc978, 0x1f1200, 0x5a3b10, 0x261a08 } },
+    /* Paper white: greys, with the ANSI colours as quiet tints of
+     * themselves - told apart, never loud. */
+    [POS_TERM_PALETTE_MONO] = { "mono", "MONO",
+        { 0x4a4a4a, 0xe39a94, 0xa9cfae, 0xd8cf9f, 0xa3bbdc, 0xcbacd6, 0x9fcfd0, 0xc4c4c4,
+          0x808080, 0xf2b8b3, 0xc6e8ca, 0xefe7ba, 0xc0d1ee, 0xdfc6e8, 0xbfe7e8, 0xffffff,
+          0xe8e8e8, 0x000000, 0xffffff, 0x000000, 0x3c3c3c, 0x1c1c1c } },
+};
+
+/* DOORS: the mapping the Terminal has always drawn in. */
+static lv_color_t term_doors_ink(unsigned ink)
+{
+    static const unsigned identity[8] = { 0, 0, 3, 2, 5, 7, 4, 0 };
+
+    switch (ink) {
+    case 0: return pos_theme_color(POS_COLOR_TEXT_MUTED);
+    case 7:
+    case 8: return pos_theme_color(POS_COLOR_TEXT_SECONDARY);
+    case 15:
+    case POS_TERM_INK_FG: return pos_theme_color(POS_COLOR_TEXT_PRIMARY);
+    case POS_TERM_INK_BG: return pos_theme_color(POS_COLOR_BG);
+    case POS_TERM_INK_CURSOR: return pos_theme_color(POS_COLOR_ACCENT_PRIMARY);
+    case POS_TERM_INK_ON_CURSOR: return pos_theme_color(POS_COLOR_TEXT_ON_ACCENT);
+    case POS_TERM_INK_SELECTION:
+        return lv_color_mix(pos_theme_color(POS_COLOR_ACCENT_PRIMARY), pos_theme_color(POS_COLOR_BG), LV_OPA_30);
+    case POS_TERM_INK_DIM: return pos_theme_color(POS_COLOR_SURFACE_RAISED);
+    default:
+        if (ink < 16) {
+            lv_color_t c = pos_identity_hue(identity[ink & 7]);
+
+            return ink >= 8 ? lv_color_lighten(c, LV_OPA_30) : c;
+        }
+        return pos_theme_color(POS_COLOR_TEXT_PRIMARY);
+    }
+}
+
+lv_color_t pos_term_ink(enum pos_term_palette palette, unsigned ink)
+{
+    enum pos_mode m = pos_theme_current_mode();
+    uint32_t rgb;
+
+    if (ink >= POS_TERM_INK_COUNT) {
+        ink = POS_TERM_INK_FG;
+    }
+    if (palette <= POS_TERM_PALETTE_DOORS || palette >= POS_TERM_PALETTE_COUNT) {
+        return term_doors_ink(ink);
+    }
+    rgb = term_palettes[palette].ink[ink];
+    if (m == POS_MODE_NIGHT) {
+        rgb = pos_mix(pos_mix(rgb, 0x000000, 0.50), 0xffb060, rgb ? 0.15 : 0.0);
+    } else if (m == POS_MODE_OUTDOOR && ink != POS_TERM_INK_BG && ink != POS_TERM_INK_ON_CURSOR) {
+        rgb = pos_mix(rgb, 0xffffff, 0.15);
+    }
+    return lv_color_hex(rgb);
+}
+
+const char *pos_term_palette_id(enum pos_term_palette palette)
+{
+    return term_palettes[palette >= 0 && palette < POS_TERM_PALETTE_COUNT ? palette : 0].id;
+}
+
+const char *pos_term_palette_name(enum pos_term_palette palette)
+{
+    return term_palettes[palette >= 0 && palette < POS_TERM_PALETTE_COUNT ? palette : 0].name;
+}
+
 static void paint(lv_obj_t *obj, enum pos_paint what, lv_color_t c, lv_style_selector_t selector)
 {
     if (!obj) {

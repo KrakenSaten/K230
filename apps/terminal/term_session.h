@@ -75,6 +75,11 @@ size_t term_session_pump(struct term_session *s, size_t budget, int64_t now_ms);
  * starts a new shell and every other key is ignored. */
 void term_session_key(struct term_session *s, const struct term_key *k);
 
+/* Text, sent as typed - a paste. Only while the shell runs; an ended shell
+ * takes nothing (and is not restarted by it). The caller has made the text
+ * safe to send (term_clip_sanitize): no byte of it is looked at here. */
+void term_session_text(struct term_session *s, const char *text, size_t n);
+
 /* The screen's new size, told to the program too. */
 void term_session_resize(struct term_session *s, int cols, int rows);
 

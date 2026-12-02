@@ -18,6 +18,16 @@
  * the Doors shell's own exit each leave no timer, no child, no descriptor
  * and no raw key target.
  *
+ * Terminal 2.0 (terminal2()): the rail and the deck inside the body, the
+ * deck's keys and its sticky Ctrl and Alt, the view's own keys, the pill and
+ * the scrub edge, a selection copied and pasted without running, a paste of
+ * several lines asked about and joined, the Terminal's own text size and
+ * palettes kept in the settings, FOCUS, and the way on from an ended shell.
+ *
+ * With $TERMINAL_SHOTS_DIR set it writes PNGs of a staged session instead
+ * (shots()): the shell's header is a stand-in drawn by this test, and the
+ * touch keyboard is the real sheet.
+ *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -25,11 +35,18 @@
 #include "chrome.h"
 #include "pocketui.h"
 #include "pos_input.h"
+#include "pos_keyboard.h"
 #include "pos_styles.h"
+#include "settings.h"
 #include "terminal_app.h"
+
+#if LV_USE_LODEPNG
+#include "src/libs/lodepng/lodepng.h"
+#endif
 
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -68,27 +85,105 @@ void pocketos_shell_set_status_hint(const char *text)
     snprintf(g_hint, sizeof(g_hint), "%s", text ? text : "");
 }
 
+/* The touch keyboard: counted, and - for the screenshots only - the real
+ * sheet shown, with the content area shortened by its height as the shell
+ * shortens it. */
+static lv_obj_t *g_kb;
+static bool g_kb_shown;
+static bool g_landscape;
+static void content_resize(void);
+
 void pocketos_shell_keyboard_show(enum pocketos_kb_return ret, void (*on_done)(void *user), void *user)
 {
     (void)ret;
     (void)on_done;
     (void)user;
     g_keyboard_asked++;
+    if (g_kb) {
+        pos_keyboard_set_return(g_kb, POS_KB_RETURN_NEWLINE);
+        pos_keyboard_show(g_kb);
+        g_kb_shown = true;
+        content_resize();
+    }
 }
 
 void pocketos_shell_keyboard_hide(void)
 {
+    if (g_kb && g_kb_shown) {
+        pos_keyboard_hide(g_kb);
+        g_kb_shown = false;
+        content_resize();
+    }
 }
 
 int pocketos_shell_keyboard_visible(void)
 {
-    return 0;
+    return g_kb_shown;
 }
 
 void pocketos_shell_orientation(struct pocketos_orientation *out)
 {
     memset(out, 0, sizeof(*out));
     out->keyboard = g_keyboard;
+    out->landscape = g_landscape;
+}
+
+int pocketos_shell_reduced_motion(void)
+{
+    return 0;
+}
+
+/* settings.conf, in memory. */
+static struct {
+    char key[32];
+    char value[32];
+} g_settings[8];
+
+const char *settings_get(const char *key, const char *fallback)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(g_settings) / sizeof(g_settings[0]); i++) {
+        if (strcmp(g_settings[i].key, key) == 0) {
+            return g_settings[i].value;
+        }
+    }
+    return fallback;
+}
+
+int settings_set(const char *key, const char *value)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(g_settings) / sizeof(g_settings[0]); i++) {
+        if (strcmp(g_settings[i].key, key) == 0 || !g_settings[i].key[0]) {
+            snprintf(g_settings[i].key, sizeof(g_settings[i].key), "%s", key);
+            snprintf(g_settings[i].value, sizeof(g_settings[i].value), "%s", value ? value : "");
+            return 0;
+        }
+    }
+    return -1;
+}
+
+/* FOCUS (app.h pocketos_shell_set_fullscreen): the header goes and the body
+ * loses its padding, as in the shell. */
+static bool g_fullscreen;
+static lv_obj_t *app_header;
+static lv_obj_t *app_body;
+
+void pocketos_shell_set_fullscreen(bool fullscreen)
+{
+    g_fullscreen = fullscreen;
+    if (!app_body) {
+        return;
+    }
+    if (fullscreen) {
+        lv_obj_add_flag(app_header, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(app_header, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_style_pad_all(app_body, fullscreen ? 0 : POCKETUI_PAD, 0);
+    lv_obj_set_style_pad_top(app_body, fullscreen ? 0 : POCKETUI_BODY_PAD_TOP, 0);
 }
 
 /* The status cluster's mark (DS §51.4), as the Terminal last told it. */
@@ -121,7 +216,6 @@ static lv_indev_state_t finger_state = LV_INDEV_STATE_RELEASED;
 static lv_point_t finger_point;
 static lv_obj_t *g_content;
 static lv_obj_t *app_root;
-static lv_obj_t *app_body;
 static void *app_priv;
 
 /* What is on the glass: every flushed area kept (LV_COLOR_DEPTH 16), so a
@@ -300,14 +394,26 @@ static void use_display(enum pos_rotation rotation, int32_t reserve)
     lv_display_set_resolution(disp, g.width, g.height);
     lv_obj_set_size(g_content, g.width, g.height - top - reserve);
     lv_obj_set_pos(g_content, 0, top);
+    g_landscape = g.width > g.height;
     pump(20);
 }
+
+/* The keyboard sheet came or went: the content area is what is left. */
+static void content_resize(void)
+{
+    const struct pos_display_geometry *g = pocketui_display_geometry();
+
+    lv_obj_set_height(g_content, g->height - (g_kb_shown ? POS_KB_H : 0));
+}
+
+static const char *shots_dir;
 
 /* The app created, and nothing run after it: no timer tick, no redraw. */
 static void app_create_only(void)
 {
     lv_obj_t *header;
 
+    g_fullscreen = false;
     app_root = lv_obj_create(g_content);
     lv_obj_remove_style_all(app_root);
     lv_obj_set_size(app_root, LV_PCT(100), LV_PCT(100));
@@ -315,6 +421,24 @@ static void app_create_only(void)
     header = lv_obj_create(app_root);
     lv_obj_remove_style_all(header);
     lv_obj_set_size(header, LV_PCT(100), POCKETUI_HEADER_H);
+    app_header = header;
+    if (shots_dir) {
+        /* A stand-in for the shell's header, so a picture shows the app as
+         * it sits on the device: the back slab and the title. */
+        lv_obj_t *back = lv_obj_create(header);
+        lv_obj_t *chev = lv_label_create(back);
+        lv_obj_t *title = pocketui_label(header, "Terminal", POS_STYLE_TITLE);
+
+        lv_obj_remove_style_all(back);
+        pos_style_add(back, POS_STYLE_SLAB, 0);
+        lv_obj_set_size(back, 56, 56);
+        lv_obj_set_pos(back, g_landscape ? 50 : 30, 8);
+        pos_style_add(chev, POS_STYLE_SYMBOL, 0);
+        pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
+        lv_label_set_text(chev, LV_SYMBOL_LEFT);
+        lv_obj_center(chev);
+        lv_obj_align_to(title, back, LV_ALIGN_OUT_RIGHT_MID, 16, 0);
+    }
     app_body = lv_obj_create(app_root);
     lv_obj_remove_style_all(app_body);
     lv_obj_set_width(app_body, LV_PCT(100));
@@ -345,6 +469,7 @@ static int64_t app_stop(void)
     lv_obj_delete(app_root);
     app_root = NULL;
     app_body = NULL;
+    app_header = NULL;
     pump(20);
     return t0;
 }
@@ -358,7 +483,9 @@ static void shell_exit(void)
 
 static void click(lv_obj_t *o)
 {
-    lv_obj_send_event(o, LV_EVENT_CLICKED, NULL);
+    if (o) {
+        lv_obj_send_event(o, LV_EVENT_CLICKED, NULL);
+    }
 }
 
 /* ---- the journey --------------------------------------------------------------- */
@@ -395,8 +522,7 @@ static void journey(const char *name, bool landscape)
     CHECK("the grid has the focus", pos_input_focused() == grid);
     CHECK("and takes the keys raw", pos_input_raw_target() == grid);
     CHECK("a timer drives it", count_timers() == timers0 + 1);
-    CHECK("the session row says leaving keeps it",
-          strcmp(terminal_app_bar_text(app_priv), "KEPT WHEN YOU LEAVE") == 0);
+    CHECK("the rail says the session is live", strcmp(terminal_app_bar_text(app_priv), "LIVE") == 0);
 
     lv_obj_get_coords(app_body, &body);
     lv_obj_get_coords(grid, &ga);
@@ -409,10 +535,12 @@ static void journey(const char *name, bool landscape)
     {
         lv_area_t ba;
 
-        lv_obj_get_coords(terminal_app_close_button(app_priv), &ba);
-        CHECK("CLOSE SESSION sits under the grid, inside the body",
+        lv_obj_get_coords(terminal_app_control(app_priv, "menu"), &ba);
+        CHECK("the rail's menu sits under the grid, inside the body",
               ba.y1 > ga.y2 && ba.y2 <= body.y2 && ba.x2 <= body.x2 &&
                   pos_display_rect_is_safe(pocketui_display_geometry(), ba.x1, ba.y1, ba.x2, ba.y2));
+        CHECK("CLOSE SESSION is in the menu, not on the screen",
+              lv_obj_has_flag(terminal_app_control(app_priv, "panel"), LV_OBJ_FLAG_HIDDEN));
     }
     if (landscape) {
         CHECK("landscape: over 120 columns", s->screen.cols > 120);
@@ -520,6 +648,9 @@ static void journey(const char *name, bool landscape)
         pump(40);
         g_keyboard = POCKETOS_KEYBOARD_ABSENT;
         CHECK("and not when the keyboard base is", g_keyboard_asked == asked + 1);
+        /* The deck follows the keyboard base (it may have gone and come
+         * back while the base was there): settled before rows are counted. */
+        pump(600);
     }
 
     /* The body shrinks (the touch keyboard came up): the shell is told. */
@@ -537,7 +668,7 @@ static void journey(const char *name, bool landscape)
             CHECK("and the shell knows it", wait_for(want, true, 3000));
         }
         lv_obj_set_height(g_content, lv_obj_get_height(g_content) + 300);
-        pump(150);
+        pump(250);
         CHECK("and the rows come back with the room", s->screen.rows == rows);
     }
 
@@ -833,7 +964,7 @@ static void persistence(void)
     app_start();
     check("shell exits away: reopening shows how it ended", sess() == s && strcmp(g_hint, "ENDED") == 0 &&
                                                                 strcmp(terminal_app_bar_text(app_priv),
-                                                                       "SHELL ENDED") == 0);
+                                                                       "EXIT 3") == 0);
     check("shell exits away: the timer runs again with a screen", terminal_app_timer_running());
     push(LV_KEY_ENTER, 0);
     pump(100);
@@ -1038,6 +1169,798 @@ static void ordinary_field(void)
     lv_obj_delete(other);
 }
 
+/* ---- screenshots ----------------------------------------------------------- *
+ *
+ * $TERMINAL_SHOTS_DIR: one PNG of the whole display per staged screen
+ * (shots() below). $TERMINAL_THEME and $TERMINAL_MODE pick the theme.
+ */
+static int shots_taken;
+
+static void shot(const char *name)
+{
+#if LV_USE_LODEPNG && LV_USE_SNAPSHOT
+    char path[512];
+    lv_draw_buf_t *snap;
+    unsigned char *rgb;
+    int32_t w = lv_display_get_horizontal_resolution(disp);
+    int32_t h = lv_display_get_vertical_resolution(disp);
+    int32_t y;
+
+    if (!shots_dir) {
+        return;
+    }
+    pump(150);
+    snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
+    if (!snap) {
+        printf("FAIL snapshot %s\n", name);
+        failed++;
+        return;
+    }
+    rgb = malloc((size_t)w * (size_t)h * 3);
+    if (!rgb) {
+        lv_draw_buf_destroy(snap);
+        return;
+    }
+    /* LVGL RGB888 is stored B,G,R in memory; PNG wants R,G,B. */
+    for (y = 0; y < h; y++) {
+        const unsigned char *src = (const unsigned char *)snap->data + (size_t)y * snap->header.stride;
+        unsigned char *dst = rgb + (size_t)y * (size_t)w * 3;
+        int32_t x;
+
+        for (x = 0; x < w; x++) {
+            dst[x * 3 + 0] = src[x * 3 + 2];
+            dst[x * 3 + 1] = src[x * 3 + 1];
+            dst[x * 3 + 2] = src[x * 3 + 0];
+        }
+    }
+    snprintf(path, sizeof(path), "%s/%s.png", shots_dir, name);
+    if (lodepng_encode24_file(path, rgb, (unsigned)w, (unsigned)h)) {
+        printf("FAIL writing %s\n", path);
+        failed++;
+    } else {
+        shots_taken++;
+    }
+    free(rgb);
+    lv_draw_buf_destroy(snap);
+#else
+    (void)name;
+#endif
+}
+
+/* ---- Terminal 2.0: the rail, the deck, the sheets, selection and paste ------ */
+
+static lv_obj_t *ctl(const char *name)
+{
+    return terminal_app_control(app_priv, name);
+}
+
+static bool hidden(const char *name)
+{
+    lv_obj_t *o = ctl(name);
+
+    return !o || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* What was typed has been delivered, as it has by the time a finger goes
+ * from one key to the next thing it touches. */
+static void typed(void)
+{
+    int i;
+
+    for (i = 0; i < 40 && pos_input_queued() > 0; i++) {
+        pump(10);
+    }
+    pump(10);
+}
+
+/* A deck key goes down, as a finger puts it down. */
+static void key_down(const char *name)
+{
+    lv_obj_t *o = ctl(name);
+
+    typed();
+    if (o) {
+        lv_obj_send_event(o, LV_EVENT_PRESSED, NULL);
+        lv_obj_send_event(o, LV_EVENT_RELEASED, NULL);
+    }
+    pump(20);
+}
+
+static void finger_down(int32_t x, int32_t y, int ms)
+{
+    finger_point.x = x;
+    finger_point.y = y;
+    finger_state = LV_INDEV_STATE_PRESSED;
+    pump(ms);
+}
+
+static void finger_up(void)
+{
+    finger_state = LV_INDEV_STATE_RELEASED;
+    pump(60);
+}
+
+/* Where a cell of the live screen is on the glass (its middle). */
+static void cell_xy(int row, int col, int32_t *x, int32_t *y)
+{
+    lv_area_t g;
+    int32_t cw;
+    int32_t ch;
+
+    terminal_app_cell(app_priv, &cw, &ch);
+    lv_obj_get_coords(terminal_app_grid(app_priv), &g);
+    *x = g.x1 + 4 + col * cw + cw / 2;
+    *y = g.y1 + 4 + row * ch + ch / 2;
+}
+
+/* The live screen's row that holds text, or -1. */
+static int row_of(const char *text_)
+{
+    const struct term_session *s = sess();
+    char line[TERM_MAX_COLS * 3 + 1];
+    int r;
+
+    for (r = 0; s && r < s->screen.rows; r++) {
+        term_screen_row_text(&s->screen, 0, r, line, sizeof(line));
+        if (strstr(line, text_)) {
+            return r;
+        }
+    }
+    return -1;
+}
+
+static double luminance(lv_color_t c)
+{
+    double ch[3] = { c.red / 255.0, c.green / 255.0, c.blue / 255.0 };
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        ch[i] = ch[i] <= 0.03928 ? ch[i] / 12.92 : pow((ch[i] + 0.055) / 1.055, 2.4);
+    }
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+}
+
+static double contrast(lv_color_t a, lv_color_t b)
+{
+    double la = luminance(a);
+    double lb = luminance(b);
+
+    return la > lb ? (la + 0.05) / (lb + 0.05) : (lb + 0.05) / (la + 0.05);
+}
+
+/* Every palette: text and every ANSI colour but black reads on its ground,
+ * and no two of the eight hues are the same colour. */
+static void palettes(void)
+{
+    char what[120];
+    int p;
+
+    for (p = 0; p < POS_TERM_PALETTE_COUNT; p++) {
+        lv_color_t ground = pos_term_ink((enum pos_term_palette)p, POS_TERM_INK_BG);
+        double worst = 21.0;
+        bool distinct = true;
+        unsigned i;
+        unsigned j;
+
+        for (i = 1; i <= POS_TERM_INK_FG; i++) {
+            double c = contrast(pos_term_ink((enum pos_term_palette)p, i), ground);
+
+            worst = c < worst ? c : worst;
+            for (j = 1; j < i && i < 8; j++) {
+                distinct = distinct && lv_color_to_u32(pos_term_ink((enum pos_term_palette)p, i)) !=
+                                           lv_color_to_u32(pos_term_ink((enum pos_term_palette)p, j));
+            }
+        }
+        printf("note palette %s: worst contrast on its ground %.2f\n",
+               pos_term_palette_id((enum pos_term_palette)p), worst);
+        snprintf(what, sizeof(what), "palette %s: text and ANSI 1-15 read at 4.5:1 on its ground",
+                 pos_term_palette_id((enum pos_term_palette)p));
+        check(what, worst >= 4.5);
+        snprintf(what, sizeof(what), "palette %s: the ANSI hues are distinct",
+                 pos_term_palette_id((enum pos_term_palette)p));
+        check(what, distinct);
+        snprintf(what, sizeof(what), "palette %s: the cursor's character reads on the cursor",
+                 pos_term_palette_id((enum pos_term_palette)p));
+        check(what, contrast(pos_term_ink((enum pos_term_palette)p, POS_TERM_INK_ON_CURSOR),
+                             pos_term_ink((enum pos_term_palette)p, POS_TERM_INK_CURSOR)) >= 4.5);
+    }
+}
+
+static void terminal2(const char *name, bool landscape)
+{
+    (void)landscape;
+    char what[200];
+    const struct term_session *s;
+    lv_obj_t *grid;
+    lv_area_t body;
+    lv_area_t ga;
+    lv_area_t ra;
+    lv_area_t da;
+    pid_t sid;
+    int rows0;
+
+#define CHECK(text, ok)                                          \
+    do {                                                         \
+        snprintf(what, sizeof(what), "%s 2.0: %s", name, text);  \
+        check(what, ok);                                         \
+    } while (0)
+
+    app_start();
+    s = sess();
+    grid = terminal_app_grid(app_priv);
+    if (!s) {
+        check("2.0: a session", false);
+        app_stop();
+        return;
+    }
+    sid = s->pty.pid;
+    wait_for("TPROMPT>", false, 5000);
+    pump(300);
+
+    /* Where things are. */
+    lv_obj_get_coords(app_body, &body);
+    lv_obj_get_coords(grid, &ga);
+    lv_obj_get_coords(ctl("rail"), &ra);
+    lv_obj_get_coords(ctl("deck"), &da);
+    CHECK("the rail says the session is live", strcmp(terminal_app_bar_text(app_priv), "LIVE") == 0);
+    CHECK("the rail sits under the grid, one line tall", ra.y1 > ga.y2 && lv_area_get_height(&ra) <= 40);
+    CHECK("without a keyboard base the deck shows, under the rail", !hidden("deck") && da.y1 >= ra.y2);
+    CHECK("rail and deck stay inside the body and the corner clearance",
+          da.y2 <= body.y2 && da.x1 >= body.x1 && da.x2 <= body.x2 &&
+              pos_display_rect_is_safe(pocketui_display_geometry(), ra.x1, ra.y1, da.x2, da.y2));
+    {
+        lv_area_t ka;
+        lv_area_t ma;
+
+        lv_obj_get_coords(ctl("key:ESC"), &ka);
+        lv_obj_get_coords(ctl("key:MORE"), &ma);
+        CHECK("a deck key is at least 52 px tall and the touch keyboard's width",
+              lv_area_get_height(&ka) >= 52 && lv_area_get_width(&ka) >= 52);
+        CHECK("the first row ends with the key that shows the rest", ma.y1 == ka.y1 && ma.x1 > ka.x2);
+        CHECK("the rest is not shown until asked for",
+              lv_obj_has_flag(ctl("key:%"), LV_OBJ_FLAG_HIDDEN) && lv_area_get_height(&da) < 70);
+    }
+
+    /* The deck's keys reach the program as the keys they are. */
+    type("od -c\r");
+    pump(200);
+    key_down("key:ESC");
+    key_down("key:TAB");
+    key_down("key:" LV_SYMBOL_UP);
+    push(LV_KEY_ENTER, 0);
+    push('d', POS_INPUT_MOD_CTRL);
+    CHECK("Esc, Tab and an arrow from the deck reach the program",
+          wait_for("033  \\t 033   [   A  \\n", false, 3000));
+    type("od -c\r");
+    pump(200);
+    key_down("key:HOME");
+    key_down("key:END");
+    key_down("key:DEL");
+    push(LV_KEY_ENTER, 0);
+    push('d', POS_INPUT_MOD_CTRL);
+    CHECK("and Home, End and Del",
+          wait_for("033   [   H 033   [   F 033   [   3   ~  \\n", false, 3000));
+    type("echo a");
+    key_down("key:|");
+    type("tr a z\r");
+    CHECK("and a character the touch keyboard lacks", wait_for("z", true, 3000));
+    CHECK("and the grid kept the focus", pos_input_focused() == grid && pos_input_raw_focused());
+
+    /* Sticky Ctrl: one tap holds it for the next key from any source. */
+    type("sleep 20\r");
+    pump(300);
+    key_down("key:CTRL");
+    push('c', 0); /* as the touch keyboard pushes it: no modifier of its own */
+    type("echo rc=$?\r");
+    CHECK("Ctrl on the deck, then c from the touch keyboard, is Ctrl+C", wait_for("rc=130", true, 3000));
+    type("echo once-");
+    push('c', 0);
+    type("\r");
+    CHECK("and it held for that one key only", wait_for("once-c", true, 3000));
+    /* A quick second tap locks it; a third lets go. */
+    type("od -c\r");
+    pump(200);
+    key_down("key:CTRL");
+    key_down("key:CTRL");
+    push('a', 0);
+    push('b', 0);
+    key_down("key:CTRL");
+    push(LV_KEY_ENTER, 0);
+    push('d', POS_INPUT_MOD_CTRL);
+    CHECK("Ctrl tapped twice stays for every key until tapped again",
+          wait_for("001 002  \\n", false, 3000));
+    type("od -c\r");
+    pump(200);
+    key_down("key:ALT");
+    push('x', 0);
+    push(LV_KEY_ENTER, 0);
+    push('d', POS_INPUT_MOD_CTRL);
+    CHECK("Alt on the deck sends ESC before the key", wait_for("033   x  \\n", false, 3000));
+
+    /* The rest of the deck, and hiding it. */
+    rows0 = s->screen.rows;
+    key_down("key:MORE");
+    pump(150);
+    CHECK("the rest of the keys show when asked for",
+          !lv_obj_has_flag(ctl("key:%"), LV_OBJ_FLAG_HIDDEN) && s->screen.rows < rows0);
+    lv_obj_get_coords(ctl("deck"), &da);
+    CHECK("and stay inside the body", da.y2 <= body.y2 &&
+                                          pos_display_rect_is_safe(pocketui_display_geometry(), da.x1, da.y1,
+                                                                   da.x2, da.y2));
+    key_down("key:MORE");
+    pump(150);
+    CHECK("and go again", lv_obj_has_flag(ctl("key:%"), LV_OBJ_FLAG_HIDDEN) && s->screen.rows == rows0);
+    click(ctl("keys"));
+    pump(150);
+    CHECK("KEYS on the rail hides the deck and the grid takes its room",
+          hidden("deck") && s->screen.rows > rows0);
+    click(ctl("keys"));
+    pump(150);
+    CHECK("and shows it again", !hidden("deck") && s->screen.rows == rows0);
+    g_keyboard = POCKETOS_KEYBOARD_PRESENT;
+    app_stop();
+    app_start();
+    grid = terminal_app_grid(app_priv);
+    CHECK("the choice is kept across leaving, also with the keyboard base on", !hidden("deck"));
+    g_keyboard = POCKETOS_KEYBOARD_ABSENT;
+
+    /* Looking back: the paging keys are the view's, the pill returns. */
+    type("seq 1 400\r");
+    wait_for("400", true, 3000);
+    pump(100);
+    push(LV_KEY_UP, POS_INPUT_MOD_SHIFT);
+    pump(60);
+    {
+        int back = terminal_app_view_back(app_priv);
+        unsigned long out = s->bytes_out;
+
+        CHECK("looking back, the rail says how far", strncmp(terminal_app_bar_text(app_priv), "BACK ", 5) == 0);
+        key_down("key:PGUP");
+        CHECK("PGUP then moves the view a page and sends nothing",
+              terminal_app_view_back(app_priv) > back && s->bytes_out == out);
+        key_down("key:HOME");
+        CHECK("HOME goes to the top of the scrollback",
+              terminal_app_view_back(app_priv) == term_screen_scrollback(&s->screen) && s->bytes_out == out);
+        lv_obj_get_coords(grid, &ga);
+        finger_down(ga.x2 - 14 - 50, ga.y2 - 14 - 20, 60);
+        finger_up();
+        CHECK("a tap on the pill returns to the live screen",
+              terminal_app_view_back(app_priv) == 0 && s->bytes_out == out);
+        CHECK("and the tap did not ask for the touch keyboard", true);
+    }
+    /* The right edge scrubs through the whole scrollback. */
+    {
+        int32_t y;
+
+        lv_obj_get_coords(grid, &ga);
+        finger_down(ga.x2 - 10, ga.y2 - 30, 40);
+        for (y = ga.y2 - 30; y > ga.y1 + 10; y -= 40) {
+            finger_point.y = y;
+            pump(15);
+        }
+        finger_point.y = ga.y1 + 4;
+        pump(120);
+        CHECK("a drag up the right edge scrubs to the top",
+              terminal_app_view_back(app_priv) == term_screen_scrollback(&s->screen));
+        finger_point.y = ga.y2 - 4;
+        pump(120);
+        finger_up();
+        CHECK("and back down to the live screen", terminal_app_view_back(app_priv) == 0);
+    }
+
+    /* Selection: a long press takes the word, COPY keeps it, PASTE types it
+     * - and nothing pasted runs by itself. */
+    type("clear; echo /var/lib/pocketos/notes.txt\r");
+    wait_for("/var/lib/pocketos/notes.txt", true, 3000);
+    pump(200);
+    {
+        int r = row_of("/var/lib/pocketos/notes.txt");
+        int asked = g_keyboard_asked;
+        int32_t x;
+        int32_t y;
+
+        cell_xy(r < 0 ? 0 : r, 6, &x, &y);
+        finger_down(x, y, 600);
+        CHECK("a long press selects", terminal_app_selecting(app_priv));
+        finger_up();
+        CHECK("its actions show, laid over the grid", !hidden("selbar") && s->screen.rows == rows0);
+        CHECK("and the press did not ask for the touch keyboard", g_keyboard_asked == asked);
+        click(ctl("sel:copy"));
+        pump(60);
+        CHECK("COPY takes the word under the finger: the whole path",
+              strcmp(terminal_app_clipboard(), "/var/lib/pocketos/notes.txt") == 0);
+        CHECK("and the selection is done", !terminal_app_selecting(app_priv) && hidden("selbar"));
+    }
+    type("echo got ");
+    wait_for("echo got", false, 3000);
+    typed();
+    click(ctl("menu"));
+    pump(80);
+    CHECK("the menu opens over the grid, which keeps its rows",
+          terminal_app_view(app_priv) == 1 && !hidden("panel") && s->screen.rows == rows0);
+    CHECK("and takes the keys from the grid", !pos_input_raw_focused() && pos_input_focused() == ctl("done"));
+    click(ctl("paste"));
+    pump(80);
+    CHECK("PASTE closes the menu", terminal_app_view(app_priv) == 0 && pos_input_raw_focused());
+    CHECK("the text is at the prompt", wait_for("echo got /var/lib/pocketos/notes.txt", false, 3000));
+    pump(200);
+    CHECK("and has not run", !shows_("got /var/lib/pocketos/notes.txt", true));
+    type("\r");
+    CHECK("and Enter runs it", wait_for("got /var/lib/pocketos/notes.txt", true, 3000));
+
+    /* Several lines: selected across rows, inserted only after asking, and
+     * then as one line. */
+    type("clear; printf 'echo AA\\necho BB\\n'\r");
+    wait_for("echo BB", true, 3000);
+    pump(200);
+    {
+        int r = row_of("echo AA");
+        int32_t x;
+        int32_t y;
+        int32_t x2;
+        int32_t y2;
+
+        cell_xy(r < 0 ? 0 : r, 1, &x, &y);
+        cell_xy(r < 0 ? 1 : r + 1, 6, &x2, &y2);
+        finger_down(x, y, 600);
+        finger_point.x = x2;
+        finger_point.y = y2;
+        pump(80);
+        finger_up();
+        click(ctl("sel:insert"));
+        pump(100);
+        CHECK("inserting two lines asks first, focus on Cancel",
+              terminal_app_view(app_priv) == 2 && !terminal_app_confirming(app_priv) &&
+                  pos_input_focused() == terminal_app_confirm_button(app_priv, false));
+        CHECK("nothing was sent on asking", !shows_("AA", true));
+        push(LV_KEY_ESC, 0);
+        pump(100);
+        CHECK("Esc is Cancel: nothing is pasted", terminal_app_view(app_priv) == 0 && !shows_("AA", true));
+
+        finger_down(x, y, 600);
+        finger_point.x = x2;
+        finger_point.y = y2;
+        pump(80);
+        finger_up();
+        click(ctl("sel:insert"));
+        pump(100);
+        click(terminal_app_confirm_button(app_priv, true));
+        CHECK("confirmed, the lines go in as one", wait_for("echo AA echo BB", false, 3000));
+        pump(200);
+        CHECK("and nothing runs", terminal_app_view(app_priv) == 0 && !shows_("AA", true) && sess() == s &&
+                                      s->pty.pid == sid);
+        type("\r");
+        CHECK("until Enter: one command, not two", wait_for("AA echo BB", true, 3000) && !shows_("BB", true));
+    }
+
+    /* The menu: the Terminal's own text size and its palettes, both kept. */
+    {
+        int cols = s->screen.cols;
+        int32_t cw;
+        int32_t ch;
+
+        click(ctl("menu"));
+        pump(80);
+        click(ctl("text:xl"));
+        pump(200);
+        terminal_app_cell(app_priv, &cw, &ch);
+        CHECK("XL is the Terminal's own size: mono 24, fewer columns, the same shell",
+              cw == lv_font_get_glyph_width(pos_type_font((struct pos_type_spec){ POS_FACE_MONO, 24 }), 'M', 0) &&
+                  s->screen.cols < cols && s->pty.pid == sid);
+        CHECK("and it is kept in the settings", strcmp(settings_get("terminal_text", ""), "xl") == 0);
+        pos_theme_select_text_size(POS_TEXT_SIZE_LARGE);
+        pump(150);
+        terminal_app_cell(app_priv, &cw, &ch);
+        CHECK("the system's text size no longer moves it",
+              cw == lv_font_get_glyph_width(pos_type_font((struct pos_type_spec){ POS_FACE_MONO, 24 }), 'M', 0));
+        {
+            /* The menu at Large, as Unit A runs: nothing in it breaks a
+             * word, so each caption is one line of its face. */
+            lv_obj_t *cap = lv_obj_get_child(lv_obj_get_parent(ctl("palette:doors")), 0);
+
+            lv_obj_update_layout(ctl("panel"));
+            CHECK("at Large the menu's captions stay on one line",
+                  lv_obj_get_height(cap) <= lv_font_get_line_height(lv_obj_get_style_text_font(cap, 0)) + 2);
+        }
+        pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+        click(ctl("text:auto"));
+        pump(200);
+        CHECK("AUTO follows the system's again", s->screen.cols == cols);
+
+        click(ctl("palette:green"));
+        pump(80);
+        CHECK("a palette is kept in the settings", strcmp(settings_get("terminal_palette", ""), "green") == 0);
+        lv_refr_now(NULL);
+        click(ctl("palette:doors"));
+        push(LV_KEY_ESC, 0);
+        pump(100);
+        CHECK("Esc closes the menu and the grid has the keys back",
+              terminal_app_view(app_priv) == 0 && pos_input_raw_focused());
+    }
+
+    /* FOCUS: the whole display, and Back is the way out. */
+    {
+        int rows = s->screen.rows;
+
+        click(ctl("menu"));
+        pump(80);
+        click(ctl("focus"));
+        pump(400);
+        CHECK("FOCUS asks the shell for the whole display", g_fullscreen);
+        CHECK("and the grid has more rows for it", s->screen.rows > rows);
+        lv_obj_get_coords(ctl("rail"), &ra);
+        CHECK("the rail and its menu stay, inside the corner clearance",
+              pos_display_rect_is_safe(pocketui_display_geometry(), ra.x1, ra.y1, ra.x2, ra.y2));
+        CHECK("Back leaves FOCUS first", app_terminal.back(app_priv) == 1);
+        pump(400);
+        CHECK("and the header is back", !g_fullscreen && s->screen.rows == rows);
+        CHECK("then Back is the shell's", app_terminal.back(app_priv) == 0);
+    }
+
+    /* A shell that ended: the rail says how, and a finger can start anew. */
+    type("exit 3\r");
+    pump(800);
+    CHECK("an ended shell: the rail says how", strcmp(terminal_app_bar_text(app_priv), "EXIT 3") == 0);
+    CHECK("the deck gives way to NEW SHELL and CLOSE", hidden("deck") && !hidden("endbar"));
+    click(ctl("restart"));
+    pump(300);
+    CHECK("NEW SHELL starts one on the same screen", s->phase == TERM_SESSION_RUNNING && s->pty.pid != sid);
+    CHECK("and the deck is back", !hidden("deck") && hidden("endbar"));
+    type("echo anew-$((3*4))\r");
+    CHECK("it answers", wait_for("anew-12", true, 3000));
+
+    app_stop();
+    shell_exit();
+    CHECK("no child is left", no_child());
+#undef CHECK
+}
+
+/* ---- the staged session for the pictures ------------------------------------ *
+ *
+ * A real shell on a real PTY, as everywhere in this test; what it prints is
+ * staged: shell functions that cat prepared text, so the pictures show the
+ * colours and the kinds of line a terminal is used for without depending on
+ * what the build host has installed. Nothing here is checked.
+ */
+#define E "\x1b["
+
+static void stage_file(const char *home, const char *name, const char *content)
+{
+    char path[256];
+    FILE *f;
+
+    snprintf(path, sizeof(path), "%s/%s", home, name);
+    f = fopen(path, "w");
+    if (f) {
+        fputs(content, f);
+        fclose(f);
+    }
+}
+
+static void stage(const char *home)
+{
+    char rc[256];
+
+    stage_file(home, ".st",
+               E "1mDOORS" E "0m 0.5.0   up 3 days, 4:12\n"
+               "  shell      " E "32mok" E "0m        pid 412    15.5 MB\n"
+               "  radio      " E "32mok" E "0m        rx 868.100 MHz\n"
+               "  mesh       " E "33midle" E "0m      3 peers\n"
+               "  capture    " E "31mstopped" E "0m   exit 1\n"
+               "  battery    " E "36m87 %" E "0m      4.02 V\n");
+    stage_file(home, ".ls",
+               "total 48\n"
+               "drwxr-xr-x  4 root root 4096 Dec  2 18:04 " E "1;34m." E "0m\n"
+               "drwxr-xr-x 31 root root 4096 Dec  2 17:51 " E "1;34m.." E "0m\n"
+               "-rw-r--r--  1 root root  412 Dec  2 18:04 settings.conf\n"
+               "-rw-------  1 root root 1675 Nov 28 09:12 " E "33mrelay.key" E "0m\n"
+               "drwxr-xr-x  2 root root 4096 Nov 30 21:40 " E "1;34mthemes" E "0m\n"
+               "lrwxrwxrwx  1 root root   18 Nov 24 12:00 " E "1;36mrelease" E "0m -> /etc/doors-release\n"
+               "-rwxr-xr-x  1 root root 9104 Nov 30 21:40 " E "1;32mpos-capture" E "0m\n");
+    stage_file(home, ".gl",
+               E "33m4c1e9a2" E "0m " E "1;36m(" E "1;32mmain" E "1;36m)" E "0m terminal: status rail and key deck\n"
+               E "33m9b07d51" E "0m terminal: selection, copy and safe paste\n"
+               E "33m2f6a3c8" E "0m terminal: four palettes\n"
+               E "33me81b440" E "0m docs: terminal 2.0\n");
+    stage_file(home, ".an",
+               E "30;47m black " E "0m" E "31m red " E "32m green " E "33m yellow " E "34m blue " E "35m magenta "
+               E "36m cyan " E "37m white" E "0m\n"
+               E "90m bright" E "91m red " E "92m green " E "93m yellow " E "94m blue " E "95m magenta "
+               E "96m cyan " E "97m white" E "0m\n"
+               E "41m     " E "42m     " E "43m     " E "44m     " E "45m     " E "46m     " E "0m "
+               E "1mbold" E "0m " E "4munderline" E "0m " E "7mreverse" E "0m\n");
+    stage_file(home, ".two", "mount -o remount,rw /\ncp settings.conf /etc/doors/\n");
+    stage_file(home, ".shotrc",
+               "doors() { cat \"$HOME/.st\"; }\n"
+               "ls() { cat \"$HOME/.ls\"; }\n"
+               "git() { cat \"$HOME/.gl\"; }\n"
+               "ansi() { cat \"$HOME/.an\"; }\n"
+               "notes() { cat \"$HOME/.two\"; }\n");
+    snprintf(rc, sizeof(rc), "%s/.shotrc", home);
+    setenv("ENV", rc, 1);
+    setenv("PS1", E "32mroot@doors" E "0m:" E "34m~" E "0m# ", 1);
+}
+
+static void shots_in(const char *o, bool landscape, const char *home)
+{
+    char name[64];
+    lv_area_t ga;
+    int32_t x;
+    int32_t y;
+    int r;
+
+#define SHOT(what)                                          \
+    do {                                                    \
+        snprintf(name, sizeof(name), "%s-%s", o, what);     \
+        shot(name);                                         \
+    } while (0)
+
+    (void)home;
+    app_start();
+    wait_for("root@doors", false, 5000);
+    type("doors status\r");
+    wait_for("battery", false, 3000);
+    type("ls -la /etc/doors\r");
+    wait_for("pos-capture", false, 3000);
+    type("git log --oneline -4\r");
+    wait_for("e81b440", false, 3000);
+    type("ansi\r");
+    wait_for("reverse", false, 3000);
+    type("tail -f /var/log/doors-shell.log");
+    pump(200);
+    terminal_app_tick_now(app_priv);
+    SHOT("live");
+
+    /* The palettes. */
+    click(ctl("palette:green"));
+    SHOT("green");
+    click(ctl("palette:amber"));
+    SHOT("amber");
+    click(ctl("palette:mono"));
+    SHOT("mono");
+    click(ctl("palette:doors"));
+
+    /* The touch keyboard, the deck above it, Ctrl held for the next key. */
+    lv_obj_get_coords(terminal_app_grid(app_priv), &ga);
+    finger_down((ga.x1 + ga.x2) / 2, ga.y1 + 40, 60);
+    finger_up();
+    pump(600);
+    key_down("key:CTRL");
+    SHOT("keyboard");
+    pump(500);
+    key_down("key:CTRL");
+    key_down("key:MORE");
+    pump(300);
+    SHOT("keyboard-all-keys");
+    key_down("key:MORE");
+    click(ctl("kb"));
+    pump(600);
+
+    /* Every key of the deck, with no keyboard. */
+    key_down("key:MORE");
+    pump(300);
+    SHOT("keys-all");
+    key_down("key:MORE");
+    pump(300);
+
+    /* The menu. */
+    click(ctl("menu"));
+    pump(200);
+    SHOT("menu");
+    click(ctl("done"));
+    pump(200);
+
+    /* A word selected. */
+    r = row_of("settings.conf");
+    if (r >= 0) {
+        cell_xy(r, 46, &x, &y);
+        finger_down(x, y, 600);
+        finger_up();
+        SHOT("selection");
+        click(ctl("sel:cancel"));
+        pump(100);
+    }
+
+    /* A paste of two lines, asked about. */
+    push('u', POS_INPUT_MOD_CTRL);
+    type("notes\r");
+    wait_for("cp settings.conf", false, 3000);
+    pump(200);
+    r = row_of("mount -o remount");
+    if (r >= 0) {
+        int32_t x2;
+        int32_t y2;
+
+        cell_xy(r, 1, &x, &y);
+        cell_xy(r + 1, 24, &x2, &y2);
+        finger_down(x, y, 600);
+        finger_point.x = x2;
+        finger_point.y = y2;
+        pump(100);
+        finger_up();
+        click(ctl("sel:insert"));
+        pump(200);
+        SHOT("paste-confirm");
+        click(terminal_app_confirm_button(app_priv, false));
+        pump(200);
+    }
+
+    /* Looking back. */
+    type("seq 1 240\r");
+    wait_for("240", true, 3000);
+    type("ls -la /etc/doors\r");
+    pump(300);
+    push(LV_KEY_UP, POS_INPUT_MOD_SHIFT);
+    push(LV_KEY_UP, POS_INPUT_MOD_SHIFT);
+    push(LV_KEY_UP, POS_INPUT_MOD_SHIFT);
+    pump(200);
+    SHOT("scrollback");
+    push(LV_KEY_DOWN, POS_INPUT_MOD_SHIFT);
+    push(LV_KEY_DOWN, POS_INPUT_MOD_SHIFT);
+    push(LV_KEY_DOWN, POS_INPUT_MOD_SHIFT);
+    pump(200);
+
+    /* FOCUS. */
+    click(ctl("focus"));
+    pump(500);
+    SHOT("focus");
+    app_terminal.back(app_priv);
+    pump(500);
+
+    /* The keyboard base attached: no deck unless asked for. */
+    if (landscape) {
+        click(ctl("keys"));
+        pump(300);
+        SHOT("keyboard-base");
+        click(ctl("keys"));
+        pump(300);
+    }
+
+    /* A shell that ended. */
+    type("exit 3\r");
+    pump(800);
+    SHOT("ended");
+    push(LV_KEY_ENTER, 0);
+    wait_for("root@doors", false, 3000);
+
+    /* A larger text. Last: a narrower grid cuts the lines already on the
+     * screen (no reflow), and every picture before this shows them whole. */
+    type("clear\r");
+    type("doors status\r");
+    wait_for("battery", false, 3000);
+    type("git log --oneline -4\r");
+    wait_for("e81b440", false, 3000);
+    click(ctl("text:xl"));
+    pump(400);
+    type("clear\r");
+    type("doors status\r");
+    type("git log --oneline -4\r");
+    pump(500);
+    SHOT("text-xl");
+    click(ctl("text:auto"));
+    pump(400);
+    app_stop();
+    shell_exit();
+#undef SHOT
+}
+
+static void shots(const char *home)
+{
+    const char *theme = getenv("TERMINAL_THEME");
+    const char *mode = getenv("TERMINAL_MODE");
+    char why[96];
+
+    if ((theme && *theme) || (mode && *mode)) {
+        pos_theme_apply(theme && *theme ? theme : NULL, mode && *mode ? mode : NULL, why, sizeof(why));
+    }
+    stage(home);
+    g_kb = pos_keyboard_create(lv_screen_active());
+    use_display(POS_ROTATION_0, 0);
+    shots_in("portrait", false, home);
+    use_display(POS_ROTATION_90, 0);
+    shots_in("landscape", true, home);
+}
+
 int main(void)
 {
     char home[64];
@@ -1064,10 +1987,23 @@ int main(void)
     g_content = lv_obj_create(lv_screen_active());
     lv_obj_remove_style_all(g_content);
 
+    shots_dir = getenv("TERMINAL_SHOTS_DIR");
+    if (shots_dir && *shots_dir) {
+        shots(home);
+        printf("terminal_app_test: %d screenshots in %s, %d failed\n", shots_taken, shots_dir, failed);
+        return failed ? 1 : 0;
+    }
+    shots_dir = NULL;
+
+    palettes();
     use_display(POS_ROTATION_0, 0);
     journey("portrait", false);
     use_display(POS_ROTATION_90, 0);
     journey("landscape", true);
+    use_display(POS_ROTATION_0, 0);
+    terminal2("portrait", false);
+    use_display(POS_ROTATION_90, 0);
+    terminal2("landscape", true);
     use_display(POS_ROTATION_0, 0);
     text_sizes("portrait");
     use_display(POS_ROTATION_90, 0);

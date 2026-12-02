@@ -166,6 +166,14 @@ void term_session_key(struct term_session *s, const struct term_key *k)
     send(s, out, n);
 }
 
+void term_session_text(struct term_session *s, const char *text, size_t n)
+{
+    if (!text || s->phase != TERM_SESSION_RUNNING) {
+        return;
+    }
+    send(s, (const uint8_t *)text, n);
+}
+
 void term_session_resize(struct term_session *s, int cols, int rows)
 {
     if (s->phase == TERM_SESSION_OFF) {
