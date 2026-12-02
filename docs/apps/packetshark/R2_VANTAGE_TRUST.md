@@ -170,7 +170,7 @@ Each is a hypothesis. None is a confirmed defect, and no driver was changed.
 
 Ranked by what they do for trust. None is implemented in this branch.
 
-1. **Say what "seen" covers** (summary, evidence, record; small, host-testable). This is the most important fix:
+1. **Done in R3** (pull request #204, merged 2026-12-02). **Say what "seen" covers** (summary, evidence, record; small, host-testable). This is the most important fix:
    - Replace `EVERY FRAME SEEN` with wording that names the scope, e.g. `NO LOSS ON THIS UNIT`.
    - Add record limitations:
      - `losses_below_socket_not_counted`, always;
@@ -184,7 +184,7 @@ Ranked by what they do for trust. None is implemented in this branch.
    - the record field `promiscuous` (already there).
 4. **Isolate the 2.4 GHz shortfall** (H-AIR-1) before AIR is used for anything that counts on 2.4 GHz, such as joins and leaves. If S1 holds, the cheapest remedy is procedural: an extension cable, or wlan0 on 5 GHz during AIR captures, said on the LISTEN sheet. No driver change.
 5. **Read the NIC's own counters where they exist.** Where the r8152 tally or the netdev `rx_dropped` can be read without new privilege, carry it as a separate, labelled figure, not folded into `LOST`. For example, the shell or sysd reads sysfs `rx_dropped` before START and after STOP, outside the confined helper. Needs a protocol and record decision.
-6. **SAVE durability.**
+6. **Done in R3** (pull request #204; H-PERSIST passed on Unit B, PACKETSHARK.md §9.21). **SAVE durability.**
    - `fsync` the captures folder after the renames.
    - At START, remove stale `.capture-*.part` files left by a crash. That is a small change inside the helper's existing folder descriptor and filter: `unlinkat` is already used.
    - Host-testable.
@@ -233,7 +233,7 @@ In summary:
 
 **R3: Line-rate and vantage gate, no new features.**
 
-1. Fix 1 (wording and record limitations) and fix 6 (SAVE durability). Both are small, host-testable, and need an owner decision on wording.
+1. Done in R3 (pull request #204, merged 2026-12-02): fix 1 (wording and record limitations) and fix 6 (SAVE durability). Both are small, host-testable, and need an owner decision on wording.
 2. Run the hardware gate in this order:
    - H-ETH-1, H-ETH-2;
    - H-PROMISC;

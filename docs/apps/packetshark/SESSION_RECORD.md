@@ -27,16 +27,29 @@ Nothing else changed: the capture, its store, the analyses, the line protocol's 
 2. The capture is written as before, a batch a turn, as `.capture-X.pcap.part`, then synced and closed.
 3. The record is built in two passes of the same writer over the same tables. The first pass lists every packet the record names. Those numbers are sorted, and one pass over the store finds each one's frame in the file, by the rule SAVE wrote the file by (a stored packet whose bytes are still in the buffer). The second pass writes the record with those frame numbers. If the two passes disagree, or the count of frames differs from what SAVE wrote, the record is refused (`refs`); it is never written with a wrong reference.
 4. The record is written whole to `.capture-X.json.part` (`O_CREAT|O_EXCL|O_NOFOLLOW`, 0600, through the folder's descriptor, the same single function that creates the capture), synced and closed.
-5. The capture's part is renamed to its name, then the record's.
+5. The capture's part is renamed to its name, then the record's, each with `renameat2(RENAME_NOREPLACE)` (R3): never over a file that appeared meanwhile (a taken capture name fails SAVE as `name`; a taken record name fails the record as `io`). Where the file system cannot, a rename after the name was seen free.
+5a. The folder is synced (R3), so both names outlive a power cut. If that sync fails, SAVE fails (`io`) and what step 5 published is removed again: a failed save leaves nothing, as before.
 6. The helper says `record done <bytes> <name>` (or `record fail 0 <code>`), then `saved done` as before.
 
 **A record that cannot be written costs the capture nothing.** The capture is saved, the record's part is removed, and the app says why (`nospace`, `io`, `toolarge`, `refs`). A capture that cannot be written leaves neither file, as before.
 
-**Interrupted.** `quit`, DISCARD or leaving the app mid-save removes both part files (`save_abort`). A helper killed outright (`kill -9`) can leave part files, as it could before R1; they are never listed or deleted by the app, and a record never has a final name before its capture does (step 5's order).
+**Interrupted.** `quit`, DISCARD or leaving the app mid-save removes both part files (`save_abort`). A helper killed outright (`kill -9`, a crash, a power cut) can leave part files; they are never listed or opened by the app, and a record never has a final name before its capture does (step 5's order).
 
-**The system call filter is unchanged.** The record is written with the calls SAVE already makes through the folder's descriptor (`openat`, `write`, `fsync`, `close`, `renameat`, `unlinkat`, `fstatat`). Sorting uses a small Shell sort of its own, not `qsort()`, which in glibc may call `sysinfo()`.
+**Crash consistency (R3).** What a crash can leave, by when it struck: parts only (before step 5); the capture under its name and the record's part (between the two renames: a capture without a record, as when the record fails); or both names, which step 5a makes durable. A visible file is always whole: each part is synced before it is renamed.
 
-## 3. The schema (`doors.packetshark.session`, version 1)
+**Abandoned parts (R3).** Each START, before the privilege drop, removes part files a dead save left, through the folder's descriptor and only when all of these hold:
+
+- the name is one SAVE makes for a part: `.` + a capture's or a record's name (`ppc_save_name_ok`, `ppc_record_name_ok`) + `.part`. A finished capture or record has no leading dot and no `.part`, so it is never a candidate;
+- it is a regular file with one name, seen without following a link: never a symbolic link (nor what it points to), a folder, or a file with a second name elsewhere;
+- it belongs to the capture identity, to root (saves before amendment 2) or to the helper's own user (the host tests); another user's file is left;
+- nothing has written to it for 10 minutes. A save writes every turn of its helper's loop until it is whole, so a part another helper is still writing is never that old. A time in the future (a clock set back) keeps it;
+- the name still names the file that was checked, just before it is removed.
+
+The folder is synced after a removal. The log says how many were removed and how many were left, never a name. Under FULL such a part holds payload and network names; it now lives at most until the next START (and at least 10 minutes).
+
+**The system call filter is unchanged.** The record is written with the calls SAVE already makes through the folder's descriptor (`openat`, `write`, `fsync`, `close`, `renameat`/`renameat2`, `unlinkat`, `fstatat`); the folder's `fsync` is the same call. The sweep of abandoned parts runs at START before the filter is installed. Sorting uses a small Shell sort of its own, not `qsort()`, which in glibc may call `sysinfo()`.
+
+## 3. The schema (`doors.packetshark.session`, version 2)
 
 One JSON object, compact (no whitespace), integers only, keys in a fixed order, ending in a newline. A key is never omitted: what is not known or does not apply is `null` (or an empty list). The same tables give the same bytes. A consumer reads `schema` and `schema_version` first; a later version may add keys, and changes a key's meaning only with a new version number.
 
@@ -45,7 +58,7 @@ One JSON object, compact (no whitespace), integers only, keys in a fixed order, 
 | Key | Type | What |
 | --- | --- | --- |
 | `schema` | string | `"doors.packetshark.session"` |
-| `schema_version` | integer | `1` |
+| `schema_version` | integer | `2` (R3, accepted by the owner 2026-12-02; `1` before: the same keys without coverage's `loss_counted_at` and `losses_not_counted` and the limitation `losses_before_capture_not_counted`; no key changed its meaning) |
 | `session` | object | §3.2 |
 | `producer` | object | `program` (`"pos-capture"`), `version`, `build` (`null` when not a plain word), `protocol` (`9`) |
 | `capture` | object | §3.3 |
@@ -77,11 +90,11 @@ One JSON object, compact (no whitespace), integers only, keys in a fixed order, 
 
 ### 3.5 `coverage`
 
-`frames_seen`, `frames_lost` (kernel and interface drops), `loss_permille` (rounded up: a single lost frame is never 0), `losses_known` (`false` when the last reading of the drop counters failed), `counted_only`, `held`, `excluded_by_filter` (of `dns`, `dhcp`, `arp`, what the capture filter kept out), `not_analyzed` (`dns`, `dhcp`, `arp`, `tcp`, `air`, `marks`: analyses whose tables could not be allocated), `tables` (Ethernet: `devices_forgotten`, `network_events_lost`, `tcp_connections_replaced`, `dns_queries_unjudged`, `dhcp_requests_unjudged`; AIR: `access_points_unlisted`, `stations_unlisted`; both: `observation_history_incomplete`).
+`frames_seen`, `frames_lost` (the drops the capture can count: its socket's ring, plus the interface's `rx_missed` and `rx_fifo` counters, which libpcap reads and which the unit's interfaces do not set), `loss_permille` (rounded up: a single lost frame is never 0), `losses_known` (`false` when the last reading of the drop counters failed; `true` says only that they were read), `loss_counted_at` (R3: `"capture_socket"`; `null` for a replay, which loses nothing it can count), `losses_not_counted` (R3: where a frame can be lost before the capture sees it, counted nowhere: `radio` (Wi-Fi and AIR), `mirror_source` (promiscuous, which this version does not offer), `nic`, `driver`, `bus`; empty for a replay). **No record says every frame was seen**: `frames_lost` 0 means no loss the capture could count. `counted_only`, `held`, `excluded_by_filter` (of `dns`, `dhcp`, `arp`, what the capture filter kept out), `not_analyzed` (`dns`, `dhcp`, `arp`, `tcp`, `air`, `marks`: analyses whose tables could not be allocated), `tables` (Ethernet: `devices_forgotten`, `network_events_lost`, `tcp_connections_replaced`, `dns_queries_unjudged`, `dhcp_requests_unjudged`; AIR: `access_points_unlisted`, `stations_unlisted`; both: `observation_history_incomplete`).
 
 ### 3.6 `limitations`
 
-Words, in this order, each present only when it applies: `one_interface` (always), `replayed_source` or `switch_port_view` (Ethernet, not promiscuous: broadcast, multicast and this device's own traffic), `air_channel_hopping`, `air_stations_pseudonymous`, `air_network_names_pseudonymous` (HEADERS only), `air_no_conclusions`, `headers_only`, `capture_filter`, `frames_lost`, `losses_unknown`, `counted_only`, `held`, `packets_expired`, `bytes_expired`, `analysis_unavailable`, `tables_full`, `observation_history_incomplete`, `marks_replaced`, `clock_not_set`, `clock_stepped`. A consumer that does not know a word shows it as it is.
+Words, in this order, each present only when it applies: `one_interface` (always), `replayed_source` or `switch_port_view` (Ethernet, not promiscuous: broadcast, multicast and this device's own traffic), `losses_before_capture_not_counted` (R3, every live interface: see `losses_not_counted`), `air_channel_hopping`, `air_stations_pseudonymous`, `air_network_names_pseudonymous` (HEADERS only), `air_no_conclusions`, `headers_only`, `capture_filter`, `frames_lost`, `losses_unknown`, `counted_only`, `held`, `packets_expired`, `bytes_expired`, `analysis_unavailable`, `tables_full`, `observation_history_incomplete`, `marks_replaced`, `clock_not_set`, `clock_stepped`. A consumer that does not know a word shows it as it is.
 
 ### 3.7 `findings`
 
@@ -143,11 +156,11 @@ A panel, SESSION SUMMARY, first in LIVE's left column while the capture is stopp
 | Line | Example |
 | --- | --- |
 | DURATION | `04:13 · STOPPED BY YOU` |
-| COVERAGE | `EVERY FRAME SEEN · 48 417 PACKETS`, or `! 312 LOST (0.7%) · 5 COUNTED ONLY · 300 HELD · …` (a loss in the warning colour) |
+| COVERAGE | `NO LOSS COUNTED · 48 417 PACKETS` (R3; `EVERY FRAME SEEN` before), or `! 312 LOST (0.7%) · 5 COUNTED ONLY · 300 HELD · …` (a loss in the warning colour) |
 | SEEN | `14 DEVICES · 1 DHCP SERVER`; AIR `6 NETWORKS · 12 DEVICES BY PSEUDONYM` |
 | FINDINGS | `! 2 TO CHECK · 1 NOTE · 41 IN PACKETS · TWO MACS CLAIM ONE ADDRESS · …` (the first two named, as the network overview names them; asked of the helper once when the capture stops); AIR `NONE DRAWN IN AIR · 55 JOINS · 19 LEAVES` |
 | MARKS | `2 MARKS · THE NEWEST AT 03:10`, or `NONE` |
-| LIMITS | `SWITCH PORT VIEW · HEADERS ONLY · FILTER DNS AND DHCP · 1 204 LEFT THE BUFFER` |
+| LIMITS | `SWITCH PORT VIEW · LOSS BEFORE CAPTURE NOT COUNTED · HEADERS ONLY · FILTER DNS AND DHCP · 1 204 LEFT THE BUFFER`; AIR `ONE CHANNEL AT A TIME · RADIO AND DRIVER LOSS NOT COUNTED · …`; a replay names no such place |
 | RECORD | before SAVE `ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)`; after `capture-20261201-101500.json · 17.2 KB`; `! NOT WRITTEN: NOT ENOUGH FREE STORAGE · THE CAPTURE IS SAVED` |
 
 The SAVE button, its sheet and its banner (`SAVED · n PACKETS · size · name`) are unchanged; the sheet adds one sentence about the record. No new screen, no new tab, no new button.
@@ -157,8 +170,9 @@ The SAVE button, its sheet and its banner (`SAVED · n PACKETS · size · name`)
 | Suite | What |
 | --- | --- |
 | `tests/ppc_report_test.c` | A strict JSON parser (not the writer's); an empty capture; Ethernet through the real decoder, store, findings, network intelligence, evidence and WHEN, with a buffer small enough to expire; AIR under HEADERS and FULL through the real 802.11 decoder; determinism; references; no real station address, no network name, no host name, no verdict; a station that is not a pseudonym withheld; every table full fits; one byte short is refused and leaves nothing; names |
-| `tests/pos_capture_record_test.sh` | `pos-capture` end to end: both files 0600, the `record` line before `saved done`, the record's counts against the file, every reference against the file, expiry, AIR HEADERS and FULL (the record's pseudonyms are the file's), an empty capture, `quit` and `kill -9` mid-save, a record that cannot be written (`nospace`, `io`, through the test build's switch), two saves |
-| `tests/psk_summary_test.c` | Every line of the summary; the `record` line in the model |
+| `tests/pos_capture_record_test.sh` | `pos-capture` end to end: both files 0600, the `record` line before `saved done`, the record's counts against the file, every reference against the file, expiry, AIR HEADERS and FULL (the record's pseudonyms are the file's), an empty capture, `quit` and `kill -9` mid-save, a record that cannot be written (`nospace`, `io`, through the test build's switch), two saves. R3: a replay's loss scope; a failed sync of the capture, of the record and of the folder, and a disk filling while the capture is written (test build switches); the abandoned-part sweep (what it removes and the eight kinds of file it keeps); what a helper killed mid-save leaves, kept while recent and removed once abandoned; a crash between the two names |
+| `tests/psk_summary_test.c` | Every line of the summary; the `record` line in the model; R3: no line says every frame, LIMITS names where a loss is not counted |
+| `tests/pos_capture_priv_test.sh` | R3, as root: the sweep removes parts of the capture identity and of root, never another user's |
 | `tests/ppc_proto_test.c` | The `record` line, the names |
 | `tests/packetshark_app_test.c` | The panel after STOP and not before; the save sheet; two files after SAVE; the record named; DELETE removes both; AIR's summary |
 | `tests/packetshark_lint.sh` | One function creates SAVE's files; renames through the folder's descriptor; the writer has no allocation, file, clock or socket, reads no host name or packet byte, reads a network name only for its pseudonym, writes no verdict, is in the helper alone; the test switch is in the test build alone |
@@ -203,5 +217,5 @@ Unit B ran the R1 shell and `pos-capture` for this run. They are installed over 
 ## 7. Open items
 
 - **ADR-016 amendment 5** was accepted by the owner on 2026-12-01: FULL records name networks; no DHCP host names; no checksum of the `.pcap` for now (a later, separately reviewed step).
-- A capture killed outright mid-save can leave part files, as before R1; a later cleanup of `.capture-*.part` at START would remove them.
+- A capture killed outright mid-save can leave part files; since R3 the next START removes them once abandoned (§2). Until then they stay: a unit where PacketShark is never started again keeps them.
 - No consumer reads the record yet: the companion and a desktop viewer are later work.

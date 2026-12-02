@@ -73,6 +73,7 @@
 #include "capture_priv.h"
 #include "capture_tune.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/capability.h>
@@ -121,6 +122,9 @@
 #define SAVE_BATCH 1024u
 #define SAVE_SNAPLEN 65535u
 #define SAVE_MARGIN (4u * 1024u * 1024u)
+/* A part file nobody has written to for this long is abandoned: a save
+ * writes on every turn of its helper's loop until it is whole (R3). */
+#define PART_STALE_S 600
 #define TUNER_READY_MS 6000
 #define TUNER_REAP_MS 3000 /* a refused tuner's time to put the adapter back and end */
 #define AIR_EVERY_MS 1000
@@ -155,6 +159,7 @@ struct helper {
     int used;                 /* a start was accepted: this helper is spent */
     char iface[PPC_IFACE_MAX];
     uint32_t speed;
+    int wireless;             /* a live Wi-Fi interface in managed mode */
     struct ppc_source src;
     int src_open;
     struct ppc_store store;
@@ -765,6 +770,17 @@ static uint32_t link_speed(const char *iface)
     return (uint32_t)v;
 }
 
+/* Whether a plain interface name is a Wi-Fi interface: the kernel gives
+ * one a `wireless` directory (DOCUMENTED, sysfs-class-net). */
+static int iface_wireless(const char *iface)
+{
+    char path[96];
+    struct stat sb;
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/wireless", iface);
+    return stat(path, &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
 /* ---- capture ------------------------------------------------------------------------- */
 
 /* Sample the wall and monotonic clocks together; report a step once. */
@@ -1195,6 +1211,100 @@ static void ingest(struct helper *h)
 }
 
 /* Give back what a refused start had taken: tables, the source, the lock. */
+/* ---- abandoned part files (R3) ------------------------------------------------------------- *
+ *
+ * A save writes `.capture-X.pcap.part` and `.capture-X.json.part` and
+ * renames them when whole; a failure removes them. A helper that dies
+ * mid-save (a crash, `kill -9`, a power cut) cannot: its parts stay, hidden
+ * from the app's list, and under FULL they hold payload and network names.
+ * Each START removes them, narrowly:
+ *   - only a name this helper makes for a part: "." + a capture's or a
+ *     record's name (ppc_save_name_ok, ppc_record_name_ok) + ".part";
+ *   - only a regular file with one name (never a link, a folder, or a file
+ *     that has a second name somewhere), seen without following a link;
+ *   - only one owned by the capture identity, by root (saves before ADR-016
+ *     amendment 2) or by this process's own user (the host tests);
+ *   - only one no save has written to for PART_STALE_S (a save writes every
+ *     turn until it is whole, so a part another helper is still writing is
+ *     never that old); a time in the future (a clock set back) keeps it;
+ *   - through the folder's descriptor, and only when the name still names
+ *     the file that was checked.
+ * A finished capture or record is never touched: it has no leading dot and
+ * no ".part". Nothing is logged but the count. */
+
+static int part_name_ok(const char *name)
+{
+    char inner[PPC_SAVE_NAME];
+    size_t len = strlen(name);
+
+    if (len < 7 || name[0] != '.' || strcmp(name + len - 5, ".part") != 0 || len - 6 >= sizeof(inner)) {
+        return 0;
+    }
+    memcpy(inner, name + 1, len - 6);
+    inner[len - 6] = '\0';
+    return ppc_save_name_ok(inner) || ppc_record_name_ok(inner);
+}
+
+static int part_abandoned(const struct stat *sb, time_t now)
+{
+    uid_t me = geteuid();
+
+    if (!S_ISREG(sb->st_mode) || sb->st_nlink != 1) {
+        return 0;
+    }
+    if (sb->st_uid != (uid_t)POS_CAPTURE_ID && sb->st_uid != 0 && sb->st_uid != me) {
+        return 0;
+    }
+    return sb->st_mtime <= now && now - sb->st_mtime >= PART_STALE_S;
+}
+
+static unsigned parts_sweep(int dirfd)
+{
+    time_t now = time(NULL);
+    unsigned removed = 0;
+    unsigned kept = 0;
+    struct dirent *e;
+    DIR *d;
+    int fd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+
+    if (fd < 0) {
+        return 0;
+    }
+    d = fdopendir(fd);
+    if (!d) {
+        close(fd);
+        return 0;
+    }
+    while ((e = readdir(d)) != NULL) {
+        struct stat a;
+        struct stat b;
+
+        if (!part_name_ok(e->d_name) || fstatat(dirfd, e->d_name, &a, AT_SYMLINK_NOFOLLOW) != 0) {
+            continue;
+        }
+        if (!part_abandoned(&a, now)) {
+            kept++;
+            continue;
+        }
+        if (fstatat(dirfd, e->d_name, &b, AT_SYMLINK_NOFOLLOW) != 0 || b.st_dev != a.st_dev || b.st_ino != a.st_ino ||
+            !part_abandoned(&b, now)) {
+            continue;
+        }
+        if (unlinkat(dirfd, e->d_name, 0) == 0) {
+            removed++;
+        }
+    }
+    closedir(d);
+    if (removed) {
+        fsync(dirfd); /* the removals outlive a power cut */
+        LOG_INFO("capture: removed %u abandoned part file(s)", removed);
+    }
+    if (kept) {
+        LOG_INFO("capture: left %u part file(s) that are recent or not ours", kept);
+    }
+    return removed;
+}
+
 static void start_undo(struct helper *h)
 {
     if (h->src_open) {
@@ -1432,6 +1542,9 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     /* The captures folder, while the helper may still reach it: SAVE writes
      * through this descriptor after the drop (ADR-016 rule 9, amended). */
     h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    if (h->cap_dirfd >= 0) {
+        parts_sweep(h->cap_dirfd);
+    }
     /* Least privilege before the first frame is read; fail closed. A
      * failed reduction may have left this process partly privileged, so it
      * says why and ends: the next START is a new helper. */
@@ -1456,6 +1569,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     }
     snprintf(h->iface, sizeof(h->iface), "%s", c->iface);
     h->speed = h->src.live && !h->air ? link_speed(c->iface) : 0;
+    h->wireless = h->src.live && !h->air ? iface_wireless(c->iface) : 0;
     h->keep = (enum ppc_keep)c->keep;
     if (h->air_ready) {
         /* HEADERS minimises management bodies in the copy (rule 25) */
@@ -2332,6 +2446,45 @@ static int save_create(struct helper *h, const char *part)
     return openat(h->cap_dirfd, part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
 }
 
+/* fsync, and in the test-hooks build a failure on demand:
+ * POS_CAPTURE_TEST_SYNC_FAIL=capture|record|folder makes that one sync fail
+ * as a broken disk would (EIO). */
+static int save_sync(int fd, const char *what)
+{
+#if POS_CAPTURE_TEST_HOOKS
+    const char *t = getenv("POS_CAPTURE_TEST_SYNC_FAIL");
+
+    if (t && strcmp(t, what) == 0) {
+        errno = EIO;
+        return -1;
+    }
+#else
+    (void)what;
+#endif
+    return fsync(fd);
+}
+
+/* A whole part file takes its final name, never over a file that is there:
+ * renameat2(RENAME_NOREPLACE), or where the file system cannot, a rename
+ * after the name was seen free (the folder is the capture identity's own,
+ * 0700). 0, or -1 with errno (EEXIST: the name was taken meanwhile). */
+static int save_publish(int dirfd, const char *part, const char *name)
+{
+    struct stat sb;
+
+    if (renameat2(dirfd, part, dirfd, name, RENAME_NOREPLACE) == 0) {
+        return 0;
+    }
+    if (errno != EINVAL && errno != ENOSYS) {
+        return -1;
+    }
+    if (fstatat(dirfd, name, &sb, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = EEXIST;
+        return -1;
+    }
+    return renameat(dirfd, part, dirfd, name);
+}
+
 /* Give up the files being written: nothing half-written is left behind. */
 static void save_abort(struct helper *h, const char *code)
 {
@@ -2560,6 +2713,7 @@ static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_loc
     in->keep = h->keep;
     in->cfilter = h->cfilter;
     in->promisc = h->promisc;
+    in->wireless = h->wireless;
     in->limit_s = h->limit_s;
     in->plan = h->air ? &h->plan : NULL;
     in->replay = !h->src.live;
@@ -2691,7 +2845,13 @@ static int rec_write(struct helper *h, const char **code)
         }
         off += (size_t)w;
     }
-    if (fsync(fd) != 0 || close(fd) != 0) {
+    if (save_sync(fd, "record") != 0) {
+        *code = errno == ENOSPC ? "nospace" : "io";
+        close(fd);
+        unlinkat(h->cap_dirfd, h->rec_part, 0);
+        return -1;
+    }
+    if (close(fd) != 0) {
         *code = errno == ENOSPC ? "nospace" : "io";
         unlinkat(h->cap_dirfd, h->rec_part, 0);
         return -1;
@@ -2733,6 +2893,15 @@ static void save_step(struct helper *h)
              * confirmation says. */
             ppc_air_export(&h->airt, bytes, len);
         }
+#if POS_CAPTURE_TEST_HOOKS
+        /* POS_CAPTURE_TEST_CAPTURE_FAIL=nospace: the disk fills halfway
+         * through the capture's file. */
+        if (h->save_done * 2u >= h->save_total && getenv("POS_CAPTURE_TEST_CAPTURE_FAIL") &&
+            strcmp(getenv("POS_CAPTURE_TEST_CAPTURE_FAIL"), "nospace") == 0) {
+            save_abort(h, "nospace");
+            return;
+        }
+#endif
         if (ppc_pcap_write_record(h->save_fd, ppc_timebase_wall(&h->tb, r->rel_ns), bytes, len, r->wire_len) != 0) {
             save_abort(h, errno == ENOSPC ? "nospace" : "io");
             return;
@@ -2744,7 +2913,22 @@ static void save_step(struct helper *h)
         say_saved(h, PPC_SAVE_RUN, h->save_name, 1);
         return;
     }
-    if (fsync(h->save_fd) != 0 || close(h->save_fd) != 0) {
+    /* Crash consistency (R3). The order: the capture's part synced, the
+     * record's part written and synced, the capture renamed, the record
+     * renamed, then the folder synced so both names outlive a power cut.
+     * What a crash can leave: parts only (removed by a later START, see
+     * parts_sweep), or the capture under its name with the record's part
+     * (a capture without a record, as when the record fails), or both.
+     * Never a record without its capture, never a final name on a file that
+     * is not whole. */
+    if (save_sync(h->save_fd, "capture") != 0) {
+        close(h->save_fd);
+        h->save_fd = -1;
+        unlinkat(h->cap_dirfd, h->save_part, 0);
+        save_abort(h, "io");
+        return;
+    }
+    if (close(h->save_fd) != 0) {
         h->save_fd = -1;
         unlinkat(h->cap_dirfd, h->save_part, 0);
         save_abort(h, "io");
@@ -2757,20 +2941,35 @@ static void save_step(struct helper *h)
     if (rec_write(h, &rec_code) != 0) {
         LOG_WARN("capture: session record not written (%s)", rec_code ? rec_code : "io");
     }
-    if (renameat(h->cap_dirfd, h->save_part, h->cap_dirfd, h->save_path) != 0) {
+    if (save_publish(h->cap_dirfd, h->save_part, h->save_path) != 0) {
+        int taken = errno == EEXIST;
+
         unlinkat(h->cap_dirfd, h->save_part, 0);
-        save_abort(h, "io");
+        save_abort(h, taken ? "name" : "io");
         return;
     }
     if (h->rec_ready) {
         h->rec_ready = 0;
-        if (renameat(h->cap_dirfd, h->rec_part, h->cap_dirfd, h->rec_name) != 0) {
+        if (save_publish(h->cap_dirfd, h->rec_part, h->rec_name) != 0) {
             unlinkat(h->cap_dirfd, h->rec_part, 0);
             rec_code = "io";
             h->rec_bytes = 0;
         } else {
             rec_code = NULL;
         }
+    }
+    /* The names, durable. A folder that cannot be synced may lose them at
+     * a power cut while the app said SAVED: so it is a failed save, and
+     * what was published is taken back, as any failed save leaves nothing. */
+    if (save_sync(h->cap_dirfd, "folder") != 0) {
+        unlinkat(h->cap_dirfd, h->save_path, 0);
+        if (!rec_code) {
+            unlinkat(h->cap_dirfd, h->rec_name, 0);
+        }
+        (void)fsync(h->cap_dirfd);
+        h->rec_bytes = 0;
+        save_abort(h, "io");
+        return;
     }
     h->state = PPC_STATE_STOPPED;
     {

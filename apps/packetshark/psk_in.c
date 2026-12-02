@@ -138,7 +138,7 @@ const char *psk_in_evidence(const struct ppc_evt_in_cmp *c, char *buf, size_t bu
     } else if (c->quality == PSK_INQ_DEGRADED) {
         o = add(buf, buflen, o, "WATCHED WITH LIMITS");
     } else {
-        o = add(buf, buflen, o, "WATCHED WHOLE");
+        o = add(buf, buflen, o, "WATCHED" DOT "NO LOSS COUNTED");
     }
     if (c->notes & 0x01u) {
         o = add(buf, buflen, o, "NOT ALL OF IT WATCHED");
@@ -326,7 +326,7 @@ const char *psk_in_summary(const struct psk_insight *in, char *buf, size_t bufle
     } else if (limited) {
         snprintf(buf, buflen, "%u OBSERVED" DOT "%u WITH LIMITS", (unsigned)PPC_IN_METRICS, limited);
     } else {
-        snprintf(buf, buflen, "%u OBSERVED" DOT "ALL WATCHED WHOLE", (unsigned)PPC_IN_METRICS);
+        snprintf(buf, buflen, "%u OBSERVED" DOT "ALL WATCHED" DOT "NO LOSS COUNTED", (unsigned)PPC_IN_METRICS);
     }
     return buf;
 }

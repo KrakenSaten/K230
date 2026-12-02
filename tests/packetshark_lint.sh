@@ -326,8 +326,25 @@ hits=$(code $H | grep -nE '\b(open|unlink|rename|lstat|statvfs)\(h->save_' )
 hits2=$(code $H | grep -nE '\b(open|unlink|rename|lstat|statvfs)\(h->rec_')
 check "SAVE writes, renames and removes only through the captures folder's descriptor" \
     "$([ -z "$hits" ] && [ -z "$hits2" ] && code $H | grep -q 'openat(h->cap_dirfd, part,' &&
-       code $H | grep -q 'renameat(h->cap_dirfd, h->save_part, h->cap_dirfd, h->save_path)' &&
-       code $H | grep -q 'renameat(h->cap_dirfd, h->rec_part, h->cap_dirfd, h->rec_name)' && echo 1 || echo 0)"
+       code $H | grep -q 'save_publish(h->cap_dirfd, h->save_part, h->save_path)' &&
+       code $H | grep -q 'save_publish(h->cap_dirfd, h->rec_part, h->rec_name)' &&
+       hbody save_publish | grep -q 'renameat2(dirfd, part, dirfd, name, RENAME_NOREPLACE)' &&
+       hbody save_publish | grep -q 'renameat(dirfd, part, dirfd, name)' && echo 1 || echo 0)"
+# R3: the names are made durable, a failed sync is a failed save, and the
+# switches that fail a sync or fill the disk exist in the test build alone.
+check "SAVE syncs the capture, the record and then the folder, and only through save_sync (R3)" \
+    "$(code $H | grep -q 'save_sync(h->save_fd, \"capture\")' && code $H | grep -q 'save_sync(fd, \"record\")' &&
+       code $H | grep -q 'save_sync(h->cap_dirfd, \"folder\")' && ! code $H | grep -qE '\bfsync\(h->save_fd\)' &&
+       echo 1 || echo 0)"
+check "the sync and disk-full switches are in the test build alone (R3)" \
+    "$(for v in POS_CAPTURE_TEST_SYNC_FAIL POS_CAPTURE_TEST_CAPTURE_FAIL; do
+           [ "$(code $H | grep -c "$v")" = "$(sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | code /dev/stdin | grep -c "$v")" ] || exit 0
+       done; echo 1)"
+check "abandoned parts are removed through the folder's descriptor, never through a link (R3)" \
+    "$(hbody parts_sweep | grep -q 'fstatat(dirfd, e->d_name, &a, AT_SYMLINK_NOFOLLOW)' &&
+       hbody parts_sweep | grep -q 'unlinkat(dirfd, e->d_name, 0)' && ! hbody parts_sweep | grep -qE '\b(unlink|remove|stat|lstat)\(' &&
+       hbody part_abandoned | grep -q 'S_ISREG(sb->st_mode) || sb->st_nlink != 1' &&
+       hbody part_name_ok | grep -q 'ppc_save_name_ok(inner) || ppc_record_name_ok(inner)' && echo 1 || echo 0)"
 check "the privilege-failure switch is in the test build alone" \
     "$([ "$(code $H | grep -c 'POS_CAPTURE_TEST_DROP_FAIL')" = "1" ] &&
        sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'POS_CAPTURE_TEST_DROP_FAIL' &&
@@ -372,11 +389,13 @@ check "the analysis-off switch is in the test build alone: read once, inside #if
        grep -q '^tests/pos_capture_hooks.o: tools/capture/pos_capture.c$' Makefile &&
        grep -q '^tests/capture_priv_hooks.o: tools/capture/capture_priv.c' Makefile &&
        ! grep -rq 'POS_CAPTURE_TEST_HOOKS' platforms ui/shell/CMakeLists.txt && echo 1 || echo 0)"
-# A window whose losses are not known never says every frame was seen; the
+# A window whose losses are not known never says no loss was counted, and no
+# window says every frame was seen (R3); the
 # page names its capture filter every time it is painted.
-check "a window says its losses are not known before it may say every frame was seen" \
-    "$(sed -n -E '/^unsigned psk_ev_window\(/,/^}/p' $A/psk_ev.c | grep -n '"LOSSES UNKNOWN"\|EVERY FRAME SEEN' | cut -d: -f2- |
-       tr '\n' ' ' | grep -q '"LOSSES UNKNOWN".*EVERY FRAME SEEN' &&
+check "a window says its losses are not known before it may say no loss was counted, never every frame" \
+    "$(sed -n -E '/^unsigned psk_ev_window\(/,/^}/p' $A/psk_ev.c | grep -n '"LOSSES UNKNOWN"\|"NO LOSS COUNTED"' | cut -d: -f2- |
+       tr '\n' ' ' | grep -q '"LOSSES UNKNOWN".*"NO LOSS COUNTED"' &&
+       ! grep -rq 'EVERY FRAME SEEN\|EVERY CAPTURED FRAME\|WATCHED WHOLE' $A/*.c $A/ui/*.c core/pocketpcap/*.c &&
        sed -n -E '/^unsigned psk_ev_window\(/,/^}/p' $A/psk_ev.c | grep -q 'sev = w->shed_s || loss_limited(ev, side)' &&
        echo 1 || echo 0)"
 check "the evidence page names its capture filter on every paint, never hidden" \

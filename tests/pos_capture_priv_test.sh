@@ -19,6 +19,8 @@
 #     the identity change clears, is set again;
 #   - a failed privilege reduction fails closed: the capture is refused
 #     with `error privilege`, no frame is counted, the lock is free again;
+#   - R3: START removes abandoned part files owned by the identity or by
+#     root, never one of another user;
 #   - the system call filter (amendment 3) is on while it captures: the
 #     helper says so and /proc shows Seccomp 2, with or without root; a
 #     forced failure of its check fails closed the same way; live, the
@@ -247,6 +249,27 @@ if [ "$root" = "1" ]; then
         "$(grep -qP '^saved\tfail\t0\t\d+\t0\tnodir$' "$T/other" && [ "$(stat -c %u "$OTHER")" = "0" ] && echo 1 || echo 0)"
 else
     skip "the folder hand-over check: run as root"
+fi
+
+# ---- R3: abandoned parts, by owner, as root (the unit's case) ---------------------------------
+if [ "$root" = "1" ]; then
+    rm -rf "$SVP"
+    mkdir -p "$SV"
+    chmod 0700 "$SV"
+    chown "$ID:$ID" "$SV"
+    for o in "$ID:$ID:10" "0:0:11" "1000:1000:12"; do
+        f="$SV/.capture-20260101-0000${o##*:}.pcap.part"
+        printf 'x' > "$f"
+        chown "${o%:*}" "$f"
+        touch -d '-2 hours' "$f"
+    done
+    { printf 'start synth0 headers 0 all 0\n'; sleep 0.5; printf 'stop\n'; sleep 0.2; printf 'quit\n'; } |
+        POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:500:1 > "$T/sweep" 2>&1
+    check "R3: START as root removes abandoned parts of pos-capture and of root, never another user's" \
+        "$([ ! -e "$SV/.capture-20260101-000010.pcap.part" ] && [ ! -e "$SV/.capture-20260101-000011.pcap.part" ] &&
+           [ -f "$SV/.capture-20260101-000012.pcap.part" ] && grep -qP '^state\tstopped' "$T/sweep" && echo 1 || echo 0)"
+else
+    skip "the abandoned parts' owners: run as root"
 fi
 
 echo "pos_capture_priv_test: $failed failure(s)"

@@ -56,7 +56,11 @@
 #include <stdint.h>
 
 #define PPC_REPORT_SCHEMA "doors.packetshark.session"
-#define PPC_REPORT_VERSION 1
+/* Version 2 (R3): coverage says where its losses are counted
+ * (`loss_counted_at`) and where they cannot be (`losses_not_counted`), and
+ * the limitations carry `losses_before_capture_not_counted`. No key of
+ * version 1 changed its meaning. */
+#define PPC_REPORT_VERSION 2
 #define PPC_REPORT_MAX (192u * 1024u)
 /* Lists and how many of each are written, at most. */
 #define PPC_REPORT_DEVICES 64u
@@ -99,6 +103,7 @@ struct ppc_report_in {
     uint32_t limit_s;            /* 0: no limit */
     const struct ppc_air_plan *plan; /* AIR; NULL or n 0: a replay */
     int replay;                  /* a file or the synthetic source, not an interface */
+    int wireless;                /* a live Wi-Fi interface in managed mode (AIR is `air`) */
     int clock_set;
     uint64_t start_wall_s;       /* 0: the clock was not set */
     uint64_t stop_wall_s;

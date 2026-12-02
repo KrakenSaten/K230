@@ -1,6 +1,6 @@
 # PacketShark R2: the vantage and trust gate (hardware)
 
-**Status:** planned, not run.
+**Status:** H-PERSIST run on Unit B for R3 on 2026-12-02 and passed (PACKETSHARK.md §9.21). One gap: no power cut left a part file, so the sweep was shown only on parts left by `kill -9`. Every other test is planned and not run.
 
 **Why:** [R2_VANTAGE_TRUST.md](../apps/packetshark/R2_VANTAGE_TRUST.md) §3 lists the suspicions this gate settles.
 

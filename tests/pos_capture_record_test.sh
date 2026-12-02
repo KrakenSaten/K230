@@ -20,6 +20,15 @@
 # error) costs the capture nothing and leaves nothing of itself; two saves
 # make two pairs; the log names neither file.
 #
+# R3: the record says where losses are counted; a sync that fails (the
+# capture's, the record's, the folder's) and a disk that fills while the
+# capture is written each keep the pairing and the failure rules (a failed
+# save leaves nothing, a failed record costs the capture nothing); START
+# removes abandoned part files and nothing else: not a recent one, a link, a
+# folder, a file with a second name, a name the helper does not make, a
+# capture or a record, nor one dated in the future; what a helper killed
+# mid-save left is removed once abandoned.
+#
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0
 set -u
@@ -97,6 +106,8 @@ say('refs_bad', bad)
 say('states', ','.join(sorted(set(x['state'] for x in refs))))
 say('records_expired', b['records_expired'])
 say('limitations', ','.join(r['limitations']))
+say('loss_at', r['coverage']['loss_counted_at'])
+say('not_counted', ','.join(r['coverage']['losses_not_counted']))
 say('marks', r['marks']['total'] if r['marks'] else 'null')
 say('findings', len(r['findings']))
 if r['air']:
@@ -133,7 +144,7 @@ check "SAVE: the record's size is what the line says" \
     "$([ "$(grep -P '^record\tdone\t' "$T/e1" | head -1 | cut -f3)" = "$(stat -c %s "$SV/$rec" 2> /dev/null)" ] && echo 1 || echo 0)"
 python3 -I "$T/read.py" "$SV/$rec" "$SV/$pcap" eth > "$T/r1" 2>&1
 check "ethernet: the record is JSON of the schema" \
-    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/1" ] && echo 1 || echo 0)"
+    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/2" ] && echo 1 || echo 0)"
 check "ethernet: it names its capture and record, with the capture's packet count and size" \
     "$([ "$(field capture_file "$T/r1")" = "$pcap" ] && [ "$(field record_file "$T/r1")" = "$rec" ] &&
        [ "$(field packets_ok "$T/r1")" = "1" ] && [ "$(field bytes_ok "$T/r1")" = "1" ] && echo 1 || echo 0)"
@@ -142,6 +153,11 @@ check "ethernet: every reference agrees with the file, each in_file one at its e
 check "ethernet: the mark and the findings are in it ($(field findings "$T/r1") findings)" \
     "$([ "$(field marks "$T/r1")" = "1" ] && [ "$(field findings "$T/r1")" -ge 6 ] 2> /dev/null && echo 1 || echo 0)"
 check "ethernet: a replayed source is said to be one" "$(field limitations "$T/r1" | grep -q replayed_source && echo 1 || echo 0)"
+check "ethernet: a replay counts losses nowhere and names no place it could not count (R3)" \
+    "$([ "$(field loss_at "$T/r1")" = "None" ] && [ -z "$(field not_counted "$T/r1")" ] &&
+       ! field limitations "$T/r1" | grep -q losses_before_capture_not_counted &&
+       ! grep -qi 'every' "$SV/$rec" && echo 1 || echo 0)"
+check "ethernet: the folder is 0700 (R3: privacy)" "$([ "$(stat -c %a "$SV")" = "700" ] && echo 1 || echo 0)"
 pcaps=$(grep -cP '^saved\tdone\t' "$T/e1")
 recs=$(find "$SV" -maxdepth 1 -name 'capture-*.json' | wc -l)
 check "two saves, two pairs" "$([ "$pcaps" = "2" ] && [ "$recs" = "2" ] && echo 1 || echo 0)"
@@ -254,6 +270,123 @@ for why in nospace io; do
            [ -z "$(find "$SV" -name '*.json' -o -name '*.part' | head -1)" ] && echo 1 || echo 0)"
     rm -rf "$SV"
 done
+
+
+# ---- R3: a sync that fails, a disk that fills ----------------------------------------------
+save_run() { # <out> [env...]
+    local out=$1
+    shift
+    {
+        printf 'start synth0 headers 0 all 0\n'; sleep 1
+        printf 'stop\nsave\n'; sleep 1.5
+        printf 'quit\n'
+    } | env POCKETOS_CAPTURES_DIR="$SV" "$@" "$HOOKS" session --source synth:2000:1 > "$out" 2>&1
+}
+nothing_left() { [ -z "$(find "$SV" -mindepth 1 -name 'capture-*' -o -mindepth 1 -name '.*.part' | head -1)" ]; }
+save_run "$T/s-cap" POS_CAPTURE_TEST_SYNC_FAIL=capture
+check "sync of the capture fails: SAVE fails, no record line, nothing left" \
+    "$(grep -qP '^saved\tfail\t0\t[0-9]+\t0\tio$' "$T/s-cap" && ! grep -qP '^record\t' "$T/s-cap" && nothing_left && echo 1 || echo 0)"
+rm -rf "$SV"
+save_run "$T/s-rec" POS_CAPTURE_TEST_SYNC_FAIL=record
+pcap=$(grep -P '^saved\tdone\t' "$T/s-rec" | head -1 | cut -f6)
+check "sync of the record fails: the capture is saved, the record said not written, no record or part left" \
+    "$([ -n "$pcap" ] && [ -f "$SV/$pcap" ] && grep -qP '^record\tfail\t0\tio$' "$T/s-rec" &&
+       [ -z "$(find "$SV" -name '*.json' -o -name '*.part' | head -1)" ] && echo 1 || echo 0)"
+rm -rf "$SV"
+save_run "$T/s-dir" POS_CAPTURE_TEST_SYNC_FAIL=folder
+check "sync of the folder fails: SAVE fails and what was published is taken back, nothing left" \
+    "$(grep -qP '^saved\tfail\t0\t[0-9]+\t0\tio$' "$T/s-dir" && ! grep -qP '^saved\tdone\t' "$T/s-dir" && nothing_left && echo 1 || echo 0)"
+rm -rf "$SV"
+save_run "$T/s-full" POS_CAPTURE_TEST_CAPTURE_FAIL=nospace
+check "the disk fills while the capture is written: SAVE fails as nospace, nothing left" \
+    "$(grep -qP '^saved\tfail\t0\t[0-9]+\t0\tnospace$' "$T/s-full" && ! grep -qP '^record\t' "$T/s-full" && nothing_left && echo 1 || echo 0)"
+rm -rf "$SV"
+save_run "$T/s-ok"
+pcap=$(grep -P '^saved\tdone\t' "$T/s-ok" | head -1 | cut -f6)
+check "with every sync succeeding the pair is saved, 0600, the folder 0700" \
+    "$([ -n "$pcap" ] && [ -f "$SV/${pcap%.pcap}.json" ] && [ "$(stat -c %a "$SV/$pcap")" = "600" ] &&
+       [ "$(stat -c %a "$SV/${pcap%.pcap}.json")" = "600" ] && [ "$(stat -c %a "$SV")" = "700" ] && echo 1 || echo 0)"
+rm -rf "$SV"
+
+# ---- R3: abandoned part files are removed at START, and nothing else ---------------------------
+start_run() { # <out>
+    { printf 'start synth0 headers 0 all 0\n'; sleep 0.6; printf 'stop\n'; sleep 0.2; printf 'quit\n'; } |
+        POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:2000:1 > "$1" 2>&1
+}
+mkdir -m 0700 "$SV"
+old() { touch -h -d '-2 hours' "$@"; }
+printf 'x' > "$SV/.capture-20260101-000000.pcap.part"; old "$SV/.capture-20260101-000000.pcap.part"
+printf 'x' > "$SV/.capture-20260101-000000.json.part"; old "$SV/.capture-20260101-000000.json.part"
+printf 'x' > "$SV/.capture-0003.pcap.part"; old "$SV/.capture-0003.pcap.part"
+printf 'x' > "$SV/.capture-20260101-000001.pcap.part" # written just now: a save may still be writing it
+printf 'x' > "$T/elsewhere"
+ln -s "$T/elsewhere" "$SV/.capture-20260101-000002.pcap.part"; old "$SV/.capture-20260101-000002.pcap.part"
+printf 'x' > "$SV/.capture-20260101-000003.pcap.part"; ln "$SV/.capture-20260101-000003.pcap.part" "$T/second-name"
+old "$SV/.capture-20260101-000003.pcap.part"
+mkdir "$SV/.capture-20260101-000004.pcap.part"; old "$SV/.capture-20260101-000004.pcap.part"
+printf 'x' > "$SV/.notes.part"; old "$SV/.notes.part"
+printf 'x' > "$SV/.capture-2026x.pcap.part"; old "$SV/.capture-2026x.pcap.part"
+printf 'x' > "$SV/capture-20260101-000005.pcap"; old "$SV/capture-20260101-000005.pcap"
+printf 'x' > "$SV/capture-20260101-000005.json"; old "$SV/capture-20260101-000005.json"
+printf 'x' > "$SV/capture-20260101-000005.pcap.part"; old "$SV/capture-20260101-000005.pcap.part"
+printf 'x' > "$SV/.capture-20260101-000006.pcap.part"; touch -d '+1 day' "$SV/.capture-20260101-000006.pcap.part"
+: > "$T/log/pos-capture.log"
+start_run "$T/p1"
+gone() { [ ! -e "$SV/$1" ] && [ ! -L "$SV/$1" ]; }
+there() { [ -e "$SV/$1" ] || [ -L "$SV/$1" ]; }
+check "START removes the abandoned parts of a capture and of a record, both name forms" \
+    "$(gone .capture-20260101-000000.pcap.part && gone .capture-20260101-000000.json.part && gone .capture-0003.pcap.part &&
+       echo 1 || echo 0)"
+check "START keeps a part written just now (a save may be writing it)" \
+    "$(there .capture-20260101-000001.pcap.part && echo 1 || echo 0)"
+check "START keeps a link, a file with a second name and a folder, and the file a link points to" \
+    "$(there .capture-20260101-000002.pcap.part && [ -f "$T/elsewhere" ] && there .capture-20260101-000003.pcap.part &&
+       [ -d "$SV/.capture-20260101-000004.pcap.part" ] && echo 1 || echo 0)"
+check "START keeps names the helper does not make, and every capture and record" \
+    "$(there .notes.part && there .capture-2026x.pcap.part && there capture-20260101-000005.pcap &&
+       there capture-20260101-000005.json && there capture-20260101-000005.pcap.part && echo 1 || echo 0)"
+check "START keeps a part dated in the future (a clock set back)" \
+    "$(there .capture-20260101-000006.pcap.part && echo 1 || echo 0)"
+check "the log counts what was removed and names no file" \
+    "$(grep -q 'capture: removed 3 abandoned part file(s)' "$T/log/pos-capture.log" &&
+       ! grep -q 'capture-[0-9]\|\.part' "$T/log/pos-capture.log" && echo 1 || echo 0)"
+check "the capture still starts and stops after the sweep" \
+    "$(grep -qP '^state\tcapturing' "$T/p1" && grep -qP '^state\tstopped' "$T/p1" && echo 1 || echo 0)"
+rm -rf "$SV"
+
+# ---- R3: what a helper killed mid-save leaves, a later START removes once abandoned ------------
+POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/k1" 2>&1 &
+hp=$!
+exec 7> "$T/cmd"
+printf 'start synth0 full 0 all 0\n' >&7; sleep 2
+printf 'stop\nsave\n' >&7
+for _ in $(seq 1 40); do
+    grep -qP '^saved\trun\t[1-9]' "$T/k1" && break
+    sleep 0.05
+done
+kill -9 "$hp" 2> /dev/null
+wait "$hp" 2> /dev/null
+exec 7>&-
+left=$(find "$SV" -maxdepth 1 -name '.*.part' | wc -l)
+start_run "$T/k2"
+check "killed mid-save: its part is not removed while it could still be a save in progress (${left} left)" \
+    "$([ "$left" -ge 1 ] && [ "$(find "$SV" -maxdepth 1 -name '.*.part' | wc -l)" = "$left" ] && echo 1 || echo 0)"
+find "$SV" -maxdepth 1 -name '.*.part' -exec touch -d '-11 minutes' {} +
+start_run "$T/k3"
+check "killed mid-save: once abandoned, the next START removes it, and no visible file was half-written" \
+    "$([ -z "$(find "$SV" -maxdepth 1 -name '.*.part' | head -1)" ] &&
+       [ -z "$(find "$SV" -maxdepth 1 -name 'capture-*.pcap' | head -1)" ] && echo 1 || echo 0)"
+rm -rf "$SV"
+# A crash after the capture took its name but before the record did: the
+# capture stays, the record's part goes once abandoned.
+mkdir -m 0700 "$SV"
+printf 'x' > "$SV/capture-20260101-000007.pcap"
+printf '{}' > "$SV/.capture-20260101-000007.json.part"
+touch -d '-1 hour' "$SV/capture-20260101-000007.pcap" "$SV/.capture-20260101-000007.json.part"
+start_run "$T/k4"
+check "a crash between the two names: the capture is kept, the record's part removed" \
+    "$([ -f "$SV/capture-20260101-000007.pcap" ] && [ ! -e "$SV/.capture-20260101-000007.json.part" ] && echo 1 || echo 0)"
+rm -rf "$SV"
 
 echo "pos_capture_record_test: $failed failure(s)"
 exit $((failed > 0))

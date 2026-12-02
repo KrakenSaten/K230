@@ -12,7 +12,12 @@
  * verdict); a station entry that is not a pseudonym is withheld and counted;
  * with every table full the record still fits PPC_REPORT_MAX, and a buffer
  * one byte short is refused whole, leaving nothing; the record's file name
- * follows the capture's.
+ * follows the capture's; where a loss is counted and where it cannot be
+ * (R3, schema version 2): a live interface's record says its losses are
+ * counted at the capture socket, names what is not counted (the radio for
+ * Wi-Fi and AIR, a mirror port's source when promiscuous, the interface,
+ * its driver and its bus) and has the limitation for it; a replay names
+ * none; no record claims every frame was seen.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -272,7 +277,7 @@ static void test_empty(void)
     check("empty: a record is written", n > 0 && (size_t)n == strlen(buf));
     check("empty: it is JSON", json_ok(buf));
     check("empty: schema and version first",
-          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":1,", 57) == 0);
+          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":2,", 57) == 0);
     check("empty: the session's id and both file names",
           strstr(buf, "\"id\":\"capture-20261201-101500\"") &&
               strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
@@ -295,6 +300,49 @@ static void test_empty(void)
     in.iface = "eth0;rm -rf /";
     n = ppc_report_write(&in, buf, sizeof(buf));
     check("an interface name that is not plain is not written", n > 0 && strstr(buf, "\"interface\":null"));
+}
+
+/* ---- where losses are counted, and where not (R3) ------------------------------------------ */
+
+static void test_loss_scope(void)
+{
+    static struct ppc_stats st;
+    struct ppc_report_in in;
+    int n;
+
+    ppc_stats_init(&st);
+    base_in(&in, &st);
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("loss scope: Ethernet counts at the socket, not in the NIC, driver or bus",
+          n > 0 && json_ok(buf) &&
+              strstr(buf, "\"losses_known\":true,\"loss_counted_at\":\"capture_socket\","
+                          "\"losses_not_counted\":[\"nic\",\"driver\",\"bus\"]"));
+    check("loss scope: and says so among the limitations, after the vantage",
+          strstr(buf, "\"switch_port_view\",\"losses_before_capture_not_counted\"") != NULL);
+    check("loss scope: nothing claims every frame", !strcasestr(buf, "every"));
+    in.wireless = 1;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("loss scope: managed Wi-Fi adds the radio",
+          n > 0 && strstr(buf, "\"losses_not_counted\":[\"radio\",\"nic\",\"driver\",\"bus\"]"));
+    in.wireless = 0;
+    in.promisc = 1;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("loss scope: promiscuous adds a mirror port's source, and is no switch-port view",
+          n > 0 && strstr(buf, "\"losses_not_counted\":[\"mirror_source\",\"nic\",\"driver\",\"bus\"]") &&
+              !strstr(buf, "\"switch_port_view\"") && strstr(buf, "\"losses_before_capture_not_counted\""));
+    in.promisc = 0;
+    in.air = 1;
+    in.iface = "psk-mon0";
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("loss scope: AIR adds the radio",
+          n > 0 && json_ok(buf) && strstr(buf, "\"losses_not_counted\":[\"radio\",\"nic\",\"driver\",\"bus\"]") &&
+              strstr(buf, "\"losses_before_capture_not_counted\""));
+    in.air = 0;
+    in.replay = 1;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("loss scope: a replay counts nowhere and names nothing",
+          n > 0 && strstr(buf, "\"loss_counted_at\":null,\"losses_not_counted\":[]") &&
+              !strstr(buf, "\"losses_before_capture_not_counted\""));
 }
 
 /* ---- Ethernet ---------------------------------------------------------------------------- */
@@ -893,6 +941,7 @@ static void test_names(void)
 int main(void)
 {
     test_empty();
+    test_loss_scope();
     test_ethernet();
     test_air(0);
     test_air(1);
