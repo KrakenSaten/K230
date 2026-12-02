@@ -9,10 +9,10 @@ The playback back end (FFmpeg, the helper, the formats, the audio rules,
 the errors) is unchanged and is described in `docs/apps/MP3.md`. This page
 is the screen and what was added to it.
 
-Status: **built and tested on the host; cross-built; not on a unit.** The
+Status: **built and tested on the host; cross-built; a first pass on Unit A
+(2026-12-02, below).** The
 design amendment is DS §62 (ACCEPTED by the owner 2026-12-02, on host
-evidence). What still needs hardware is at the
-end.
+evidence). What is still open is at the end.
 
 ## Where the look comes from
 
@@ -170,22 +170,68 @@ ui/pocketui/pos_styles.c   the skins: pos_amp_ink() (DS §62)
   audio through the real helper) and saves every visualisation, fullscreen
   and skin in both orientations.
 
-## Not checked: needs a unit
+## On Unit A, 2026-12-02
 
-1. **Frame rate and touch latency** of each visualisation on the K230,
-   above all the three fields fullscreen (a scaled image the size of the
-   screen every frame). The pacing adapts, but its floor has not been seen.
-2. **CPU of `pos-mp3` with `--vis`** (one 1024-point FFT thirty times a
-   second) against the 3.5 % measured without it, and that playback does
-   not underrun while the shell is busy drawing.
-3. **Lip-sync of the picture**: the 80 ms delay is the buffer's length on
-   paper, not measured by ear and eye.
-4. **AMOLED look**: the chassis gradient and hairlines, the glass, banding
-   in the fields' palettes; Night and Outdoor.
-5. **Fingers**: the volume slider's short travel, the clock target, holding
-   PREV/NEXT to wind.
-6. **Real MP3/FLAC/Ogg/Opus/AAC files** with tags (artist - title in the
-   display) and hour-long files (the clock's `h:mm:ss` form); the tests
-   decode WAV only.
-7. Everything `docs/hardware/MP3_GATE.md` proved for v0.1 once more on this
-   build (route recovery, Wave/Recorder taking the device).
+Test build `1c6f545c` (first `1ae76539`; the two fixes below are the
+difference), cross-built for production with no test hooks against the
+0.5.0 SDK sysroot and installed as `/usr/bin/doors-shell` and
+`/usr/bin/pos-mp3`. Rollback: `/root/rollback-retroamp209/RESTORE.sh` (back
+to the Terminal 2.0 test shell `60cf3890` and the 0.5.0 `pos-mp3`; not
+exercised). Landscape, keyboard base attached, theme Carbon. Driven over
+the serial console: taps injected into the touch node, screenshots from the
+DRM plane. Test music in `/root/Music/RetroAmp Test`: two of the SDK's
+sample MP3s (256 kbit/s, 44.1 and 48 kHz stereo), and a FLAC, an AAC/M4A
+and an hour of tone in FLAC made by the unit's own `ffmpeg`.
+
+| Check | Result |
+| --- | --- |
+| Opens from the launcher as RetroAmp; draws as on the host (chassis, display, three columns) | PASS |
+| MP3 44.1 kHz and 48 kHz stereo, FLAC, AAC/M4A play; the sound card runs at 48.1-48.4 k frames/s through every measurement (no underrun, no stall) | PASS |
+| Tags: `1. Retro Studio - Neon Groove (0:15)` passes by in the display; `FLAC 44.1 KHZ STEREO` | PASS |
+| The end of a track starts the next (FLAC to M4A); lengths appear in the list as tracks play | PASS |
+| An hour-long file: seek by tap to 1:01:25, the clock in `h:mm:ss` fits; remaining time by a tap on the clock | PASS |
+| PAUSE closes the device (helper alive, PCM closed); leaving the app ends the helper | PASS |
+| Resume: left paused at 1:01:30, reopened with the track chosen, PLAY started the helper with `--start-ms 3690614` | PASS |
+| The system volume changed from the keyboard's keys while playing (by the owner, 20 to 80 %): the display and the helper followed at once | PASS |
+| SHUF, REP (all, one), SKIN and VIS: drawn, and written to `prefs`; NEXT with shuffle; REP ONE played a track again at its end | PASS |
+| Fullscreen: opens on a tap, the bar's next/AUTO/pause/close work, closes | PASS |
+| Helper killed outright (`kill -9`) while playing: the screen says so, the next PLAY plays | PASS |
+| Wave opened after RetroAmp (it listens: `pos-wave listen --spectrum`), then RetroAmp again plays | PASS |
+| Shell idle in RetroAmp, nothing playing | 2.8 % CPU |
+
+Load while an MP3 plays (`pos-mp3` 4.0-4.3 % CPU, 9.6 MB, in every row;
+3.5 % was measured without the analyser), shell CPU over 8 s and the mean
+`shell.info` round trip (20 ms when idle):
+
+| Visualisation | In the panel | Fullscreen | Round trip, fullscreen |
+| --- | --- | --- | --- |
+| SPECTRUM | 18 % | 16 % | 20 ms |
+| SCOPE | 39 % | 46 % | 46 ms |
+| IRIS | 40 % | 71 % | 58 ms |
+| METERS | 21 % | 26 % | 22 ms |
+| NEBULA | 28 % | 63 % | 42 ms |
+| TUNNEL | 28 % | 63 % | 46 ms |
+| KALEIDO | 28 % | 64 % | 48 ms |
+
+Found and fixed (`1c6f545c`), then seen right on the unit:
+
+- `TRACK --/--  VOL 100%` wrapped in the landscape display and the volume's
+  number was lost. The line now closes up and never wraps.
+- With mastered MP3s every spectrum band sat in the top third. The tilt now
+  turns about 1 kHz (bass down, treble up), as the family's does.
+
+## Not checked
+
+1. **By ear and eye** (the owner's): that it sounds right, and that the
+   picture is in step with the sound (the 80 ms delay is the buffer's
+   length on paper).
+2. **Frames per second.** Not instrumented: the load and the round trip
+   above say the screen stays answerable, not how smooth each picture is.
+   The animation slows itself when it must; where it settles was not read.
+3. **A real finger**: every tap above was injected. The volume slider's
+   short travel, the clock target, holding PREV/NEXT to wind.
+4. **Portrait** on the unit (the keyboard base holds it in landscape), and
+   the three other skins beyond one picture of AMBER; Night and Outdoor.
+5. Ogg Vorbis and Opus on this build (the test file was not made); files
+   with embedded cover art.
+6. Recorder taking the device; the rollback script.
