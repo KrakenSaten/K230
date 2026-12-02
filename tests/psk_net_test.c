@@ -2,7 +2,9 @@
  * Host tests for PacketShark's network intelligence in the shell (M12.1):
  * the net lines of the protocol both ways, the model that takes them, and
  * the words apps/packetshark/psk_net.c makes of them - above all that a
- * sentence never says more than the capture saw.
+ * sentence never says more than the capture saw. R4: the findings overview
+ * (one list, each entry with its evidence, limits and doubt; gone evidence,
+ * incomplete and empty lists, AIR) and a device's observations.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -560,6 +562,147 @@ static void test_findings(void)
               strcmp(psk_fmt_lease(604800, b, sizeof(b)), "7 D") == 0);
 }
 
+/* ---- R4: the findings overview and a device's observations ------------------------------ */
+
+static int all_parts(const struct psk_find_entry *f)
+{
+    return f->observed[0] && f->evidence[0] && f->limits[0] && f->doubt[0] && psk_finding_sev_word(f->sev)[0];
+}
+
+static void overview_setup(void)
+{
+    struct ppc_net_totals t;
+
+    psk_model_init(&M);
+    feed("state\tcapturing\tnone\teth0\t100\t1\n");
+    memset(&t, 0, sizeof(t));
+    t.hosts = 2;
+    totals(&t);
+    M.want_net = 3;
+    answer(3, 1);
+    feed("stats\t60000\t1504\t1504\t0\t0\t0\t0\t800000\t10\t100\t1\t1504\t1504\t10\t0\t900\t300\t100\t50\t100\t54\t0\t0\t0\t0\t0"
+         "\t0\t0\t1\n");
+    feed("diag\t4\t0\t3\t0\t1\t0\t0\t0\t0\t0\t0\t0\t60000\t30000\t88\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"
+         "\t0\t0\n");
+    memset(M.c.sig, 0, sizeof(M.c.sig));
+    M.c.sig[1] = 7; /* resets */
+    M.c.first_seq = 1;
+    M.c.last_seq = 1504;
+    M.c.kdrop = 0;
+    M.c.ifdrop = 0;
+    M.c.shed = 0;
+    M.c.held = 0;
+}
+
+static void test_overview(void)
+{
+    struct psk_find_entry f[24];
+    struct psk_diag_line dl[PSK_DIAG_LINES];
+    char b[512];
+    unsigned n;
+    unsigned i;
+    int ok;
+
+    psk_model_init(&M);
+    feed("state\tcapturing\tnone\teth0\t100\t1\n");
+    check("R4 overview: no finding before anything was seen, and it says it is reading",
+          psk_findings_all(&M, f, 24) == 0 &&
+              strcmp(psk_findings_state(&M, 0, b, sizeof(b)), "Reading what the capture has seen.") == 0);
+
+    overview_setup();
+    n = psk_findings_all(&M, f, 24);
+    check("R4 overview: one list - the warning event, the DNS warning, the per-packet resets, then the note",
+          n == 4 && f[0].src == PSK_FS_EVENT && f[0].sev == PSK_SEV_WARN && f[1].src == PSK_FS_DIAG &&
+              f[1].kind == PSK_DIAG_DNS && f[1].sev == PSK_SEV_WARN && f[2].src == PSK_FS_SIGNAL && f[2].kind == 1 &&
+              f[2].sev == PSK_SEV_NOTE && f[3].src == PSK_FS_EVENT && f[3].sev == PSK_SEV_NOTE);
+    ok = n == 4;
+    for (i = 0; i < n; i++) {
+        ok = ok && all_parts(&f[i]);
+    }
+    check("R4 overview: every entry says what was observed, its evidence, its limits and what else it could be", ok);
+    check("R4 overview: the severity in words, a warning with its mark",
+          strcmp(psk_finding_sev_word(PSK_SEV_WARN), "! CHECK") == 0 && strcmp(psk_finding_sev_word(PSK_SEV_NOTE), "NOTE") == 0);
+    check("R4 overview: an event's evidence is the packet that showed it, still in the buffer",
+          f[0].evd == PSK_EVD_PACKET && strcmp(f[0].observed, "SECOND DHCP SERVER ANSWERING") == 0 &&
+              strstr(f[0].evidence, "192.0.2.254") && strstr(f[0].evidence, "PACKET #") &&
+              strstr(f[0].evidence, "LAST AT 00:42") && strcmp(f[0].doubt, "WORTH A LOOK, NOT PROOF OF A FAULT") == 0);
+    check("R4 overview: a note says how often, and that it is often routine",
+          strstr(f[3].evidence, "3 TIMES") && strcmp(f[3].doubt, "FOR INFORMATION, OFTEN ROUTINE") == 0);
+    check("R4 overview: the diagnosis's entry says where it is from and that it is a heuristic",
+          strncmp(f[1].observed, "DNS \xc2\xb7 ", 6) == 0 && strstr(f[1].limits, "DNS OVER UDP") &&
+              strstr(f[1].doubt, "HEURISTIC"));
+    check("R4 overview: the per-packet findings, counted, their packets listed, and what else they can be",
+          strcmp(f[2].observed, "7 RESETS") == 0 && f[2].count == 7 && f[2].evd == PSK_EVD_PACKETS &&
+              strcmp(f[2].evidence, "7 PACKETS, LISTED IN PACKETS") == 0 &&
+              strcmp(f[2].doubt, "A RESET CAN BE AN ORDINARY CLOSE") == 0 && strstr(f[2].limits, "PER PACKET"));
+    check("R4 overview: nothing more to say of a complete list", psk_findings_state(&M, n, b, sizeof(b))[0] == '\0');
+    check("R4 overview: cut to what was asked for, the whole counted", psk_findings_all(&M, f, 2) == 4);
+
+    /* evidence gone */
+    overview_setup();
+    M.c.first_seq = 1000;
+    n = psk_findings_all(&M, f, 24);
+    check("R4 overview: an event whose packet has left the buffer says so, never a packet number",
+          n == 4 && f[0].evd == PSK_EVD_GONE && strstr(f[0].evidence, "ITS PACKET HAS LEFT THE BUFFER") &&
+              !strstr(f[0].evidence, "PACKET #"));
+    check("R4 overview: the per-packet findings say older ones may have left",
+          strstr(f[2].evidence, "OLDER ONES MAY HAVE LEFT THE BUFFER") != NULL);
+
+    /* incomplete: losses and unjudged frames */
+    overview_setup();
+    M.c.kdrop = 12;
+    M.c.shed = 3;
+    n = psk_findings_all(&M, f, 24);
+    ok = n == 4;
+    for (i = 0; i < n; i++) {
+        ok = ok && strstr(f[i].limits, "12 FRAMES LOST") && strstr(f[i].limits, "SOME FRAMES PASSED UNJUDGED");
+    }
+    check("R4 overview: lost and unjudged frames are a limit of every entry", ok);
+    check("R4 overview: and the list says frames passed unjudged",
+          strstr(psk_findings_state(&M, n, b, sizeof(b)), "Frames counted only or held were not judged.") != NULL);
+
+    /* empty, analysed; empty, not analysed */
+    psk_model_init(&M);
+    M.have_diag = true;
+    M.have_net = true;
+    M.have_net_lists = true;
+    check("R4 overview: an empty list says nothing was seen to report, and what a finding is",
+          psk_findings_all(&M, f, 24) == 0 &&
+              strcmp(psk_findings_state(&M, 0, b, sizeof(b)),
+                     "Nothing to report from what this interface could see. A finding listed here is worth a look, "
+                     "not proof of a fault.") == 0);
+    M.have_diag = false;
+    check("R4 overview: and names what could not be analyzed",
+          strstr(psk_findings_state(&M, 0, b, sizeof(b)), "DNS and TCP were not analyzed.") != NULL);
+
+    /* AIR */
+    overview_setup();
+    M.air = true;
+    check("R4 overview: AIR draws none (rule 29), and says so",
+          psk_findings_all(&M, f, 24) == 0 &&
+              strncmp(psk_findings_state(&M, 0, b, sizeof(b)), "AIR draws no findings", 21) == 0);
+
+    /* a device's observations */
+    overview_setup();
+    n = psk_net_device_lines(&M, "02:00:5e:10:00:02", dl, PSK_DIAG_LINES);
+    check("R4 device: its lines, the finding that names its address with that finding's packet, and its packets",
+          n == 3 && strcmp(dl[0].text, "192.0.2.1 \xc2\xb7 ROUTER \xc2\xb7 DHCP SERVER") == 0 &&
+              strncmp(dl[0].why, "02:00:5e:10:00:02", 17) == 0 && dl[1].sev == PSK_SEV_WARN &&
+              strcmp(dl[1].text, "SECOND DHCP SERVER ANSWERING") == 0 && dl[1].go == PSK_GO_OPEN &&
+              dl[1].seq == 100 + PPC_NK_DHCP_SERVERS && strcmp(dl[2].text, "ITS PACKETS") == 0 &&
+              dl[2].go == PSK_GO_HOST && strcmp(dl[2].host, "192.0.2.1") == 0);
+    M.c.first_seq = 1000;
+    n = psk_net_device_lines(&M, "02:00:5e:10:00:02", dl, PSK_DIAG_LINES);
+    check("R4 device: a finding whose packet has left the buffer opens nothing, and says so",
+          n == 3 && dl[1].go == PSK_GO_NONE && strstr(dl[1].why, "has left the buffer") != NULL);
+    n = psk_net_device_lines(&M, "02:00:5e:10:00:01", dl, PSK_DIAG_LINES);
+    check("R4 device: none naming it says so, and without an address there is no list of its packets",
+          n == 2 && strcmp(dl[1].text, "NO FINDING NAMES IT") == 0 && dl[1].go == PSK_GO_NONE);
+    n = psk_net_device_lines(&M, "02:00:5e:99:99:99", dl, PSK_DIAG_LINES);
+    check("R4 device: one no longer listed says so", n == 1 && strcmp(dl[0].text, "NO LONGER LISTED") == 0);
+    check("R4 device: never more lines than asked for", psk_net_device_lines(&M, "02:00:5e:10:00:02", dl, 1) == 1);
+}
+
 int main(void)
 {
     test_protocol();
@@ -567,6 +710,7 @@ int main(void)
     test_words();
     test_events();
     test_findings();
+    test_overview();
     printf("psk_net_test: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

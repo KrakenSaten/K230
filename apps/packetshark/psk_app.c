@@ -269,6 +269,7 @@ static void reset_list(struct psk_app *a)
     if (a->cur == PSK_TAB_INSPECT) {
         a->cur = PSK_TAB_PACKETS;
     }
+    a->origin.set = false; /* a way back into the capture that was (R4) */
     /* And no mark: they are moments of the capture that was (N1.0). */
     a->ev_view = false;
     a->ev_id = 0;
@@ -520,6 +521,7 @@ void psk_show_class(struct psk_app *a, unsigned cls)
 /* A finding's way to its packets (M7): the list shows them alone. */
 void psk_show_signal(struct psk_app *a, unsigned index)
 {
+    psk_nav_from(a);
     if (index < PPC_SIGNAL_COUNT) {
         psk_set_view_signals(a, PPC_CLASSES_ALL, "", 0, false, 1u << index);
     }
@@ -531,6 +533,8 @@ void psk_diag_go(struct psk_app *a, const struct psk_diag_line *l)
     if (!l || l->go == PSK_GO_NONE || !psk_capture_present(a)) {
         return;
     }
+    psk_nav_from(a); /* R4: Back returns to this sheet, as it was */
+    a->origin.at_inspect = l->go == PSK_GO_OPEN;
     psk_dsheet_hide(a);
     if (l->go == PSK_GO_LIST) {
         psk_set_view_diag(a, PPC_CLASSES_ALL, "", 0, false, l->signals, l->diag);
@@ -551,6 +555,124 @@ void psk_diag_go(struct psk_app *a, const struct psk_diag_line *l)
 bool psk_inspect_visible(const struct psk_app *a)
 {
     return a->cur == PSK_TAB_INSPECT || (a->wide && a->cur == PSK_TAB_PACKETS);
+}
+
+/* ---- the way back (R4) -------------------------------------------------------------------- *
+ *
+ * A finding, a diagnosis line, a device or a SIGNALS cell leads to packets.
+ * Where it was taken from is remembered: the page, the sheet it had open,
+ * both scrolls, and the list as the person had it, since the way filters it
+ * for its own packets. Back from PACKETS (or from INSPECT, when the way
+ * opened a packet) puts all of it back. One level only; a tab tapped, a new
+ * capture or another way replaces or forgets it. */
+
+void psk_nav_from(struct psk_app *a)
+{
+    struct psk_origin *o = &a->origin;
+
+    if (a->cur != PSK_TAB_LIVE && a->cur != PSK_TAB_NETWORK) {
+        return; /* from PACKETS or INSPECT itself: the way back stays the older one */
+    }
+    memset(o, 0, sizeof(*o));
+    o->set = true;
+    o->tab = a->cur;
+    o->sheet = psk_dsheet_shown(a) ? (int)a->ds_kind : -1;
+    o->ev = a->ds_event;
+    snprintf(o->mac, sizeof(o->mac), "%s", a->ds_mac);
+    o->scroll = lv_obj_get_scroll_y(a->page[a->cur]);
+    o->sheet_scroll = o->sheet >= 0 ? lv_obj_get_scroll_y(a->dsheet) : 0;
+    o->classes = a->classes;
+    snprintf(o->host, sizeof(o->host), "%s", a->host);
+    o->port = a->port;
+    o->pinned = a->pinned_only;
+    o->sigmask = a->sigmask;
+    o->diagf = a->diagf;
+    o->sort = a->sort;
+    o->follow = a->follow;
+    o->top_seq = a->top_seq;
+    o->sel_seq = a->sel_seq;
+}
+
+/* A scroll put back once the page has been laid out at its size. */
+static void scroll_back(lv_obj_t *obj, int32_t y)
+{
+    if (!obj || y <= 0) {
+        return;
+    }
+    lv_obj_update_layout(obj);
+    lv_obj_scroll_to_y(obj, y, LV_ANIM_OFF);
+}
+
+bool psk_nav_return(struct psk_app *a)
+{
+    struct psk_origin o = a->origin;
+
+    if (!o.set) {
+        return false;
+    }
+    a->origin.set = false;
+    /* The list as it was, held where it was when it was held. */
+    a->sort = o.sort;
+    psk_set_view_diag(a, o.classes, o.host, o.port, o.pinned, o.sigmask, o.diagf);
+    if (!o.follow && o.top_seq) {
+        a->follow = false;
+        a->top_seq = o.top_seq;
+        a->jump = PSK_JUMP_SEQ;
+        a->window_due = true;
+    }
+    a->sel_seq = o.sel_seq;
+    psk_select_tab(a, o.tab);
+    if (!psk_capture_present(a)) {
+        return true;
+    }
+    if (o.sheet >= 0) {
+        if (o.sheet == PSK_DIAG_FINDING) {
+            a->ds_event = o.ev;
+        }
+        if (o.sheet == PSK_DIAG_DEVICE) {
+            snprintf(a->ds_mac, sizeof(a->ds_mac), "%s", o.mac);
+        }
+        psk_dsheet_show(a, (unsigned)o.sheet);
+        scroll_back(a->dsheet, o.sheet_scroll);
+    }
+    scroll_back(a->page[o.tab], o.scroll);
+    return true;
+}
+
+void psk_finding_open(struct psk_app *a, const struct psk_find_entry *f)
+{
+    if (!f || !psk_capture_present(a)) {
+        return;
+    }
+    switch (f->src) {
+    case PSK_FS_EVENT:
+        a->ds_event = f->ev;
+        psk_dsheet_show(a, PSK_DIAG_FINDING);
+        break;
+    case PSK_FS_DIAG:
+        psk_dsheet_show(a, f->kind);
+        break;
+    case PSK_FS_SIGNAL:
+        psk_show_signal(a, f->kind);
+        break;
+    default:
+        break;
+    }
+}
+
+void psk_device_open(struct psk_app *a, const char *mac)
+{
+    if (!mac || !mac[0] || !psk_capture_present(a)) {
+        return;
+    }
+    snprintf(a->ds_mac, sizeof(a->ds_mac), "%s", mac);
+    psk_dsheet_show(a, PSK_DIAG_DEVICE);
+}
+
+void psk_tab_tapped(struct psk_app *a, enum psk_tab t)
+{
+    a->origin.set = false; /* the person chose where to go */
+    psk_select_tab(a, t);
 }
 
 void psk_list_scroll_to(struct psk_app *a, uint32_t rank, bool final)
@@ -1285,6 +1407,9 @@ static void on_poll(lv_timer_t *t)
 
 void psk_select_tab(struct psk_app *a, enum psk_tab t)
 {
+    if ((unsigned)t >= PSK_TAB_COUNT) {
+        return;
+    }
     if (t == PSK_TAB_INSPECT && a->wide) {
         t = PSK_TAB_PACKETS; /* the inspector is beside the list */
     }
@@ -1292,8 +1417,7 @@ void psk_select_tab(struct psk_app *a, enum psk_tab t)
         return; /* no packet has been opened */
     }
     if (t == PSK_TAB_LIVE && a->cur == PSK_TAB_LIVE) {
-        a->net_view = false; /* LIVE tapped on LIVE: its first face */
-        a->ev_view = false;
+        a->ev_view = false; /* LIVE tapped on LIVE: its first face */
     }
     a->cur = t;
     psk_paint_tabs(a);
@@ -1766,18 +1890,22 @@ bool psk_key(struct psk_app *a, uint32_t key)
         key += 'a' - 'A';
     }
     switch (key) {
+    /* The digits follow the tabs as the screen has them (R4): LIVE,
+     * NETWORK, PACKETS; INSPECT is Enter from PACKETS. */
     case '1':
-        psk_select_tab(a, PSK_TAB_LIVE);
+        psk_tab_tapped(a, PSK_TAB_LIVE);
         return true;
     case '2':
-        psk_select_tab(a, PSK_TAB_PACKETS);
+        psk_tab_tapped(a, PSK_TAB_NETWORK);
         return true;
     case '3':
-        psk_select_tab(a, PSK_TAB_INSPECT);
+        psk_tab_tapped(a, PSK_TAB_PACKETS);
         return true;
     case LV_KEY_NEXT:
-        psk_select_tab(a, a->cur == PSK_TAB_LIVE ? PSK_TAB_PACKETS
-                          : a->cur == PSK_TAB_PACKETS && !a->wide && a->insp_seq ? PSK_TAB_INSPECT : PSK_TAB_LIVE);
+        psk_tab_tapped(a, a->cur == PSK_TAB_LIVE      ? PSK_TAB_NETWORK
+                          : a->cur == PSK_TAB_NETWORK ? PSK_TAB_PACKETS
+                          : a->cur == PSK_TAB_PACKETS && !a->wide && a->insp_seq ? PSK_TAB_INSPECT
+                                                                                  : PSK_TAB_LIVE);
         return true;
     case ' ':
         if (running) {
@@ -2019,12 +2147,19 @@ static int psk_back(void *priv)
         psk_dsheet_hide(a);
         return 1;
     }
-    if (psk_net_shown(a)) {
-        psk_net_show(a, false); /* the network overview: back to LIVE */
-        return 1;
-    }
     if (psk_evp_shown(a)) {
         psk_evp_show(a, false); /* a mark's evidence: back to LIVE */
+        return 1;
+    }
+    /* A way to packets (R4): back where it was taken from, as it was. From
+     * a packet the way opened, at once; from one opened in the list, to
+     * the list first. */
+    if (a->origin.set && (a->cur == PSK_TAB_PACKETS || a->cur == PSK_TAB_INSPECT)) {
+        if (a->cur == PSK_TAB_INSPECT && !a->origin.at_inspect) {
+            psk_select_tab(a, PSK_TAB_PACKETS);
+            return 1;
+        }
+        psk_nav_return(a);
         return 1;
     }
     if (a->cur == PSK_TAB_INSPECT) {
@@ -2090,6 +2225,9 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
     /* R1.1: the session summary and its lines' texts */
     if (strcmp(name, "summary") == 0) {
         return a->summary;
+    }
+    if (strncmp(name, "sumrow", 6) == 0 && (i = name[6] - '0') >= 0 && i < PSK_SUM_LINES && name[7] == '\0') {
+        return a->sum_row[i];
     }
     if (strncmp(name, "sum", 3) == 0 && (i = name[3] - '0') >= 0 && i < PSK_SUM_LINES && name[4] == '\0') {
         return a->sum_text[i];
@@ -2185,8 +2323,14 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
     if (strncmp(name, "netcell", 7) == 0 && (i = name[7] - '0') >= 0 && i < PSK_NV_CELLS) {
         return a->nv_cell[i];
     }
+    if (strncmp(name, "netfindlim", 10) == 0 && (i = name[10] - '0') >= 0 && i < PSK_NV_FINDS) {
+        return a->nv_find_lim[i];
+    }
     if (strncmp(name, "netfind", 7) == 0 && (i = name[7] - '0') >= 0 && i < PSK_NV_FINDS) {
         return a->nv_find[i];
+    }
+    if (strcmp(name, "netempty") == 0) {
+        return a->nv_empty;
     }
     if (strncmp(name, "netdiag", 7) == 0 && (i = name[7] - '0') >= 0 && i < PSK_NV_DIAGS) {
         return a->nv_diag[i];

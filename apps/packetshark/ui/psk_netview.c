@@ -1,10 +1,14 @@
 /*
- * PacketShark's network overview (M12.1, docs/apps/PACKETSHARK.md §4c, §7):
- * a second face of LIVE, reached from its NETWORK line. What the capture
- * has learnt of the network itself - how many devices, DHCP servers and
- * address pairs; the findings worth a look, each a tap to its evidence; the
- * DHCP, ARP, DNS and TCP diagnosis, each a tap to its sheet; and the devices
- * that sent the most, each a tap to its packets.
+ * PacketShark's NETWORK tab (M12.1's network overview, a tab of its own
+ * since R4; docs/apps/PACKETSHARK.md §4c, §7): what the capture has learnt
+ * of the network itself - how many devices, DHCP servers and address pairs;
+ * every finding in one list (R4: the events, the diagnosis worth a look and
+ * the per-packet findings), each with what it rests on, what the capture
+ * could not see and what else it could be, a tap to its evidence; the DHCP,
+ * ARP, DNS and TCP diagnosis, each a tap to its sheet; and the devices that
+ * sent the most, each a tap to what names it and its packets. For AIR the
+ * same page is NEARBY: access points, stations by pseudonym and channels,
+ * and no finding (amendment 4, rule 29).
  *
  * It is a page, not a sheet: the tabs, the capture's state and its HOLD and
  * STOP stay where they are (ADR-016 rule 13). Only existing roles; a label
@@ -106,10 +110,7 @@ static void on_find(lv_event_t *e)
     if (i < 0 || (unsigned)i >= a->nv_nfinds) {
         return;
     }
-    if (a->nv_finds[i].kind == PSK_DIAG_FINDING) {
-        a->ds_event = a->nv_finds[i].ev;
-    }
-    psk_dsheet_show(a, a->nv_finds[i].kind);
+    psk_finding_open(a, &a->nv_finds[i]);
 }
 
 static void on_diag(lv_event_t *e)
@@ -121,22 +122,17 @@ static void on_diag(lv_event_t *e)
     }
 }
 
-/* A device's way to its packets: the list filtered on its address. */
+/* A device's observations (R4): what names it, each a way to the packet
+ * that showed it, and its packets. */
 static void on_host(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
     int i = index_of(e);
-    char host[PPC_HOST_TEXT];
 
     if (i < 0 || (uint32_t)i >= a->model->net.nhosts || !psk_capture_present(a)) {
         return;
     }
-    snprintf(host, sizeof(host), "%s", psk_net_host_filter(a->model, (unsigned)i));
-    if (!host[0]) {
-        return; /* no address known: nothing its packets could be listed by */
-    }
-    psk_set_view(a, PPC_CLASSES_ALL, host, 0, false);
-    psk_select_tab(a, PSK_TAB_PACKETS);
+    psk_device_open(a, a->model->net.host[i].mac);
 }
 
 /* AIR (protocol 8): an access point's or a station's packets, by its
@@ -156,6 +152,7 @@ static void on_air_row(lv_event_t *e, bool sta)
     if (!host[0]) {
         return;
     }
+    psk_nav_from(a); /* Back returns to NEARBY, where it was (R4) */
     psk_set_view(a, PPC_CLASSES_ALL, host, 0, false);
     psk_select_tab(a, PSK_TAB_PACKETS);
 }
@@ -208,6 +205,11 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
     lv_obj_set_style_min_width(b, 120, 0);
     lv_obj_set_style_pad_hor(b, 14, 0);
     a->nv_close = b;
+    lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN); /* NETWORK is a tab (R4): the tabs and Back lead away */
+    a->nv_empty = wrapping(page, POS_STYLE_TEXT_SECONDARY);
+    psk_text(a->nv_empty, "No capture. Start one on LIVE: what it learns of the network, and every finding, "
+                          "appear here.");
+    lv_obj_add_flag(a->nv_empty, LV_OBJ_FLAG_HIDDEN);
     a->nv_note = wrapping(page, POS_STYLE_TEXT_SECONDARY);
 
     a->nv_cols = column(page, PSK_PANEL_GAP);
@@ -238,8 +240,10 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
     }
     a->nv_mix = wrapping(p, POS_STYLE_CAPTION);
 
-    /* The findings: the helper's DHCP and ARP events and what the DNS and
-     * TCP diagnosis calls worth a look, warnings first. */
+    /* Every finding in one list (R4): the helper's DHCP and ARP events,
+     * what the DNS and TCP diagnosis calls worth a look and the per-packet
+     * findings, warnings first; each with its evidence, its limits and what
+     * else it could be. */
     p = psk_panel(a->nv_l, "FINDINGS \xc2\xb7 TAP FOR EVIDENCE");
     a->nv_finds_panel = p;
     lv_obj_set_style_pad_hor(p, 14, 0);
@@ -251,6 +255,8 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
 
         a->nv_find_text[i] = wrapping(left, POS_STYLE_VALUE);
         a->nv_find_sub[i] = wrapping(left, POS_STYLE_CAPTION);
+        a->nv_find_lim[i] = wrapping(left, POS_STYLE_CAPTION);
+        pos_style_add(a->nv_find_lim[i], POS_STYLE_TEXT_SECONDARY, 0);
         a->nv_find_tone[i] = -1;
         lv_obj_add_flag(a->nv_find[i], LV_OBJ_FLAG_HIDDEN);
     }
@@ -412,7 +418,6 @@ static void air_shape(struct psk_app *a, bool air)
     }
     a->nv_air = air;
     psk_text(a->nv_title, air ? "Nearby" : "Network overview");
-    psk_set_hidden(a->nv_finds_panel, air);
     psk_set_hidden(a->nv_diag_panel, air);
     psk_set_hidden(a->nv_host_panel, air);
     psk_set_hidden(a->nv_bss_panel, !air);
@@ -479,22 +484,73 @@ static void sev_word(lv_obj_t *lb, unsigned sev)
              false);
 }
 
+/* The findings overview (R4): as many as the page has rows for, each in
+ * three lines - the observation with its severity in words and tone, what
+ * it rests on, and what the capture could not see with what else it could
+ * be; then how many more, and what kept the list from being complete. */
+static void finds_paint(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    char b[512];
+    unsigned i;
+
+    a->nv_total = psk_findings_all(m, a->nv_finds, PSK_NV_FINDS);
+    a->nv_nfinds = a->nv_total < PSK_NV_FINDS ? a->nv_total : PSK_NV_FINDS;
+    for (i = 0; i < PSK_NV_FINDS; i++) {
+        const struct psk_find_entry *f = &a->nv_finds[i];
+        bool on = i < a->nv_nfinds;
+
+        psk_set_hidden(a->nv_find[i], !on);
+        if (!on) {
+            continue;
+        }
+        /* status_warn always with `!` and a word (DS §59.2). */
+        snprintf(b, sizeof(b), "%s" " \xc2\xb7 " "%s", psk_finding_sev_word(f->sev), f->observed);
+        psk_text(a->nv_find_text[i], b);
+        psk_text(a->nv_find_sub[i], f->evidence);
+        snprintf(b, sizeof(b), "%s" " \xc2\xb7 " "%s", f->limits, f->doubt);
+        psk_text(a->nv_find_lim[i], b);
+        if (a->nv_find_tone[i] != (int)f->sev) {
+            a->nv_find_tone[i] = (int)f->sev;
+            psk_tone(a->nv_find_text[i], f->sev == PSK_SEV_WARN ? (int)POS_STYLE_STATUS_WARN_TEXT : -1, false);
+        }
+        /* A finding whose evidence has left the buffer still opens its
+         * sheet, which says so; the chevron says there is somewhere to go. */
+    }
+    psk_findings_state(m, a->nv_total, b, sizeof(b));
+    psk_set_hidden(a->nv_find_none, b[0] == '\0');
+    psk_text(a->nv_find_none, b);
+    psk_set_hidden(a->nv_find_more, a->nv_total <= PSK_NV_FINDS);
+    if (a->nv_total > PSK_NV_FINDS) {
+        snprintf(b, sizeof(b), "AND %u MORE \xc2\xb7 THE DIAGNOSIS BELOW COUNTS THEM", a->nv_total - PSK_NV_FINDS);
+        psk_text(a->nv_find_more, b);
+    }
+}
+
 void psk_net_paint(struct psk_app *a)
 {
     const struct psk_model *m = a->model;
     const struct ppc_net_totals *t = &m->nt;
-    struct psk_find all[PPC_NET_WIRE_EVENTS + 2 * PSK_DIAG_LINES];
     char b[512];
     char l1[128];
     char l2[128];
-    unsigned total;
     unsigned i;
+    bool present;
 
     if (!psk_net_shown(a)) {
         return;
     }
+    /* No capture: the page says where its contents come from (R4). */
+    present = psk_capture_present(a);
+    psk_set_hidden(a->nv_empty, present);
+    psk_set_hidden(a->nv_note, !present);
+    psk_set_hidden(a->nv_cols, !present);
+    if (!present) {
+        return;
+    }
     fit_lines(a);
     air_shape(a, m->air);
+    finds_paint(a);
     if (m->air) {
         air_paint(a);
         return;
@@ -507,36 +563,6 @@ void psk_net_paint(struct psk_app *a)
     psk_text(a->nv_cell[3], psk_fmt_count(t->events_warn, b, sizeof(b)));
     psk_tone(a->nv_cell[3], t->events_warn ? (int)POS_STYLE_STATUS_WARN_TEXT : (int)POS_STYLE_STATUS_OK_TEXT, false);
     psk_text(a->nv_mix, psk_net_mix(m, b, sizeof(b)));
-
-    /* The findings: as many as the page has rows for, and how many more. */
-    total = psk_findings(m, all, sizeof(all) / sizeof(all[0]));
-    a->nv_nfinds = total < PSK_NV_FINDS ? total : PSK_NV_FINDS;
-    for (i = 0; i < PSK_NV_FINDS; i++) {
-        bool on = i < a->nv_nfinds;
-
-        psk_set_hidden(a->nv_find[i], !on);
-        if (!on) {
-            continue;
-        }
-        a->nv_finds[i] = all[i];
-        /* status_warn always with `!` and a word (DS §59.2). */
-        snprintf(b, sizeof(b), "%s%s", all[i].sev == PSK_SEV_WARN ? "! " : "", all[i].text);
-        psk_text(a->nv_find_text[i], b);
-        psk_text(a->nv_find_sub[i], all[i].sub);
-        if (a->nv_find_tone[i] != (int)all[i].sev) {
-            a->nv_find_tone[i] = (int)all[i].sev;
-            psk_tone(a->nv_find_text[i], all[i].sev == PSK_SEV_WARN ? (int)POS_STYLE_STATUS_WARN_TEXT : -1, false);
-        }
-    }
-    psk_set_hidden(a->nv_find_none, total != 0);
-    psk_text(a->nv_find_none, m->have_net_lists
-                                  ? "Nothing to report. A finding listed here is worth a look, not proof of a fault."
-                                  : "Reading what the capture has seen.");
-    psk_set_hidden(a->nv_find_more, total <= PSK_NV_FINDS);
-    if (total > PSK_NV_FINDS) {
-        snprintf(b, sizeof(b), "AND %u MORE \xc2\xb7 THE DIAGNOSIS BELOW COUNTS THEM", total - PSK_NV_FINDS);
-        psk_text(a->nv_find_more, b);
-    }
 
     for (i = 0; i < PSK_NV_DIAGS; i++) {
         unsigned sev = psk_diag_summary(m, nv_kind[i], b, 96);
@@ -553,21 +579,8 @@ void psk_net_paint(struct psk_app *a)
         if (!on) {
             continue;
         }
-        {
-            /* A device with an address lists the packets to and from it;
-             * one without has no chevron and takes no tap. */
-            bool can = psk_net_host_filter(m, i)[0] != '\0';
-            lv_obj_t *chev = lv_obj_get_child(a->nv_host[i], 1);
-
-            if (can != lv_obj_has_flag(a->nv_host[i], LV_OBJ_FLAG_CLICKABLE)) {
-                if (can) {
-                    lv_obj_add_flag(a->nv_host[i], LV_OBJ_FLAG_CLICKABLE);
-                } else {
-                    lv_obj_clear_flag(a->nv_host[i], LV_OBJ_FLAG_CLICKABLE);
-                }
-            }
-            lv_obj_set_style_opa(chev, can ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-        }
+        /* Every device opens what names it (R4); its packets are a line
+         * there when an address is known. */
         psk_net_host_lines(m, i, l1, sizeof(l1), l2, sizeof(l2));
         psk_text(a->nv_host_l1[i], l1);
         psk_text(a->nv_host_l2[i], l2);
@@ -581,27 +594,18 @@ void psk_net_paint(struct psk_app *a)
     psk_text(a->nv_host_none, m->have_net_lists ? "No device has been seen sending yet." : "Reading what the capture has seen.");
 }
 
+/* NETWORK is a tab (R4): showing it selects it, and hiding it goes back to
+ * LIVE. Its scroll is kept between visits. */
 void psk_net_show(struct psk_app *a, bool on)
 {
-    if (on && !psk_capture_present(a)) {
-        on = false;
-    }
-    if (on == a->net_view) {
-        return;
-    }
-    a->net_view = on;
-    a->net_due = on;
     if (on) {
-        a->ev_view = false; /* one face of LIVE at a time */
-        a->cur = PSK_TAB_LIVE;
-        lv_obj_scroll_to_y(a->nv_page, 0, LV_ANIM_OFF);
+        psk_select_tab(a, PSK_TAB_NETWORK);
+    } else if (a->cur == PSK_TAB_NETWORK) {
+        psk_select_tab(a, PSK_TAB_LIVE);
     }
-    psk_paint_tabs(a);
-    psk_net_paint(a);
-    psk_live_paint(a, PSK_CHANGED_STATE);
 }
 
 bool psk_net_shown(const struct psk_app *a)
 {
-    return a->net_view && a->cur == PSK_TAB_LIVE;
+    return a->cur == PSK_TAB_NETWORK;
 }

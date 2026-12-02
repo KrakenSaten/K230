@@ -56,6 +56,51 @@ struct psk_find {
 };
 unsigned psk_findings(const struct psk_model *m, struct psk_find *out, unsigned max);
 
+/* ---- the findings overview (R4) ----------------------------------------------------------
+ *
+ * Every finding the capture has, in one list, from what the app already
+ * holds - nothing is judged here that was not judged before:
+ *   - the helper's DHCP and ARP events (M12.1),
+ *   - the lines of the DNS and TCP diagnosis worth a look (M11.1),
+ *   - the per-packet findings counted on LIVE's SIGNALS (M7).
+ * Warnings first, then the per-packet findings, then the notes. Each entry
+ * keeps apart what was observed, how much it matters, what it rests on
+ * (and whether the buffer still holds it), what the capture could not see,
+ * and what else it could be. AIR draws none (ADR-016 amendment 4, rule 29). */
+enum psk_fsrc { PSK_FS_EVENT = 0, PSK_FS_DIAG, PSK_FS_SIGNAL };
+/* What a finding's evidence is now. */
+enum psk_fevd {
+    PSK_EVD_NONE = 0, /* nothing to show: counted, no packet named */
+    PSK_EVD_PACKET,   /* the packet that showed it, still in the buffer */
+    PSK_EVD_PACKETS,  /* the packets it counts, listed by a filter */
+    PSK_EVD_GONE,     /* the packet that showed it has left the buffer */
+};
+struct psk_find_entry {
+    uint8_t sev;        /* enum psk_sev */
+    uint8_t src;        /* enum psk_fsrc: what a tap opens */
+    uint8_t evd;        /* enum psk_fevd */
+    uint8_t kind;       /* EVENT: PSK_DIAG_FINDING; DIAG: PSK_DIAG_DNS or PSK_DIAG_TCP; SIGNAL: its index */
+    uint32_t count;     /* how often, or how many packets */
+    struct ppc_evt_net_event ev; /* EVENT */
+    char observed[72];  /* "TWO MACS CLAIM ONE ADDRESS" */
+    char evidence[96];  /* "PACKET #812 · 3 TIMES · LAST AT 00:42" / "41 PACKETS · LISTED IN PACKETS" */
+    char limits[96];    /* "FROM ONE SWITCH PORT · 12 FRAMES LOST" */
+    char doubt[80];     /* "WORTH A LOOK, NOT PROOF OF A FAULT" */
+};
+/* Fills at most max entries; returns how many there are in all. */
+unsigned psk_findings_all(const struct psk_model *m, struct psk_find_entry *out, unsigned max);
+/* What to say when the list is empty or could not be complete: AIR's rule,
+ * reading, what could not be analysed, what passed unjudged. Empty when
+ * the list is complete and nothing needs saying. */
+const char *psk_findings_state(const struct psk_model *m, unsigned total, char *buf, size_t buflen);
+/* The severity's word on a row: "! CHECK", "NOTE". */
+const char *psk_finding_sev_word(unsigned sev);
+
+/* A device's observations (R4): its two lines, every event that names its
+ * MAC or IPv4 address (each to the packet that showed it), and its packets.
+ * mac identifies the device; ip may be "". How many lines. */
+unsigned psk_net_device_lines(const struct psk_model *m, const char *mac, struct psk_diag_line *out, unsigned max);
+
 /* A device's two lines, "192.0.2.1 · ROUTER · DHCP SERVER" and
  * "02:00:5e:10:00:fe · 1 204 PKT · 1.2 MB · 38%"; its share of the
  * session's bytes, in tenths of a percent; and the host a list of its

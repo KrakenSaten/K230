@@ -641,7 +641,6 @@ void psk_evp_show(struct psk_app *a, bool on)
     }
     a->ev_view = on;
     if (on) {
-        a->net_view = false; /* one face of LIVE at a time */
         a->cur = PSK_TAB_LIVE;
         a->ev_due = true;
         lv_obj_scroll_to_y(a->ev_page, 0, LV_ANIM_OFF);

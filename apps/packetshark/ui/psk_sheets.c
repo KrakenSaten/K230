@@ -750,7 +750,8 @@ static void ds_tone(struct psk_app *a, int i, int sev)
 void psk_dsheet_paint(struct psk_app *a)
 {
     static const char *const title[PSK_DIAG_ALL] = { "DNS diagnosis", "TCP diagnosis", "DHCP diagnosis",
-                                                     "ARP diagnosis", "Network",       "Finding" };
+                                                     "ARP diagnosis", "Network",       "Finding",
+                                                     "Device" };
     char note[512];
     unsigned i;
     bool present = psk_capture_present(a);
@@ -764,6 +765,9 @@ void psk_dsheet_paint(struct psk_app *a)
             a->ds_event = *now;
         }
         a->ds_n = psk_net_event_lines(&a->ds_event, a->ds_lines, PSK_DIAG_LINES);
+    } else if (a->ds_kind == PSK_DIAG_DEVICE) {
+        /* A device and what names it (R4), from the lists as they are now. */
+        a->ds_n = psk_net_device_lines(a->model, a->ds_mac, a->ds_lines, PSK_DIAG_LINES);
     } else {
         a->ds_n = psk_diag_lines(a->model, a->ds_kind, a->ds_lines, PSK_DIAG_LINES);
     }
