@@ -50,9 +50,10 @@ const char *psk_in_metric(unsigned metric);
 const char *psk_in_figures(const struct ppc_evt_in_cmp *c, char *buf, size_t buflen);
 
 /* How well it was seen, and why it cannot be told when it cannot:
- * "WATCHED WHOLE", "WATCHED WITH LIMITS \xc2\xb7 FRAMES LOST", "NOT ENOUGH EVIDENCE \xc2\xb7 THE FRAMES
+ * "WATCHED Â· NO LOSS COUNTED" (a loss before the capture, in the interface,
+ * its driver or on the air, is never counted: R3), "WATCHED WITH LIMITS \xc2\xb7 FRAMES LOST", "NOT ENOUGH EVIDENCE \xc2\xb7 THE FRAMES
  * LOST COULD ACCOUNT FOR A CHANGE"; fewer DNS answers seen adds that an answer
- * by another path is not seen here. *limited: anything short of watched whole. */
+ * by another path is not seen here. *limited: anything short of watched with no loss counted. */
 const char *psk_in_evidence(const struct ppc_evt_in_cmp *c, char *buf, size_t buflen, bool *limited);
 
 /* The verdict's word when automatic verdicts are on, "" otherwise (and for

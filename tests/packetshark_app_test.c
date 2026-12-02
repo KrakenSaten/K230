@@ -4512,7 +4512,7 @@ static void n1_replays(bool portrait)
               strstr(label_of("evlimits"), "nothing follows it"));
     CHECK("the window after a mark on a stopped capture is NOTHING AFTER, and says why",
           containing_in(part("evwin1"), "NOTHING AFTER") && containing_in(part("evwin1"), "THE CAPTURE HAD STOPPED") &&
-              containing_in(part("evwin0"), "60 S BEFORE") && containing_in(part("evwin0"), "EVERY FRAME SEEN"));
+              containing_in(part("evwin0"), "60 S BEFORE") && containing_in(part("evwin0"), "NO LOSS COUNTED"));
     CHECK("no verdict, score or percentage is on the page, and no reply is called missing",
           verdict_words(part("evpage")) == 0);
     bad = audit_page() + dots_wrapped(part("evpage"));
@@ -4648,8 +4648,8 @@ static void n1_replays(bool portrait)
                   strstr(b, "No DHCP, ARP or DNS message was seen in either window.") &&
                   strstr(b, "The capture was watching throughout") &&
                   strstr(b, "It says nothing of what other devices sent to each other."));
-        CHECK("both windows say EVERY FRAME SEEN, there is no row and nothing to list",
-              containing_in(part("evwin0"), "EVERY FRAME SEEN") && containing_in(part("evwin1"), "EVERY FRAME SEEN") &&
+        CHECK("both windows say NO LOSS COUNTED, there is no row and nothing to list",
+              containing_in(part("evwin0"), "NO LOSS COUNTED") && containing_in(part("evwin1"), "NO LOSS COUNTED") &&
                   ev_rows_on(0) + ev_rows_on(1) == 0 && !part_shown("evlist") &&
                   strstr(label_of("evside0"), "NONE SEEN") && strstr(label_of("evside1"), "NONE SEEN"));
         CHECK("nothing clipped", audit_page() + dots_wrapped(part("evpage")) == 0);

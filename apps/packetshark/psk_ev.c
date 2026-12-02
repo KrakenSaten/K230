@@ -397,9 +397,11 @@ unsigned psk_ev_window(const struct psk_evidence *ev, unsigned side, char *head,
     if (seen[0]) {
         sev = w->shed_s || loss_limited(ev, side) ? PSK_SEV_WARN : PSK_SEV_NOTE;
     } else {
-        /* Every frame there was to see: under a capture filter, every frame
-         * it let in. */
-        snprintf(seen, seenlen, "%s", ev->head.cfilter != PPC_CFILTER_ALL ? "EVERY CAPTURED FRAME SEEN" : "EVERY FRAME SEEN");
+        /* No loss the capture can count: nothing dropped at its socket,
+         * nothing only counted, no HOLD. Never "every frame": a frame lost
+         * before the socket (the interface, its driver, its bus, the air)
+         * is counted nowhere (R3). The filter is said on its own line. */
+        snprintf(seen, seenlen, "%s", "NO LOSS COUNTED");
         sev = PSK_SEV_OK;
     }
     /* And what the capture could not see, whatever the frames. */

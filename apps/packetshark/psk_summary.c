@@ -75,7 +75,10 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
              stopped_by(m->reason));
 
     /* How much of it was seen: lost frames first, then what was only
-     * counted or held. A loss is a warning; the rest is said. */
+     * counted or held. A loss is a warning; the rest is said. Only what the
+     * capture can count: "NO LOSS COUNTED", never "every frame seen" - a
+     * frame lost before the capture's socket is counted nowhere (R3; LIMITS
+     * says so). */
     line(o, PSK_SUM_COVERAGE, "COVERAGE", lost ? PSK_SEV_WARN : (c->shed || c->held) ? PSK_SEV_NOTE : PSK_SEV_OK);
     t[0] = '\0';
     if (lost) {
@@ -94,7 +97,7 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
         add(t, sizeof(t), b);
     }
     if (!t[0]) {
-        add(t, sizeof(t), "EVERY FRAME SEEN");
+        add(t, sizeof(t), "NO LOSS COUNTED");
     }
     snprintf(b, sizeof(b), "%s PACKETS", psk_fmt_count(c->seen, a, sizeof(a)));
     add(t, sizeof(t), b);
@@ -174,6 +177,11 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
         add(t, sizeof(t), m->plan.n > 1 ? "ONE CHANNEL AT A TIME" : "ONE CHANNEL");
     } else {
         add(t, sizeof(t), "SWITCH PORT VIEW");
+    }
+    /* Where a loss would not be counted: in the interface, its driver and
+     * its bus, and for AIR on the air itself (R3). A replay has none. */
+    if (!s || !s->simulated) {
+        add(t, sizeof(t), m->air ? "RADIO AND DRIVER LOSS NOT COUNTED" : "LOSS BEFORE CAPTURE NOT COUNTED");
     }
     if (m->air) {
         add(t, sizeof(t), "DEVICES BY PSEUDONYM");

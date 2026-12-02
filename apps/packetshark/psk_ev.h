@@ -40,12 +40,12 @@ const char *psk_ev_when(const struct psk_evidence *ev, char *buf, size_t buflen)
  * AFTER" for one that has none, "0 S AFTER" for one that has just begun.
  * why: what ended it short of a minute, or keeps it open - "THE CAPTURE
  * STARTED THEN", "STILL OPEN", "THE CAPTURE STOPPED THEN" - or "".
- * seen: "EVERY FRAME SEEN" ("EVERY CAPTURED FRAME SEEN" under a capture
- * filter), or what was not: "312 FRAMES LOST", "ON HOLD 14 S", "40 LOST NEAR
+ * seen: "NO LOSS COUNTED" (nothing lost at the capture's socket, counted only
+ * or held; a loss before the socket is counted nowhere), or what was not: "312 FRAMES LOST", "ON HOLD 14 S", "40 LOST NEAR
  * ITS START", "FRAMES LOST AT THE MARK", "LOSSES UNKNOWN" (since when is in
  * the limits), "LOSS RECORD INCOMPLETE"; then the protocols it could not see: "ARP NOT CAPTURED",
- * "DNS NOT ANALYZED". Returns PSK_SEV_OK when every frame of the window was
- * seen and every protocol could be; PSK_SEV_WARN when frames were lost or
+ * "DNS NOT ANALYZED". Returns PSK_SEV_OK when no loss was counted in the
+ * window and every protocol could be seen; PSK_SEV_WARN when frames were lost or
  * only counted, so something may be absent from it; PSK_SEV_NOTE when a
  * HOLD took part of it, the history holds less than it, a protocol could
  * not be seen, or it has no length. */
