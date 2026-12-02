@@ -1213,7 +1213,10 @@ static void ingest(struct helper *h)
             }
             return;
         }
-        if (++h->full_batches >= SHED_AFTER_FULL_BATCHES && !h->shed) {
+        /* R5: a reopened file has no kernel ring to fall behind: it is read
+         * as fast as the loop takes it, and every packet is stored (found on
+         * Unit B: a full capture shed 31 720 of its 44 520 packets). */
+        if (++h->full_batches >= SHED_AFTER_FULL_BATCHES && !h->shed && !h->reopen) {
             /* The kernel ring is not being emptied: classify and count,
              * stop storing, until a dispatch comes back short (§12.3). */
             ev_tick(h); /* up to here the capture was watching */

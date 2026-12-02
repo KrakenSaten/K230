@@ -117,6 +117,17 @@ check "AIR: reopened as AIR, its record read" \
     "$([ -n "$pa" ] && [ "$(field "$T/r3" 3)" = "ok" ] && [ "$(field "$T/r3" 6)" = "air" ] &&
        grep -qP '^medium\tair' "$T/r3" && echo 1 || echo 0)"
 
+# ---- a large capture: every packet stored, none only counted (Unit B, 2026-12-02) ---------------
+{ printf 'start synth0 full 0 all 0\n'; sleep 2.5; printf 'stop\n'; sleep 0.3; printf 'save\n'; sleep 4; printf 'quit\n'; } |
+    "$HELPER" session --source synth:25000:1 > "$T/s4" 2>&1
+pl=$(grep -P '^saved\tdone\t' "$T/s4" | head -1 | cut -f6)
+plp=$(grep -P '^saved\tdone\t' "$T/s4" | head -1 | cut -f3)
+reopen "$T/r4" "$pl" stats
+sl=$(grep -P '^stats\t' "$T/r4" | tail -1)
+check "a large capture ($plp packets): every packet read is stored, none only counted" \
+    "$([ -n "$pl" ] && [ "${plp:-0}" -gt 20000 ] && [ "$(echo "$sl" | cut -f3)" = "$plp" ] &&
+       [ "$(echo "$sl" | cut -f4)" = "$plp" ] && [ "$(echo "$sl" | cut -f7)" = "0" ] && echo 1 || echo 0)"
+
 # ---- files that are refused: nothing of them is offered ----------------------------------------
 refused() { # <what> <name> <code>
     reopen "$T/x" "$2"
