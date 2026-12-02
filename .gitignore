@@ -270,6 +270,7 @@ BUILD_ID
 # Terminal (docs/apps/TERMINAL.md)
 /tests/term_screen_test
 /tests/term_keys_test
+/tests/term_clip_test
 /tests/term_session_test
 # Vision (docs/apps/VISION.md)
 /tools/vision/pos-vision

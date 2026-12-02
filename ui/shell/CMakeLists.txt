@@ -391,6 +391,7 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/terminal/term_session.c
     ${REPO_DIR}/apps/terminal/term_screen.c
     ${REPO_DIR}/apps/terminal/term_keys.c
+    ${REPO_DIR}/apps/terminal/term_clip.c
     ${REPO_DIR}/apps/terminal/term_pty.c
     ${REPO_DIR}/apps/2048/g2048_app.c
     ${REPO_DIR}/apps/2048/g2048_store.c
@@ -1938,6 +1939,7 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/terminal/term_session.c
         ${REPO_DIR}/apps/terminal/term_screen.c
         ${REPO_DIR}/apps/terminal/term_keys.c
+    ${REPO_DIR}/apps/terminal/term_clip.c
         ${REPO_DIR}/apps/terminal/term_pty.c
         ../pocketui/pos_app_icons.c
         ../pocketui/pocketui.c

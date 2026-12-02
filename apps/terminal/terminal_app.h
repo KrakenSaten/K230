@@ -3,8 +3,9 @@
  *
  * The app is struct pocketos_app app_terminal (terminal_app.c). These give a
  * test what it cannot see through LVGL: the session behind the screen (which
- * outlives the screen: leaving the app keeps it, CLOSE SESSION ends it), and
- * how far the view is scrolled back. Nothing in the shell calls them.
+ * outlives the screen: leaving the app keeps it, CLOSE SESSION ends it), how
+ * far the view is scrolled back, and the controls of the rail, the deck and
+ * the sheets. Nothing in the shell calls them.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -27,13 +28,25 @@ int terminal_app_view_back(void *priv);
 bool terminal_app_layout_pending(void *priv);
 /* The object that draws the grid and takes the keys. */
 lv_obj_t *terminal_app_grid(void *priv);
-/* The session row's CLOSE SESSION, and the confirmation's two buttons
+/* The menu's CLOSE SESSION, and the confirmation's two buttons
  * (close: CLOSE SESSION, else CANCEL); whether the confirmation is up. */
 lv_obj_t *terminal_app_close_button(void *priv);
 lv_obj_t *terminal_app_confirm_button(void *priv, bool close);
 bool terminal_app_confirming(void *priv);
-/* What the session row says. */
+/* What the rail says of the session: LIVE, BACK n, EXIT n, SIGNAL n. */
 const char *terminal_app_bar_text(void *priv);
+/* A control by name, for a test to press what a finger presses: "rail",
+ * "deck", "menu", "keys", "kb", "panel", "dialog", "done", "paste", "focus",
+ * "restart", "end-close", "endbar", "selbar", "sel:insert", "sel:copy",
+ * "sel:line", "sel:cancel"; a deck key by its label ("key:ESC", "key:|",
+ * "key:MORE"); a text size ("text:auto", "text:xl"); a palette
+ * ("palette:green"). NULL for a name that is none. */
+lv_obj_t *terminal_app_control(void *priv, const char *name);
+/* What is up: 0 the grid, 1 the menu, 2 a confirmation. */
+int terminal_app_view(void *priv);
+/* Whether text is selected, and what COPY last took ("" when nothing). */
+bool terminal_app_selecting(void *priv);
+const char *terminal_app_clipboard(void);
 /* The grid's cell in pixels, in the face of the text size in force. */
 void terminal_app_cell(void *priv, int32_t *w, int32_t *h);
 /* Sessions started since the process began: a reopen that kept the session

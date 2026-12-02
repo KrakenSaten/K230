@@ -2184,7 +2184,7 @@ video-tsan-test:
 TERMINAL_DIR := apps/terminal
 TERMINAL_OBJS := $(TERMINAL_DIR)/term_screen.o $(TERMINAL_DIR)/term_keys.o \
                  $(TERMINAL_DIR)/term_pty.o $(TERMINAL_DIR)/term_session.o
-TERMINAL_TESTS := tests/term_screen_test tests/term_keys_test tests/term_session_test
+TERMINAL_TESTS := tests/term_screen_test tests/term_keys_test tests/term_clip_test tests/term_session_test
 
 $(TERMINAL_DIR)/%.o: $(TERMINAL_DIR)/%.c
 	$(CC) $(ALL_CFLAGS) -I$(TERMINAL_DIR) -c -o $@ $<
@@ -2198,10 +2198,14 @@ tests/term_screen_test: tests/term_screen_test.o $(TERMINAL_DIR)/term_screen.o
 tests/term_keys_test: tests/term_keys_test.o $(TERMINAL_DIR)/term_keys.o
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
+tests/term_clip_test: tests/term_clip_test.o $(TERMINAL_DIR)/term_clip.o $(TERMINAL_DIR)/term_screen.o
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
+
 tests/term_session_test: tests/term_session_test.o $(TERMINAL_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
-TERMINAL_TEST_RUN = ./tests/term_screen_test && ./tests/term_keys_test && ./tests/term_session_test
+TERMINAL_TEST_RUN = ./tests/term_screen_test && ./tests/term_keys_test && ./tests/term_clip_test && \
+                    ./tests/term_session_test
 
 terminal-test: $(TERMINAL_TESTS)
 	$(TERMINAL_TEST_RUN)

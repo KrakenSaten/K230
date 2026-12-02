@@ -304,6 +304,37 @@ lv_color_t pos_cards_color(enum pos_cards_ink ink);
 /* The same as 0xRRGGBB, for a renderer that works in pixels of its own. */
 uint32_t pos_cards_rgb(enum pos_cards_ink ink);
 
+/* The Terminal's palettes (docs/apps/TERMINAL.md). A terminal is the one
+ * screen whose colours a person chooses for themself, as on every desktop:
+ * DOORS is the theme's own tokens and identity accents and follows theme
+ * and display mode; the others are authored phosphor palettes on a true
+ * black ground, the same in every theme, dimmed and warmed in Night and
+ * lifted in Outdoor as the package hues are. Each has the sixteen ANSI
+ * colours at distinct hues - a red error stays red on a green screen - and
+ * every one but ANSI black reads at 4.5:1 or better on its ground
+ * (tests/terminal_app_test.c). For the grid's draw callback only. */
+enum pos_term_palette {
+    POS_TERM_PALETTE_DOORS = 0,
+    POS_TERM_PALETTE_GREEN,
+    POS_TERM_PALETTE_AMBER,
+    POS_TERM_PALETTE_MONO,
+    POS_TERM_PALETTE_COUNT
+};
+/* 0-15 are the ANSI colours and their bright forms; then: */
+enum pos_term_ink {
+    POS_TERM_INK_FG = 16,    /* text in the default colour */
+    POS_TERM_INK_BG,         /* the ground */
+    POS_TERM_INK_CURSOR,     /* the cursor's block */
+    POS_TERM_INK_ON_CURSOR,  /* the character under it */
+    POS_TERM_INK_SELECTION,  /* behind selected text */
+    POS_TERM_INK_DIM,        /* the scrollbar's track, rules: just off the ground */
+    POS_TERM_INK_COUNT
+};
+lv_color_t pos_term_ink(enum pos_term_palette palette, unsigned ink);
+/* "doors", "green", "amber", "mono": the stored id; and the name shown. */
+const char *pos_term_palette_id(enum pos_term_palette palette);
+const char *pos_term_palette_name(enum pos_term_palette palette);
+
 /* Colour put on one object, by name (DS §61.2). For the few objects whose colour is
  * what they say - a severity's stripe, a state's dot, a gauge's arc - and so
  * cannot be a role: the app names a token (or a card ink) and the engine
