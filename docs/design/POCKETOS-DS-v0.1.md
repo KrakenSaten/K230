@@ -4645,6 +4645,9 @@ desktop terminal; a Terminal font setting of its own is not added.
 
 ### 49.2 The session row
 
+> Superseded by §49.6 (Terminal 2.0, accepted 2026-12-02): the rail
+> replaces this row. Kept as the record of Terminal 0.2.
+
 One row of 64 px under the grid, inside the corner clearance (§21), the
 grid's 4 px inset on its left: a caption (`text_secondary`, the caption
 style) saying what leaving does - **KEPT WHEN YOU LEAVE** while the shell
@@ -4655,6 +4658,9 @@ the keys from the grid. The row costs the grid four rows at Small in either
 orientation.
 
 ### 49.3 Close Session
+
+> Placement superseded by §49.6: CLOSE SESSION is in the menu and its
+> confirmation is a card over the dimmed grid. The rest stands.
 
 CLOSE SESSION opens a dialog (§17.5) in the body, in place of the grid and
 the row: title **Close the session?**, body *The shell and everything it is
@@ -4680,12 +4686,16 @@ real shell keeping a job running while the launcher is up); the layout audit
 of the screen and of the dialog is clean at Small, Medium and Large in both
 orientations. Hardware: docs/hardware/TERMINAL_POWER_USER_GATE.md (unit A).
 
-### 49.6 Terminal 2.0 [PROPOSED]
+### 49.6 Terminal 2.0 [ACCEPTED]
 
-**Proposed 2026-12-02** on branch `claude/terminal-2-redesign-bdef55`; not
-accepted, and §49.2-§49.3 stand as accepted until the owner says
-otherwise. It replaces the session row of §49.2 and moves §49.3's CLOSE
-SESSION; §49.1 and §49.4 are unchanged. Behaviour: `docs/apps/TERMINAL.md`,
+**ACCEPTED 2026-12-02** by the owner, on the proposal and its screenshots
+(PR #208), before the hardware pass on Unit A: every point below, and with
+them a paste that is always one line, sticky Ctrl and Alt, the palettes and
+FOCUS. **Proposed 2026-12-02** on branch
+`claude/terminal-2-redesign-bdef55`. It **supersedes §49.2** (the session
+row) and **the placement in §49.3** (CLOSE SESSION as the row's action, the
+dialog in the grid's place); §49.3's words, order, accent and focus, and
+§49.1 and §49.4, stand. Behaviour: `docs/apps/TERMINAL.md`,
 "Terminal 2.0".
 
 - **The rail replaces the session row** (§49.2): 36 px instead of 64, one
@@ -4715,6 +4725,9 @@ SESSION; §49.1 and §49.4 are unchanged. Behaviour: `docs/apps/TERMINAL.md`,
   the visible way out that §30.8 asks for, and Back leaves it. In
   landscape the grid clears the corners from the sides, not by rows: a
   departure from §22.2's rule for this one screen.
+- **A paste is one line.** No control character and no line break is ever
+  sent; several lines are asked about (Cancel accented and focused, §17.5)
+  and go in joined by spaces.
 
 ## 50. Amendment AH — Zabbix connection settings [ACCEPTED]
 

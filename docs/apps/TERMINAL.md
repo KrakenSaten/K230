@@ -13,10 +13,10 @@ session and the CLI toolbox - is in master (PR #25): DS §49 (ACCEPTED),
 gate `docs/hardware/TERMINAL_POWER_USER_GATE.md`. Terminal 2.0 - the screen
 redesigned for a finger: the status rail, the key deck, the menu, selection
 and safe paste, palettes, a text size of its own, FOCUS - is described
-under "Terminal 2.0" below. It changes the screen and nothing under it: the
-PTY, the VT screen, the key encoding and the session's lifecycle are as they
-were. Built and tested on the host; **not yet run on a unit** (see
-"Not verified on hardware").
+under "Terminal 2.0" below: DS §49.6 (ACCEPTED 2026-12-02, superseding
+§49.2 and the placement in §49.3), PR #208. It changes the screen and
+nothing under it: the PTY, the VT screen, the key encoding and the
+session's lifecycle are as they were.
 
 ## What it does
 
