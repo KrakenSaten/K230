@@ -1653,6 +1653,15 @@ static void terminal2(const char *name, bool landscape)
         terminal_app_cell(app_priv, &cw, &ch);
         CHECK("the system's text size no longer moves it",
               cw == lv_font_get_glyph_width(pos_type_font((struct pos_type_spec){ POS_FACE_MONO, 24 }), 'M', 0));
+        {
+            /* The menu at Large, as Unit A runs: nothing in it breaks a
+             * word, so each caption is one line of its face. */
+            lv_obj_t *cap = lv_obj_get_child(lv_obj_get_parent(ctl("palette:doors")), 0);
+
+            lv_obj_update_layout(ctl("panel"));
+            CHECK("at Large the menu's captions stay on one line",
+                  lv_obj_get_height(cap) <= lv_font_get_line_height(lv_obj_get_style_text_font(cap, 0)) + 2);
+        }
         pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
         click(ctl("text:auto"));
         pump(200);

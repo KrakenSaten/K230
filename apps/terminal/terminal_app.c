@@ -250,6 +250,7 @@ struct terminal_app {
     lv_obj_t *scrim;
     lv_obj_t *panel;
     lv_obj_t *panel_info;
+    lv_obj_t *panel_cap[2];
     lv_obj_t *size_btn[TERM_TEXT_COUNT];
     lv_obj_t *pal_btn[POS_TERM_PALETTE_COUNT];
     lv_obj_t *paste_btn;
@@ -901,6 +902,7 @@ static void set_hint(struct terminal_app *a)
 }
 
 static void selection_clear(struct terminal_app *a);
+static void panel_captions_fit(struct terminal_app *a);
 
 static void refresh(struct terminal_app *a, int64_t now)
 {
@@ -1214,6 +1216,7 @@ static void apply_metrics(struct terminal_app *a)
     pos_style_hold_small(a->rail, NULL);
     pos_style_hold_small(a->deck, NULL);
     a->dot_token = -1;
+    panel_captions_fit(a);
     lv_obj_invalidate(a->panel);
     if (f == a->font) {
         return;
@@ -2561,12 +2564,29 @@ static void swatch_draw(lv_event_t *e)
     }
 }
 
-static lv_obj_t *panel_row(lv_obj_t *panel, const char *caption, int32_t h)
+/* The menu's two captions share one column, as wide as the wider word in
+ * the caption face as it is now: at Large a fixed width broke COLOUR in two
+ * (seen on Unit A, 2026-12-02). */
+static void panel_captions_fit(struct terminal_app *a)
+{
+    int32_t w = 0;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        int32_t t = pocketui_text_width(a->panel_cap[i], lv_label_get_text(a->panel_cap[i]));
+
+        w = t > w ? t : w;
+    }
+    for (i = 0; i < 2; i++) {
+        lv_obj_set_width(a->panel_cap[i], w + 10);
+    }
+}
+
+static lv_obj_t *panel_row(lv_obj_t *panel, const char *caption, int32_t h, lv_obj_t **cap)
 {
     lv_obj_t *r = row(panel, h, 6);
-    lv_obj_t *cap = pocketui_label(r, caption, POS_STYLE_CAPTION);
 
-    lv_obj_set_width(cap, 64);
+    *cap = pocketui_label(r, caption, POS_STYLE_CAPTION);
     return r;
 }
 
@@ -2598,7 +2618,7 @@ static void build_panel(struct terminal_app *a)
     lv_label_set_long_mode(a->panel_info, LV_LABEL_LONG_DOT);
     pocketui_label_fit(a->panel_info, 1);
 
-    r = panel_row(a->panel, "TEXT", KEY_H);
+    r = panel_row(a->panel, "TEXT", KEY_H, &a->panel_cap[0]);
     for (i = 0; i < TERM_TEXT_COUNT; i++) {
         a->size_btn[i] = slab(r, text_names[i], POS_STYLE_BUTTON_LABEL, NULL);
         lv_obj_set_height(a->size_btn[i], KEY_H);
@@ -2608,7 +2628,7 @@ static void build_panel(struct terminal_app *a)
         panel_focusable(a, a->size_btn[i]);
     }
 
-    r = panel_row(a->panel, "COLOUR", 64);
+    r = panel_row(a->panel, "COLOUR", 64, &a->panel_cap[1]);
     for (i = 0; i < POS_TERM_PALETTE_COUNT; i++) {
         a->pal_btn[i] = lv_button_create(r);
         lv_obj_remove_style_all(a->pal_btn[i]);
@@ -2642,6 +2662,7 @@ static void build_panel(struct terminal_app *a)
     lv_obj_set_height(a->done_btn, ACTION_H);
     lv_obj_set_flex_grow(a->done_btn, 1);
     panel_focusable(a, a->done_btn);
+    panel_captions_fit(a);
 }
 
 static void build_dialog(struct terminal_app *a)
