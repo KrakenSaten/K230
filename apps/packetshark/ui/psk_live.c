@@ -567,7 +567,7 @@ static int index_of(lv_event_t *e)
 
 static void on_tab(lv_event_t *e)
 {
-    psk_select_tab(lv_event_get_user_data(e), (enum psk_tab)index_of(e));
+    psk_tab_tapped(lv_event_get_user_data(e), (enum psk_tab)index_of(e));
 }
 
 static void on_iface(lv_event_t *e)
@@ -616,7 +616,7 @@ static void on_signal(lv_event_t *e)
 }
 
 /* The DNS or TCP diagnosis, in its sheet (M11.1); the network's line opens
- * the network overview (M12.1). */
+ * NETWORK (M12.1; a tab of its own since R4). */
 static void on_diag(lv_event_t *e)
 {
     unsigned k = (unsigned)index_of(e);
@@ -668,7 +668,14 @@ static void on_bar(lv_event_t *e)
 
 /* ---- building ------------------------------------------------------------------------- */
 
-static const char *const tab_word[PSK_TAB_COUNT] = { "LIVE", "PACKETS", "INSPECT" };
+/* The least width of a tab in the wide shape: a finger's target. */
+#define PSK_TOUCH_W POCKETUI_TOUCH_MIN
+
+static const char *const tab_word[PSK_TAB_COUNT] = { "LIVE", "PACKETS", "INSPECT", "NETWORK" };
+/* The tabs as the screen has them (R4): LIVE, NETWORK, PACKETS. INSPECT has
+ * a tab object for the seams, never shown: it is PACKETS' second page. */
+static const enum psk_tab tab_order[PSK_TAB_COUNT] = { PSK_TAB_LIVE, PSK_TAB_NETWORK, PSK_TAB_PACKETS,
+                                                       PSK_TAB_INSPECT };
 
 static void build_tabs(struct psk_app *a)
 {
@@ -689,9 +696,10 @@ static void build_tabs(struct psk_app *a)
     strip = row(a->top, PSK_GAP);
     a->tabs = strip;
     lv_obj_set_height(strip, PSK_TAB_H);
-    for (i = 0; i < PSK_TAB_COUNT; i++) {
+    for (int k = 0; k < PSK_TAB_COUNT; k++) {
         lv_obj_t *t = psk_box(strip);
 
+        i = (int)tab_order[k];
         grow(t);
         lv_obj_set_height(t, PSK_TAB_H);
         pos_style_add(t, POS_STYLE_BUTTON_SECONDARY, 0);
@@ -713,6 +721,7 @@ static void build_tabs(struct psk_app *a)
         lv_obj_set_size(a->tab_rule[i], 46, 2);
         lv_obj_set_style_opa(a->tab_rule[i], LV_OPA_TRANSP, 0);
     }
+    lv_obj_add_flag(a->tab[PSK_TAB_INSPECT], LV_OBJ_FLAG_HIDDEN);
 }
 
 /* The back slab and its target (H6, the finger test on Unit A, 2026-11-26).
@@ -1242,6 +1251,8 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
  * what, the findings, the marks, the limits and the record SAVE writes.
  * First on LIVE once the capture has stopped, so STOP is answered with what
  * the capture amounts to; SAVE stays where it is, in the capture bar. */
+static void on_sum(lv_event_t *e);
+
 static void build_summary(struct psk_app *a, lv_obj_t *parent)
 {
     lv_obj_t *p = panel(parent, "SESSION SUMMARY", NULL);
@@ -1255,11 +1266,30 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
         lv_obj_t *r = row(p, 12);
 
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        /* R4: a line with somewhere to go takes a tap, pressed as a slab is,
+         * and shows a chevron (sum_leads) */
+        pos_style_add(r, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+        lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+        /* A finger's line: 10 px above and below its text (at least 40 px
+         * for one line), and 3 px more each way to tap - the rows are 6 px
+         * apart, so no two targets overlap. The caption stays level with
+         * the text's first line (R1.1). */
+        lv_obj_set_style_pad_ver(r, 10, 0);
+        lv_obj_set_ext_click_area(r, 3);
+        lv_obj_set_user_data(r, (void *)(intptr_t)i);
+        lv_obj_add_event_cb(r, on_sum, LV_EVENT_CLICKED, a);
+        a->sum_row[i] = r;
         a->sum_cap[i] = one_line(r, "", POS_STYLE_CAPTION);
         pos_style_add(a->sum_cap[i], POS_STYLE_TEXT_SECONDARY, 0);
         lv_obj_set_style_min_width(a->sum_cap[i], 104, 0);
+        lv_obj_add_flag(a->sum_cap[i], LV_OBJ_FLAG_EVENT_BUBBLE);
         a->sum_text[i] = wrapping(r, "", POS_STYLE_CAPTION);
+        lv_obj_add_flag(a->sum_text[i], LV_OBJ_FLAG_EVENT_BUBBLE);
         grow(a->sum_text[i]);
+        a->sum_chev[i] = pocketui_label(r, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
+        pos_style_add(a->sum_chev[i], POS_STYLE_ACCENT_TEXT, 0);
+        lv_obj_add_flag(a->sum_chev[i], LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_add_flag(a->sum_chev[i], LV_OBJ_FLAG_HIDDEN);
     }
     psk_set_hidden(p, true);
 }
@@ -1267,7 +1297,56 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
 bool psk_summary_shown(const struct psk_app *a)
 {
     return a->summary && !lv_obj_has_flag(a->summary, LV_OBJ_FLAG_HIDDEN) && a->view == PSK_VIEW_LIVE &&
-           !a->net_view && !a->ev_view;
+           a->cur == PSK_TAB_LIVE && !a->ev_view;
+}
+
+/* Where a summary line leads (R4): SEEN and FINDINGS to NETWORK, MARKS to
+ * the newest mark's evidence, RECORD to the saved captures once written;
+ * the rest nowhere. */
+static bool sum_leads(const struct psk_app *a, unsigned line)
+{
+    const struct psk_model *m = a->model;
+
+    switch (line) {
+    case PSK_SUM_SEEN:
+    case PSK_SUM_FINDINGS:
+        return !a->simulated || m->have_net || m->air;
+    case PSK_SUM_MARKS:
+        return psk_ev_held(m) > 0;
+    case PSK_SUM_RECORD:
+        return m->save == PSK_SAVE_DONE;
+    default:
+        return false;
+    }
+}
+
+static void on_sum(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+    unsigned i = (unsigned)index_of(e);
+
+    if (i >= PSK_SUM_LINES || !sum_leads(a, i) || !psk_capture_present(a)) {
+        return;
+    }
+    if (i == PSK_SUM_MARKS) {
+        psk_ev_go(a, 0);
+    } else if (i == PSK_SUM_RECORD) {
+        psk_ssheet_show(a);
+    } else {
+        psk_select_tab(a, PSK_TAB_NETWORK);
+        if (i == PSK_SUM_FINDINGS) {
+            /* To the findings themselves: their panel's top just under the
+             * page's, wherever the page was scrolled before. */
+            lv_obj_t *pg = a->page[PSK_TAB_NETWORK];
+            lv_area_t pa;
+            lv_area_t fa;
+
+            lv_obj_update_layout(pg);
+            lv_obj_get_coords(pg, &pa);
+            lv_obj_get_coords(a->nv_finds_panel, &fa);
+            lv_obj_scroll_to_y(pg, lv_obj_get_scroll_y(pg) + (fa.y1 - pa.y1) - 14, LV_ANIM_OFF);
+        }
+    }
 }
 
 static void paint_summary(struct psk_app *a)
@@ -1287,9 +1366,19 @@ static void paint_summary(struct psk_app *a)
     set.simulated = a->simulated;
     psk_summary(m, &set, &s);
     for (i = 0; i < PSK_SUM_LINES; i++) {
+        bool leads = sum_leads(a, i);
+
         psk_text(a->sum_cap[i], s.caption[i]);
         psk_text(a->sum_text[i], s.text[i]);
         tone(a->sum_text[i], s.sev[i] == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
+        psk_set_hidden(a->sum_chev[i], !leads);
+        if (leads != lv_obj_has_flag(a->sum_row[i], LV_OBJ_FLAG_CLICKABLE)) {
+            if (leads) {
+                lv_obj_add_flag(a->sum_row[i], LV_OBJ_FLAG_CLICKABLE);
+            } else {
+                lv_obj_clear_flag(a->sum_row[i], LV_OBJ_FLAG_CLICKABLE);
+            }
+        }
     }
 }
 
@@ -1422,7 +1511,7 @@ void psk_live_build(struct psk_app *a)
     build_error(a, a->page[PSK_TAB_LIVE]);
     psk_list_build(a, a->page[PSK_TAB_PACKETS]);
     psk_inspect_build(a, a->page[PSK_TAB_INSPECT]);
-    psk_net_build(a, page(content));
+    psk_net_build(a, a->page[PSK_TAB_NETWORK]);
     psk_evp_build(a, page(content));
     build_mark(a);
     build_bar(a);
@@ -1468,8 +1557,22 @@ void psk_shape(struct psk_app *a)
     psk_set_hidden(a->back, !w);
     lv_obj_set_ext_click_area(a->back, w ? PSK_TOP_REACH : 0);
     psk_back_reach_place(a);
-    psk_set_hidden(a->tab[PSK_TAB_INSPECT], w);
-    lv_obj_set_width(a->tabs, w ? 2 * 128 + PSK_GAP : LV_PCT(100));
+    psk_set_hidden(a->tab[PSK_TAB_INSPECT], true); /* PACKETS' second page (R4) */
+    /* Wide: each tab as wide as its word (three now, R4), so the state's
+     * line keeps its room in the top row; tall: three equal thirds. */
+    lv_obj_set_width(a->tabs, w ? LV_SIZE_CONTENT : LV_PCT(100));
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        if (w) {
+            lv_obj_set_flex_grow(a->tab[i], 0);
+            lv_obj_set_width(a->tab[i], LV_SIZE_CONTENT);
+            lv_obj_set_style_min_width(a->tab[i], PSK_TOUCH_W, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], 8, 0);
+        } else {
+            lv_obj_set_style_min_width(a->tab[i], 0, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], 0, 0);
+            grow(a->tab[i]);
+        }
+    }
     /* The state: beside the tabs on every tab (ADR-016 rule 13), or the
      * first line of LIVE under the shell's header, which states it there. */
     lv_obj_set_parent(a->status_row, w ? a->top : a->page[PSK_TAB_LIVE]);
@@ -1601,16 +1704,18 @@ void psk_paint_tabs(struct psk_app *a)
 {
     int i;
     bool inspect = a->insp_seq != 0 && psk_capture_present(a); /* a packet has been opened */
+    /* INSPECT is PACKETS' second page: PACKETS' tab is lit for both (R4). */
+    int lit = a->cur == PSK_TAB_INSPECT ? (int)PSK_TAB_PACKETS : (int)a->cur;
 
     for (i = 0; i < PSK_TAB_COUNT; i++) {
-        bool active = i == (int)a->cur;
+        bool active = i == lit;
         bool enabled = i != PSK_TAB_INSPECT || inspect;
         /* Wide: the inspector is beside the list, on PACKETS. */
-        bool shown = a->wide ? (i == PSK_TAB_LIVE) == (a->cur == PSK_TAB_LIVE) : active;
+        bool shown = a->wide && (i == PSK_TAB_PACKETS || i == PSK_TAB_INSPECT) ? lit == PSK_TAB_PACKETS
+                                                                                : i == (int)a->cur;
 
-        /* LIVE's other faces, the network overview and a mark's evidence,
-         * in LIVE's place. */
-        if (i == PSK_TAB_LIVE && (a->net_view || a->ev_view)) {
+        /* LIVE's other face, a mark's evidence, in LIVE's place. */
+        if (i == PSK_TAB_LIVE && a->ev_view) {
             shown = false;
         }
 
@@ -1627,7 +1732,6 @@ void psk_paint_tabs(struct psk_app *a)
         }
         psk_set_hidden(a->page[i], !shown);
     }
-    psk_set_hidden(a->nv_page, !psk_net_shown(a));
     psk_evp_place(a);
 }
 
@@ -2282,10 +2386,8 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
     enum psk_view v = view_of(a);
 
     a->view = v;
-    if ((a->net_view || a->ev_view) && (v != PSK_VIEW_LIVE || !psk_capture_present(a))) {
-        /* The network overview and a mark's evidence are of a capture: with
-         * none, LIVE is LIVE. */
-        a->net_view = false;
+    if (a->ev_view && (v != PSK_VIEW_LIVE || !psk_capture_present(a))) {
+        /* A mark's evidence is of a capture: with none, LIVE is LIVE. */
         a->ev_view = false;
         psk_paint_tabs(a);
     }

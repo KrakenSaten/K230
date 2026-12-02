@@ -1054,8 +1054,9 @@ static void air_journey(void)
     CHECK("AIR: LISTEN starts the capture", wait_for("CAPTURING", 3500));
     pump(1500);
     CHECK("AIR: the model is AIR on the chosen plan", a->model->air && a->model->plan.n == 3);
-    CHECK("AIR: LIVE says AIR (the tall shape's line), and NEARBY in place of NETWORK",
-          (a->wide || containing_in(app_body, "AIR0 · AIR") != NULL) && shown("NEARBY") && !shown("NETWORK"));
+    CHECK("AIR: LIVE says AIR (the tall shape's line), and its line to the tab says NEARBY, not NETWORK",
+          (a->wide || containing_in(app_body, "AIR0 · AIR") != NULL) && shown("NEARBY") &&
+              strcmp(lv_label_get_text(a->diag_word[PSK_DIAG_KINDS]), "NEARBY") == 0);
     CHECK("AIR: its legend's words, in PROTOCOLS too (none of Ethernet's left)",
           lv_label_get_text(a->proto_word[0])[0] && strcmp(lv_label_get_text(a->proto_word[0]), "BEACON") == 0 &&
               strcmp(lv_label_get_text(a->proto_word[5]), "ENCRYPTED") == 0 && !shown("DHCP") && !shown("TCP"));
@@ -1063,7 +1064,10 @@ static void air_journey(void)
     shot("air-live");
     l = shown("NEARBY");
     tap_obj(l ? clickable_of(l) : NULL);
-    CHECK("AIR: the page is Nearby", wait_for("Nearby", 1500));
+    CHECK("AIR: the page is Nearby, on the NETWORK tab (R4)", wait_for("Nearby", 1500) && a->cur == PSK_TAB_NETWORK);
+    CHECK("AIR R4: the findings say AIR draws none, and list none",
+          !lv_obj_has_flag(a->nv_finds_panel, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(a->nv_find[0], LV_OBJ_FLAG_HIDDEN) &&
+              a->nv_total == 0 && containing_in(app_body, "AIR draws no findings") != NULL);
     CHECK("AIR: access points by name, channel and security", wait_has("DOORS-LAB", 3000) &&
                                                                     containing_in(app_body, "WPA2/3") != NULL);
     CHECK("AIR: stations by pseudonym", wait_has("STA-", 2000));
@@ -1078,12 +1082,14 @@ static void air_journey(void)
     pump(600);
     CHECK("AIR: a station's row lists its packets", a->cur == PSK_TAB_PACKETS && wait_rows(2000));
     shot("air-packets");
-    CHECK("AIR: Back to LIVE", app_packetshark.back(app_priv) == 1);
+    CHECK("AIR R4: Back returns to Nearby, where it was, and the list's filter as it was",
+          app_packetshark.back(app_priv) == 1 && psk_net_shown(a) && a->host[0] == '\0');
+    CHECK("AIR: Back again to LIVE", app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_LIVE);
     tap("MARK");
     pump(2500);
     CHECK("AIR: MARK is offered and taken", a->model->nmarks >= 1);
     if (!shown("STOP")) {
-        printf("note: AIR before STOP: hint '%s', net_view %d, ev_view %d, tab %d\n", g_hint, (int)a->net_view,
+        printf("note: AIR before STOP: hint '%s', network %d, ev_view %d, tab %d\n", g_hint, (int)psk_net_shown(a),
                (int)a->ev_view, (int)a->cur);
     }
     tap("STOP");
@@ -2060,7 +2066,7 @@ static void m4_live(bool portrait)
                   box_ok("proto0", 40, 642, 236, 52) & box_ok("proto1", 292, 642, 236, 52) &
                   box_ok("proto6", 40, 798, 236, 52) & box_ok("proto7", 292, 798, 236, 52) &
                   box_ok("session", 20, 886, 528, 84) & box_ok("tab0", 20, 96, 170, 56) &
-                  box_ok("tab2", 377, 96, 171, 56) & box_ok("bar0", 20, 1138, 170, 64) &
+                  box_ok("tab3", 198, 96, 171, 56) & box_ok("tab1", 377, 96, 171, 56) & box_ok("bar0", 20, 1138, 170, 64) &
                   box_ok("bar2", 377, 1138, 171, 64);
 
         CHECK("LIVE matches the boxes of mockup 01 within 2 px (signals excepted)", ok);
@@ -2270,6 +2276,15 @@ static void m4_live(bool portrait)
 static struct psk_app *app(void)
 {
     return app_priv;
+}
+
+/* R4: INSPECT has no tab of its own in the tall shape; it is PACKETS' second
+ * page, and the packet it last showed is the list's outlined row. Back to it
+ * as the person gets there: a tap on that row (or Enter), here its page. */
+static void reopen_inspect(void)
+{
+    psk_select_tab(app(), PSK_TAB_INSPECT);
+    pump(50);
 }
 
 /* Rows the list shows, and their seqs top to bottom. */
@@ -2619,7 +2634,7 @@ static void m5_m6(bool portrait)
               (containing_in(app_body, "HOST ") != NULL || containing_in(app_body, "PORT ") != NULL) &&
               rows_shown(NULL, 0) > 0);
     if (!app()->wide) {
-        tap("INSPECT"); /* wide: it is beside the list already */
+        reopen_inspect(); /* wide: it is beside the list already */
     }
     pump(200);
     tap_obj(psk_app_part(app_priv, "end1"));
@@ -2630,7 +2645,7 @@ static void m5_m6(bool portrait)
 
     /* Pins. */
     if (!app()->wide) {
-        tap("INSPECT"); /* wide: it is beside the list already */
+        reopen_inspect(); /* wide: it is beside the list already */
     }
     pump(200);
     seq = app()->model->pkt.head.seq;
@@ -2683,7 +2698,7 @@ static void m5_m6(bool portrait)
             shot("m5-large");
         }
         if (!app()->wide) {
-            tap("INSPECT"); /* wide: it is beside the list already */
+            reopen_inspect(); /* wide: it is beside the list already */
         }
         pump(300);
         bad = audit_page() + dots_wrapped(app_body);
@@ -2702,7 +2717,7 @@ static void m5_m6(bool portrait)
 
     /* Back walks INSPECT -> PACKETS -> LIVE. */
     if (!app()->wide) {
-        tap("INSPECT");
+        reopen_inspect();
         pump(100);
         CHECK("Back from INSPECT returns to PACKETS",
               app_packetshark.back(app_priv) == 1 && app()->cur == PSK_TAB_PACKETS);
@@ -2862,14 +2877,14 @@ static void m7_m9(bool portrait)
 
     /* The shape. */
     if (portrait) {
-        CHECK("tall: the shell's header above, no back slab, three tabs, the bar at the foot",
-              !a->wide && lv_obj_has_flag(psk_app_part(app_priv, "back"), LV_OBJ_FLAG_HIDDEN) && shown("INSPECT") &&
-                  lv_obj_get_parent(a->bar) == a->frame);
+        CHECK("tall: the shell's header above, no back slab, three tabs (LIVE, NETWORK, PACKETS; R4), the bar at the foot",
+              !a->wide && lv_obj_has_flag(psk_app_part(app_priv, "back"), LV_OBJ_FLAG_HIDDEN) && shown("NETWORK") &&
+                  !shown("INSPECT") && lv_obj_get_parent(a->bar) == a->frame);
     } else {
         lv_obj_get_coords(psk_app_part(app_priv, "traffic"), &la);
         lv_obj_get_coords(psk_app_part(app_priv, "protocols"), &lb);
-        CHECK("wide: a top row of its own with a back slab, LIVE and PACKETS, the state and the buttons",
-              a->wide && target_ok(psk_app_part(app_priv, "back"), 56, "back") && !shown("INSPECT") &&
+        CHECK("wide: a top row of its own with a back slab, LIVE, NETWORK and PACKETS, the state and the buttons",
+              a->wide && target_ok(psk_app_part(app_priv, "back"), 56, "back") && !shown("INSPECT") && shown("NETWORK") &&
                   lv_obj_get_parent(a->bar) == a->top && lv_obj_get_parent(a->chip) != NULL &&
                   lv_obj_get_parent(lv_obj_get_parent(a->chip)) == a->top && shown("CAPTURING"));
         CHECK("wide: LIVE in two columns, the graph beside the protocols", la.x2 < lb.x1 && la.y1 == lb.y1);
@@ -3180,8 +3195,14 @@ static void m7_m9(bool portrait)
     psk_key(a, '1');
     CHECK("key 1: LIVE", a->cur == PSK_TAB_LIVE);
     psk_key(a, '2');
+    pump(200);
+    CHECK("key 2: NETWORK, the tabs' order on the screen (R4)", a->cur == PSK_TAB_NETWORK && psk_net_shown(a));
+    psk_key(a, LV_KEY_NEXT);
+    CHECK("Tab from NETWORK: PACKETS (R4)", a->cur == PSK_TAB_PACKETS);
+    psk_key(a, '1');
+    psk_key(a, '3');
     pump(600);
-    CHECK("key 2: PACKETS", a->cur == PSK_TAB_PACKETS);
+    CHECK("key 3: PACKETS (R4)", a->cur == PSK_TAB_PACKETS);
     a->insp_seq = 0;
     a->model->have_pkt = false;
     psk_key(a, LV_KEY_DOWN);
@@ -3543,7 +3564,7 @@ static void back_reach_capture(const char *panel)
     fy = s.y2 + PSK_TOP_REACH;
 
     at[0] = content_top(a->page[PSK_TAB_LIVE]);
-    psk_key(a, '2');
+    psk_key(a, '3'); /* PACKETS (R4: the tabs' order) */
     pump(100);
     lv_obj_update_layout(a->frame);
     at[1] = a->cur == PSK_TAB_PACKETS ? content_top(a->page[PSK_TAB_PACKETS]) : -1;
@@ -3600,7 +3621,7 @@ static void back_reach_capture(const char *panel)
             pump(100);
             snprintf(what, sizeof(what), "%s, LIVE capturing, %s", panel, size);
             cut[0] += a->cur == PSK_TAB_LIVE && !psk_evp_shown(a) && !psk_net_shown(a) ? cut_on_screen(a, what) : 1;
-            psk_key(a, '2');
+            psk_key(a, '3'); /* PACKETS (R4) */
             pump(100);
             snprintf(what, sizeof(what), "%s, PACKETS and INSPECT, %s", panel, size);
             cut[1] += a->cur == PSK_TAB_PACKETS ? cut_on_screen(a, what) : 1;
@@ -3688,6 +3709,12 @@ static lv_obj_t *net_page(void)
     return psk_app_part(app_priv, "netpage");
 }
 
+/* A tab is lit: its label in the accent and its rule drawn (R4). */
+static bool tab_lit(enum psk_tab t)
+{
+    return lv_obj_get_style_opa(app()->tab_rule[t], LV_PART_MAIN) == LV_OPA_COVER;
+}
+
 /* The overview's lists have come: a device and a finding are on the page. */
 static bool wait_net(int ms)
 {
@@ -3770,8 +3797,10 @@ static void m12(bool portrait)
     }
     pump(100);
     ok = psk_net_shown(a) && net_page() && !lv_obj_has_flag(net_page(), LV_OBJ_FLAG_HIDDEN) &&
-         lv_obj_has_flag(a->page[PSK_TAB_LIVE], LV_OBJ_FLAG_HIDDEN) && a->cur == PSK_TAB_LIVE;
-    CHECK("a tap on it opens the network overview in LIVE's place", ok && shown("Network overview"));
+         lv_obj_has_flag(a->page[PSK_TAB_LIVE], LV_OBJ_FLAG_HIDDEN) && a->cur == PSK_TAB_NETWORK &&
+         net_page() == a->page[PSK_TAB_NETWORK];
+    CHECK("a tap on it opens NETWORK, a tab of its own (R4), its tab lit", ok && shown("Network overview") &&
+                                                                              tab_lit(PSK_TAB_NETWORK));
     CHECK("the tabs, the state and the capture's buttons stay (ADR-016 rule 13)",
           hint_is("CAPTURING · SYNTH0") && shown("STOP") && shown("PACKETS") && enabled("STOP"));
     CHECK("its lists arrive within a second", wait_net(2500));
@@ -3852,9 +3881,12 @@ static void m12(bool portrait)
          !psk_dsheet_shown(a) && psk_inspect_visible(a);
     CHECK("its evidence opens the ARP packet that showed it, in INSPECT", ok);
     shot("m12-finding-packet");
-    psk_select_tab(a, PSK_TAB_LIVE);
-    pump(100);
-    CHECK("back on LIVE the overview is where it was left", psk_net_shown(a) && !lv_obj_has_flag(net_page(), LV_OBJ_FLAG_HIDDEN));
+    ok = app_packetshark.back(app_priv) == 1 && psk_net_shown(a) && psk_dsheet_shown(a) && shown("Finding") &&
+         containing_in(a->dsheet, "! TWO MACS CLAIM ONE ADDRESS") && a->classes == PPC_CLASSES_ALL && !a->host[0];
+    CHECK("R4: Back from the finding's packet returns to its sheet on NETWORK, the list as it was", ok);
+    CHECK("R4: Back again closes the sheet: NETWORK as it was left",
+          app_packetshark.back(app_priv) == 1 && !psk_dsheet_shown(a) && psk_net_shown(a) &&
+              !lv_obj_has_flag(net_page(), LV_OBJ_FLAG_HIDDEN));
     tap_obj(finding_row("TWO MACS CLAIM ONE ADDRESS"));
     pump(150);
     tap_obj(clickable_of(containing_in(a->dsheet, "ARP PACKETS OF 192.0.2.77")));
@@ -3868,6 +3900,17 @@ static void m12(bool portrait)
     CHECK("and its packets are the ARP messages that name the address",
           ok && a->cur == PSK_TAB_PACKETS && a->classes == (1u << PPC_CLASS_ARP) && strcmp(a->host, "192.0.2.77") == 0);
     shot("m12-finding-list");
+    /* R4: from the list, Back to the sheet; the list's own filter back. */
+    tap_obj(psk_app_part(app_priv, "row0"));
+    wait_packet(0, 1000);
+    if (!a->wide) {
+        CHECK("R4: a packet opened from that list: Back to the list first",
+              app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_PACKETS && a->classes == (1u << PPC_CLASS_ARP));
+    }
+    CHECK("R4: then Back to the finding's sheet, and the list's filter is the person's again",
+          app_packetshark.back(app_priv) == 1 && psk_dsheet_shown(a) && psk_net_shown(a) && a->classes == PPC_CLASSES_ALL &&
+              !a->host[0]);
+    app_packetshark.back(app_priv);
     psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
 
     /* The DHCP sheet. */
@@ -3921,12 +3964,44 @@ static void m12(bool portrait)
         }
     }
 
-    /* A device's packets. */
-    snprintf(b, sizeof(b), "%s", psk_net_host_filter(m, 0));
-    tap_obj(psk_app_part(app_priv, "nethost0"));
-    pump(300);
-    wait_rows(1500);
-    CHECK("a device lists its packets", a->cur == PSK_TAB_PACKETS && b[0] && strcmp(a->host, b) == 0 && rows_shown(NULL, 0) > 0);
+    /* A device: what names it, and its packets (R4). */
+    {
+        unsigned d;
+        int named = -1;
+
+        /* the device a finding names, else the busiest */
+        for (d = 0; d < m->net.nhosts && d < PSK_NV_HOSTS && named < 0; d++) {
+            if (strcmp(m->net.host[d].ip, "192.0.2.77") == 0) {
+                named = (int)d;
+            }
+        }
+        d = named >= 0 ? (unsigned)named : 0;
+        snprintf(b, sizeof(b), "%s", psk_net_host_filter(m, d));
+        {
+            char nm[16];
+
+            snprintf(nm, sizeof(nm), "nethost%u", d);
+            lv_obj_scroll_to_view_recursive(psk_app_part(app_priv, nm), LV_ANIM_OFF);
+            tap_obj(psk_app_part(app_priv, nm));
+        }
+        pump(300);
+        ok = psk_dsheet_shown(a) && shown("Device") && (named < 0 || containing_in(a->dsheet, "TWO MACS CLAIM ONE ADDRESS")) &&
+             (named >= 0 || containing_in(a->dsheet, "NO FINDING NAMES IT") || containing_in(a->dsheet, "! ")) &&
+             (!b[0] || containing_in(a->dsheet, "ITS PACKETS"));
+        if (!ok) {
+            dump_in(a->dsheet);
+        }
+        CHECK("R4: a device opens what names it (each finding with its packet) and its packets", ok);
+        CHECK("R4: nothing in the device's sheet is clipped or broken", dots_wrapped(a->dsheet) == 0);
+        shot("r4-device");
+        tap_obj(clickable_of(containing_in(a->dsheet, "ITS PACKETS")));
+        pump(300);
+        wait_rows(1500);
+        CHECK("a device lists its packets", a->cur == PSK_TAB_PACKETS && b[0] && strcmp(a->host, b) == 0 && rows_shown(NULL, 0) > 0);
+        CHECK("R4: Back returns to the device's sheet, the list's filter as it was",
+              app_packetshark.back(app_priv) == 1 && psk_dsheet_shown(a) && shown("Device") && !a->host[0]);
+        app_packetshark.back(app_priv);
+    }
     psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
 
     /* Cost with the overview showing: its lists once a second. */
@@ -5244,6 +5319,195 @@ static void cost_once(void)
     app_stop();
 }
 
+/* ---- R4: one NETWORK tab, one list of findings, and the way back ------------------------- *
+ *
+ * NETWORK before a capture; every finding with its observation and
+ * severity, its evidence, its limits and what else it could be; a
+ * per-packet finding to its packets, a packet, and Back - to the list, then
+ * to NETWORK where it was scrolled, the person's own list filter back; a
+ * tab tapped forgets the way back; the summary's lines to their details,
+ * RECORD only once written; a new capture forgets the way back too. */
+
+/* What a test saved is gone again: the next test starts from an empty
+ * captures folder. */
+static void clear_saved(void)
+{
+    DIR *d = opendir(captures_dir);
+    struct dirent *e;
+    char path[600];
+
+    while (d && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "capture-", 8) == 0) {
+            snprintf(path, sizeof(path), "%s/%s", captures_dir, e->d_name);
+            unlink(path);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
+static bool clickable_part(const char *name)
+{
+    lv_obj_t *o = part(name);
+
+    return o && lv_obj_has_flag(o, LV_OBJ_FLAG_CLICKABLE);
+}
+
+static bool in_page_view(lv_obj_t *obj, lv_obj_t *pg)
+{
+    lv_area_t o;
+    lv_area_t g;
+
+    lv_obj_update_layout(pg);
+    lv_obj_get_coords(obj, &o);
+    lv_obj_get_coords(pg, &g);
+    return o.y1 >= g.y1 && o.y1 < g.y2;
+}
+
+static void r4(bool portrait)
+{
+    struct psk_app *a;
+    const struct psk_model *m;
+    int32_t y;
+    int k = -1;
+    unsigned i;
+    unsigned sig = 0;
+    int ok;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:2000:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+    tap_obj(part("tab3"));
+    pump(150);
+    CHECK("R4: NETWORK before a capture: its tab lit, and it says where its contents come from",
+          psk_net_shown(a) && tab_lit(PSK_TAB_NETWORK) && part_shown("netempty") && !part_shown("netfind0"));
+    CHECK("R4: and Back from it is LIVE", app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_LIVE);
+
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(6500); /* resets, failed lookups and the rest are counted by now */
+    psk_set_view(a, (uint8_t)(1u << PPC_CLASS_TCP), "", 0, false); /* the person's own list: TCP */
+    pump(200);
+    tap_obj(part("tab3"));
+    pump(150);
+    wait_net(2500);
+    pump(300);
+    ok = a->nv_nfinds > 0 && !part_shown("netempty");
+    for (i = 0; i < a->nv_nfinds; i++) {
+        const char *t = lv_label_get_text(a->nv_find_text[i]);
+
+        ok = ok && strstr(t, " \xc2\xb7 ") && (strncmp(t, "! CHECK", 7) == 0 || strncmp(t, "NOTE", 4) == 0) &&
+             lv_label_get_text(a->nv_find_sub[i])[0] && lv_label_get_text(a->nv_find_lim[i])[0];
+        if (k < 0 && a->nv_finds[i].src == PSK_FS_SIGNAL) {
+            k = (int)i;
+        }
+    }
+    if (!ok) {
+        dump_in(a->nv_finds_panel);
+    }
+    CHECK("R4: every finding says what was seen and how much it matters, its evidence, its limits and its doubt", ok);
+    CHECK("R4: the per-packet findings are in the same list", k >= 0);
+    shot("r4-network");
+    if (k >= 0) {
+        lv_obj_scroll_to_view_recursive(a->nv_find[k], LV_ANIM_OFF);
+        pump(60);
+        y = lv_obj_get_scroll_y(a->page[PSK_TAB_NETWORK]);
+        sig = a->nv_finds[k].kind;
+        tap_obj(a->nv_find[k]);
+        pump(300);
+        CHECK("R4: a per-packet finding lists its packets alone",
+              a->cur == PSK_TAB_PACKETS && a->sigmask == (1u << sig) && wait_rows(1500) && a->origin.set);
+        tap_obj(part("row0"));
+        wait_packet(0, 1000);
+        if (!a->wide) {
+            CHECK("R4: a packet opened from it: Back to that list first",
+                  app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_PACKETS && a->sigmask == (1u << sig));
+        }
+        ok = app_packetshark.back(app_priv) == 1 && psk_net_shown(a) &&
+             abs((int)(lv_obj_get_scroll_y(a->page[PSK_TAB_NETWORK]) - y)) <= 2 &&
+             a->classes == (uint8_t)(1u << PPC_CLASS_TCP) && a->sigmask == 0 && !a->origin.set;
+        if (!ok) {
+            printf("     back: tab %d scroll %d (was %d) classes %u sigmask %u\n", (int)a->cur,
+                   (int)lv_obj_get_scroll_y(a->page[PSK_TAB_NETWORK]), (int)y, a->classes, a->sigmask);
+        }
+        CHECK("R4: then Back to NETWORK where it was scrolled, and the person's own list (TCP) back", ok);
+        tap_obj(a->nv_find[k]);
+        pump(300);
+        tap_obj(part("tab0"));
+        pump(100);
+        CHECK("R4: a tab tapped forgets the way back", !a->origin.set && a->cur == PSK_TAB_LIVE);
+        psk_select_tab(a, PSK_TAB_PACKETS);
+        pump(100);
+        CHECK("R4: so Back from PACKETS is LIVE again", app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_LIVE);
+    }
+
+    /* The summary's lines to their details. */
+    psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
+    psk_select_tab(a, PSK_TAB_LIVE);
+    psk_mark(a);
+    pump(1500);
+    psk_evp_show(a, false);
+    psk_do(a, PSK_ACT_STOP);
+    {
+        int64_t end = mono_ms() + 2500;
+
+        while (mono_ms() < end && m->state != PPC_STATE_STOPPED) {
+            pump(20);
+        }
+    }
+    psk_select_tab(a, PSK_TAB_LIVE);
+    pump(400);
+    ok = summary_on() && clickable_part("sumrow2") && clickable_part("sumrow3") && clickable_part("sumrow4") &&
+         !clickable_part("sumrow6") && !clickable_part("sumrow0") && !clickable_part("sumrow1") &&
+         !lv_obj_has_flag(a->sum_chev[PSK_SUM_FINDINGS], LV_OBJ_FLAG_HIDDEN) &&
+         lv_obj_has_flag(a->sum_chev[PSK_SUM_RECORD], LV_OBJ_FLAG_HIDDEN);
+    CHECK("R4: after STOP, SEEN, FINDINGS and MARKS lead on, with a chevron; RECORD only once written", ok);
+    CHECK("R4: a line that leads on is at least 40 px high, inside the body", target_ok(part("sumrow3"), 40, "a summary line"));
+    shot("r4-summary");
+    tap_obj(part("sumrow3"));
+    pump(300);
+    CHECK("R4: FINDINGS opens NETWORK at its findings",
+          psk_net_shown(a) && in_page_view(a->nv_finds_panel, a->page[PSK_TAB_NETWORK]));
+    app_packetshark.back(app_priv);
+    pump(100);
+    tap_obj(part("sumrow4"));
+    pump(600);
+    CHECK("R4: MARKS opens the newest mark's evidence", psk_evp_shown(a));
+    app_packetshark.back(app_priv);
+    pump(100);
+    tap("SAVE");
+    tap_last("SAVE");
+    wait_for("SAVED · ", 5000);
+    pump(300);
+    CHECK("R4: once written, RECORD leads to the saved captures", clickable_part("sumrow6"));
+    tap_obj(part("sumrow6"));
+    pump(200);
+    CHECK("R4: and opens them", psk_ssheet_shown(a));
+    psk_ssheet_hide(a);
+
+    /* A new capture forgets the way back. */
+    psk_select_tab(a, PSK_TAB_NETWORK);
+    pump(100);
+    if (k >= 0 && a->nv_nfinds > (unsigned)k) {
+        tap_obj(a->nv_find[k]);
+        pump(200);
+    }
+    psk_select_tab(a, PSK_TAB_LIVE);
+    tap("NEW CAPTURE");
+    pump(100);
+    tap_last("NEW CAPTURE");
+    pump(600);
+    CHECK("R4: NEW CAPTURE forgets the way back, and NETWORK is empty again",
+          !a->origin.set && shown("START CAPTURE") && (psk_select_tab(a, PSK_TAB_NETWORK), pump(100), part_shown("netempty")));
+    (void)portrait;
+    app_stop();
+    CHECK("R4: closing leaves no helper", no_child());
+    clear_saved();
+    CHECK("R4: the captures folder is empty again", saved_files() == 0);
+}
+
 int main(void)
 {
     lv_indev_t *finger;
@@ -5362,6 +5626,7 @@ int main(void)
     m7_m9(true);
     back_reach(true);
     m12(true);
+    r4(true);
     n1(true);
     faults();
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
@@ -5376,6 +5641,7 @@ int main(void)
     m7_m9(false);
     back_reach(false);
     m12(false);
+    r4(false);
     n1(false);
     shot_orientation = "portrait";
     use_display(POS_ROTATION_0);

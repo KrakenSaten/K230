@@ -864,3 +864,289 @@ const char *psk_net_mix(const struct psk_model *m, char *buf, size_t buflen)
     }
     return buf;
 }
+
+/* ---- the findings overview (R4) --------------------------------------------------------- */
+
+/* Whether the buffer still holds a packet. */
+static int in_buffer(const struct psk_model *m, uint32_t seq)
+{
+    return seq != 0 && m->c.first_seq != 0 && seq >= m->c.first_seq && seq <= m->c.last_seq;
+}
+
+/* What every finding of this capture could not see: frames lost, frames
+ * only counted or held, which pass unjudged (§4a). */
+static void common_limits(const struct psk_model *m, char *buf, size_t buflen)
+{
+    uint64_t lost = m->c.kdrop + m->c.ifdrop;
+    char a[24];
+
+    if (lost) {
+        part(buf, buflen, "%s FRAMES LOST", count((uint32_t)(lost > UINT32_MAX ? UINT32_MAX : lost), a, sizeof(a)));
+    }
+    if (m->c.shed || m->c.held) {
+        part(buf, buflen, "SOME FRAMES PASSED UNJUDGED");
+    }
+}
+
+/* A per-packet finding's own caveat: what else the same packets can be. */
+static const char *signal_doubt(unsigned i)
+{
+    static const char *const d[PPC_SIGNAL_COUNT] = {
+        "OUT OF ORDER CAN READ AS A RETRANSMISSION",
+        "A RESET CAN BE AN ORDINARY CLOSE",
+        "A NAME THAT DOES NOT EXIST IS NOT A DNS FAULT",
+        "MAY BE A FILTER THAT REFUSES ON PURPOSE",
+        "AN ANSWER BY ANOTHER PATH IS NOT SEEN HERE",
+        "AN ANSWER BY ANOTHER PATH IS NOT SEEN HERE",
+    };
+
+    return i < PPC_SIGNAL_COUNT ? d[i] : "";
+}
+
+static void finding_event(const struct psk_model *m, struct psk_find_entry *f, const struct ppc_evt_net_event *e)
+{
+    char a[24];
+    char b[24];
+
+    memset(f, 0, sizeof(*f));
+    f->sev = e->sev == PPC_NS_WARN ? PSK_SEV_WARN : PSK_SEV_NOTE;
+    f->src = PSK_FS_EVENT;
+    f->kind = PSK_DIAG_FINDING;
+    f->count = e->count;
+    f->ev = *e;
+    /* The title alone: the address goes with the evidence. */
+    snprintf(f->observed, sizeof(f->observed), "%s", psk_net_event_title(e->kind));
+    f->evd = in_buffer(m, e->seq) ? PSK_EVD_PACKET : e->seq ? PSK_EVD_GONE : PSK_EVD_NONE;
+    if (e->ip[0] || e->mac[0]) {
+        part(f->evidence, sizeof(f->evidence), "%s", e->ip[0] ? e->ip : e->mac);
+    }
+    if (f->evd == PSK_EVD_PACKET) {
+        part(f->evidence, sizeof(f->evidence), "PACKET #%s", count(e->seq, a, sizeof(a)));
+    } else if (f->evd == PSK_EVD_GONE) {
+        part(f->evidence, sizeof(f->evidence), "ITS PACKET HAS LEFT THE BUFFER");
+    }
+    if (e->count > 1) {
+        part(f->evidence, sizeof(f->evidence), "%s TIMES", count(e->count, a, sizeof(a)));
+    }
+    part(f->evidence, sizeof(f->evidence), "LAST AT %s", at(e->last_us, b, sizeof(b)));
+    snprintf(f->limits, sizeof(f->limits), "FROM ONE INTERFACE");
+    common_limits(m, f->limits, sizeof(f->limits));
+    snprintf(f->doubt, sizeof(f->doubt), "%s",
+             f->sev == PSK_SEV_WARN ? "WORTH A LOOK, NOT PROOF OF A FAULT" : "FOR INFORMATION, OFTEN ROUTINE");
+}
+
+unsigned psk_findings_all(const struct psk_model *m, struct psk_find_entry *out, unsigned max)
+{
+    static const char *const proto[PSK_DIAG_KINDS] = { "DNS", "TCP" };
+    struct psk_diag_line lines[PSK_DIAG_LINES];
+    unsigned n = 0;
+    unsigned kind;
+    uint32_t i;
+    char a[24];
+
+    if (m->air) {
+        return 0; /* AIR draws no conclusions (amendment 4, rule 29) */
+    }
+    /* Warnings: the events, then the diagnosis. */
+    for (i = 0; i < m->net.nevents; i++) {
+        if (m->net.evt[i].sev == PPC_NS_WARN) {
+            if (n < max) {
+                finding_event(m, &out[n], &m->net.evt[i]);
+            }
+            n++;
+        }
+    }
+    for (kind = 0; kind < PSK_DIAG_KINDS && m->have_diag; kind++) {
+        unsigned k = psk_diag_lines(m, kind, lines, PSK_DIAG_LINES);
+        unsigned j;
+
+        for (j = 0; j < k; j++) {
+            struct psk_find_entry *f;
+
+            if (lines[j].sev != PSK_SEV_WARN) {
+                continue;
+            }
+            if (n >= max) {
+                n++;
+                continue;
+            }
+            f = &out[n++];
+            memset(f, 0, sizeof(*f));
+            f->sev = PSK_SEV_WARN;
+            f->src = PSK_FS_DIAG;
+            f->kind = (uint8_t)kind;
+            snprintf(f->observed, sizeof(f->observed), "%s" DOT "%s", proto[kind], lines[j].text);
+            if (lines[j].go == PSK_GO_OPEN && in_buffer(m, lines[j].seq)) {
+                f->evd = PSK_EVD_PACKET;
+                snprintf(f->evidence, sizeof(f->evidence), "PACKET #%s", count(lines[j].seq, a, sizeof(a)));
+            } else if (lines[j].go == PSK_GO_OPEN) {
+                f->evd = PSK_EVD_GONE;
+                snprintf(f->evidence, sizeof(f->evidence), "ITS PACKET HAS LEFT THE BUFFER");
+            } else if (lines[j].go == PSK_GO_LIST || lines[j].go == PSK_GO_HOST) {
+                f->evd = PSK_EVD_PACKETS;
+                snprintf(f->evidence, sizeof(f->evidence), "ITS PACKETS, LISTED BY THE %s DIAGNOSIS", proto[kind]);
+            } else {
+                snprintf(f->evidence, sizeof(f->evidence), "COUNTED BY THE %s DIAGNOSIS", proto[kind]);
+            }
+            snprintf(f->limits, sizeof(f->limits), "%s", kind == PSK_DIAG_DNS ? "DNS OVER UDP, FROM ONE INTERFACE"
+                                                                               : "FROM ONE INTERFACE");
+            common_limits(m, f->limits, sizeof(f->limits));
+            snprintf(f->doubt, sizeof(f->doubt), "A HEURISTIC: WORTH A LOOK, NOT PROOF OF A FAULT");
+        }
+    }
+    /* The per-packet findings, as LIVE counts them. */
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        struct psk_find_entry *f;
+
+        if (m->c.sig[i] == 0) {
+            continue;
+        }
+        if (n >= max) {
+            n++;
+            continue;
+        }
+        f = &out[n++];
+        memset(f, 0, sizeof(*f));
+        f->sev = PSK_SEV_NOTE;
+        f->src = PSK_FS_SIGNAL;
+        f->kind = (uint8_t)i;
+        f->count = m->c.sig[i];
+        f->evd = PSK_EVD_PACKETS;
+        snprintf(f->observed, sizeof(f->observed), "%s %s", count(m->c.sig[i], a, sizeof(a)), psk_signal_plural(i));
+        snprintf(f->evidence, sizeof(f->evidence), "%s PACKET%s, LISTED IN PACKETS", count(m->c.sig[i], a, sizeof(a)),
+                 plural(m->c.sig[i]));
+        if (m->c.first_seq > 1) {
+            part(f->evidence, sizeof(f->evidence), "OLDER ONES MAY HAVE LEFT THE BUFFER");
+        }
+        snprintf(f->limits, sizeof(f->limits), "PER PACKET, FROM ONE INTERFACE");
+        common_limits(m, f->limits, sizeof(f->limits));
+        snprintf(f->doubt, sizeof(f->doubt), "%s", signal_doubt(i));
+    }
+    /* Notes. */
+    for (i = 0; i < m->net.nevents; i++) {
+        if (m->net.evt[i].sev != PPC_NS_WARN) {
+            if (n < max) {
+                finding_event(m, &out[n], &m->net.evt[i]);
+            }
+            n++;
+        }
+    }
+    return n;
+}
+
+const char *psk_findings_state(const struct psk_model *m, unsigned total, char *buf, size_t buflen)
+{
+    buf[0] = '\0';
+    if (m->air) {
+        snprintf(buf, buflen,
+                 "AIR draws no findings: what the radio heard is listed below as it was heard, not judged "
+                 "(ADR-016 amendment 4, rule 29).");
+        return buf;
+    }
+    if (!m->have_net_lists && !m->have_diag) {
+        snprintf(buf, buflen, "Reading what the capture has seen.");
+        return buf;
+    }
+    if (total == 0) {
+        more(buf, buflen, "Nothing to report from what this interface could see.");
+    }
+    if (!m->have_diag) {
+        more(buf, buflen, "%sDNS and TCP were not analyzed.", buf[0] ? " " : "");
+    }
+    if (!m->have_net) {
+        more(buf, buflen, "%sDHCP and ARP were not analyzed.", buf[0] ? " " : "");
+    }
+    if (m->c.shed || m->c.held) {
+        more(buf, buflen, "%sFrames counted only or held were not judged.", buf[0] ? " " : "");
+    }
+    if (total == 0) {
+        more(buf, buflen, "%sA finding listed here is worth a look, not proof of a fault.", buf[0] ? " " : "");
+    }
+    return buf;
+}
+
+const char *psk_finding_sev_word(unsigned sev)
+{
+    return sev == PSK_SEV_WARN ? "! CHECK" : sev == PSK_SEV_NOTE ? "NOTE" : "OK";
+}
+
+/* ---- a device's observations (R4) ------------------------------------------------------- */
+
+static int names_device(const struct ppc_evt_net_event *e, const char *mac, const char *ip)
+{
+    if (mac[0] && (strcmp(e->mac, mac) == 0 || strcmp(e->mac2, mac) == 0)) {
+        return 1;
+    }
+    return ip && ip[0] && (strcmp(e->ip, ip) == 0 || strcmp(e->ip2, ip) == 0);
+}
+
+unsigned psk_net_device_lines(const struct psk_model *m, const char *mac, struct psk_diag_line *out, unsigned max)
+{
+    const struct ppc_evt_net_host *h = NULL;
+    struct psk_diag_line *l;
+    unsigned n = 0;
+    unsigned found = 0;
+    uint32_t hi = 0;
+    uint32_t i;
+    char a[24];
+    char b[24];
+
+    for (i = 0; mac && i < m->net.nhosts; i++) {
+        if (strcmp(m->net.host[i].mac, mac) == 0) {
+            h = &m->net.host[i];
+            hi = i;
+            break;
+        }
+    }
+    if (!h) {
+        l = add_line(out, &n, max, PSK_SEV_NOTE);
+        if (l) {
+            snprintf(l->text, sizeof(l->text), "NO LONGER LISTED");
+            snprintf(l->why, sizeof(l->why),
+                     "The device is not among the ones the capture lists now: the table keeps the busiest.");
+        }
+        return n;
+    }
+    l = add_line(out, &n, max, PSK_SEV_NOTE);
+    if (l) {
+        char l1[sizeof(l->text)];
+
+        psk_net_host_lines(m, hi, l1, sizeof(l1), l->why, sizeof(l->why));
+        snprintf(l->text, sizeof(l->text), "%s", l1);
+    }
+    for (i = 0; i < m->net.nevents; i++) {
+        const struct ppc_evt_net_event *e = &m->net.evt[i];
+
+        if (!names_device(e, h->mac, h->ip)) {
+            continue;
+        }
+        found++;
+        l = add_line(out, &n, max, e->sev == PPC_NS_WARN ? PSK_SEV_WARN : PSK_SEV_NOTE);
+        if (!l) {
+            break;
+        }
+        snprintf(l->text, sizeof(l->text), "%s", psk_net_event_title(e->kind));
+        snprintf(l->why, sizeof(l->why), "Seen %s time%s, last at %s into the capture.", count(e->count, a, sizeof(a)),
+                 e->count == 1 ? "" : "s", at(e->last_us, b, sizeof(b)));
+        if (in_buffer(m, e->seq)) {
+            more(l->why, sizeof(l->why), " Opens the packet that showed it.");
+            go_open(l, e->seq);
+        } else if (e->seq) {
+            more(l->why, sizeof(l->why), " The packet that showed it has left the buffer.");
+        }
+    }
+    if (!found && (l = add_line(out, &n, max, PSK_SEV_OK)) != NULL) {
+        snprintf(l->text, sizeof(l->text), "NO FINDING NAMES IT");
+        snprintf(l->why, sizeof(l->why),
+                 "Nothing the capture judged worth a look names this device's address or MAC. Only what passed "
+                 "this interface was seen.");
+    }
+    if (h->ip[0] && (l = add_line(out, &n, max, PSK_SEV_NOTE)) != NULL) {
+        snprintf(l->text, sizeof(l->text), "ITS PACKETS");
+        snprintf(l->why, sizeof(l->why), "Every packet to or from %s, in PACKETS.", h->ip);
+        l->go = PSK_GO_HOST;
+        l->classes = PPC_CLASSES_ALL;
+        snprintf(l->host, sizeof(l->host), "%s", h->ip);
+    }
+    return n;
+}

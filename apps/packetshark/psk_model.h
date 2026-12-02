@@ -388,6 +388,7 @@ enum {
     PSK_DIAG_ARP,
     PSK_DIAG_NET,     /* the overview's summary: a line, no sheet of its own */
     PSK_DIAG_FINDING, /* one event and its evidence */
+    PSK_DIAG_DEVICE,  /* one device and what names it (R4) */
     PSK_DIAG_ALL
 };
 

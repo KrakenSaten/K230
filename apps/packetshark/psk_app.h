@@ -84,7 +84,7 @@
  * has rows for, its four diagnosis lines, and how often it asks the helper
  * for its lists while it shows. */
 #define PSK_NV_CELLS 4
-#define PSK_NV_FINDS 6
+#define PSK_NV_FINDS 8   /* the findings overview's rows (R4) */
 #define PSK_NV_DIAGS 4
 #define PSK_NV_HOSTS 8
 #define PSK_NV_AIR 10  /* NEARBY's access points and stations, each (protocol 8) */
@@ -102,7 +102,36 @@
 #define PSK_CLIENT_TEXT 28
 #define PSK_TOKEN_TEXT 33
 
-enum psk_tab { PSK_TAB_LIVE = 0, PSK_TAB_PACKETS, PSK_TAB_INSPECT, PSK_TAB_COUNT };
+/* The pages (R4): LIVE, NETWORK and PACKETS have a tab each, in that order
+ * on the screen; INSPECT is PACKETS' second page in the tall shape (its tab
+ * stays PACKETS) and lies beside the list in the wide one. The values keep
+ * their order before R4 (the test seams "tab0".."tab3" follow them). */
+enum psk_tab { PSK_TAB_LIVE = 0, PSK_TAB_PACKETS, PSK_TAB_INSPECT, PSK_TAB_NETWORK, PSK_TAB_COUNT };
+
+/* Where a way to packets was taken from (R4), so Back returns there as it
+ * was: the page, the sheet it had open, how far it was scrolled, and the
+ * list as the person had it before the way filtered it. One level: a new
+ * way replaces it, and a tab tapped forgets it. */
+struct psk_origin {
+    bool set;
+    bool at_inspect;      /* the way opened INSPECT itself, not the list */
+    enum psk_tab tab;     /* LIVE or NETWORK */
+    int sheet;            /* the diagnosis sheet open then (its kind), -1 none */
+    struct ppc_evt_net_event ev; /* PSK_DIAG_FINDING's event */
+    char mac[PPC_MAC_TEXT];      /* PSK_DIAG_DEVICE's device */
+    int32_t scroll;       /* the page's scroll */
+    int32_t sheet_scroll; /* the sheet's */
+    uint8_t classes;      /* the list as it was */
+    char host[PPC_HOST_TEXT];
+    uint16_t port;
+    bool pinned;
+    uint8_t sigmask;
+    uint8_t diagf;
+    uint8_t sort;
+    bool follow;
+    uint32_t top_seq;
+    uint32_t sel_seq;
+};
 
 /* What LIVE shows. */
 enum psk_view { PSK_VIEW_SETUP = 0, PSK_VIEW_LIVE, PSK_VIEW_ERROR };
@@ -279,6 +308,8 @@ struct psk_app {
     /* the session summary (R1.1): on LIVE above its panels once the capture
      * has stopped; its lines from psk_summary() */
     lv_obj_t *summary;
+    lv_obj_t *sum_row[PSK_SUM_LINES];   /* R4: a line with somewhere to go takes a tap */
+    lv_obj_t *sum_chev[PSK_SUM_LINES];
     lv_obj_t *sum_cap[PSK_SUM_LINES];
     lv_obj_t *sum_text[PSK_SUM_LINES];
     lv_obj_t *saves_row; /* setup: the saved captures (M8) */
@@ -427,9 +458,13 @@ struct psk_app {
     unsigned ds_n;
     unsigned ds_kind;
     struct ppc_evt_net_event ds_event; /* PSK_DIAG_FINDING: the event it shows (M12.1) */
+    char ds_mac[PPC_MAC_TEXT];         /* PSK_DIAG_DEVICE: the device it shows (R4) */
 
-    /* the network overview (M12.1): LIVE's second face */
-    bool net_view;       /* it is what LIVE shows */
+    /* R4: where Back from a way to packets returns */
+    struct psk_origin origin;
+
+    /* the network overview (M12.1): the NETWORK tab since R4 */
+    /* (R4: NETWORK is a tab; what LIVE shows is LIVE or a mark's evidence) */
     bool net_due;        /* its lists are to be asked for */
     bool net_asked;      /* asked, and no answer yet: asked again after a second */
     int64_t net_sent_ms;
@@ -447,10 +482,13 @@ struct psk_app {
     lv_obj_t *nv_find_more;
     lv_obj_t *nv_find[PSK_NV_FINDS];
     lv_obj_t *nv_find_text[PSK_NV_FINDS];
-    lv_obj_t *nv_find_sub[PSK_NV_FINDS];
+    lv_obj_t *nv_find_sub[PSK_NV_FINDS];  /* its evidence */
+    lv_obj_t *nv_find_lim[PSK_NV_FINDS];  /* its limits and what else it could be */
     int nv_find_tone[PSK_NV_FINDS];
-    struct psk_find nv_finds[PSK_NV_FINDS];
+    struct psk_find_entry nv_finds[PSK_NV_FINDS];
     unsigned nv_nfinds;
+    unsigned nv_total;   /* findings in all, shown or not */
+    lv_obj_t *nv_empty;  /* NETWORK without a capture */
     lv_obj_t *nv_diag[PSK_NV_DIAGS];
     lv_obj_t *nv_diag_sev[PSK_NV_DIAGS];
     lv_obj_t *nv_diag_text[PSK_NV_DIAGS];
@@ -614,7 +652,9 @@ struct psk_app {
  * "evwin1", "evcounts", "evnothing", "evcount0".."evcount17", "evobs",
  * "evside0", "evside1", "evat", "evrow0".."evrow23" (a side's twelve
  * together), "evlist", "evlimits"; R1.1: "summary", "sum0".."sum6", the
- * texts of its lines in enum psk_sum_line's order), and the measured costs. */
+ * texts of its lines in enum psk_sum_line's order), and the measured costs.
+ * R4: "tab3" (NETWORK), "sumrow0".."sumrow6" (a summary line's row),
+ * "netempty", "netfindlim0".."netfindlim7". */
 lv_obj_t *psk_app_part(void *priv, const char *name);
 void psk_app_cost(void *priv, int64_t *worst_poll_us, int64_t *worst_frame_us, int reset);
 
@@ -642,6 +682,17 @@ void psk_set_view_diag(struct psk_app *a, uint8_t classes, const char *host, uin
                        unsigned signals, unsigned diag);
 /* A diagnosis line's way: its packets in PACKETS, or its packet in INSPECT. */
 void psk_diag_go(struct psk_app *a, const struct psk_diag_line *l);
+/* R4: remember where a way to packets is taken from (psk_origin); Back
+ * from PACKETS or INSPECT returns there. psk_nav_return() does it, and
+ * returns false when there is nowhere to return to. */
+void psk_nav_from(struct psk_app *a);
+bool psk_nav_return(struct psk_app *a);
+/* A finding of the overview (R4): its sheet, or its packets. */
+void psk_finding_open(struct psk_app *a, const struct psk_find_entry *f);
+/* A device's observations (R4): its sheet. */
+void psk_device_open(struct psk_app *a, const char *mac);
+/* The tab bar was tapped (R4): the page, and the way back forgotten. */
+void psk_tab_tapped(struct psk_app *a, enum psk_tab t);
 /* INSPECT is on screen: its tab, or beside the list in the wide shape. */
 bool psk_inspect_visible(const struct psk_app *a);
 /* The saved captures (M8). */
@@ -712,7 +763,7 @@ bool psk_fsheet_shown(const struct psk_app *a);
  * "REFUSED CONNECTIONS" (a diagnosis, M11.1). */
 const char *psk_filter_words(uint8_t classes, const char *host, uint16_t port, bool pinned, unsigned signals,
                              unsigned diag, char *buf, size_t buflen);
-/* ui/psk_netview.c: the network overview (M12.1), LIVE's second face. */
+/* ui/psk_netview.c: the network overview (M12.1), the NETWORK tab (R4). */
 void psk_net_build(struct psk_app *a, lv_obj_t *page);
 void psk_net_shape(struct psk_app *a);
 void psk_net_paint(struct psk_app *a);
