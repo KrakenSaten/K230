@@ -49,6 +49,7 @@
 #include "wave_preset.h"
 #include "wave_protocol.h"
 #include "wave_session.h"
+#include "wave_spectrum.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -57,6 +58,8 @@
 #define WAVE_VIEW_MISSED_MS 3000
 /* A first tap on CLEAR arms it for this long; a second tap clears. */
 #define WAVE_VIEW_CLEAR_ARM_MS 4000
+/* How long RECEIVED and SENT stay in the link card before it reads LISTENING. */
+#define WAVE_VIEW_FLASH_MS 2500
 
 /* What the running helper does. */
 enum wave_op {
@@ -89,6 +92,20 @@ enum wave_chip {
     WAVE_CHIP_BUSY    /* decoding, or stopping something that was neither */
 };
 
+/* The link card: the one state the WAVE tab leads with. Listening is the
+ * resting state; sending and receiving take over while they happen. */
+enum wave_link {
+    WAVE_LINK_OFF = 0,   /* the microphone is paused: nothing is received */
+    WAVE_LINK_STARTING,  /* the microphone is on its way (or back) */
+    WAVE_LINK_LISTENING,
+    WAVE_LINK_RECEIVING, /* the decoder is inside a transmission */
+    WAVE_LINK_RECEIVED,  /* a message was just decoded */
+    WAVE_LINK_SENDING,
+    WAVE_LINK_SENT,      /* a send just finished */
+    WAVE_LINK_BUSY,      /* a capture or its decode */
+    WAVE_LINK_ERROR
+};
+
 /* How the last run ended, for the idle status line. */
 enum wave_last {
     WAVE_LAST_NONE = 0,
@@ -117,6 +134,9 @@ struct wave_view {
 
     /* intents */
     int listen_on;                 /* the LISTEN toggle */
+    int listen_auto;               /* set by the app: a listen that reaches its length
+                                    * starts again, so Wave listens for as long as it is
+                                    * open and the toggle is on */
     int send_pending;              /* a send is queued or partway through its copies */
     int capture_pending;           /* a capture is queued */
     int decode_pending;            /* a recording is waiting to be decoded */
@@ -136,6 +156,16 @@ struct wave_view {
     int got_error;                 /* the helper reported an error this run */
     int decoded;                   /* messages this decode found */
     int stop_asked;                /* the person stopped this run */
+    int receiving;                 /* the decoder is inside a transmission */
+    int64_t rx_at_ms;              /* when the last message was decoded, 0 when none */
+    int64_t sent_at_ms;            /* when the last send finished, 0 when none */
+
+    /* What the microphone hears (a live listen only): the newest analyser
+     * frame, and a count that moves with every one. scope_live is 0 until the
+     * first frame of this run. */
+    struct wave_spectrum_frame scope;
+    unsigned scope_seq;
+    int scope_live;
 
     enum wave_last last;
     int last_count;                /* WAVE_LAST_DECODED: how many */
@@ -167,6 +197,14 @@ struct wave_view {
     char counter[32];              /* "5 / 64 bytes" */
     enum wave_tone counter_tone;
     const char *status_hint;       /* for the header: "MIC ON", "SENDING" or "" */
+
+    /* the link card */
+    enum wave_link link;
+    char link_title[40];           /* "LISTENING", "SENDING 1/2", "RECEIVED", ... */
+    char link_detail[128];
+    enum wave_tone link_tone;
+    int progress_permille;         /* a send copy's progress, -1 when none plays */
+    const char *mic_label;         /* "MIC ON" or "MIC OFF": the toggle, as it is */
 };
 
 /* An empty model on the given preset (the default when it is not one). */
@@ -231,6 +269,12 @@ int wave_view_format_payload(const char *bytes, size_t len, char *out, size_t n)
  * another day. */
 void wave_view_format_entry(const struct wave_history_entry *e, int64_t now_wall, char *meta,
                             size_t meta_n, char *text, size_t text_n);
+
+/* The same entry as a conversation bubble: the text, and under it only what
+ * the side and the colour do not already say - the time when the clock was
+ * set ("14:05"), and "x2", "NOT SENT" or "FAILED". meta may come back "". */
+void wave_view_format_bubble(const struct wave_history_entry *e, int64_t now_wall, char *meta,
+                             size_t meta_n, char *text, size_t text_n);
 
 /* The helper's protocol word and the speed label for a profile. */
 const char *wave_view_profile_name(enum wave_profile p);

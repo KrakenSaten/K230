@@ -7,6 +7,8 @@
 #define _GNU_SOURCE
 #include "wave_session.h"
 
+#include "wave_spectrum.h"
+
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -54,12 +56,18 @@ static void say(char *err, size_t errlen, const char *what)
 
 /* ---- the event queue ---------------------------------------------------- */
 
+/* Meter readings (level, spectrum, scope): the next one replaces them. */
+static int is_meter(enum wave_event_kind kind)
+{
+    return kind == WAVE_EV_LEVEL || kind == WAVE_EV_SPECTRUM || kind == WAVE_EV_SCOPE;
+}
+
 static void push(struct wave_session *s, const struct wave_event *ev)
 {
     int i;
 
     if (s->q_count == WAVE_EVENT_QUEUE) {
-        if (ev->kind == WAVE_EV_LEVEL) {
+        if (is_meter(ev->kind)) {
             return; /* a meter reading is the first thing worth losing */
         }
         /* Make room by dropping the oldest level reading, or failing that
@@ -67,7 +75,7 @@ static void push(struct wave_session *s, const struct wave_event *ev)
         for (i = 0; i < s->q_count; i++) {
             int at = (s->q_head + i) % WAVE_EVENT_QUEUE;
 
-            if (s->queue[at].kind == WAVE_EV_LEVEL) {
+            if (is_meter(s->queue[at].kind)) {
                 for (; i < s->q_count - 1; i++) {
                     int from = (s->q_head + i + 1) % WAVE_EVENT_QUEUE;
                     int to = (s->q_head + i) % WAVE_EVENT_QUEUE;
@@ -146,6 +154,41 @@ static const char *after(const char *line, const char *word)
     return line[n] == ' ' ? line + n + 1 : NULL;
 }
 
+/* A decimal word followed by a space: the rest of the line, or NULL. */
+static const char *uint_word(const char *p, int *out)
+{
+    char word[12];
+    size_t n = 0;
+
+    while (p[n] && p[n] != ' ' && n + 1 < sizeof(word)) {
+        word[n] = p[n];
+        n++;
+    }
+    word[n] = '\0';
+    return p[n] == ' ' && parse_uint(word, out) ? p + n + 1 : NULL;
+}
+
+/* Exactly `want` bytes of hex into the event's text. */
+static int hex_bytes(const char *arg, struct wave_event *ev, size_t want)
+{
+    size_t i;
+
+    if (want > WAVE_EVENT_TEXT_MAX || strlen(arg) != 2 * want) {
+        return 0;
+    }
+    for (i = 0; i < want; i++) {
+        int hi = hexval(arg[2 * i]);
+        int lo = hexval(arg[2 * i + 1]);
+
+        if (hi < 0 || lo < 0) {
+            return 0;
+        }
+        ev->text[i] = (char)(hi * 16 + lo);
+    }
+    ev->len = want;
+    return 1;
+}
+
 int wave_session_parse_line(const char *line, struct wave_event *ev)
 {
     const char *arg;
@@ -201,6 +244,22 @@ int wave_session_parse_line(const char *line, struct wave_event *ev)
         ev->text[ev->len] = '\0';
         ev->kind = WAVE_EV_RECEIVED;
         return 1;
+    }
+    if ((arg = after(line, "receiving")) != NULL) {
+        ev->kind = WAVE_EV_RECEIVING;
+        return parse_uint(arg, &ev->value) && ev->value <= 1;
+    }
+    if ((arg = after(line, "spectrum")) != NULL) {
+        ev->kind = WAVE_EV_SPECTRUM;
+        return (arg = uint_word(arg, &ev->value)) != NULL &&
+               (arg = uint_word(arg, &ev->value2)) != NULL &&
+               (arg = uint_word(arg, &ev->value3)) != NULL && ev->value <= 24000 &&
+               ev->value2 <= WAVE_SPECTRUM_FLOOR_DB && ev->value3 <= WAVE_SPECTRUM_FLOOR_DB &&
+               hex_bytes(arg, ev, WAVE_SPECTRUM_BINS);
+    }
+    if ((arg = after(line, "scope")) != NULL) {
+        ev->kind = WAVE_EV_SCOPE;
+        return hex_bytes(arg, ev, WAVE_SCOPE_BYTES);
     }
     if ((arg = after(line, "error")) != NULL && *arg) {
         ev->kind = WAVE_EV_ERROR;
@@ -451,6 +510,22 @@ int wave_session_start_listen(struct wave_session *s, const char *helper, int se
 {
     char secs[16];
     char *argv[] = { (char *)helper, "listen", "--events", "--seconds", secs, NULL };
+
+    if (!helper || seconds < 1 || seconds > 3600) {
+        if (err && errlen) {
+            snprintf(err, errlen, "invalid listen request");
+        }
+        return -1;
+    }
+    snprintf(secs, sizeof(secs), "%d", seconds);
+    return spawn(s, helper, argv, NULL, 0, err, errlen);
+}
+
+int wave_session_start_listen_live(struct wave_session *s, const char *helper, int seconds,
+                                   char *err, size_t errlen)
+{
+    char secs[16];
+    char *argv[] = { (char *)helper, "listen", "--events", "--seconds", secs, "--spectrum", NULL };
 
     if (!helper || seconds < 1 || seconds > 3600) {
         if (err && errlen) {

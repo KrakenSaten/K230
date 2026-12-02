@@ -35,7 +35,8 @@ PURE="apps/wave/wave_view.c apps/wave/wave_view.h apps/wave/wave_session.c apps/
       apps/wave/wave_text.c apps/wave/wave_text.h apps/wave/wave_modem.cpp apps/wave/wave_modem.h
       apps/wave/wave_protocol.h apps/wave/wave_preset.c apps/wave/wave_preset.h
       apps/wave/wave_history.c apps/wave/wave_history.h apps/wave/wave_store.c apps/wave/wave_store.h
-      apps/wave/wave_ctl.c apps/wave/wave_ctl.h apps/wave/wave_layout.c apps/wave/wave_layout.h"
+      apps/wave/wave_ctl.c apps/wave/wave_ctl.h apps/wave/wave_layout.c apps/wave/wave_layout.h
+      apps/wave/wave_spectrum.c apps/wave/wave_spectrum.h"
 
 for f in $PURE; do
     check "$f exists" "$([ -f "$f" ] && echo 1 || echo 0)"
@@ -75,7 +76,13 @@ check "only wave_store.c touches files (the session opens /dev/null only)" \
 check "a capture lives in the runtime directory, never the state directory" \
     "$(sed -n '/^static int capture_dir/,/^}/p' apps/wave/wave_store.c | grep -q 'pocketos_runtime_dir()' &&
        ! sed -n '/^static int capture_dir/,/^}/p' apps/wave/wave_store.c | grep -q 'pocketos_state_dir' && echo 1 || echo 0)"
-check "the listen toggle is never stored (no microphone at open)" \
+check "the app listens for as long as it is open by restarting a bounded listen, in the model" \
+    "$(code apps/wave/wave_view.c | grep -q 'listen_auto' && code apps/wave/wave_app.c | grep -q 'listen_auto = 1' && echo 1 || echo 0)"
+check "the analyser runs in the helper, on the decoder's own samples: the shell links none" \
+    "$(grep -q 'wave_spectrum' ui/shell/CMakeLists.txt && echo 0 || echo 1)"
+check "and the helper feeds it what it fed the decoder" \
+    "$(code tools/wave/pos_wave.c | grep -q 'wave_analyser_feed(&analyser, buf' && echo 1 || echo 0)"
+check "the listen toggle is never stored (the microphone is never on outside the open app)" \
     "$(code apps/wave/wave_store.c apps/wave/wave_store.h | grep -qi 'listen' && echo 0 || echo 1)"
 check "the history is bounded" \
     "$(grep -qE '^#define WAVE_HISTORY_MAX [0-9]+$' apps/wave/wave_history.h && echo 1 || echo 0)"
@@ -120,7 +127,7 @@ check "the modem's loudest volume stays under it" \
 check "ggwave is pinned" \
     "$(grep -qE '^[0-9a-f]{40}$' platforms/k230/vendor_ggwave_commit.txt && echo 1 || echo 0)"
 for t in pocketaudio_test wave_view_test wave_session_test wave_modem_test wave_model_test \
-         wave_store_test wave_layout_test wave_ctl_test wave_sim_test; do
+         wave_store_test wave_layout_test wave_ctl_test wave_sim_test wave_spectrum_test; do
     check "make test runs $t" "$(grep -qE "^	(TZ=UTC )?\./tests/$t( |$)" Makefile && echo 1 || echo 0)"
 done
 check "a helper killed by a signal gets its state recovered by the session" \
@@ -135,7 +142,8 @@ check "the test hook is compiled only into the test build" \
     "$(code tools/wave/pos_wave.c | awk '/#ifdef POS_WAVE_TEST_HOOKS/{h=1} /#endif/{h=0} /POS_WAVE_FAKE_AUDIO|fake_audio_/{if(!h) bad=1} END{exit bad}' && echo 1 || echo 0)"
 check "make test runs wave_session_test against the real helper too" \
     "$(grep -qE '^	\./tests/wave_session_test tests/fake_pos_wave\.sh tests/pos-wave-testhooks$' Makefile && echo 1 || echo 0)"
-for s in wave_tool_test.sh wave_lint.sh audio_recovery_test.sh capture_settle_test.sh; do
+for s in wave_tool_test.sh wave_lint.sh audio_recovery_test.sh capture_settle_test.sh \
+         wave_spectrum_tool_test.sh; do
     check "make test runs $s" "$(grep -q "^	bash tests/$s" Makefile && echo 1 || echo 0)"
 done
 check "pos-wave is installed" "$(grep -q 'install -D -m 0755 tools/wave/pos-wave' Makefile && echo 1 || echo 0)"

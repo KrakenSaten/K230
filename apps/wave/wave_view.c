@@ -337,6 +337,8 @@ void wave_view_started(struct wave_view *v, enum wave_action what, int64_t now_m
     v->stop_asked = 0;
     v->level = -1;
     v->missed_at_ms = 0;
+    v->receiving = 0;
+    v->scope_live = 0;
     v->error[0] = '\0';
     v->run_preset = v->preset;
     if (op == WAVE_OP_CAPTURE) {
@@ -383,7 +385,7 @@ static const char *rx_preset(const struct wave_view *v)
     return preset_id(v->run_preset);
 }
 
-static void exited(struct wave_view *v, int status, int64_t wall_s)
+static void exited(struct wave_view *v, int status, int64_t now_ms, int64_t wall_s)
 {
     int stopping = v->phase == WAVE_PHASE_STOPPING;
     int by_stop = stopping && (status == 0 || status == 128 + SIGTERM || status == 128 + SIGKILL);
@@ -394,6 +396,8 @@ static void exited(struct wave_view *v, int status, int64_t wall_s)
     v->op = WAVE_OP_NONE;
     v->level = -1;
     v->expected_ms = 0;
+    v->receiving = 0;
+    v->scope_live = 0;
 
     if (failed && op != WAVE_OP_DECODE) {
         if (!v->got_error) {
@@ -426,17 +430,21 @@ static void exited(struct wave_view *v, int status, int64_t wall_s)
         } else if (v->tx_done >= v->tx_copies) {
             end_send(v, WAVE_RESULT_OK, wall_s);
             v->last = WAVE_LAST_SENT;
+            v->sent_at_ms = now_ms > 0 ? now_ms : 1;
         }
         /* Otherwise the next copy is due: send_pending stays. */
         break;
     case WAVE_OP_LISTEN:
         if (v->stop_asked) {
             v->last = WAVE_LAST_LISTEN_STOPPED;
-        } else if (!stopping) {
+        } else if (!stopping && !v->listen_auto) {
             /* It reached its length: the microphone stays off until asked. */
             v->listen_on = 0;
             v->last = WAVE_LAST_LISTEN_ENDED;
         }
+        /* With listen_auto the toggle stays on and next() starts the listen
+         * again: one bounded helper run after another, for as long as the
+         * app is open. */
         /* A listen paused for a send or a capture says nothing. */
         break;
     case WAVE_OP_CAPTURE:
@@ -498,6 +506,8 @@ void wave_view_apply(struct wave_view *v, const struct wave_event *ev, int64_t n
             wave_history_add_rx(&v->history, rx_preset(v), ev->text, ev->len, 0, wall_s, now_ms,
                                 window);
             v->missed_at_ms = 0;
+            v->receiving = 0;
+            v->rx_at_ms = now_ms > 0 ? now_ms : 1;
         } else if (running(v, WAVE_OP_DECODE)) {
             wave_history_add_rx(&v->history, rx_preset(v), ev->text, ev->len, 1, wall_s, now_ms,
                                 window);
@@ -513,13 +523,35 @@ void wave_view_apply(struct wave_view *v, const struct wave_event *ev, int64_t n
     case WAVE_EV_SENT:
         v->got_sent = 1;
         break;
+    case WAVE_EV_RECEIVING:
+        if (running(v, WAVE_OP_LISTEN)) {
+            v->receiving = ev->value != 0;
+        }
+        break;
+    case WAVE_EV_SPECTRUM:
+        if (v->phase == WAVE_PHASE_RUNNING && v->op == WAVE_OP_LISTEN &&
+            ev->len == WAVE_SPECTRUM_BINS) {
+            memcpy(v->scope.bins, ev->text, WAVE_SPECTRUM_BINS);
+            v->scope.peak_hz = ev->value;
+            v->scope.peak_db = ev->value2;
+            v->scope.rms_db = ev->value3;
+            v->scope_live = 1;
+            v->scope_seq++;
+        }
+        break;
+    case WAVE_EV_SCOPE:
+        if (v->phase == WAVE_PHASE_RUNNING && v->op == WAVE_OP_LISTEN &&
+            ev->len == WAVE_SCOPE_BYTES) {
+            memcpy(v->scope.scope, ev->text, WAVE_SCOPE_BYTES);
+        }
+        break;
     case WAVE_EV_ERROR:
         v->got_error = 1;
         wave_view_error_text(ev->text, v->error, sizeof(v->error));
         break;
     case WAVE_EV_EXITED:
         if (v->phase != WAVE_PHASE_IDLE) {
-            exited(v, ev->value, wall_s);
+            exited(v, ev->value, now_ms, wall_s);
         }
         break;
     case WAVE_EV_READY:
@@ -647,6 +679,79 @@ static void status_idle(struct wave_view *v)
     }
 }
 
+static int recent(int64_t at_ms, int64_t now_ms, int window_ms)
+{
+    return at_ms && now_ms >= at_ms && now_ms - at_ms < window_ms;
+}
+
+static void link_set(struct wave_view *v, enum wave_link link, enum wave_tone tone,
+                     const char *title, const char *detail)
+{
+    v->link = link;
+    v->link_tone = tone;
+    snprintf(v->link_title, sizeof(v->link_title), "%s", title);
+    snprintf(v->link_detail, sizeof(v->link_detail), "%s", detail);
+}
+
+/* The link card, from the state the rest of refresh() has already put into
+ * words: the chip is the title wherever a send, a capture or a stop runs. */
+static void refresh_link(struct wave_view *v, int64_t now_ms)
+{
+    int sending = running(v, WAVE_OP_SEND);
+    int listening = v->phase == WAVE_PHASE_RUNNING && v->op == WAVE_OP_LISTEN;
+
+    v->mic_label = v->listen_on ? "MIC ON" : "MIC OFF";
+    v->progress_permille = -1;
+
+    if (v->error[0] && v->phase != WAVE_PHASE_STOPPING) {
+        link_set(v, WAVE_LINK_ERROR, WAVE_TONE_ERROR, "PROBLEM", v->error);
+    } else if (sending || v->send_pending) {
+        /* Queued behind a listen that is being paused, or playing. */
+        if (sending && v->phase == WAVE_PHASE_RUNNING) {
+            link_set(v, WAVE_LINK_SENDING, WAVE_TONE_PRIMARY, v->chip, v->status);
+            if (v->expected_ms > 0) {
+                int64_t elapsed = now_ms - v->phase_since_ms;
+
+                elapsed = elapsed < 0 ? 0 : elapsed > v->expected_ms ? v->expected_ms : elapsed;
+                v->progress_permille = (int)(elapsed * 1000 / v->expected_ms);
+            } else {
+                v->progress_permille = 0;
+            }
+        } else {
+            link_set(v, WAVE_LINK_SENDING, WAVE_TONE_PRIMARY, "SENDING",
+                     sending ? "Stopping" : "Switching to the speaker");
+            v->progress_permille = 0;
+        }
+    } else if (running(v, WAVE_OP_CAPTURE) || running(v, WAVE_OP_DECODE) || v->capture_pending ||
+               v->decode_pending) {
+        link_set(v, WAVE_LINK_BUSY, v->status_tone, v->chip, v->status);
+    } else if (listening && v->receiving) {
+        link_set(v, WAVE_LINK_RECEIVING, WAVE_TONE_WARN, "RECEIVING", "Signal found, decoding");
+    } else if (listening && recent(v->rx_at_ms, now_ms, WAVE_VIEW_FLASH_MS)) {
+        link_set(v, WAVE_LINK_RECEIVED, WAVE_TONE_OK, "RECEIVED", "Message decoded");
+    } else if (recent(v->sent_at_ms, now_ms, WAVE_VIEW_FLASH_MS) && v->last == WAVE_LAST_SENT) {
+        link_set(v, WAVE_LINK_SENT, WAVE_TONE_OK, "SENT",
+                 v->listen_on ? "Delivered to the air. Listening again" : "Delivered to the air");
+    } else if (listening) {
+        char detail[96];
+
+        if (recent(v->missed_at_ms, now_ms, WAVE_VIEW_MISSED_MS)) {
+            link_set(v, WAVE_LINK_LISTENING, WAVE_TONE_WARN, "LISTENING",
+                     "Heard a signal it could not decode");
+        } else if (v->level < 0) {
+            link_set(v, WAVE_LINK_STARTING, WAVE_TONE_MUTED, "STARTING", "Starting the microphone");
+        } else {
+            snprintf(detail, sizeof(detail), "Ready to receive. Level %d%%", v->level);
+            link_set(v, WAVE_LINK_LISTENING, WAVE_TONE_MUTED, "LISTENING", detail);
+        }
+    } else if (v->listen_on) {
+        link_set(v, WAVE_LINK_STARTING, WAVE_TONE_MUTED, "STARTING", "Starting the microphone");
+    } else {
+        link_set(v, WAVE_LINK_OFF, WAVE_TONE_MUTED, "NOT LISTENING",
+                 "The microphone is off. Nothing is received");
+    }
+}
+
 void wave_view_refresh(struct wave_view *v, const char *message, int64_t now_ms)
 {
     const struct wave_preset *p = wave_view_preset(v);
@@ -751,6 +856,7 @@ void wave_view_refresh(struct wave_view *v, const char *message, int64_t now_ms)
     } else {
         v->status_hint = "";
     }
+    refresh_link(v, now_ms);
 }
 
 /* ---- history entries ---------------------------------------------------- */
@@ -814,6 +920,34 @@ void wave_view_format_entry(const struct wave_history_entry *e, int64_t now_wall
     }
     snprintf(meta, meta_n, "%s %s  %s%s", e->dir == WAVE_DIR_TX ? "TX" : "RX", when,
              preset_label_for(e->preset), extra);
+    if (e->result == WAVE_RESULT_UNDECODED) {
+        snprintf(text, text_n, "Nothing decoded in the recording");
+    } else if (wave_view_format_payload(e->data, e->len, text, text_n) == 0 && e->truncated) {
+        size_t used = strlen(text);
+
+        snprintf(text + used, text_n - used, "...");
+    }
+}
+
+void wave_view_format_bubble(const struct wave_history_entry *e, int64_t now_wall, char *meta,
+                             size_t meta_n, char *text, size_t text_n)
+{
+    char when[24] = "";
+    const char *extra = "";
+    char times[16] = "";
+
+    if (e->when > 0) {
+        clock_text(e->when, now_wall, when, sizeof(when));
+    }
+    if (e->dir == WAVE_DIR_TX && e->result == WAVE_RESULT_STOPPED) {
+        extra = "NOT SENT";
+    } else if (e->dir == WAVE_DIR_TX && e->result == WAVE_RESULT_FAILED) {
+        extra = "FAILED";
+    } else if (e->result == WAVE_RESULT_OK && e->count > 1) {
+        snprintf(times, sizeof(times), "x%d", e->count);
+        extra = times;
+    }
+    snprintf(meta, meta_n, "%s%s%s", when, when[0] && extra[0] ? "  " : "", extra);
     if (e->result == WAVE_RESULT_UNDECODED) {
         snprintf(text, text_n, "Nothing decoded in the recording");
     } else if (wave_view_format_payload(e->data, e->len, text, text_n) == 0 && e->truncated) {
