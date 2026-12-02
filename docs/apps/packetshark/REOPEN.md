@@ -107,3 +107,29 @@ On Unit B, with the R5 shell and helper installed together (protocol 10):
 4. **Time and memory:** the time to reopen a full capture, and the helper's RSS.
 5. **Confinement:** `/proc` shows the helper as uid 65532 with Seccomp 2, and no interface is opened (no new `psk-mon0`, `/proc/net/packet` empty).
 6. **Fingers:** OPEN and DELETE, CLOSE, and navigation on the reopened capture, at Large in both shapes.
+
+### 7.1 Results on Unit B (2026-12-02)
+
+**Install.** The R5 shell and `pos-capture` were installed over R4 with the owner's approval. The first kit (`61e47e77`) found a defect (below). Its RESTORE was exercised, putting R4's pair back by hash, and the fixed kit (`816b6c48`: shell `2b867d99`, helper `68ba35a2`) was installed. Rollback: `/root/r5/kit-816b6c48/RESTORE.sh`.
+
+The captures were saved and reopened on the unit by `pos-capture` as the shell drives it: root, `/root/Captures`. The screen was checked with the test-hooks shell, bind-mounted for the run and removed after.
+
+| Check | Result |
+| --- | --- |
+| 1. Each kind saved on the unit reopens and is said to be what it is | **PASS.** Each record was read (`ok`, schema 2): Wi-Fi HEADERS (113 packets) and FULL (100), AIR HEADERS (4,567) and FULL (3,025), and a full FULL buffer (44,520 packets, 16.9 MB). Each record named the right keep and medium. Every packet was stored and none shed (after the fix). Eth0 had no cable, so the Ethernet-framed captures are wlan0's. |
+| 2. Both files unchanged | **PASS** for every reopen: sha256, mtime, mode, owner and size of the capture and its record, before and after. |
+| 3. A capture without a record, and one of schema 1 | **PASS.** With its record taken away, a copy reopened as `none`, its keep unknown. A copy whose record was rewritten to schema 1 reopened as `ok 1`. The copies were removed. |
+| 4. Time and memory, a full capture | **PASS.** 44,520 packets (16.9 MB) were read and reported in 0.24 s, and the helper's peak RSS was 23 MB (the same as a live capture with full rings, §9.2). The small captures took 0.12-0.13 s and 2-3.5 MB. |
+| 5. Confinement, and no interface | **PASS.** While reopened, the helper ran as uid 65532 with CapEff 0, NoNewPrivs 1 and Seccomp 2 (`note identity switched … netns=own`, `note seccomp filter=2`). It held no socket: its descriptors are the shell's pipe, the log, the captures folder and its reserved number. No `psk-mon` interface existed. No seccomp kill appeared in the kernel log. |
+| 6. The screen | **PASS** in the wide shape at text size Large (the unit's): OPEN and DELETE on each saved capture; OPEN on the full FULL capture gave the warning banner `! REOPENED FULL CAPTURE: PAYLOAD, AS SAVED`, the summary from the record, NETWORK and PACKETS on its packets, and CLOSE back to setup with no helper left. Screenshots: `r5-saved-unit-b.png`, `r5-reopened-full-unit-b.png`. **Finger test:** not done (the owner's). |
+
+**Found and fixed on the unit:**
+
+- **Shedding on reopen (`816b6c48`).** A reopened full capture shed 31,720 of its 44,520 packets: it counted them, did not store them, and left them out of PACKETS. The file is read as fast as the loop takes it, which tripped the overload rule meant for a live kernel ring. A reopen now stores every packet. `pos_capture_reopen_test.sh` checks a 44,000-packet reopen. The host tests had not seen it: their captures were smaller than the 12,800 frames shedding takes.
+- **Two sentences, host-tested only, not on the unit:**
+  - the saved captures' note still said "Tap one to delete it";
+  - NETWORK's note read "Read from what SAVED saw in 00:00".
+
+  Both now say what a reopened capture is.
+
+**State left.** R5 `816b6c48` is installed. `/root/Captures` is empty: the test captures were deleted, the FULL ones holding payload and network names.

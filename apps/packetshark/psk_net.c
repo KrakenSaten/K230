@@ -470,10 +470,18 @@ const char *psk_net_confidence(const struct psk_model *m, unsigned kind, char *b
             iface[i] = (char)(iface[i] - 'a' + 'A');
         }
     }
-    snprintf(buf, buflen,
-             "Read from what %s saw in %s. Passive: nothing was sent to check. A switch port shows broadcasts and "
-             "this device's own traffic, so this is evidence, not the whole network.",
-             iface, psk_fmt_elapsed(m->c.elapsed_ms, el, sizeof(el)));
+    if (m->reopening || m->reopened) {
+        /* R5: a file read again, not an interface watched for a time */
+        snprintf(buf, buflen,
+                 "Read again from a saved capture: its packets, as SAVE wrote them. Passive: nothing was sent to "
+                 "check. A switch port shows broadcasts and this device's own traffic, so this is evidence, not the "
+                 "whole network.");
+    } else {
+        snprintf(buf, buflen,
+                 "Read from what %s saw in %s. Passive: nothing was sent to check. A switch port shows broadcasts and "
+                 "this device's own traffic, so this is evidence, not the whole network.",
+                 iface, psk_fmt_elapsed(m->c.elapsed_ms, el, sizeof(el)));
+    }
     if (drops) {
         more(buf, buflen, " The kernel dropped %s %s.", psk_fmt_count(drops, n, sizeof(n)),
              drops == 1 ? "packet" : "packets");

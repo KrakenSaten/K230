@@ -612,7 +612,7 @@ void psk_ssheet_paint(struct psk_app *a)
     } else {
         snprintf(note, sizeof(note),
                  "%u in Captures on this device, %s%s. Files in /root can be read over SSH on this image until a "
-                 "device password is set. Tap one to delete it.",
+                 "device password is set. OPEN reopens one, read-only; DELETE asks, then deletes it.",
                  (unsigned)a->saves_count, psk_fmt_bytes(a->saves_bytes, n, sizeof(n)),
                  a->saves_count > (uint32_t)a->nsaves ? "; the newest are listed" : "");
     }
