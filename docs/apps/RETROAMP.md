@@ -103,7 +103,7 @@ made-up signal. `pos-mp3 play --vis` feeds every block it is about to play
 (before the volume, so the picture does not shrink with it) to a small
 analyser (`tools/mp3/mp3_vis.c`) and prints a `vis` line about thirty times
 a second: RMS, peak, 32 bands (Hann-windowed 1024-point FFT, 50 Hz - 16 kHz
-evenly in pitch, +3 dB an octave), and 96 points of waveform starting at a
+evenly in pitch, tilted 3 dB an octave about 1 kHz), and 96 points of waveform starting at a
 rising zero crossing. The frame is taken 80 ms behind the newest sample -
 the device buffer - so it is of what is being heard.
 

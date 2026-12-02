@@ -13,8 +13,8 @@
  * buffer's length - so the picture is of what is being heard, not of what
  * was just queued. It is a Hann-windowed 1024-point FFT folded into
  * MP3_VIS_BANDS bands spaced evenly in pitch from 50 Hz to 16 kHz, each one
- * byte of level with 3 dB an octave added (music falls about that much, and
- * a spectrum that only ever moves at the left is no picture); the RMS and
+ * byte of level tilted 3 dB an octave about 1 kHz (music falls about that
+ * much, and a spectrum that only ever moves at the left is no picture); the RMS and
  * the peak of the same window; and MP3_VIS_SCOPE points of waveform that
  * start at a rising zero crossing, so a steady tone stands still.
  *

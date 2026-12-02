@@ -641,8 +641,18 @@ void amp_draw_lcd(struct amp_gfx *g, const lv_area_t *a, const struct amp_lcd_st
     }
 
     /* The info line, and the two badges at its right end. */
+    /* As much of the info as fits before the badges: the full words, then
+     * closer, then the track's number without its word. Never a wrapped
+     * line, which would lose the volume (seen on Unit A at 100 %). */
     r = box(x0, l.marquee.y1 - 6 - 20, l.glass.x2 - 10 - 100 - x0, 20);
     snprintf(info, sizeof(info), "%s  %s", v->track, v->volume);
+    if (text_w(small, info, 0) > lv_area_get_width(&r)) {
+        snprintf(info, sizeof(info), "%s %s", v->track, v->volume);
+    }
+    if (text_w(small, info, 0) > lv_area_get_width(&r)) {
+        snprintf(info, sizeof(info), "%s %s", strncmp(v->track, "TRACK ", 6) == 0 ? v->track + 6 : v->track,
+                 v->volume);
+    }
     text(g, small, INK(g, POS_AMP_LCD_HINT), LV_OPA_COVER, info, &r, LV_TEXT_ALIGN_LEFT, 0);
     r = box(l.glass.x2 - 10 - 46, l.marquee.y1 - 6 - 20, 46, 20);
     text(g, small, INK(g, v->repeat != MP3_REPEAT_OFF ? POS_AMP_ACCENT : POS_AMP_LCD_DIM), LV_OPA_COVER,

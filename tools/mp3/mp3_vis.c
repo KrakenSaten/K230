@@ -20,8 +20,13 @@
  * loud music's strongest bands sit about here, so they reach the top of the
  * picture without living there. */
 #define BAND_TOP_DB (-12.0f)
+/* The tilt, about 1 kHz: music falls about 3 dB an octave, so the bass is
+ * taken down and the treble up, within limits. Measured on Unit A with
+ * mastered MP3s: tilted up from 100 Hz, every band sat in the top third. */
 #define TILT_DB_PER_OCTAVE 3.0f
-#define TILT_FROM_HZ 100.0f
+#define TILT_ABOUT_HZ 1000.0f
+#define TILT_MIN_DB (-9.0f)
+#define TILT_MAX_DB 12.0f
 
 /* The window, the twiddle factors and the band edges, built on first use.
  * The helper is one thread. */
@@ -65,7 +70,8 @@ static void tables(void)
         }
         band_lo[i] = a;
         band_hi[i] = b;
-        band_tilt[i] = mid > TILT_FROM_HZ ? TILT_DB_PER_OCTAVE * log2f(mid / TILT_FROM_HZ) : 0.0f;
+        band_tilt[i] = TILT_DB_PER_OCTAVE * log2f(mid / TILT_ABOUT_HZ);
+        band_tilt[i] = band_tilt[i] < TILT_MIN_DB ? TILT_MIN_DB : band_tilt[i] > TILT_MAX_DB ? TILT_MAX_DB : band_tilt[i];
     }
     tables_ready = 1;
 }
