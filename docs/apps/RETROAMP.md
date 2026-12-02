@@ -10,7 +10,8 @@ the errors) is unchanged and is described in `docs/apps/MP3.md`. This page
 is the screen and what was added to it.
 
 Status: **built and tested on the host; cross-built; not on a unit.** The
-design amendment is DS §62 (PROPOSED). What still needs hardware is at the
+design amendment is DS §62 (ACCEPTED by the owner 2026-12-02, on host
+evidence). What still needs hardware is at the
 end.
 
 ## Where the look comes from

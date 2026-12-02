@@ -3786,7 +3786,7 @@ Games; repeated open and close without a crash, and the shell's RSS and
 
 ## 40. Amendment X — MP3 [PROPOSED]
 
-> The screen of this section is replaced by §62 (RetroAmp, PROPOSED
+> The screen of this section is replaced by §62 (RetroAmp, ACCEPTED
 > 2026-12-02). §40.4 stands.
 
 **PROPOSED 2026-09-29** on branch `feat/audio-player`, validated on the
@@ -5951,10 +5951,12 @@ Rules:
   STATUS tabs across a live theme change (their rows are painted by the
   code OVERVIEW's and HOSTS' are); motion frames.
 
-## 62. Amendment AS — RetroAmp [PROPOSED]
+## 62. Amendment AS — RetroAmp [ACCEPTED]
 
-**PROPOSED 2026-12-02** on branch `claude/retroamp-doors-a9fcfb`, validated
-on the host only (§62.6). It replaces the MP3 screen of §40 (§40.1-§40.3 and
+**Accepted by the product owner, 2026-12-02,** with PR 209
+(`claude/retroamp-doors-a9fcfb`): all four decisions of §62.7, as built.
+The acceptance rests on host evidence only (§62.6); nothing here was
+checked on a unit. It replaces the MP3 screen of §40 (§40.1-§40.3 and
 §40.5; §40.4, the launcher place and icon, stands, with the label now
 `RetroAmp`). Nothing else is renumbered. The app is described in
 `docs/apps/RETROAMP.md`.
@@ -6043,7 +6045,7 @@ pause and the way out - keeps to the safe area. Back leaves it first.
   section); Night and Outdoor were not pictured; contrast figures are
   computed, not measured.
 
-### 62.7 For the owner to decide
+### 62.7 Decided by the owner (2026-12-02: all four accepted)
 
 1. An app with its own look, outside the theme (62.1).
 2. The three new skins, or CLASSIC only (62.2).
