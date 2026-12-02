@@ -79,12 +79,19 @@ enum wave_event_kind {
     WAVE_EV_SENT,      /* playback finished */
     WAVE_EV_STOPPED,   /* the helper acknowledged a stop */
     WAVE_EV_ERROR,     /* text = "<code> <message>" */
-    WAVE_EV_EXITED     /* helper gone; value = exit code, or 128 + signal */
+    WAVE_EV_EXITED,    /* helper gone; value = exit code, or 128 + signal */
+    WAVE_EV_RECEIVING, /* value = 1 when the decoder found a transmission, 0 when it left it */
+    /* A live listen only (wave_spectrum.h): */
+    WAVE_EV_SPECTRUM,  /* text/len = WAVE_SPECTRUM_BINS level bytes; value = the strongest
+                        * tone in Hz, value2 = its dB below full scale, value3 = the RMS's */
+    WAVE_EV_SCOPE      /* text/len = WAVE_SCOPE_BYTES of waveform (min, max) pairs */
 };
 
 struct wave_event {
     enum wave_event_kind kind;
     int value;
+    int value2;
+    int value3;
     size_t len;
     char text[WAVE_EVENT_TEXT_MAX + 1];
 };
@@ -122,6 +129,12 @@ int wave_session_start_send(struct wave_session *s, const char *helper, const ch
 int wave_session_start_send_at(struct wave_session *s, const char *helper, const char *protocol,
                                int volume, int volume_percent, const char *text, size_t len,
                                char *err, size_t errlen);
+
+/* Start `helper listen --events --seconds <seconds> --spectrum`: the same
+ * listen, which also reports what the microphone hears as SPECTRUM and SCOPE
+ * events ten times a second. */
+int wave_session_start_listen_live(struct wave_session *s, const char *helper, int seconds,
+                                   char *err, size_t errlen);
 
 /* Start `helper listen --events --seconds <seconds>`. */
 int wave_session_start_listen(struct wave_session *s, const char *helper, int seconds, char *err,

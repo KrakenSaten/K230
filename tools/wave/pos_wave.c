@@ -14,7 +14,7 @@
  *       validated level (default 100): a digital gain applied by pocketaudio
  *       after the modem, so --volume shapes the signal and L sets how loud it
  *       is played. The Wave app passes the Controls volume here.
- *   pos-wave listen [--seconds N] [--channel C] [--events] [--allow-unverified]
+ *   pos-wave listen [--seconds N] [--channel C] [--events] [--spectrum] [--allow-unverified]
  *       Messages from the microphone, for at most N seconds.
  *   pos-wave record [--seconds N] [--channel C] [--allow-unverified] OUT.wav
  *       A bench recording of one wire channel, N at most 30 (default 5), for
@@ -46,6 +46,12 @@
  *   sending <ms>         playback starting; its length in milliseconds
  *   listening            capture running
  *   level <0..100>       microphone peak, at most every 250 ms
+ *   receiving <0|1>      the decoder found (1) or left (0) a transmission
+ *   spectrum <hz> <db> <rms> <hex>   listen --spectrum, every 100 ms: the
+ *                        strongest tone, its level and the RMS level in dB
+ *                        below full scale, and WAVE_SPECTRUM_BINS level bytes
+ *   scope <hex>          with it: the newest 20 ms of waveform, a (min, max)
+ *                        byte pair per column (wave_spectrum.h)
  *   received <hex>       a decoded message, as hex bytes
  *   missed               a transmission was heard and could not be decoded
  *   sent                 playback finished
@@ -70,6 +76,7 @@
 #include "pocketaudio/pocketaudio.h"
 #include "wave_modem.h"
 #include "wave_protocol.h"
+#include "wave_spectrum.h"
 #include "wave_text.h"
 #include "wave_wav.h"
 #ifdef POS_WAVE_TEST_HOOKS
@@ -97,6 +104,8 @@
 /* Consecutive device waits that returned nothing before giving up. */
 #define STALL_WAITS 10
 #define LEVEL_EVERY_MS 250
+/* listen --spectrum: one analyser frame per this much captured audio. */
+#define SPECTRUM_EVERY_MS 100
 /* The longest bench recording: a bounded buffer (1.44 M samples, 2.9 MB). */
 #define RECORD_MAX_SECONDS 30
 
@@ -159,7 +168,7 @@ static void usage(void)
             "       pos-wave decode [--channel C] IN.wav\n"
             "       pos-wave send [--protocol P] [--volume V] [--volume-percent L] [--text T] [--events]\n"
             "                     [--allow-unverified]\n"
-            "       pos-wave listen [--seconds N] [--channel C] [--events] [--allow-unverified]\n"
+            "       pos-wave listen [--seconds N] [--channel C] [--events] [--spectrum] [--allow-unverified]\n"
             "       pos-wave record [--seconds N] [--channel C] [--allow-unverified] OUT.wav\n"
             "       pos-wave recover\n");
 }
@@ -172,6 +181,7 @@ struct opts {
     int seconds_given;
     int channel; /* -1: the board's microphone channel */
     int allow_unverified;
+    int spectrum; /* listen: print analyser frames too */
     const char *text;
     const char *path;
 };
@@ -210,6 +220,8 @@ static int parse_opts(int argc, char **argv, struct opts *o)
             events_mode = 1;
         } else if (strcmp(a, "--allow-unverified") == 0) {
             o->allow_unverified = 1;
+        } else if (strcmp(a, "--spectrum") == 0) {
+            o->spectrum = 1;
         } else if (strcmp(a, "--protocol") == 0 && v) {
             if (wave_modem_parse_profile(v, &o->profile) != 0) {
                 fail_event(WAVE_ERR_USAGE, "unknown protocol");
@@ -330,6 +342,22 @@ static void on_decode(void *user, enum wave_decode_kind kind, const uint8_t *dat
         c->missed++;
         emit("missed");
     }
+}
+
+/* One analyser frame as its two event lines. */
+static void print_spectrum(const struct wave_spectrum_frame *f)
+{
+    char hex[2 * WAVE_SCOPE_BYTES + 1];
+    size_t i;
+
+    for (i = 0; i < WAVE_SPECTRUM_BINS; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", f->bins[i]);
+    }
+    emit("spectrum %d %d %d %s", f->peak_hz, f->peak_db, f->rms_db, hex);
+    for (i = 0; i < WAVE_SCOPE_BYTES; i++) {
+        snprintf(hex + 2 * i, 3, "%02x", f->scope[i]);
+    }
+    emit("scope %s", hex);
 }
 
 static const char *audio_code(int err)
@@ -693,9 +721,13 @@ static int cmd_listen(const struct opts *o)
     int64_t last_level = 0;
     uint64_t level_frames = 0;
     int level_peak = 0;
+    struct wave_analyser analyser;
+    uint64_t spectrum_frames = 0;
+    int receiving = 0;
     int stalls = 0;
     int rc = WAVE_EXIT_OK;
 
+    wave_analyser_init(&analyser);
     /* The decoder first: a receiver that cannot be built never opens the
      * microphone. */
     d = wave_decoder_new(err, sizeof(err));
@@ -737,6 +769,23 @@ static int cmd_listen(const struct opts *o)
             fail_event(WAVE_ERR_DECODE, "the receiver could not be restarted");
             rc = WAVE_EXIT_FAILED;
             break;
+        }
+        if (wave_decoder_receiving(d) != receiving) {
+            receiving = !receiving;
+            emit("receiving %d", receiving);
+        }
+        if (o->spectrum) {
+            /* The same samples the decoder just had: one capture, two uses. */
+            wave_analyser_feed(&analyser, buf, (size_t)r);
+            spectrum_frames += (uint64_t)r;
+            if (spectrum_frames >= (uint64_t)POCKETAUDIO_RATE * SPECTRUM_EVERY_MS / 1000) {
+                struct wave_spectrum_frame frame;
+
+                spectrum_frames = 0;
+                if (wave_analyser_frame(&analyser, POCKETAUDIO_RATE, &frame)) {
+                    print_spectrum(&frame);
+                }
+            }
         }
         p = pocketaudio_peak(buf, (size_t)r);
         if (p > level_peak) {

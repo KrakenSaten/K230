@@ -2,20 +2,24 @@
  * Wave in the running app, under a real LVGL pointer device and the real
  * key stream, driving tests/fake_pos_wave.sh in place of its audio helper.
  *
- * The model, the controller, the layout policy and the helper client have
- * their own tests. This one proves the screen, in portrait and in landscape:
- * one screen with no mode switch; typing reaches the field and SEND follows
- * it; SEND and Enter send and clear the field; LISTEN turns the microphone
- * banner, the chip and the header hint on for exactly as long as a helper
- * runs; a send while listening pauses and resumes the listen; CAPTURE records
- * and decodes; received and sent messages land in the history, which survives
- * a restart and clears with two taps; a tap on an entry copies it into the
- * field; the preset cycles and is remembered; errors are shown in words;
- * leaving the app ends a running helper - including one that ignores SIGTERM
- * - within its bound; every control is a 64 px target; nothing makes the body
- * scroll. And the keyboard: in portrait a tap on the field brings it up; in
- * landscape it never comes up by itself, KEYS brings it, and with it up the
- * screen is the composer row alone.
+ * The model, the controller, the layout policy, the analyser and the helper
+ * client have their own tests. This one proves the screen, in portrait and in
+ * landscape: three tabs and no send or receive mode; Wave listens by itself
+ * from the moment it opens, with the live listen; typing reaches the field
+ * and SEND and Enter follow it; a send shows in the conversation at once,
+ * pauses the listen and gives it back; MIC ON / MIC OFF turn the microphone
+ * off and on, with the header hint; received and sent messages are bubbles
+ * that survive a restart and clear with two taps; a quick message sends with
+ * one tap; a tap on a bubble copies it into the field; SPECTRUM reads the
+ * analyser's frames, names the peak and freezes; SETUP picks the speed;
+ * a message that arrives on another tab is counted on WAVE; errors are shown
+ * in words and never loop; leaving the app ends the helper within its bound;
+ * every control is a 64 px target; nothing makes the body scroll. And the
+ * keyboard: in portrait a tap on the field brings it up; in landscape it
+ * never comes up by itself, KEYS brings it, and with it up the screen is the
+ * composer row alone.
+ *
+ * With $WAVE_SHOTS_DIR set it also writes a PNG of each screen it reaches.
  *
  * No audio device is opened at any point: the helper is a shell script.
  * Needs LVGL; built by ui/shell/CMakeLists.txt (host only) and run by
@@ -27,6 +31,9 @@
 #include "app.h"
 #include "pocketui.h"
 #include "wave_protocol.h"
+#if LV_USE_LODEPNG
+#include "src/libs/lodepng/lodepng.h"
+#endif
 
 #include <dirent.h>
 #include <errno.h>
@@ -290,26 +297,6 @@ static int wait_for(const char *text, int partial, int bound_ms)
     return 0;
 }
 
-/* The opposite: until the screen no longer shows text and the hint is
- * empty. The microphone indicator goes when the helper has gone, and a
- * helper may print its error some time before it exits - under load, long
- * enough that a check made the moment the error appears still sees MIC ON. */
-static int wait_mic_off(int bound_ms)
-{
-    int64_t end = real_ms() + bound_ms;
-
-    while (real_ms() < end) {
-        struct timespec d = { 0, 5 * 1000000L };
-
-        pump(10);
-        if (!shows("MICROPHONE ON") && strcmp(hint, "") == 0) {
-            return 1;
-        }
-        nanosleep(&d, NULL);
-    }
-    return 0;
-}
-
 static int small_targets(lv_obj_t *obj)
 {
     uint32_t i;
@@ -333,8 +320,24 @@ static int small_targets(lv_obj_t *obj)
     return bad;
 }
 
+/* The panel as the platform describes it (ui/pocketui/pos_display.h): the
+ * app takes its corner clearance, and so its shape, from this. */
+static void use_geometry(void)
+{
+    struct pos_panel panel = {
+        .width = PORTRAIT_W,
+        .height = PORTRAIT_H,
+        .corners = { 30, 30, 30, 30 },
+    };
+    struct pos_display_geometry g;
+
+    pos_display_geometry_init(&g, &panel, landscape ? POS_ROTATION_90 : POS_ROTATION_0);
+    pocketui_set_display_geometry(&g);
+}
+
 static void app_start(void)
 {
+    use_geometry();
     body_follows_keyboard();
     app_body = lv_obj_create(g_content);
     lv_obj_remove_style_all(app_body);
@@ -452,6 +455,159 @@ static int log_has(const char *path, const char *text)
     return strstr(buf, text) != NULL;
 }
 
+/* Let real time pass with LVGL polling: the helper and the analyser run. */
+static void run_ms(int ms)
+{
+    int64_t end = real_ms() + ms;
+
+    while (real_ms() < end) {
+        struct timespec d = { 0, 5 * 1000000L };
+
+        pump(10);
+        nanosleep(&d, NULL);
+    }
+}
+
+/* Until the screen no longer shows text. */
+static int wait_gone(const char *text, int bound_ms)
+{
+    int64_t end = real_ms() + bound_ms;
+
+    while (real_ms() < end) {
+        run_ms(20);
+        if (!shows(text)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int wait_hint(const char *want, int bound_ms)
+{
+    int64_t end = real_ms() + bound_ms;
+
+    while (real_ms() < end) {
+        run_ms(20);
+        if (strcmp(hint, want) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The text of the first visible label that ends with tail, or "". */
+static const char *label_ending(lv_obj_t *obj, const char *tail)
+{
+    uint32_t i;
+
+    if (!obj || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        return "";
+    }
+    if (lv_obj_check_type(obj, &lv_label_class)) {
+        const char *t = lv_label_get_text(obj);
+        size_t n = t ? strlen(t) : 0;
+        size_t k = strlen(tail);
+
+        if (n >= k && strcmp(t + n - k, tail) == 0) {
+            return t;
+        }
+    }
+    for (i = 0; i < lv_obj_get_child_count(obj); i++) {
+        const char *hit = label_ending(lv_obj_get_child(obj, i), tail);
+
+        if (hit[0]) {
+            return hit;
+        }
+    }
+    return "";
+}
+
+/* How many times text occurs in a file. */
+static int count_in(const char *path, const char *text)
+{
+    static char buf[65536];
+    FILE *f = fopen(path, "r");
+    size_t n;
+    int count = 0;
+    const char *p;
+
+    if (!f) {
+        return 0;
+    }
+    n = fread(buf, 1, sizeof(buf) - 1, f);
+    fclose(f);
+    buf[n] = '\0';
+    for (p = buf; (p = strstr(p, text)) != NULL; p += strlen(text)) {
+        count++;
+    }
+    return count;
+}
+
+/* ---- screenshots ----------------------------------------------------------- *
+ *
+ * $WAVE_SHOTS_DIR: one PNG per screen this test reaches, cropped to the app's
+ * body. There is no header in them: that is the shell's, and the shell is not
+ * here. $WAVE_THEME and $WAVE_MODE pick the theme.
+ */
+static const char *shots_dir;
+static int shots_taken;
+
+static void shot(const char *name)
+{
+#if LV_USE_LODEPNG && LV_USE_SNAPSHOT
+    char path[512];
+    lv_draw_buf_t *snap;
+    unsigned char *rgb;
+    lv_area_t c;
+    int32_t w;
+    int32_t h;
+    int32_t y;
+
+    if (!shots_dir) {
+        return;
+    }
+    pump(120);
+    snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
+    if (!snap) {
+        printf("FAIL snapshot %s\n", name);
+        failed++;
+        return;
+    }
+    lv_obj_get_coords(g_content, &c);
+    w = lv_area_get_width(&c);
+    h = lv_area_get_height(&c);
+    rgb = malloc((size_t)w * (size_t)h * 3);
+    if (!rgb) {
+        lv_draw_buf_destroy(snap);
+        return;
+    }
+    /* LVGL RGB888 is stored B,G,R in memory; PNG wants R,G,B. */
+    for (y = 0; y < h; y++) {
+        const unsigned char *src = (const unsigned char *)snap->data +
+                                   (size_t)(y + c.y1) * snap->header.stride + (size_t)c.x1 * 3;
+        unsigned char *dst = rgb + (size_t)y * (size_t)w * 3;
+        int32_t x;
+
+        for (x = 0; x < w; x++) {
+            dst[x * 3 + 0] = src[x * 3 + 2];
+            dst[x * 3 + 1] = src[x * 3 + 1];
+            dst[x * 3 + 2] = src[x * 3 + 0];
+        }
+    }
+    snprintf(path, sizeof(path), "%s/%s.png", shots_dir, name);
+    if (lodepng_encode24_file(path, rgb, (unsigned)w, (unsigned)h)) {
+        printf("FAIL writing %s\n", path);
+        failed++;
+    } else {
+        shots_taken++;
+    }
+    free(rgb);
+    lv_draw_buf_destroy(snap);
+#else
+    (void)name;
+#endif
+}
+
 int main(void)
 {
     lv_display_t *disp;
@@ -495,6 +651,12 @@ int main(void)
     lv_indev_set_type(finger, LV_INDEV_TYPE_POINTER);
     lv_indev_set_read_cb(finger, read_cb);
     pos_input_init();
+    shots_dir = getenv("WAVE_SHOTS_DIR");
+    if (getenv("WAVE_THEME") || getenv("WAVE_MODE")) {
+        char why[128];
+
+        pos_theme_select(getenv("WAVE_THEME"), getenv("WAVE_MODE"), why, sizeof(why));
+    }
     pocketui_init();
     pocketui_style_screen(lv_screen_active());
     g_content = lv_obj_create(lv_screen_active());
@@ -502,205 +664,196 @@ int main(void)
     lv_obj_set_pos(g_content, 0, STATUS_H + POCKETUI_HEADER_H);
 
     /* ==== portrait ========================================================== */
+    setenv("WAVE_FAKE_SPECTRUM", "room", 1);
     app_start();
-    check("one screen: no SEND/RECEIVE mode buttons, everything at once",
-          !shows("RECEIVE") && shows("SEND") && shows("LISTEN") && shows("CAPTURE") && shows("HISTORY"));
-    check("the chip says READY and the status that the microphone is off",
-          shows("READY") && shows("Ready. Microphone off") && !shows("MICROPHONE ON"));
-    check("the preset is named with its speed", shows("STANDARD - FAST") && shows("Fast speed, sent once"));
+    check("three tabs, and no SEND/RECEIVE modes",
+          shows("WAVE") && shows("SPECTRUM") && shows("SETUP") && !shows("RECEIVE") && !shows("LISTEN"));
+    check("Wave listens by itself as soon as it opens", wait_for("LISTENING", 0, 3000));
+    check("the microphone is said to be on: the toggle and the header hint",
+          shows("MIC ON") && strcmp(hint, "MIC ON") == 0);
+    check("the listen is the live one (analyser frames with the decoder)",
+          log_has(logpath, "listen --events --seconds 120 --spectrum"));
+    check("an empty conversation says how to start", shows_part("No messages yet."));
     check("SEND is disabled with nothing typed", disabled("SEND"));
-    check("the counter starts at 0 of 64", shows("0 / 64 bytes"));
-    check("an empty history says how to start", shows_part("Nothing yet."));
-    check("CLEAR is disabled with nothing to clear", disabled("CLEAR"));
-    check("opening writes no status hint", hint_writes == 0);
+    check("quick messages are offered", shows("OK") && shows("HELLO") && shows("ON MY WAY"));
     check("opening does not throw up the keyboard", kb_show_calls == 0);
-    check("opening starts no helper", !log_has(logpath, "listen") && !log_has(logpath, "send"));
     check("portrait has no KEYS button", !shows("KEYS"));
     check("every control is at least 64 px (DS 7)", small_targets(app_body) == 0);
     check("the body does not scroll", body_fits());
+    run_ms(500);
+    shot("portrait-wave-empty");
     field = find_field(app_body);
     check("the message field is the focused object", field && pos_input_focused() == field);
 
     tap_obj(field, "message field");
     check("portrait: tapping the field asks the shell for the keyboard", kb_shown && kb_show_calls == 1);
-    check("with the keyboard up everything still fits, history included",
-          body_fits() && shows("HISTORY") && small_targets(app_body) == 0);
+    check("with the keyboard up everything still fits", body_fits() && small_targets(app_body) == 0);
     type("DOORS");
     check("typed characters reach the field", field && strcmp(lv_textarea_get_text(field), "DOORS") == 0);
-    check("the counter follows", shows("5 / 64 bytes"));
+    check("the counter appears and follows", shows("5 / 64 bytes"));
     check("SEND is enabled", !disabled("SEND"));
-    check("the field kept the focus through the taps", pos_input_focused() == field);
 
-    /* ---- sending --------------------------------------------------------- */
-    setenv("WAVE_FAKE_SEND_MS", "400", 1);
+    /* ---- sending: the listen steps aside and comes back --------------------- */
+    setenv("WAVE_FAKE_SEND_MS", "700", 1);
     tap("SEND");
     check("sending puts the keyboard away", !kb_shown);
     check("and empties the field for the next message", strcmp(lv_textarea_get_text(field), "") == 0);
-    check("the chip says SENDING and the header hint too", shows("SENDING") && strcmp(hint, "SENDING") == 0);
-    check("SEND becomes STOP", shows("STOP"));
-    check("and then says Sent", wait_for("Sent", 0, 3000));
-    check("the hint is cleared when it is done", strcmp(hint, "") == 0);
-    check("the message is in the history as sent", shows_part("TX ") && shows("DOORS"));
-    check("CLEAR is enabled now", !disabled("CLEAR"));
-
-    tap_obj(field, "message field");
-    check("a tap on the field brings the keyboard back", kb_shown);
-    type("ENTER");
-    pos_input_focus(field);
-    pos_input_push_key(LV_KEY_ENTER);
-    pump(60);
-    check("Enter sends too (the one key stream)", wait_for("ENTER", 0, 3000) && wait_for("Sent", 0, 3000));
-    check("and puts the keyboard away: Enter's own click on the field does not bring it back", !kb_shown);
+    check("the message is in the conversation at once, as being sent",
+          shows("DOORS") && shows("SENDING"));
+    check("SEND becomes STOP once the speaker has it", wait_for("STOP", 0, 3000));
+    check("the header hint says SENDING", strcmp(hint, "SENDING") == 0);
+    shot("portrait-wave-sending");
+    check("then the link says SENT", wait_for("SENT", 0, 4000));
+    check("and listening resumes with nothing asked of the person", wait_for("LISTENING", 0, 5000));
+    check("one helper at a time: listen, send, listen",
+          log_has(logpath, "send --events") && count_in(logpath, "listen --events") == 2);
     unsetenv("WAVE_FAKE_SEND_MS");
 
-    /* ---- listening ------------------------------------------------------- */
+    /* ---- the microphone toggle, and a message coming in --------------------- */
+    unlink(pidfile);
+    {
+        pid_t pid = wait_helper_pid(2000);
+
+        tap("MIC ON");
+        check("MIC ON turns the microphone off: the link says so in words",
+              wait_for("NOT LISTENING", 0, 3000) && shows("MIC OFF"));
+        check("the helper is gone and the hint cleared", wait_hint("", 3000) && (pid <= 0 || gone(pid)));
+    }
     setenv("WAVE_FAKE_RX", "48454c4c4f", 1); /* HELLO */
-    unlink(pidfile);
-    tap("LISTEN");
-    check("the MICROPHONE ON banner is up at once", shows("MICROPHONE ON"));
-    check("the header hint says MIC ON", strcmp(hint, "MIC ON") == 0);
-    check("the chip says LISTENING", shows("LISTENING"));
-    check("the toggle reads STOP LISTEN", shows("STOP LISTEN"));
-    check("a received message lands in the history", wait_for("HELLO", 0, 3000) && shows_part("RX "));
-    check("every control while listening is at least 64 px", small_targets(app_body) == 0);
-    check("and the body still does not scroll", body_fits());
-
-    /* ---- talking while listening ------------------------------------------ */
-    type("REPLY");
-    tap("SEND");
-    {
-        int64_t end = real_ms() + 3000;
-
-        while (real_ms() < end && !log_has(logpath, "text 5245504c59")) {
-            pump(10);
-        }
-        check("a send while listening pauses the microphone and sends", log_has(logpath, "text 5245504c59"));
-    }
-    check("then listening resumes by itself", wait_for("LISTENING", 0, 3000) && shows("MICROPHONE ON"));
-    check("the reply is in the history", shows("REPLY"));
-    {
-        pid_t pid = wait_helper_pid(3000);
-
-        tap("STOP LISTEN");
-        check("STOP LISTEN turns the microphone off", wait_for("Microphone off", 0, 3000));
-        check("the banner goes when the helper has gone", !shows("MICROPHONE ON") && strcmp(hint, "") == 0);
-        check("and the helper really has gone", gone(pid));
-    }
+    tap("MIC OFF");
+    check("MIC OFF turns it on again, and a message that arrives is shown",
+          wait_for("HELLO", 0, 4000) && strcmp(hint, "MIC ON") == 0);
+    check("the link says RECEIVED", wait_for("RECEIVED", 0, 2000));
+    setenv("WAVE_FAKE_RX", "53454520594f55204154205448452050494552", 1); /* SEE YOU AT THE PIER */
+    tap("ON MY WAY");
+    check("a quick message sends with one tap", wait_for("ON MY WAY", 0, 2000));
+    check("and the answer is heard by the resumed listen",
+          wait_for("SEE YOU AT THE PIER", 0, 6000) && log_has(logpath, "text 4f4e204d5920574159"));
     unsetenv("WAVE_FAKE_RX");
-
-    /* ---- capture ---------------------------------------------------------- */
-    setenv("WAVE_FAKE_CAPTURE", "4341505455524544", 1); /* CAPTURED */
-    tap("CAPTURE");
-    check("CAPTURE turns the microphone on", shows("MICROPHONE ON") && shows("CAPTURING"));
-    check("and offers to decode early", shows("DECODE NOW"));
-    check("the recording is decoded into the history", wait_for("CAPTURED", 0, 5000));
-    check("marked as from a capture", shows_part("CAPTURE") && !shows("MICROPHONE ON"));
-
-    /* STOP during a capture throws the recording away. */
-    setenv("WAVE_FAKE_CAPTURE", "44495343415244", 1); /* DISCARD */
-    setenv("WAVE_FAKE_RECORD_MS", "3000", 1);
-    unlink(logpath);
-    tap("CAPTURE");
-    check("while capturing the SEND button reads STOP", shows("STOP") && !disabled("STOP"));
-    tap("STOP");
-    check("STOP ends the capture", wait_mic_off(3000) && shows("CAPTURE"));
-    check("and throws the recording away: nothing is decoded",
-          !wait_for("DISCARD", 0, 1000) && !log_has(logpath, "decode"));
-    unsetenv("WAVE_FAKE_RECORD_MS");
-    unsetenv("WAVE_FAKE_CAPTURE");
-
-    /* ---- the history -------------------------------------------------------- */
+    check("with a conversation on screen everything still fits",
+          body_fits() && small_targets(app_body) == 0);
+    run_ms(2700);
+    shot("portrait-wave-conversation");
     tap("HELLO");
-    check("a tap on an entry copies its text into the field", strcmp(lv_textarea_get_text(field), "HELLO") == 0);
-    check("without taking the keyboard up", !kb_shown);
+    check("a tap on a bubble copies its text into the field",
+          strcmp(lv_textarea_get_text(field), "HELLO") == 0);
     lv_textarea_set_text(field, "");
-    pump(20);
+    pocketos_shell_keyboard_hide();
+    pump(40);
 
-    /* ---- presets ------------------------------------------------------------- */
-    tap("STANDARD - FAST");
-    check("the preset button cycles to ROBUST", shows("ROBUST - NORMAL") && shows("Slowest speed, sent twice"));
-    type("TWICE");
-    unlink(logpath);
-    setenv("WAVE_FAKE_SEND_MS", "400", 1);
-    tap("SEND");
-    check("ROBUST plays two copies", wait_for("SENDING 1/2", 0, 3000) || wait_for("SENDING 2/2", 0, 3000));
-    check("and says so when done", wait_for("Sent, 2 copies", 0, 5000));
-    check("on the slowest speed", log_has(logpath, "audible_normal"));
-    unsetenv("WAVE_FAKE_SEND_MS");
+    /* ---- a transmission being decoded ---------------------------------------- */
+    setenv("WAVE_FAKE_SPECTRUM", "tones", 1);
+    setenv("WAVE_FAKE_RECEIVING", "1", 1);
+    tap("MIC ON");
+    wait_for("NOT LISTENING", 0, 3000);
+    tap("MIC OFF");
+    check("while the decoder is inside a transmission the link says RECEIVING",
+          wait_for("RECEIVING", 0, 4000) && shows("Signal found, decoding"));
+    run_ms(500);
+    shot("portrait-wave-receiving");
+    unsetenv("WAVE_FAKE_RECEIVING");
 
-    /* ---- errors -------------------------------------------------------------- */
-    setenv("POCKETOS_WAVE_HELPER", "/nonexistent/pos-wave", 1);
-    tap("LISTEN");
-    check("a missing helper says so", wait_for("Wave helper is not installed", 0, 3000));
-    check("the chip says ERROR and the microphone is off", shows("ERROR") && wait_mic_off(3000));
-    check("and nothing is retried", shows("LISTEN") && !shows("STOP LISTEN"));
-    setenv("POCKETOS_WAVE_HELPER", helper, 1);
-    g_volume_effective = 0;
-    type("muted");
-    tap("SEND");
-    check("muted: nothing is sent, and it says why", wait_for("Sound is muted", 1, 1000));
-    g_volume_effective = 100;
-    lv_textarea_set_text(field, "");
+    /* ---- SPECTRUM ------------------------------------------------------------- */
+    tap("SPECTRUM");
+    check("SPECTRUM shows the readouts and FREEZE", shows("LEVEL") && shows("FREEZE"));
+    check("the analyser reads the microphone: a peak in Hz", wait_gone("-- Hz", 4000));
+    check("and says when the strongest tone is in the Wave band", wait_for("PEAK  IN WAVE BAND", 0, 3000));
+    check("SPECTRUM fits, 64 px targets", body_fits() && small_targets(app_body) == 0);
+    run_ms(shots_dir ? 12000 : 400);
+    shot("portrait-spectrum");
+    tap("FREEZE");
+    {
+        char before[32];
 
-    /* ---- restart: what is remembered ------------------------------------------ */
-    app_stop();
+        snprintf(before, sizeof(before), "%s", label_ending(app_body, " Hz"));
+        run_ms(600);
+        check("FREEZE holds the picture and says FROZEN",
+              shows("FROZEN") && shows("RESUME") && strcmp(before, label_ending(app_body, " Hz")) == 0);
+    }
+    check("reception goes on behind a frozen picture: still one live listen",
+          strcmp(hint, "MIC ON") == 0);
+    tap("RESUME");
+    check("RESUME lets it run again", !shows("FROZEN") && shows("FREEZE"));
+
+    /* ---- SETUP ----------------------------------------------------------------- */
+    tap("SETUP");
+    check("SETUP: speed, microphone, history",
+          shows("SPEED") && shows("MICROPHONE") && shows("HISTORY") && shows("Fast speed, sent once"));
+    tap("ROBUST");
+    check("a speed is one tap", shows("Slowest speed, sent twice"));
+    {
+        char p[PATH_MAX];
+
+        snprintf(p, sizeof(p), "%s/wave/wave.conf", state_dir);
+        check("and is remembered", log_has(p, "preset=robust"));
+    }
+    check("the history says what is kept", shows("4 messages kept on this device"));
+    check("SETUP fits, 64 px targets", body_fits() && small_targets(app_body) == 0);
+    shot("portrait-setup");
+    setenv("WAVE_FAKE_RX", "50494e47", 1); /* PING */
+    tap("MIC ON");
+    wait_hint("", 3000);
+    tap("MIC OFF");
+    check("a message that arrives while another tab is open is counted on WAVE",
+          wait_for("WAVE +1", 0, 4000));
+    unsetenv("WAVE_FAKE_RX");
+    tap("STANDARD");
+    tap("WAVE +1");
+    check("opening WAVE shows it and clears the count", shows("PING") && shows("WAVE") && !shows("WAVE +1"));
+
+    /* ---- leaving and coming back ------------------------------------------------ */
+    {
+        pid_t pid = wait_helper_pid(2000);
+
+        app_stop();
+        check("leaving the app ends the listen", pid > 0 && gone(pid));
+        check("and the header hint is cleared", strcmp(hint, "") == 0);
+    }
     app_start();
-    check("after a restart the preset is still ROBUST", shows("ROBUST - NORMAL"));
-    check("and the history is all there", shows("DOORS") && shows("HELLO") && shows("CAPTURED") &&
-                                              shows("TWICE"));
-    check("but the microphone is off (the toggle is not remembered)", !shows("MICROPHONE ON") &&
-                                                                        shows("LISTEN"));
+    check("the conversation survives a restart",
+          shows("DOORS") && shows("HELLO") && shows("SEE YOU AT THE PIER") && shows("PING"));
+    check("and Wave is listening again", wait_for("LISTENING", 0, 3000));
+    tap("SETUP");
     tap("CLEAR");
-    check("CLEAR once asks to confirm", shows("CONFIRM") && shows("DOORS"));
+    check("CLEAR asks once more", shows("CONFIRM"));
     tap("CONFIRM");
-    check("CONFIRM clears the history", !shows("DOORS") && shows_part("Nothing yet."));
-    tap("ROBUST - NORMAL");
-    tap("QUICK - FASTEST");
-    check("the preset cycles back round to STANDARD", shows("STANDARD - FAST"));
+    check("and then clears", shows("No messages kept") && disabled("CLEAR"));
+    tap("WAVE");
+    check("the conversation is empty again", shows_part("No messages yet."));
+    app_stop();
 
-    /* ---- leaving while the microphone is on -------------------------------- */
-    unlink(pidfile);
-    tap("LISTEN");
-    {
-        pid_t pid = wait_helper_pid(3000);
-        int64_t t0 = real_ms();
-
-        check("the listen's helper is running before the app is left", pid > 0 && !gone(pid));
-        app_stop();
-        check("leaving the app ends the listen", gone(pid));
-        check("within the destroy grace", real_ms() - t0 < 1000);
-        check("and the hint is cleared", strcmp(hint, "") == 0);
-    }
-
-    /* A helper that ignores SIGTERM is killed, still within the bound. */
+    /* ---- failures are said in words and never loop ------------------------------ */
+    setenv("WAVE_FAKE_LISTEN_FAIL", "audio_busy", 1);
     app_start();
-    setenv("WAVE_FAKE", "ignore_term", 1);
-    unlink(pidfile);
-    tap("LISTEN");
-    wait_for("MICROPHONE ON", 0, 1000);
+    check("a microphone that cannot be opened is a PROBLEM, in words",
+          wait_for("PROBLEM", 0, 3000) && shows("Audio is in use by another program"));
+    check("the toggle went off", wait_for("MIC OFF", 0, 2000) && wait_hint("", 2000));
     {
-        struct timespec d = { 0, 200 * 1000000L };
-        pid_t pid;
-        int64_t t0;
+        int before = count_in(logpath, "listen --events");
 
-        nanosleep(&d, NULL);
-        pid = wait_helper_pid(3000);
-        t0 = real_ms();
-        app_stop();
-        check("a helper that ignores SIGTERM is killed when the app is left", gone(pid));
-        check("destroy stayed within grace + reap", real_ms() - t0 < 300 + 200 + 300);
+        run_ms(600);
+        check("and it is not reopened in a loop", count_in(logpath, "listen --events") == before);
     }
-    setenv("WAVE_FAKE", "auto", 1);
+    unsetenv("WAVE_FAKE_LISTEN_FAIL");
+    tap("MIC OFF");
+    check("MIC OFF tries again, and now it listens", wait_for("LISTENING", 0, 3000));
+    g_volume_effective = 0;
+    tap("OK");
+    check("muted sound sends nothing and says why", wait_for("Sound is muted", 1, 3000));
+    g_volume_effective = 100;
+    app_stop();
 
     /* ==== landscape ========================================================= */
     landscape = 1;
     kb_show_calls = 0;
+    setenv("WAVE_FAKE_RX", "48454c4c4f2046524f4d20554e49542042", 1); /* HELLO FROM UNIT B */
     app_start();
     field = find_field(app_body);
     check("landscape: opening does not bring the keyboard up", kb_show_calls == 0 && !kb_shown);
-    check("landscape: KEYS is offered", shows("KEYS"));
-    check("landscape: history, controls and composer are all there",
-          shows("HISTORY") && shows("LISTEN") && shows("CAPTURE") && shows("SEND"));
+    check("landscape: tabs, KEYS and SEND are there",
+          shows("WAVE") && shows("SPECTRUM") && shows("SETUP") && shows("KEYS") && shows("SEND"));
+    check("landscape: it listens and hears", wait_for("HELLO FROM UNIT B", 0, 4000));
+    unsetenv("WAVE_FAKE_RX");
     check("landscape: every control is at least 64 px", small_targets(app_body) == 0);
     check("landscape: the body does not scroll", body_fits());
     tap_obj(field, "message field");
@@ -713,19 +866,38 @@ int main(void)
     pump(40);
     check("landscape: KEYS brings the touch keyboard up", kb_shown && kb_show_calls == 1);
     check("landscape with the keyboard up: only the composer row is left",
-          !shows("HISTORY") && !shows("LISTEN") && shows("SEND") && shows("HIDE"));
+          !shows("SPECTRUM") && !shows("LISTENING") && shows("SEND") && shows("HIDE"));
     check("and it fits the room above the keyboard", body_fits() && small_targets(app_body) == 0);
     tap("HIDE");
     pump(40);
-    check("landscape: HIDE puts it away and gives the screen back", !kb_shown && shows("HISTORY") &&
-                                                                       shows("KEYS"));
+    check("landscape: HIDE puts it away and gives the screen back",
+          !kb_shown && shows("SPECTRUM") && shows("KEYS"));
     tap("KEYS");
     pump(40);
     tap("SEND");
-    check("landscape: sending with the touch keyboard up puts it away", wait_for("Sent", 0, 3000) &&
-                                                                           !kb_shown && shows("HISTORY"));
-    check("landscape: the message is in the history", shows("typed on a keyboard"));
-    app_stop();
+    check("landscape: sending with the touch keyboard up puts it away",
+          wait_for("SENT", 0, 4000) && !kb_shown && shows("SPECTRUM"));
+    check("landscape: the message is in the conversation", shows("typed on a keyboard"));
+    wait_for("LISTENING", 0, 5000);
+    run_ms(2700);
+    shot("landscape-wave");
+    tap("SPECTRUM");
+    check("landscape: the analyser runs", wait_gone("-- Hz", 4000));
+    check("landscape: SPECTRUM fits, 64 px targets", body_fits() && small_targets(app_body) == 0);
+    run_ms(shots_dir ? 8000 : 400);
+    shot("landscape-spectrum");
+    tap("SETUP");
+    check("landscape: SETUP fits, 64 px targets",
+          shows("SPEED") && body_fits() && small_targets(app_body) == 0);
+    shot("landscape-setup");
+    {
+        pid_t pid = wait_helper_pid(2000);
+        int64_t t0 = real_ms();
+
+        app_stop();
+        check("landscape: leaving ends the listen within the grace",
+              pid > 0 && gone(pid) && real_ms() - t0 < 300 + 200 + 300);
+    }
 
     check("nothing was left in the runtime directory (no stray recording)", ({
               char p[PATH_MAX];
@@ -750,6 +922,9 @@ int main(void)
     rmdir(tmp);
     rmdir(state_dir);
     rmdir(run_dir);
+    if (shots_dir) {
+        printf("wave_app_test: %d screenshot(s) in %s\n", shots_taken, shots_dir);
+    }
     printf("wave_app_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

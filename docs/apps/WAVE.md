@@ -1,10 +1,10 @@
 # Wave
 
-Short text messages sent and received as sound. SEND turns a typed message
-into ggwave's multi-tone FSK audio on the built-in speaker; LISTEN keeps the
-built-in microphone decoding; CAPTURE records and decodes afterwards - all on
-one screen, with one selected preset for both directions. It is also
-PocketOS's first end-to-end exercise of audio playback and capture.
+Short text messages sent and received as sound, and a look at the sound
+itself. Wave listens from the moment it opens; a typed or quick message turns
+into ggwave's multi-tone FSK audio on the built-in speaker at any time; the
+conversation is kept; and a SPECTRUM tab shows what the microphone hears. It
+is also PocketOS's first end-to-end exercise of audio playback and capture.
 
 **Status:** host-complete on branch `feature/audio-ggwave` (2026-09-13).
 Built for riscv64 (make tree and DRM shell, 0 warnings). **RECEIVE validated
@@ -22,34 +22,70 @@ layout and a host simulator. Host-tested (see "Tests" below); not yet built
 against LVGL or ggwave in the cloud session that wrote it, and not yet on
 hardware (docs/hardware/WAVE_NEXT_GATE.md lists what has to be checked).
 
+**Branch `claude/wave-redesign-spectrum-f905ce` (2026-12-02):** the screen is
+redesigned as three tabs (WAVE, SPECTRUM, SETUP), Wave listens automatically
+while it is open, the history is a conversation, and `pos-wave listen
+--spectrum` feeds an acoustic analyser. Built and tested on the host (LVGL
+59dc7e4, ggwave at its pin) and cross-built for riscv64 (the DRM shell
+against the SDK sysroot, and `pos-wave`). **Run on unit A on 2026-12-02**: a
+smoke test over serial, then the owner's finger test, both passed - see
+"Hardware: the redesign on unit A" below. The acoustic protocol, the presets,
+the history file, the audio layer and every audio limit are unchanged.
+
 ## What it is
 
-- **One screen, one preset.** The person picks a preset and stays in it, for
-  both directions. There is no SEND/RECEIVE switch.
-- **LISTEN** is a toggle. While it is on, the microphone listens and decodes
-  live, up to the preset's listen length (120 s), and turns itself off after.
-- **SEND** plays the typed message with the preset, at any time. While
-  listening, a send pauses the listen, plays the preset's copies and resumes
-  the listen: talking while listening needs no mode change. Underneath it is
-  still half duplex - the K230 needs opposite audio routes for the two, so
-  one helper runs at a time and the next is started only once the previous
-  has been reaped.
-- **CAPTURE** records the preset's capture length without decoding, then
-  decodes the recording (`pos-wave record`, then `pos-wave decode`). For a
-  sender that started before the button was pressed, a noisy room, or a board
-  too busy for live decoding. While capturing the button reads **DECODE NOW**
-  and ends the recording early; STOP (the SEND button, while a capture
-  runs) throws it away.
-- **History:** everything sent and heard, newest first, kept across restarts,
-  bounded. A tap on an entry copies its text into the message field (to
-  answer or resend). **CLEAR** takes two taps (the first arms it for 4 s and
-  reads CONFIRM).
-- A message is up to **64 bytes** of plain UTF-8. Enter sends. Received bytes
-  that are not clean text are shown as hex.
-- The state is always visible: a chip (READY, LISTENING, CAPTURING, SENDING,
-  SENDING 1/2, DECODING, STOPPING, ERROR), a status line in words (level,
-  progress in tenths of a second, "heard a signal it could not decode",
-  errors), and MICROPHONE ON while the microphone may be open.
+Three tabs; in portrait a bar across the top, in landscape a rail on the left.
+
+- **WAVE.** The *link card* leads: one state in words - LISTENING,
+  RECEIVING (the decoder is inside a transmission), RECEIVED, SENDING (with
+  the copy and a progress bar), SENT, NOT LISTENING, PROBLEM (with the reason)
+  - a live strip of what the microphone hears with ggwave's band shaded, and
+  the **MIC ON / MIC OFF** toggle. Under it the **conversation**: everything
+  sent (right, accent) and heard (left), oldest at the top, kept across
+  restarts; a send appears at once as SENDING; a send that did not go out
+  stays, marked NOT SENT or FAILED. A tap on a bubble copies its text into
+  the field. Then **quick messages** (OK, YES, NO, HELLO, WHERE ARE YOU?,
+  ON MY WAY, WAIT, CALL ME, SOS) that send with one tap, and the composer:
+  field and **SEND** (STOP while a send plays).
+- **SPECTRUM.** The acoustic analyser, from real microphone samples: the
+  strongest tone in Hz (and whether it is in the Wave band), the RMS level in
+  dB below full scale, a 0-12 kHz bar spectrum with peak hold, the newest
+  20 ms of waveform, a waterfall (newest on top, about 11 s in portrait), and
+  **FREEZE / RESUME**. Freezing holds the picture only: reception goes on.
+- **SETUP.** The speed (STANDARD, ROBUST, QUICK: one tap each), the
+  microphone toggle with what it means, and CLEAR for the history (two taps:
+  the first arms it for 4 s and reads CONFIRM).
+
+**No send or receive mode.** Wave listens automatically for as long as it is
+open and the microphone toggle is on. A send at any time pauses the listen,
+plays the preset's copies and resumes the listen by itself. Underneath it is
+still **half duplex** - the K230 needs opposite audio routes for the
+microphone and the speaker, so true simultaneous TX/RX is not possible with
+this hardware path; one helper runs at a time and the next is started only
+once the previous has been reaped. The hand-over is automatic and the link
+card says what is happening. Nothing is heard for the length of a send.
+
+**Automatic listening** is a chain of bounded runs: each `pos-wave listen`
+still ends after the preset's listen length (120 s), and the model starts the
+next at once (`listen_auto`, set by the app). A listen that *fails* turns the
+toggle off and is never retried by itself. A message arriving exactly in the
+gap between two runs (the helper restart, including the K230's 500 ms capture
+discard) can be missed - see "Hardware: the redesign on unit A".
+
+**The analyser cannot conflict with reception**: it is not a second capture.
+The listening helper feeds every period it reads to the decoder and to the
+analyser (`apps/wave/wave_spectrum.c`: Hann-windowed 1024-point FFT, 96 bands
+of 125 Hz, peak interpolation, RMS, waveform columns) and prints a frame ten
+times a second; the shell only draws. While a send plays there is no
+microphone and the pictures say so.
+
+A message is up to **64 bytes** of plain UTF-8. Enter sends. Received bytes
+that are not clean text are shown as hex. A message that arrives while another
+tab is open is counted on the WAVE tab ("WAVE +1") until it is looked at.
+
+**CAPTURE** (record, then decode) is no longer on the screen: with Wave always
+listening its main use is gone. The model, the controller and `pos-wave
+record`/`decode` still have it, tested as before, should it be wanted back.
 
 ## Presets
 
@@ -90,9 +126,10 @@ newest entry (x2, x3) - so a ROBUST exchange reads as one message; the window
 is monotonic time of this run and is not stored. A send that was stopped or
 failed is kept too, so its text is not lost.
 
-On screen: `RX 14:05  STANDARD  x2` over the text; another day's entries show
-the date; the newest 20 are on screen and the list scrolls inside its own
-card.
+On screen each entry is a bubble: the text, and under it the time (once the
+clock is set; another day's entries show the date) and `x2`, `NOT SENT` or
+`FAILED` where they apply. The newest 20 are on screen and the conversation
+scrolls inside itself.
 
 ## Persistence
 
@@ -113,20 +150,23 @@ at the longest (30 s) it is 2.9 MB of RAM on a tmpfs for a few seconds.
 
 ## Privacy
 
-- The microphone is on only while a listen or a capture runs. While it runs,
-  and until its helper process has actually exited, the panel shows
-  **MICROPHONE ON** in the warning tone, the chip reads LISTENING or
-  CAPTURING, the status line says "Microphone on", and the header hint reads
-  **MIC ON** (Wave is fullscreen and has no status bar, DS §30.8). The
-  indicator is on from the moment a helper is started - before it confirms -
-  and off only when the process is gone (tests/wave_view_test.c).
-- A listen stops by itself after the preset's listen length (no preset may
-  exceed 120 s). Leaving the app stops it. Opening the app never starts one.
-  If the shell dies, the helper gets SIGTERM from the kernel
-  (PR_SET_PDEATHSIG) and closes the device.
-- **What changed from v0.1.0:** received and sent messages are now kept on
-  flash (above) so the history survives a restart; CLEAR removes them.
-  Audio is still never stored.
+- **What changed with the redesign (owner request, 2026-12-02):** opening
+  Wave now turns the microphone on, and it stays on - one bounded listen
+  after another - until MIC OFF is tapped or the app is left. Before, a
+  listen was started by hand and ended after 120 s.
+- While it is on, and until its helper process has actually exited, the link
+  card says LISTENING (or RECEIVING / RECEIVED), the toggle reads **MIC ON**,
+  and the header hint reads **MIC ON** (Wave is fullscreen and has no status
+  bar, DS §30.8). The indicator is on from the moment a helper is started -
+  before it confirms - and off only when the process is gone
+  (tests/wave_view_test.c).
+- MIC OFF closes the microphone at once. Leaving the app closes it. The
+  toggle is never stored, and nothing listens outside the open app. If the
+  shell dies, the helper gets SIGTERM from the kernel (PR_SET_PDEATHSIG) and
+  closes the device.
+- Received and sent messages are kept on flash (above) so the conversation
+  survives a restart; CLEAR removes them. Audio is never stored, and the
+  analyser's frames are never stored either.
 - The message to send goes to the helper on its stdin, never on its command
   line. Decoded messages go to the app over a private socket; ggwave's own
   logging is compiled out and switched off.
@@ -138,17 +178,18 @@ at the longest (30 s) it is 2.9 MB of RAM on a tmpfs for a few seconds.
 touches the shell's chrome, status area or viewport: it lays out inside the
 body it is given (`POCKETOS_CHROME_NONE`, unchanged).
 
-- **Portrait (TALL, 528 x 1106):** chip and status; MICROPHONE ON when on;
-  the history, which takes the rest and scrolls inside itself; the preset
-  button with its one-line summary; LISTEN and CAPTURE; CLEAR and the byte
-  counter; and the composer row at the foot - message field and **SEND** side
-  by side, right above the keyboard. With the touch keyboard up (528 x 820)
-  the history shrinks and everything else stays.
-- **Landscape (WIDE, 1192 x 442):** the history column on the left, a 400 px
-  rail of controls on the right, the composer row across the full width
-  underneath with a **KEYS** button.
-- **Landscape with the touch keyboard up (STRIP, 1192 x 156):** only the
-  composer row - field, SEND, HIDE.
+- **Portrait (TALL):** the tab bar; then, on WAVE, the link card, the
+  conversation (which takes the rest and scrolls inside itself), the quick
+  messages (one row, scrolling sideways) and the composer at the foot, right
+  above the keyboard. With the touch keyboard up the conversation shrinks and
+  everything else stays. SPECTRUM stacks readouts, spectrum, waveform and
+  waterfall.
+- **Landscape (WIDE):** the tabs as a rail on the left; on WAVE the
+  conversation beside a 400 px column with the link card and the quick
+  messages, the composer across the foot with a **KEYS** button. SPECTRUM puts
+  the waterfall beside the spectrum and the waveform.
+- **Landscape with the touch keyboard up (STRIP):** only the composer row -
+  field, SEND, HIDE.
 - The body never scrolls; every control is at least 64 px.
 
 Keyboard:
@@ -181,6 +222,7 @@ wave_app.c (LVGL, the screen)           pos-wave (helper process, one per send,
 
 | File | Role |
 | --- | --- |
+| `apps/wave/wave_spectrum.[ch]` | The acoustic analyser (FFT, bands, peak, level, waveform columns). Pure C; linked into `pos-wave` only - the shell uses its header for the frame's shape. |
 | `apps/wave/wave_app.c` | The screen. Builds the objects, applies the layout, turns taps and keys into controller calls, polls the controller from a 50 ms LVGL timer, paints the model. No audio, no files, no decoding, no sleeping. |
 | `apps/wave/wave_ctl.[ch]` | The controller: stops a running helper when a request needs it, starts whatever the model says is due once no helper runs, reads the system volume before a send, saves the history and the preset, removes a decoded capture, and ends everything on close (the one bounded wait). Pure C, tested against real helper processes. |
 | `apps/wave/wave_view.[ch]` | The model: the intents (listen toggle, queued send and its copies, capture, pending decode), the running helper's phase, what to start next, the history it keeps, and everything shown - labels, enablement, chip, status words, the microphone rule, error words, entry formatting. Pure C. |
@@ -231,6 +273,48 @@ Launcher: the eleventh tile, after Settings; the grid gained a sixth row.
 Since DS §47 Wave is in the Apps folder.
 Icon: `LV_SYMBOL_VOLUME_MAX`, a placeholder until the DS §11 icon set exists.
 
+## Hardware: the redesign on unit A (2026-12-02)
+
+Unit A ran a test build of this branch merged with the RIFT MAP 2.0 branch
+(`doors-shell`, `pos-wave` and `pos-capture` replaced; cross-built against
+the Doors 0.5.0 SDK sysroot, no test hooks). Everything below is VERIFIED on
+that unit, in landscape at text size Large.
+
+**Smoke test over serial** (taps injected into the touch node, the device's
+own screenshots):
+
+- Opening Wave started `pos-wave listen --events --seconds 120 --spectrum` by
+  itself, with MIC ON in the header.
+- Real messages sent from another device were decoded and shown as bubbles
+  with their time; the link card read RECEIVED.
+- SPECTRUM drew bars, waveform and waterfall from the real microphone, and a
+  real transmission was visible in the waterfall inside the Wave band.
+  Messages that arrived while it was open were counted on the WAVE tab.
+- Two quick messages were sent: SENDING with progress, a bubble, a `T ok`
+  history entry, and the listen back by itself.
+- **Self-hearing:** after neither send did the unit decode its own
+  transmission.
+- **CPU over 10 s:** on the WAVE tab `pos-wave` 1.2 % and the shell 4.0 %; on
+  SPECTRUM 1.5 % and 6.3 %. The SoC stayed at 52-53 C over the run (a few
+  minutes, not a long listen).
+- **The deaf window around a send:** for a 1.3 s transmission the listener
+  was gone 340 ms after the tap, the send helper ran from 440 ms to 2100 ms,
+  and the listener was back at 2180 ms; with the 500 ms capture discard,
+  about 2.4 s in which nothing is heard.
+- At Large text nothing is cut; the quick messages wrap to a fourth row that
+  scrolls.
+
+**Finger test:** done by the owner on the same unit the same day; passed.
+
+**Still open:**
+
+- **The gap between two listen runs** every 120 s (helper restart plus the
+  500 ms capture discard): not measured, and whether a longer run per helper
+  is wanted instead.
+- **A long continuous listen:** heat and battery over hours with the analyser
+  on.
+- A second unit decoding what unit A sends with this build.
+
 ## Left for later
 
 - **Wall-clock time for apps (shared API, not implemented here).** app.h
@@ -257,7 +341,7 @@ pos-wave info
 pos-wave encode [--protocol P] [--volume V] [--text T] OUT.wav
 pos-wave decode [--channel C] IN.wav
 pos-wave send   [--protocol P] [--volume V] [--volume-percent L] [--text T] [--events] [--allow-unverified]
-pos-wave listen [--seconds N] [--channel C] [--events] [--allow-unverified]
+pos-wave listen [--seconds N] [--channel C] [--events] [--spectrum] [--allow-unverified]
 pos-wave record [--seconds N] [--channel C] [--allow-unverified] OUT.wav
 pos-wave recover
 ```
@@ -274,7 +358,10 @@ stream. `POCKETOS_AUDIO_BOARD=generic|k230` and `POCKETOS_AUDIO_PCM=<name>`
 override detection for bench and tests.
 
 Events (stdout, one per line): `ready <board>`, `sending <ms>`, `listening`,
-`level <0-100>`, `received <hex>`, `missed`, `sent`, `stopped`, `recovered`,
+`level <0-100>`, `receiving <0|1>` (the decoder found or left a transmission),
+`spectrum <peak Hz> <peak dB> <rms dB> <96 level bytes as hex>` and
+`scope <80 (min, max) byte pairs as hex>` (with `listen --spectrum`, every
+100 ms), `received <hex>`, `missed`, `sent`, `stopped`, `recovered`,
 `error <code> <text>` with code `usage`, `too_long`, `invalid_text`, `encode`,
 `decode`, `audio_disabled`, `audio_busy`, `audio_nodev` or `audio`.
 Exit codes: 0 done, 1 ran and failed (decode found nothing), 2 usage or input,
@@ -363,7 +450,7 @@ the window. It is a property of the codec, not a ggwave delay.
 | Longest transmission | 6.635 s audio, 318,464 samples | `WAVE_MODEM_MAX_SAMPLES` |
 | Volume | app 10 (peak 3192, -20 dBFS); helper 1..25 | `WAVE_DEFAULT_VOLUME`, `WAVE_MODEM_MAX_VOLUME` |
 | Playback ceiling | 8192 (-12 dBFS) | `POCKETAUDIO_PEAK_CEILING` |
-| Listen | 120 s per start, at most (every preset) | `WAVE_LISTEN_SECONDS`, `wave_preset_valid()` |
+| Listen | 120 s per helper run, at most (every preset); the app starts the next run by itself while it is open and MIC is on | `WAVE_LISTEN_SECONDS`, `wave_preset_valid()` |
 | Capture | 6 / 10 / 20 s by preset, 30 s at most; RAM (tmpfs) only, removed after decoding | `WAVE_CAPTURE_MAX_SECONDS` |
 | Copies per send | 1..3 (ROBUST: 2), one helper each | `WAVE_PRESET_MAX_COPIES` |
 | History | 40 entries, ~8 KB on disk; newest 20 on screen | `WAVE_HISTORY_MAX`, `WAVE_ROWS` |
@@ -388,7 +475,9 @@ the window. It is a property of the codec, not a ggwave delay.
 | `tests/wave_sim_test.c` + `tests/wave_channel.c` | the host simulator (below): two Waves and a simulated air path over the real modem, the real event parser and the real model | 38 |
 | `tests/wave_tool_test.sh` | pos-wave on files and on ALSA's null device: encode/decode, limits, unsupported and broken WAVs, stereo slot choice, event order, the K230 gates (both validated paths pass the gate and stop at the missing card), missing device, held lock, SIGTERM, a vanished reader, bench recording | 59 |
 | `tests/wave_lint.sh` | boundaries: LVGL only in the screen, no hardware in apps/wave, ALSA only in pocketaudio, no threads or shell-outs, no sleeping in the app or the controller, the app never calls the session's blocking functions, the one bounded wait only in close() from destroy(), files only in wave_store.c, captures only in the runtime directory, the listen toggle never stored, the history bounded, no preset past the privacy bound, text never in argv, PDEATHSIG, logging off, both K230 paths validated with the ceiling, volume cap and default volume unchanged, the test board still unvalidated, the 500 ms discard, nothing shipped setting the override, test registration | 71 |
-| `tests/wave_app_test.c` (LVGL, host) | the screen against the fake helper, portrait and landscape: one screen, typing, counter, SEND and Enter (field cleared, keyboard away), chip and SENDING hint, Sent, LISTEN with MICROPHONE ON and MIC ON, a received message, a send while listening that resumes the listen, STOP LISTEN, CAPTURE and its decode, STOP throwing a capture away, a tap on an entry into the field, preset cycling, ROBUST's two copies, errors in words, mute, the preset and history across a restart, CLEAR twice, leaving mid-listen (and a helper that ignores SIGTERM); portrait: the field brings the keyboard and Enter's own click does not bring it back after a send; landscape: it does not, KEYS does, the strip above the keyboard, HIDE; 64 px targets and no body scroll in every state | 87 |
+| `tests/wave_app_test.c` (LVGL, host) | the screen against the fake helper, portrait and landscape: three tabs and no modes; listening by itself at open with the live listen; typing, counter, SEND and Enter; a send shown at once, STOP, SENT, the listen back by itself and one helper at a time; MIC ON / MIC OFF with the header hint; a received message and RECEIVED; a quick message; a tap on a bubble; RECEIVING; SPECTRUM reading frames, naming the band, FREEZE and RESUME; SETUP's speed (remembered) and history count; "WAVE +1" for a message on another tab; the conversation across a restart; CLEAR twice; a failing microphone said in words and not retried; mute; leaving mid-listen within the grace; the keyboard rules of both orientations; 64 px targets and no body scroll in every state. With `WAVE_SHOTS_DIR` set it writes a PNG of each screen (`WAVE_THEME`, `WAVE_MODE` pick the theme) | 78 |
+| `tests/wave_spectrum_test.c` | the analyser on synthetic samples: a tone found where and as loud as it is, between FFT bins too; silence; a DC offset that is not a tone; chunking; the waveform columns; the band and byte scales | 17 |
+| `tests/wave_spectrum_tool_test.sh` + `tests/pos-wave-testhooks` | a real pos-wave fed a DOORS transmission as its microphone: `listen --spectrum` decodes it as a plain listen does, prints a frame and a waveform line ten times a second, the strongest tone is in ggwave's band while it plays, quiet reads as quiet, `receiving` comes before the message; a plain listen prints no analyser line | 8 |
 | `tests/wave_shell_test.sh` | runs the app test; launcher and CMake wiring (every Wave source); the real shell opens and closes Wave with no lock taken and nothing stored | 21 |
 
 ```sh

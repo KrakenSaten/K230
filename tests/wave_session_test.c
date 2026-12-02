@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "wave_session.h"
+#include "wave_spectrum.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -146,6 +147,42 @@ static void test_parse(void)
                                   ev.kind == WAVE_EV_LISTENING);
     check("parse: level 0..100", wave_session_parse_line("level 100", &ev) && ev.value == 100);
     check("parse: level above 100 is refused", !wave_session_parse_line("level 101", &ev));
+    check("parse: receiving 0 and 1, nothing else",
+          wave_session_parse_line("receiving 1", &ev) && ev.kind == WAVE_EV_RECEIVING &&
+              ev.value == 1 && wave_session_parse_line("receiving 0", &ev) && ev.value == 0 &&
+              !wave_session_parse_line("receiving 2", &ev) && !wave_session_parse_line("receiving", &ev));
+    {
+        char line[2 * WAVE_SCOPE_BYTES + 64];
+        char hex[2 * WAVE_SCOPE_BYTES + 1];
+        int i;
+
+        for (i = 0; i < WAVE_SPECTRUM_BINS; i++) {
+            snprintf(hex + 2 * i, 3, "%02x", i * 2);
+        }
+        snprintf(line, sizeof(line), "spectrum 4937 12 21 %s", hex);
+        check("parse: spectrum carries the tone, both levels and every band",
+              wave_session_parse_line(line, &ev) && ev.kind == WAVE_EV_SPECTRUM && ev.value == 4937 &&
+                  ev.value2 == 12 && ev.value3 == 21 && ev.len == WAVE_SPECTRUM_BINS &&
+                  (unsigned char)ev.text[0] == 0 && (unsigned char)ev.text[95] == 190);
+        snprintf(line, sizeof(line), "spectrum 4937 12 21 %.*s", 2 * WAVE_SPECTRUM_BINS - 2, hex);
+        check("parse: a spectrum one band short is refused", !wave_session_parse_line(line, &ev));
+        snprintf(line, sizeof(line), "spectrum 4937 97 21 %s", hex);
+        check("parse: a level below the floor is refused", !wave_session_parse_line(line, &ev));
+        snprintf(line, sizeof(line), "spectrum 4937 12 %s", hex);
+        check("parse: a spectrum missing a number is refused", !wave_session_parse_line(line, &ev));
+        hex[0] = 'z';
+        snprintf(line, sizeof(line), "spectrum 4937 12 21 %s", hex);
+        check("parse: and one that is not hex", !wave_session_parse_line(line, &ev));
+        for (i = 0; i < WAVE_SCOPE_BYTES; i++) {
+            snprintf(hex + 2 * i, 3, "%02x", 255 - i);
+        }
+        snprintf(line, sizeof(line), "scope %s", hex);
+        check("parse: scope carries every waveform byte",
+              wave_session_parse_line(line, &ev) && ev.kind == WAVE_EV_SCOPE &&
+                  ev.len == WAVE_SCOPE_BYTES && (unsigned char)ev.text[0] == 255 &&
+                  (unsigned char)ev.text[WAVE_SCOPE_BYTES - 1] == 255 - (WAVE_SCOPE_BYTES - 1));
+        check("parse: a short scope is refused", !wave_session_parse_line("scope 8080", &ev));
+    }
     check("parse: received decodes hex into bytes",
           wave_session_parse_line("received 444f4F5253", &ev) && ev.kind == WAVE_EV_RECEIVED &&
               ev.len == 5 && memcmp(ev.text, "DOORS", 5) == 0);
@@ -229,6 +266,12 @@ static void test_send(void)
     check("send: system volume 101 is refused",
           wave_session_start_send_at(&s, helper, "audible_fast", 10, 101, "x", 1, err, sizeof(err)) == -1);
 
+    wave_session_start_listen_live(&s, helper, 30, err, sizeof(err));
+    n = run_until_exit(&s, evs, 32, 3000);
+    check("live listen: argv is listen --events --seconds N --spectrum",
+          n > 0 && strcmp(evs[0].text, "listen,--events,--seconds,30,--spectrum") == 0);
+    check("live listen: 0 seconds is refused",
+          wave_session_start_listen_live(&s, helper, 0, err, sizeof(err)) == -1);
     wave_session_start_listen(&s, helper, 30, err, sizeof(err));
     n = run_until_exit(&s, evs, 32, 3000);
     check("listen: argv is listen --events --seconds N",

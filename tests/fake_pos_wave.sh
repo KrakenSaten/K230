@@ -28,6 +28,9 @@ fi
 #   WAVE_FAKE_RX=<hex>          a listen hears this ...
 #   WAVE_FAKE_RX_TIMES=<n>      ... this many times (default 1)
 #   WAVE_FAKE_LISTEN_END=1      a listen ends by itself (its --seconds ran out)
+#   WAVE_FAKE_SPECTRUM=<room|tones>  a listen --spectrum reports analyser frames:
+#                               a quiet room, or Wave tones in the band
+#   WAVE_FAKE_RECEIVING=1       a listen says the decoder found a transmission
 #   WAVE_FAKE_SEND_FAIL=<code>  a send fails with this error word, exit 3
 #   WAVE_FAKE_LISTEN_FAIL=<code> a listen fails with this error word, exit 3
 #   WAVE_FAKE_CAPTURE=<hex|noise> what a recording holds (default: nothing)
@@ -69,6 +72,47 @@ if [ "${WAVE_FAKE:-}" = "auto" ]; then
             done
         fi
         if [ "${WAVE_FAKE_LISTEN_END:-}" = "1" ]; then
+            exit 0
+        fi
+        [ "${WAVE_FAKE_RECEIVING:-}" = "1" ] && echo "receiving 1"
+        case " $* " in *" --spectrum "*) spectrum=${WAVE_FAKE_SPECTRUM:-} ;; *) spectrum="" ;; esac
+        if [ -n "$spectrum" ]; then
+            # Frames as pos-wave prints them (tools/wave/pos_wave.c): 96 level
+            # bytes of 125 Hz bands, and 80 (min, max) waveform pairs.
+            awk -v mode="$spectrum" 'BEGIN {
+                srand(7);
+                for (f = 0; ; f++) {
+                    tone = 1875 + 46.875 * 3 * int(rand() * 32);
+                    line = ""; peak = 0; peakhz = 0;
+                    for (i = 0; i < 96; i++) {
+                        hz = i * 125 + 62;
+                        v = 70 - i * 0.25 + rand() * 16 + 34 * exp(-hz / 600);
+                        if (mode == "tones") {
+                            for (k = 0; k < 6; k++) {
+                                d = (hz - (tone + k * 46.875 * 16 * (0.5 + (f + k) % 3 / 2))) / 110;
+                                v += 120 * exp(-d * d);
+                            }
+                        }
+                        if (v > 255) v = 255;
+                        if (v > peak) { peak = v; peakhz = hz; }
+                        line = line sprintf("%02x", int(v));
+                    }
+                    db = int(96 - peak * 96 / 255);
+                    printf "spectrum %d %d %d %s\n", peakhz, db, (db + 9 > 96 ? 96 : db + 9), line;
+                    line = "";
+                    amp = mode == "tones" ? 70 : 9;
+                    for (i = 0; i < 80; i++) {
+                        s = amp * sin(i * 0.33 + f) * (0.6 + 0.4 * sin(i * 0.11 + f * 0.7)) + rand() * 6 - 3;
+                        line = line sprintf("%02x%02x", int(128 + s - 3 - rand() * 4), int(128 + s + 3 + rand() * 4));
+                    }
+                    printf "scope %s\n", line;
+                    fflush();
+                    system("sleep 0.1");
+                }
+            }' &
+            awkpid=$!
+            trap 'kill $awkpid 2>/dev/null; wait $awkpid 2>/dev/null; echo stopped; exit 0' TERM
+            wait $awkpid
             exit 0
         fi
         while true; do sleep 0.02; done

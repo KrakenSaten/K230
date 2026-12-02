@@ -1498,11 +1498,12 @@ WAVE_MODEL_OBJS := $(WAVE_DIR)/wave_view.o $(WAVE_DIR)/wave_history.o $(WAVE_DIR
 WAVE_OBJS := $(WAVE_MODEL_OBJS) $(WAVE_DIR)/wave_session.o $(WAVE_DIR)/wave_store.o \
              $(WAVE_DIR)/wave_ctl.o $(WAVE_DIR)/wave_layout.o
 WAVE_MODEM_OBJS := $(WAVE_DIR)/wave_modem.o tools/wave/ggwave.o
-POS_WAVE_OBJS := tools/wave/pos_wave.o tools/wave/wave_wav.o $(WAVE_DIR)/wave_text.o $(WAVE_MODEM_OBJS) \
+POS_WAVE_OBJS := tools/wave/pos_wave.o tools/wave/wave_wav.o $(WAVE_DIR)/wave_text.o \
+                 $(WAVE_DIR)/wave_spectrum.o $(WAVE_MODEM_OBJS) \
                  $(AUDIO_OBJS) $(AUDIO_ALSA_OBJS) $(PATHS_OBJS)
 WAVE_TESTS := tests/pocketaudio_test tests/wave_view_test tests/wave_session_test tests/wave_modem_test \
               tests/pos-wave-testhooks tests/wave_model_test tests/wave_store_test tests/wave_layout_test \
-              tests/wave_ctl_test tests/wave_sim_test
+              tests/wave_ctl_test tests/wave_sim_test tests/wave_spectrum_test
 GGWAVE_CXXFLAGS := $(CXXFLAGS) -std=c++11 -DNDEBUG -DGGWAVE_DISABLE_LOG -fno-exceptions -fno-rtti \
                    -I$(GGWAVE_DIR)/include $(DEPFLAGS)
 WAVE_CXXFLAGS := $(CXXFLAGS) -std=gnu++17 $(COMMON_FLAGS) -DGGWAVE_DISABLE_LOG -fno-exceptions -fno-rtti \
@@ -1544,6 +1545,9 @@ tests/pos-wave-testhooks: tests/pos_wave_hooks.o tests/fake_audio_backend.o \
 
 tests/wave_%_test.o: tests/wave_%_test.c
 	$(CC) $(ALL_CFLAGS) -I$(WAVE_DIR) -c -o $@ $<
+
+tests/wave_spectrum_test: tests/wave_spectrum_test.o $(WAVE_DIR)/wave_spectrum.o
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/wave_view_test: tests/wave_view_test.o $(WAVE_MODEL_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -2864,6 +2868,7 @@ test: all $(TEST_BINS)
 	./tests/wave_model_test
 	./tests/wave_store_test
 	./tests/wave_layout_test
+	./tests/wave_spectrum_test
 	./tests/wave_session_test tests/fake_pos_wave.sh tests/pos-wave-testhooks
 	./tests/wave_ctl_test tests/fake_pos_wave.sh
 	./tests/wave_modem_test
@@ -2921,6 +2926,7 @@ test: all $(TEST_BINS)
 	bash tests/wave_tool_test.sh
 	bash tests/audio_recovery_test.sh
 	bash tests/capture_settle_test.sh
+	bash tests/wave_spectrum_tool_test.sh
 	bash tests/wave_lint.sh
 	bash tests/kbd_lint.sh
 	bash tests/radiod_mock_test.sh

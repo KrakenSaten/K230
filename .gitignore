@@ -128,6 +128,7 @@ BUILD_ID
 /tests/wave_layout_test
 /tests/wave_ctl_test
 /tests/wave_sim_test
+/tests/wave_spectrum_test
 /tests/pos-wave-testhooks
 # meshcore-frame (tools/meshcore-frame). Not built by `make all` or `make
 # test`, but an untracked binary left in the checkout is still a dirty tree to

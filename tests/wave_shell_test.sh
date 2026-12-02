@@ -3,8 +3,8 @@
 #
 # Requires: SHELL_BIN (the CMake-built pocketos-shell), and wave_app_test
 # beside it. No audio device is used: the app test drives a scripted fake
-# helper, and the real shell is opened on Wave and closed again without
-# anything being started.
+# helper, and the real shell is opened on Wave and closed again with a helper
+# that does not exist, so its listen cannot start.
 #
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0
@@ -39,7 +39,8 @@ check "the app test is a host-only target" \
     "$(awk '/if\(POCKETOS_DISPLAY STREQUAL "sdl"\)/,/^endif\(\)/' ui/shell/CMakeLists.txt |
        grep -q 'add_executable(wave_app_test' && echo 1 || echo 0)"
 
-# The real shell: open Wave, leave it. Nothing is started, so no helper runs.
+# The real shell: open Wave, leave it. Wave listens when it opens; the helper
+# named here does not exist, so nothing runs and the app has to say so.
 RUN=$(mktemp -d); LOGD=$(mktemp -d); CFG=$(mktemp -d); STATE=$(mktemp -d)
 SDL_VIDEODRIVER=dummy POCKETOS_RUNTIME_DIR="$RUN" POCKETOS_LOG_DIR="$LOGD" \
 POCKETOS_CONFIG_DIR="$CFG" POCKETOS_STATE_DIR="$STATE" POCKETOS_WAVE_HELPER=/nonexistent/pos-wave \

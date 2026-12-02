@@ -730,8 +730,139 @@ static void test_words(void)
     }
 }
 
+/* The link card, the always-on listen and the analyser frame: what the
+ * three-tab screen reads on top of everything above. */
+static void test_link(void)
+{
+    struct wave_view v;
+    struct wave_event e;
+    struct wave_history_entry tx;
+    char meta[64];
+    char text[160];
+    int i;
+
+    wave_view_init(&v, WAVE_PRESET_DEFAULT);
+    wave_view_refresh(&v, "", 0);
+    check("link: with the microphone off it says so, and that nothing is received",
+          v.link == WAVE_LINK_OFF && strcmp(v.link_title, "NOT LISTENING") == 0 &&
+              strcmp(v.mic_label, "MIC OFF") == 0 && v.progress_permille == -1);
+    v.listen_auto = 1;
+    wave_view_request_listen(&v);
+    wave_view_refresh(&v, "", 0);
+    check("link: asked to listen, it is STARTING and the toggle reads MIC ON",
+          v.link == WAVE_LINK_STARTING && strcmp(v.mic_label, "MIC ON") == 0);
+    run_next(&v, 1000);
+    apply(&v, WAVE_EV_LISTENING, 0, NULL, 1010);
+    apply(&v, WAVE_EV_LEVEL, 12, NULL, 1300);
+    wave_view_refresh(&v, "", 1300);
+    check("link: LISTENING with the level", v.link == WAVE_LINK_LISTENING &&
+                                                strcmp(v.link_detail, "Ready to receive. Level 12%") == 0);
+
+    memset(&e, 0, sizeof(e));
+    e.kind = WAVE_EV_SPECTRUM;
+    e.value = 4937;
+    e.value2 = 12;
+    e.value3 = 21;
+    e.len = WAVE_SPECTRUM_BINS;
+    for (i = 0; i < WAVE_SPECTRUM_BINS; i++) {
+        e.text[i] = (char)(i + 1);
+    }
+    check("analyser: nothing is live before the first frame", !v.scope_live && v.scope_seq == 0);
+    wave_view_apply(&v, &e, 1400, 0);
+    check("analyser: a frame is kept whole and counted",
+          v.scope_live && v.scope_seq == 1 && v.scope.peak_hz == 4937 && v.scope.peak_db == 12 &&
+              v.scope.rms_db == 21 && v.scope.bins[0] == 1 && v.scope.bins[95] == 96);
+    e.len = 5;
+    wave_view_apply(&v, &e, 1500, 0);
+    check("analyser: a frame of the wrong size is not", v.scope_seq == 1);
+
+    apply(&v, WAVE_EV_RECEIVING, 1, NULL, 1600);
+    wave_view_refresh(&v, "", 1600);
+    check("link: RECEIVING while the decoder is inside a transmission",
+          v.link == WAVE_LINK_RECEIVING && strcmp(v.link_detail, "Signal found, decoding") == 0);
+    apply(&v, WAVE_EV_RECEIVED, 0, "HELLO", 2600);
+    wave_view_refresh(&v, "", 2700);
+    check("link: RECEIVED once it is decoded", v.link == WAVE_LINK_RECEIVED && !v.receiving);
+    wave_view_refresh(&v, "", 2600 + WAVE_VIEW_FLASH_MS);
+    check("link: and LISTENING again after a moment", v.link == WAVE_LINK_LISTENING);
+    apply(&v, WAVE_EV_RECEIVING, 1, NULL, 6000);
+    apply(&v, WAVE_EV_MISSED, 0, NULL, 6500);
+    apply(&v, WAVE_EV_RECEIVING, 0, NULL, 6500);
+    wave_view_refresh(&v, "", 6600);
+    check("link: a transmission that could not be decoded is said, still LISTENING",
+          v.link == WAVE_LINK_LISTENING &&
+              strcmp(v.link_detail, "Heard a signal it could not decode") == 0);
+
+    /* A send: the listen steps aside, the send plays, the listen is back. */
+    obey(&v, wave_view_request_send(&v, "REPLY", NULL), 7000);
+    wave_view_refresh(&v, "", 7000);
+    check("link: SENDING from the tap, while the microphone is handed over",
+          v.link == WAVE_LINK_SENDING && strcmp(v.link_detail, "Switching to the speaker") == 0 &&
+              v.progress_permille == 0);
+    apply(&v, WAVE_EV_EXITED, 0, NULL, 7100);
+    check("link: the send is what starts next", run_next(&v, 7100) == WAVE_DO_SEND);
+    check("analyser: the frame is not live while the speaker has the device", !v.scope_live);
+    apply(&v, WAVE_EV_SENDING, 2000, NULL, 7200);
+    wave_view_refresh(&v, "", 8200);
+    check("link: the send's progress is half way at half its length",
+          v.link == WAVE_LINK_SENDING && v.progress_permille == 500);
+    apply(&v, WAVE_EV_SENT, 0, NULL, 9200);
+    apply(&v, WAVE_EV_EXITED, 0, NULL, 9250);
+    wave_view_refresh(&v, "", 9300);
+    check("link: SENT, and the listen is due again by itself",
+          v.link == WAVE_LINK_SENT && v.listen_on && wave_view_next(&v) == WAVE_DO_LISTEN);
+    run_next(&v, 9300);
+    apply(&v, WAVE_EV_LISTENING, 0, NULL, 9310);
+    apply(&v, WAVE_EV_LEVEL, 3, NULL, 9400);
+    wave_view_refresh(&v, "", 9250 + WAVE_VIEW_FLASH_MS);
+    check("link: then LISTENING", v.link == WAVE_LINK_LISTENING);
+
+    /* The always-on listen: a listen that reaches its length starts again. */
+    apply(&v, WAVE_EV_EXITED, 0, NULL, 130000);
+    check("auto: a listen that reached its length leaves the toggle on and the next one due",
+          v.listen_on && v.phase == WAVE_PHASE_IDLE && wave_view_next(&v) == WAVE_DO_LISTEN &&
+              v.last != WAVE_LAST_LISTEN_ENDED);
+    run_next(&v, 130010);
+    obey(&v, wave_view_request_listen(&v), 131000);
+    apply(&v, WAVE_EV_EXITED, 0, NULL, 131100);
+    wave_view_refresh(&v, "", 131100);
+    check("auto: MIC OFF still turns it off, and nothing starts",
+          !v.listen_on && wave_view_next(&v) == WAVE_DO_NOTHING && v.link == WAVE_LINK_OFF);
+    wave_view_request_listen(&v);
+    run_next(&v, 132000);
+    apply(&v, WAVE_EV_ERROR, 0, "audio_busy the microphone could not be opened", 132010);
+    apply(&v, WAVE_EV_EXITED, 3, NULL, 132020);
+    wave_view_refresh(&v, "", 132020);
+    check("auto: a failed listen is a PROBLEM in words and is not started again",
+          v.link == WAVE_LINK_ERROR && strcmp(v.link_title, "PROBLEM") == 0 && !v.listen_on &&
+              wave_view_next(&v) == WAVE_DO_NOTHING &&
+              strcmp(v.link_detail, "Audio is in use by another program") == 0);
+
+    /* Bubbles: only what the side and the colour do not already say. */
+    memset(&tx, 0, sizeof(tx));
+    tx.dir = WAVE_DIR_TX;
+    tx.result = WAVE_RESULT_OK;
+    tx.count = 1;
+    tx.len = 5;
+    memcpy(tx.data, "REPLY", 5);
+    wave_view_format_bubble(&tx, 0, meta, sizeof(meta), text, sizeof(text));
+    check("bubble: a sent message with no clock has no caption", strcmp(text, "REPLY") == 0 &&
+                                                                     meta[0] == '\0');
+    tx.count = 2;
+    wave_view_format_bubble(&tx, 0, meta, sizeof(meta), text, sizeof(text));
+    check("bubble: copies are counted", strcmp(meta, "x2") == 0);
+    tx.result = WAVE_RESULT_FAILED;
+    tx.when = 1758900000; /* 2025-09-26 15:20 UTC */
+    wave_view_format_bubble(&tx, 1758900000, meta, sizeof(meta), text, sizeof(text));
+    check("bubble: a failed send says FAILED after the time", strcmp(meta, "15:20  FAILED") == 0);
+    tx.result = WAVE_RESULT_STOPPED;
+    wave_view_format_bubble(&tx, 1758900000, meta, sizeof(meta), text, sizeof(text));
+    check("bubble: a stopped one says NOT SENT", strcmp(meta, "15:20  NOT SENT") == 0);
+}
+
 int main(void)
 {
+    test_link();
     test_messages();
     test_idle();
     test_listen();

@@ -96,7 +96,10 @@ static int start_due(struct wave_ctl *c, int64_t now_ms, int64_t wall_s)
         break;
     }
     case WAVE_DO_LISTEN:
-        rc = wave_session_start_listen(&c->session, helper, p->listen_seconds, err, sizeof(err));
+        /* The live listen: the same decoder, and what the microphone hears
+         * for the signal strip and the SPECTRUM tab. */
+        rc = wave_session_start_listen_live(&c->session, helper, p->listen_seconds, err,
+                                            sizeof(err));
         break;
     case WAVE_DO_CAPTURE:
         wave_store_capture_remove();
