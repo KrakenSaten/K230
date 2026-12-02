@@ -16,7 +16,8 @@ and safe paste, palettes, a text size of its own, FOCUS - is described
 under "Terminal 2.0" below: DS §49.6 (ACCEPTED 2026-12-02, superseding
 §49.2 and the placement in §49.3), PR #208. It changes the screen and
 nothing under it: the PTY, the VT screen, the key encoding and the
-session's lifecycle are as they were.
+session's lifecycle are as they were. Run on Unit A on 2026-12-02 (below);
+the checks that need a finger are still open.
 
 ## What it does
 
@@ -164,14 +165,49 @@ portrait 65 x 55 with one row of the deck, 65 x 59 with it hidden, 70 x 62
 in FOCUS; landscape 148 x 18 with the deck, 148 x 21 without, 145 x 25 in
 FOCUS.
 
-### Not verified on hardware
+### On Unit A, 2026-12-02
 
-Terminal 2.0 has been built for the host and exercised there only. Open on
-a unit: every touch target under a real finger (the rail's 32 px controls,
-the 52 px keys, the scrub edge, the pill, a long press against the panel's
-own touch filtering), the blink's cost, FOCUS against the real corners in
-both orientations, and the taken-by-itself FOCUS with the real touch
-keyboard in landscape.
+Shell `60cf3890` (this branch on master `d6185bdc`, which holds WAVE 2.0 and
+RIFT MAP 2.0), cross-built for production with no test hooks and installed
+as `/usr/bin/doors-shell`; the helpers on the unit are unchanged. Rollback:
+`/root/rollback-term208/RESTORE.sh` (back to `87a848d5`). The unit was in
+landscape with the keyboard base attached, text size Large, theme Carbon.
+Driven over the serial console: taps and long presses injected into the
+touch node, keys through `shell.key` (the keyboard base's own path, chords
+as raw controller events), screenshots from the DRM plane.
+
+| Check | Result |
+| --- | --- |
+| Opens a login shell on `/dev/pts/0`; 98 x 15 at Large, deck hidden with the base attached | PASS |
+| Typing, Enter, Ctrl+C (chord) from the keyboard path; `sleep` ended by it | PASS |
+| Shift+Up looks back: header SCROLLBACK, rail BACK 14 OF 301, scrollbar, pill | PASS |
+| A tap on the pill returns to the live screen | PASS |
+| KEYS shows the deck (98 x 13); the rest of the keys on its second row; `\|` from the deck in a pipeline | PASS |
+| Sticky Ctrl: a tap on CTRL, then `c` from the keyboard path, ends `sleep`; the next `c` is a letter | PASS |
+| Locked Ctrl: two quick taps (0.29 s apart), then `c` twice gives `^C` twice; a third tap lets go | PASS |
+| Menu at Large: one defect found and fixed (COLOUR broke in two; `60cf3890`), re-checked | PASS after fix |
+| GREEN chosen in the menu: drawn at once, `terminal_palette=green` in settings.conf; DOORS put back | PASS |
+| FOCUS: 93 x 17, the grid stepped in 50 px from each side; Back leaves it (98 x 13 again) | PASS |
+| Long press selects the word; LINE and COPY; PASTE from the menu puts it at the prompt without running it | PASS |
+| Ctrl+Shift+V from the keyboard path pastes | PASS |
+| Long press and drag over two lines, INSERT: asked first, then `1 2` at the prompt as one line, not run | PASS |
+| Left for Home, WAVE and RIFT with `sleep 600` running: same shell pid, job alive, `>_` in the cluster; Ctrl+C after reopening ends it | PASS |
+| `exit`: rail EXIT 130, header ENDED, NEW SHELL and CLOSE; a tap on NEW SHELL starts a shell | PASS |
+| WAVE opens and listens (`pos-wave listen --spectrum`); RIFT opens with its MAP tab | PASS |
+| doors-shell CPU with the Terminal open and idle, cursor blinking | 2.5 % over 10 s |
+
+Not checked - they need a hand or an eye on the unit:
+
+- Every target under a real finger: the rail's 32 px controls, the 52 px
+  keys, the pill, the scrub edge, a long press against the panel's own
+  touch filtering, a drag-select with the finger covering the text.
+- The physical keys themselves (the checks above enter the keyboard's path
+  after the controller), and the deck's key repeat when held.
+- Whether the locked modifier's underline can be told from the one-shot
+  fill at a glance.
+- Portrait and the touch keyboard, including FOCUS taken by itself with the
+  touch keyboard in landscape (the base was attached throughout).
+- AMBER and MONO, the text sizes S to XL, Night and Outdoor.
 
 ## Architecture
 
