@@ -27,8 +27,9 @@ redesigned as three tabs (WAVE, SPECTRUM, SETUP), Wave listens automatically
 while it is open, the history is a conversation, and `pos-wave listen
 --spectrum` feeds an acoustic analyser. Built and tested on the host (LVGL
 59dc7e4, ggwave at its pin) and cross-built for riscv64 (the DRM shell
-against the SDK sysroot, and `pos-wave`); **not run on a unit yet** - see
-"Open hardware checks" below. The acoustic protocol, the presets,
+against the SDK sysroot, and `pos-wave`). **Run on unit A on 2026-12-02**: a
+smoke test over serial, then the owner's finger test, both passed - see
+"Hardware: the redesign on unit A" below. The acoustic protocol, the presets,
 the history file, the audio layer and every audio limit are unchanged.
 
 ## What it is
@@ -69,7 +70,7 @@ still ends after the preset's listen length (120 s), and the model starts the
 next at once (`listen_auto`, set by the app). A listen that *fails* turns the
 toggle off and is never retried by itself. A message arriving exactly in the
 gap between two runs (the helper restart, including the K230's 500 ms capture
-discard) can be missed - see "Open hardware checks".
+discard) can be missed - see "Hardware: the redesign on unit A".
 
 **The analyser cannot conflict with reception**: it is not a second capture.
 The listening helper feeds every period it reads to the decoder and to the
@@ -272,19 +273,47 @@ Launcher: the eleventh tile, after Settings; the grid gained a sixth row.
 Since DS §47 Wave is in the Apps folder.
 Icon: `LV_SYMBOL_VOLUME_MAX`, a placeholder until the DS §11 icon set exists.
 
-## Open hardware checks (redesign, not yet run on a unit)
+## Hardware: the redesign on unit A (2026-12-02)
 
-- **Continuous listening on the C908:** CPU and heat of a listen that never
-  ends, with the analyser on (one 1024-point float FFT per 100 ms in the
-  helper; a redraw of the strip, or of the SPECTRUM tab, ten times a second
-  in the shell). The 0.6 % measured for a plain listen is the baseline.
-- **The gap between two listen runs** every 120 s, and after each send: how
-  long nothing is heard (helper restart plus the 500 ms capture discard), and
-  whether a longer run per helper is wanted instead.
-- **Self-hearing:** whether the microphone path hears the tail of the unit's
-  own transmission when the listen resumes.
-- **Finger checks** of the three tabs, the quick messages and FREEZE in both
-  orientations; the waterfall's frame rate by eye.
+Unit A ran a test build of this branch merged with the RIFT MAP 2.0 branch
+(`doors-shell`, `pos-wave` and `pos-capture` replaced; cross-built against
+the Doors 0.5.0 SDK sysroot, no test hooks). Everything below is VERIFIED on
+that unit, in landscape at text size Large.
+
+**Smoke test over serial** (taps injected into the touch node, the device's
+own screenshots):
+
+- Opening Wave started `pos-wave listen --events --seconds 120 --spectrum` by
+  itself, with MIC ON in the header.
+- Real messages sent from another device were decoded and shown as bubbles
+  with their time; the link card read RECEIVED.
+- SPECTRUM drew bars, waveform and waterfall from the real microphone, and a
+  real transmission was visible in the waterfall inside the Wave band.
+  Messages that arrived while it was open were counted on the WAVE tab.
+- Two quick messages were sent: SENDING with progress, a bubble, a `T ok`
+  history entry, and the listen back by itself.
+- **Self-hearing:** after neither send did the unit decode its own
+  transmission.
+- **CPU over 10 s:** on the WAVE tab `pos-wave` 1.2 % and the shell 4.0 %; on
+  SPECTRUM 1.5 % and 6.3 %. The SoC stayed at 52-53 C over the run (a few
+  minutes, not a long listen).
+- **The deaf window around a send:** for a 1.3 s transmission the listener
+  was gone 340 ms after the tap, the send helper ran from 440 ms to 2100 ms,
+  and the listener was back at 2180 ms; with the 500 ms capture discard,
+  about 2.4 s in which nothing is heard.
+- At Large text nothing is cut; the quick messages wrap to a fourth row that
+  scrolls.
+
+**Finger test:** done by the owner on the same unit the same day; passed.
+
+**Still open:**
+
+- **The gap between two listen runs** every 120 s (helper restart plus the
+  500 ms capture discard): not measured, and whether a longer run per helper
+  is wanted instead.
+- **A long continuous listen:** heat and battery over hours with the analyser
+  on.
+- A second unit decoding what unit A sends with this build.
 
 ## Left for later
 
