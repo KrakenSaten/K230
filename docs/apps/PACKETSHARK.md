@@ -43,7 +43,7 @@ The design package these milestones implement (product spec, architecture, UI/UX
 | N1.2 | WHEN, observation-only: the engine linked into the helper, protocol 7 (`intel`), and on a mark's page the minute before and after compared in five figures (DNS answer time, DNS answers seen, DNS failures, DHCP DISCOVERs, ARP requests), each with how well it was seen and why it cannot be told when it cannot; no verdict words (§4e). Before it, a controlled bench of the engine on real protocol exchanges ([neural/N1.2.md](packetshark/neural/N1.2.md)) | Done, host-tested; **not run on a device**. Protocol 7. Draft pull request #196 |
 | R1.0 | The session record: SAVE writes, beside the `.pcap`, a JSON record of the same name: the capture's settings, counts, coverage and losses, its limits, the findings with the packets they rest on (each in the file, not in it, or expired), the devices, servers and leases or AIR's access points, stations by pseudonym and channels, the marks with their windows and rows, and WHEN's figures without a verdict; no packet text, no host name, no network name under HEADERS. Bounded (192 KiB), deterministic, written whole and renamed after the capture ([packetshark/SESSION_RECORD.md](packetshark/SESSION_RECORD.md); §4f) | Done, host-tested; on Unit B see §9.19 (Ethernet not run). Protocol 9. ADR-016 amendment 5 accepted 2026-12-01. Draft pull request #199 |
 | R1.1 | The session summary: after STOP, LIVE opens with SESSION SUMMARY (duration and why it stopped, coverage and loss, devices or networks, findings, marks, limits, and the record SAVE writes or wrote), in both shapes; SAVE unchanged (§4f) | Done, host-tested; on Unit B in both shapes at Large (§9.19). Draft pull request #199 |
-| R3 | Trust and durability: no screen or record claims every frame was seen. `NO LOSS COUNTED` replaces `EVERY FRAME SEEN` (summary, evidence windows), WHEN says `WATCHED · NO LOSS COUNTED`, LIMITS names where a loss is not counted, and the record (schema version 2) says where losses are counted (`loss_counted_at`) and where not (`losses_not_counted`). SAVE publishes with `RENAME_NOREPLACE` and syncs the folder, and a failed folder sync is a failed save. START removes abandoned part files, narrowly (§4f, [packetshark/SESSION_RECORD.md](packetshark/SESSION_RECORD.md) §2) | Done, host-tested (§9.20); not run on a device. Schema version 2 and the wording accepted by the owner 2026-12-02. Pull request #204 |
+| R3 | Trust and durability: no screen or record claims every frame was seen. `NO LOSS COUNTED` replaces `EVERY FRAME SEEN` (summary, evidence windows), WHEN says `WATCHED · NO LOSS COUNTED`, LIMITS names where a loss is not counted, and the record (schema version 2) says where losses are counted (`loss_counted_at`) and where not (`losses_not_counted`). SAVE publishes with `RENAME_NOREPLACE` and syncs the folder, and a failed folder sync is a failed save. START removes abandoned part files, narrowly (§4f, [packetshark/SESSION_RECORD.md](packetshark/SESSION_RECORD.md) §2) | Done, host-tested (§9.20); on Unit B, H-PERSIST passed (§9.21). Schema version 2 and the wording accepted by the owner 2026-12-02. Pull request #204 |
 | Line-rate gate | Unit A at line rate (numbered M10 until 2026-11-18; unnumbered since, owner's decision) | Not started |
 
 Out of scope for PacketShark v0.1 altogether: Wi-Fi monitor mode (the driver does not offer it, §2a), LoRa, any transmit path.
@@ -824,6 +824,21 @@ On the build host (WSL Ubuntu 22.04, GCC 11.4): `make packetshark-test` passes (
 - lint: the save path's syncs and publication, the switches in the test build alone, the sweep through the folder's descriptor.
 
 Nothing was run on Unit A or Unit B.
+
+### 9.21 R3 on Unit B: H-PERSIST (2026-12-02)
+
+R3 (`58d764ab`) was installed on Unit B over R1 with the owner's approval: doors-shell `d53ccc0f`, `pos-capture` `676767ac`. The rollback, `/root/r3/kit-58d764ab/RESTORE.sh`, puts back R1's pair. The test is H-PERSIST of the R2 gate (`docs/hardware/PACKETSHARK_R2_GATE.md`, pull request #203). `pos-capture` ran as the shell runs it: as root, into `/root/Captures`, on its synthetic source. Nothing was captured from a network. Each record was checked against its capture on the unit with `tests/pos_capture_record_test.sh`'s reader and tcpdump.
+
+| Check | Result |
+| --- | --- |
+| SAVE after a loaded capture: 8,000 packets a second, FULL, 12 s, both rings full and turning, one mark | **PASS.** 44,334 packets, 16.9 MB, saved in 1.63 s; record 21 KB, schema 2. Packet count and size match, 76 references with 0 bad, 30,464 expired. tcpdump reads 44,334 frames. Both files 0600, owned by the capture identity, in a 0700 folder |
+| `kill -9` mid-save (FULL) | **PASS.** One 3.7 MB part left (0600, the identity's), and no visible file. The next START kept it, because it was recent ("left 1 part file(s) that are recent or not ours"). Dated 11 minutes back, the following START removed it ("removed 1 abandoned part file(s)") and left the saved pair alone. The log names no file |
+| Power cut during repeated SAVEs | **PASS, 5 of 5.** A stopped FULL capture with full rings was saved again and again, one save every 1.5-2.5 s, the newest two pairs kept. The owner removed power by hand for about 5 s. After each boot: three pairs, all whole: counts, sizes and references matched, and tcpdump read every frame without an error. No record lacked its capture, and no part file was left. The third pair each time was the save published just before the cut (made durable by the folder sync). ext4 replayed its journal on both partitions, with no error |
+| An extra cut while idle (the first loop had ended) | Not counted. The two pairs on disk survived intact |
+
+**What it does not show.** No cut left a part file. A part created in the last moments before a cut did not survive the journal replay. So the sweep of a part left by a power cut was not seen on the unit; the sweep was shown on parts left by `kill -9`. The SAVE timing (1.63 s for 16.9 MB) is for this unit's SD card.
+
+**State left.** R3 installed. `/root/Captures` empty. The test files are in `/root/r3`.
 
 ### 9.6 Integration into master (2026-11-16)
 
