@@ -4689,7 +4689,9 @@ orientations. Hardware: docs/hardware/TERMINAL_POWER_USER_GATE.md (unit A).
 ### 49.6 Terminal 2.0 [ACCEPTED]
 
 **ACCEPTED 2026-12-02** by the owner, on the proposal and its screenshots
-(PR #208), before the hardware pass on Unit A: every point below, and with
+(PR #208); the hardware pass on Unit A and the owner's manual validation
+there followed the same day and passed (`docs/apps/TERMINAL.md`, "On Unit
+A"). Every point below, and with
 them a paste that is always one line, sticky Ctrl and Alt, the palettes and
 FOCUS. **Proposed 2026-12-02** on branch
 `claude/terminal-2-redesign-bdef55`. It **supersedes §49.2** (the session

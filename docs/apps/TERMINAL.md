@@ -16,8 +16,8 @@ and safe paste, palettes, a text size of its own, FOCUS - is described
 under "Terminal 2.0" below: DS §49.6 (ACCEPTED 2026-12-02, superseding
 §49.2 and the placement in §49.3), PR #208. It changes the screen and
 nothing under it: the PTY, the VT screen, the key encoding and the
-session's lifecycle are as they were. Run on Unit A on 2026-12-02 (below);
-the checks that need a finger are still open.
+session's lifecycle are as they were. Validated on Unit A on 2026-12-02
+(below): an injected-input pass, then the owner's manual validation, passed.
 
 ## What it does
 
@@ -196,7 +196,12 @@ as raw controller events), screenshots from the DRM plane.
 | WAVE opens and listens (`pos-wave listen --spectrum`); RIFT opens with its MAP tab | PASS |
 | doors-shell CPU with the Terminal open and idle, cursor blinking | 2.5 % over 10 s |
 
-Not checked - they need a hand or an eye on the unit:
+**Manual validation, 2026-12-02: PASSED** (owner's word), on the same build
+`60cf3890` on Unit A, by hand. Which of the items below were exercised was
+not reported in detail; they are kept as the list of what the injected pass
+could not cover.
+
+Not covered by the injected pass - they need a hand or an eye on the unit:
 
 - Every target under a real finger: the rail's 32 px controls, the 52 px
   keys, the pill, the scrub edge, a long press against the panel's own
