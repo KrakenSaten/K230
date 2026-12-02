@@ -25,7 +25,7 @@ Host-tested only. No unit was touched.
 | **A device's row only listed its packets.** What the capture had observed of that device (the findings naming it) was a search away. | `on_host` |
 | **The summary after STOP was read-only.** Its SEEN, FINDINGS and MARKS lines led nowhere. | R1.1 |
 
-## 2. Navigation (decision)
+## 2. Navigation (decision; accepted by the owner 2026-12-02)
 
 **Three tabs: LIVE, NETWORK and PACKETS, in that order on the screen.**
 
