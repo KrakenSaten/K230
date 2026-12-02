@@ -58,7 +58,7 @@ One JSON object, compact (no whitespace), integers only, keys in a fixed order, 
 | Key | Type | What |
 | --- | --- | --- |
 | `schema` | string | `"doors.packetshark.session"` |
-| `schema_version` | integer | `2` (R3; `1` before: the same keys without coverage's `loss_counted_at` and `losses_not_counted` and the limitation `losses_before_capture_not_counted`; no key changed its meaning) |
+| `schema_version` | integer | `2` (R3, accepted by the owner 2026-12-02; `1` before: the same keys without coverage's `loss_counted_at` and `losses_not_counted` and the limitation `losses_before_capture_not_counted`; no key changed its meaning) |
 | `session` | object | §3.2 |
 | `producer` | object | `program` (`"pos-capture"`), `version`, `build` (`null` when not a plain word), `protocol` (`9`) |
 | `capture` | object | §3.3 |
