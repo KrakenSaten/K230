@@ -187,6 +187,9 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/fleet/ui/fleet_view_mp.c
     ${REPO_DIR}/apps/fleet/ui/fleet_screen_lobby.c
     ${REPO_DIR}/apps/fleet/ui/fleet_screen_chat.c
+    ${REPO_DIR}/apps/fleet/ui/fleet_screen_home.c
+    ${REPO_DIR}/apps/fleet/ui/fleet_art.c
+    ${REPO_DIR}/apps/fleet/ui/fleet_sound.c
     ${REPO_DIR}/apps/radar/radar_app.c
     ${REPO_DIR}/apps/radar/radar_store.c
     ${REPO_DIR}/apps/radar/engine/radar_types.c
@@ -1425,6 +1428,9 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/fleet/ui/fleet_view_mp.c
         ${REPO_DIR}/apps/fleet/ui/fleet_screen_lobby.c
         ${REPO_DIR}/apps/fleet/ui/fleet_screen_chat.c
+        ${REPO_DIR}/apps/fleet/ui/fleet_screen_home.c
+        ${REPO_DIR}/apps/fleet/ui/fleet_art.c
+        ${REPO_DIR}/apps/fleet/ui/fleet_sound.c
         ${REPO_DIR}/apps/fleet/ui/fleet_view.c
         ${REPO_DIR}/apps/fleet/ui/fleet_widgets.c
         ${REPO_DIR}/core/pocketipc/pocketipc.c

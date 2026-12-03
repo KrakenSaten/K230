@@ -3366,6 +3366,15 @@ rotorterror-san-test:
 	$(CC) -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -Iapps/rotorterror -Icore $(ROTOR_TEST_SOURCES) -lm -o out/rotorterror/engine-test-san
 	out/rotorterror/engine-test-san
 
+# Fleet's sound client against the real effects service on ALSA null
+# (docs/apps/POCKETFLEET.md, Sound): started for a cue, released when quiet,
+# never waited for.
+.PHONY: fleet-sound-test
+fleet-sound-test: audio-effects
+	mkdir -p out/fleet
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/fleet/ui -Icore tests/fleet_sound_test.c apps/fleet/ui/fleet_sound.c -o out/fleet/sound-test
+	out/fleet/sound-test $(CURDIR)/tools/audio-effects/pos-audio-effects
+
 .PHONY: relay-nine-test relay-nine-san-test
 relay-nine-test: audio-effects
 	mkdir -p out/relay-nine

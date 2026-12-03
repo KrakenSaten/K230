@@ -105,4 +105,11 @@ void fleet_grid_set_motion(lv_obj_t *grid, int enabled);
  * when motion is off, where the new cell state is already the whole story. */
 void fleet_grid_flash(lv_obj_t *grid, int row, int col);
 
+/* Light the board's frame: the target board while a shot of yours can be
+ * fired, your own waters while fire is coming at them. The turn, said by the
+ * boards themselves. */
+void fleet_grid_set_alert(lv_obj_t *grid, int on);
+/* Whether an effect is still playing on the board. */
+int fleet_grid_busy(lv_obj_t *grid);
+
 #endif

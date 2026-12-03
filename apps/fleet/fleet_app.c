@@ -306,6 +306,7 @@ static void fleet_app_layout(struct fleet_app *app)
     fleet_screen_result_relayout(app, wide);
     fleet_screen_lobby_relayout(app, wide);
     fleet_screen_chat_relayout(app, wide);
+    fleet_screen_home_relayout(app, wide);
 }
 
 /* The frame is the body's content box, so this is the body changing size: the
@@ -340,6 +341,13 @@ void fleet_app_show(struct fleet_app *app, enum fleet_screen screen)
     if (app->current == FLEET_SCREEN_LOBBY && screen != FLEET_SCREEN_LOBBY) {
         fleet_screen_lobby_leave(app);
     }
+    if (app->current == FLEET_SCREEN_HOME && screen != FLEET_SCREEN_HOME) {
+        fleet_screen_home_leave(app);
+    }
+    if (screen != app->current) {
+        /* Armed on one screen, it is not carried to another. */
+        app->replace_armed = 0;
+    }
     for (i = 0; i < FLEET_SCREEN_COUNT; i++) {
         if (app->screen[i]) {
             lv_obj_add_flag(app->screen[i], LV_OBJ_FLAG_HIDDEN);
@@ -352,9 +360,14 @@ void fleet_app_show(struct fleet_app *app, enum fleet_screen screen)
     lv_obj_scroll_to_y(app->frame ? app->frame : app->body, 0, LV_ANIM_OFF);
 
     switch (screen) {
+    case FLEET_SCREEN_HOME:
+        fleet_screen_home_enter(app);
+        fleet_screen_home_refresh(app);
+        pocketos_shell_set_status_hint("NAVAL COMMAND");
+        return;
     case FLEET_SCREEN_COMMAND:
         fleet_screen_command_refresh(app);
-        pocketos_shell_set_status_hint("COMMAND");
+        pocketos_shell_set_status_hint("CUSTOM GAME");
         return;
     case FLEET_SCREEN_DEPLOY:
         fleet_screen_deploy_refresh(app);
@@ -439,6 +452,8 @@ void fleet_app_new_match(struct fleet_app *app)
         return;
     }
     app->mode = FLEET_MODE_SOLO;
+    app->quick = 0;
+    app->replace_armed = 0;
     if (app->storage_ok) {
         fleet_store_clear();
     }
@@ -450,6 +465,227 @@ void fleet_app_new_match(struct fleet_app *app)
     fleet_game_new(&app->game, seed, (enum fleet_difficulty)app->difficulty);
     fleet_screen_deploy_enter(app);
     fleet_app_show(app, FLEET_SCREEN_DEPLOY);
+}
+
+/* ---- Fleet 2.0: one action to a battle ------------------------------------ */
+
+void fleet_app_home(struct fleet_app *app)
+{
+    if (app) {
+        fleet_app_show(app, FLEET_SCREEN_HOME);
+    }
+}
+
+int fleet_app_solo_in_hand(const struct fleet_app *app)
+{
+    return app && app->resumable && !fleet_game_is_over(&app->game);
+}
+
+/* An unfinished match is never replaced by one press. The first arms the key
+ * and says what it would cost; the same key again replaces. Returns 1 when
+ * the caller may go on. */
+static int may_replace(struct fleet_app *app)
+{
+    if (fleet_app_solo_in_hand(app) && !app->replace_armed) {
+        app->replace_armed = 1;
+        return 0;
+    }
+    app->replace_armed = 0;
+    return 1;
+}
+
+int fleet_app_quick_play(struct fleet_app *app)
+{
+    uint32_t seed;
+
+    if (!app) {
+        return 0;
+    }
+    if (!may_replace(app)) {
+        fleet_screen_home_refresh(app);
+        return 0;
+    }
+    app->mode = FLEET_MODE_SOLO;
+    app->quick = 1;
+    if (app->storage_ok) {
+        fleet_store_clear();
+    }
+    app->resumable = 0;
+    /* The terms are fixed - Classic, Officer, the standard board - and read
+     * from nothing the player set before: Quick Play is the same game every
+     * time, on a new seed. The Custom Game selection is left as it stands. */
+    seed = (uint32_t)time(NULL) ^ (uint32_t)lv_tick_get();
+    fleet_game_new(&app->game, seed, FLEET_OFFICER);
+    /* The fleet is set out exactly as RANDOM sets it out on the Deploy
+     * screen, from the same stream, and the match is started exactly as
+     * CONFIRM starts it: one path, with two presses taken out of it. */
+    fleet_screen_deploy_enter(app);
+    fleet_screen_deploy_auto(app);
+    if (fleet_game_start(&app->game) != 0) {
+        /* Cannot happen for this roster; if it did, the player places. */
+        fleet_app_show(app, FLEET_SCREEN_DEPLOY);
+        return 1;
+    }
+    fleet_app_autosave(app);
+    fleet_screen_battle_enter(app);
+    fleet_app_show(app, FLEET_SCREEN_BATTLE);
+    fleet_app_cue(app, FLEET_CUE_KEY);
+    return 1;
+}
+
+int fleet_app_custom_match(struct fleet_app *app)
+{
+    if (!app) {
+        return 0;
+    }
+    if (!may_replace(app)) {
+        fleet_screen_command_refresh(app);
+        return 0;
+    }
+    fleet_app_new_match(app);
+    fleet_app_cue(app, FLEET_CUE_KEY);
+    return 1;
+}
+
+void fleet_app_play_again(struct fleet_app *app)
+{
+    if (!app) {
+        return;
+    }
+    /* The match just finished cleared its own slot: nothing is in hand. */
+    if (app->quick) {
+        fleet_app_quick_play(app);
+    } else {
+        app->difficulty = app->game.difficulty;
+        fleet_app_new_match(app);
+    }
+}
+
+int fleet_app_back(struct fleet_app *app)
+{
+    if (!app) {
+        return 0;
+    }
+    switch (app->current) {
+    case FLEET_SCREEN_HOME:
+        return 0;
+    case FLEET_SCREEN_CHAT:
+        fleet_app_chat_back(app);
+        return 1;
+    case FLEET_SCREEN_DEPLOY:
+        if (app->mode == FLEET_MODE_MULTI) {
+            fleet_app_show(app, FLEET_SCREEN_LOBBY);
+        } else {
+            fleet_app_show(app, FLEET_SCREEN_COMMAND);
+        }
+        return 1;
+    case FLEET_SCREEN_BATTLE:
+        if (app->mode == FLEET_MODE_MULTI) {
+            /* The match goes on; the lobby is where it is resumed or given up. */
+            fleet_app_show(app, FLEET_SCREEN_LOBBY);
+            return 1;
+        }
+        /* Leaving settles a turn in flight and stores it; what is left is a
+         * match to come back to, offered as RESUME. */
+        fleet_app_show(app, FLEET_SCREEN_HOME);
+        if (!fleet_game_is_over(&app->game) && app->game.phase != FLEET_PHASE_DEPLOY) {
+            app->resumable = 1;
+            fleet_screen_home_refresh(app);
+        }
+        return 1;
+    case FLEET_SCREEN_RESULT:
+        if (app->mode == FLEET_MODE_MULTI && app->mp && app->mp->ready &&
+            app->mp->m.phase == FLEET_MP_DONE) {
+            fleet_session_dismiss(app->mp, fleet_app_now(app));
+        }
+        fleet_app_show(app, FLEET_SCREEN_HOME);
+        return 1;
+    case FLEET_SCREEN_LOBBY:
+        app->mp_forfeit_armed = 0;
+        fleet_app_show(app, FLEET_SCREEN_HOME);
+        return 1;
+    default:
+        fleet_app_show(app, FLEET_SCREEN_HOME);
+        return 1;
+    }
+}
+
+/* ---- sound and the two preferences ----------------------------------------- */
+
+void fleet_app_cue(struct fleet_app *app, enum fleet_cue cue)
+{
+    if (app) {
+        fleet_sound_play(&app->sound, cue);
+    }
+}
+
+void fleet_app_cue_after(struct fleet_app *app, enum fleet_cue cue, unsigned delay_ms)
+{
+    if (app) {
+        fleet_sound_play_after(&app->sound, cue, delay_ms);
+    }
+}
+
+void fleet_app_cue_shot(struct fleet_app *app, enum fleet_shot_result result)
+{
+    /* When the picture's shell lands (fleet_grid.c, FX_FLIGHT_MS); at once
+     * where nothing is animated. */
+    unsigned delay = app && !app->reduced_motion ? 240u : 0u;
+
+    switch (result) {
+    case FLEET_SHOT_MISS:
+        fleet_app_cue_after(app, FLEET_CUE_SPLASH, delay);
+        break;
+    case FLEET_SHOT_HIT:
+        fleet_app_cue_after(app, FLEET_CUE_HIT, delay);
+        break;
+    case FLEET_SHOT_SUNK:
+        fleet_app_cue_after(app, FLEET_CUE_SUNK, delay);
+        break;
+    default:
+        break;
+    }
+}
+
+static void store_prefs(struct fleet_app *app)
+{
+    if (app->storage_ok && fleet_store_prefs_save(&app->prefs) != 0) {
+        /* A preference lost is not worth a word on the screen: it holds for
+         * the session and is asked again next time. */
+        LOG_WARN("fleet: cannot write preferences under %s", fleet_store_dir());
+    }
+}
+
+void fleet_app_set_sound(struct fleet_app *app, int on)
+{
+    if (!app) {
+        return;
+    }
+    app->prefs.sound = (uint8_t)(on != 0);
+    fleet_sound_set_enabled(&app->sound, on);
+    store_prefs(app);
+    if (on) {
+        fleet_app_cue(app, FLEET_CUE_TURN);
+    }
+}
+
+void fleet_app_set_auto_deploy(struct fleet_app *app, int on)
+{
+    if (!app) {
+        return;
+    }
+    app->prefs.auto_deploy = (uint8_t)(on != 0);
+    store_prefs(app);
+}
+
+/* Sound's poll, on its own timer so that neither a frame nor a packet waits
+ * for it; it does no I/O that can block (fleet_sound.c). */
+static void on_tick(lv_timer_t *t)
+{
+    struct fleet_app *app = lv_timer_get_user_data(t);
+
+    fleet_sound_poll(&app->sound, pocketos_shell_volume_effective(),
+                     pocketos_shell_app_in_front() ? 1 : 0);
 }
 
 /* ---- development aid --------------------------------------------------- */
@@ -493,6 +729,32 @@ static void debug_open(struct fleet_app *app)
         return;
     }
     if (fleet_mp_debug(app, want)) {
+        return;
+    }
+    if (strcmp(want, "command") == 0) {
+        fleet_app_show(app, FLEET_SCREEN_COMMAND);
+        return;
+    }
+    if (strcmp(want, "quick") == 0) {
+        /* The real path, from the real key's function: one call, a battle. */
+        fleet_app_quick_play(app);
+        return;
+    }
+    if (strcmp(want, "defeat") == 0) {
+        /* The opponent sinks everything: the other ending, for its picture. */
+        struct fleet_board *own;
+
+        debug_start_match(app);
+        fleet_game_start(&app->game);
+        own = &app->game.board[FLEET_SIDE_PLAYER];
+        app->game.phase = FLEET_PHASE_OPPONENT;
+        for (i = 0; i < FLEET_CELLS && !fleet_game_is_over(&app->game); i++) {
+            if (own->ship_at[i] != FLEET_NO_SHIP) {
+                app->game.phase = FLEET_PHASE_OPPONENT;
+                fleet_game_fire(&app->game, FLEET_SIDE_OPPONENT, i / FLEET_GRID, i % FLEET_GRID, NULL);
+            }
+        }
+        fleet_app_show(app, FLEET_SCREEN_RESULT);
         return;
     }
     if (strcmp(want, "deploy") == 0) {
@@ -559,6 +821,14 @@ static void *fleet_create(lv_obj_t *root)
     app->difficulty = FLEET_OFFICER;
     app->storage_ok = 1;
     app->reduced_motion = (uint8_t)(pocketos_shell_reduced_motion() != 0);
+    app->quick = 1;
+    /* The preferences never delay or prevent opening: unreadable is default. */
+    if (fleet_store_prefs_load(&app->prefs) < 0) {
+        LOG_WARN("fleet: preferences under %s cannot be read, using the defaults",
+                 fleet_store_dir());
+    }
+    fleet_sound_init(&app->sound);
+    fleet_sound_set_enabled(&app->sound, app->prefs.sound);
     /* A match exists from the start so every screen has something to read. */
     fleet_game_new(&app->game, 1u, (enum fleet_difficulty)app->difficulty);
     /* Appearance of a stored match must never delay or prevent the app from
@@ -587,6 +857,9 @@ static void *fleet_create(lv_obj_t *root)
      * what the layout itself put there. */
     app->frame = lv_obj_create(root);
     lv_obj_remove_style_all(app->frame);
+    /* The sonar room's ground: true black, which on this panel is pixels
+     * switched off (DS §1, §63.2). */
+    pos_style_add(app->frame, POS_STYLE_FLEET_SCENE, 0);
     lv_obj_set_size(app->frame, LV_PCT(100), LV_PCT(100));
     lv_obj_set_flex_flow(app->frame, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(app->frame, LV_DIR_VER);
@@ -608,13 +881,16 @@ static void *fleet_create(lv_obj_t *root)
     app->screen[FLEET_SCREEN_LOBBY] = fleet_screen_lobby_create(app, app->frame);
     fleet_app_hold_type(app);
     app->screen[FLEET_SCREEN_CHAT] = fleet_screen_chat_create(app, app->frame);
+    fleet_app_hold_type(app);
+    app->screen[FLEET_SCREEN_HOME] = fleet_screen_home_create(app, app->frame);
     /* Multiplayer is made available, not started: this reads the saved match
      * file and nothing else. */
     fleet_mp_create(app);
     fleet_screen_deploy_enter(app);
     /* Before the first layout pass, which measures what it lays out. */
     fleet_app_hold_type(app);
-    fleet_app_show(app, FLEET_SCREEN_COMMAND);
+    app->tick = lv_timer_create(on_tick, 50, app);
+    fleet_app_show(app, FLEET_SCREEN_HOME);
     debug_open(app);
     return app;
 }
@@ -629,6 +905,14 @@ static void fleet_destroy(void *priv)
     /* Settle a paced turn and stop every timer before the objects they refer
      * to go away with the shell's root. */
     fleet_screen_battle_leave(app);
+    fleet_screen_home_leave(app);
+    if (app->tick) {
+        lv_timer_delete(app->tick);
+        app->tick = NULL;
+    }
+    /* The effects service goes with the app: bounded, and it holds nothing
+     * of the match (fleet_sound.c). */
+    fleet_sound_destroy(&app->sound);
     if (app->current == FLEET_SCREEN_CHAT) {
         /* The keyboard is the shell's; it must not outlive the field. */
         fleet_screen_chat_leave(app);
@@ -653,7 +937,13 @@ static void fleet_destroy(void *priv)
     free(app->result);
     free(app->lobby);
     free(app->chat);
+    free(app->home);
     free(app);
+}
+
+static int fleet_back(void *priv)
+{
+    return fleet_app_back(priv);
 }
 
 LV_IMAGE_DECLARE(pos_app_icon_fleet);
@@ -675,4 +965,9 @@ const struct pocketos_app app_fleet = {
      * to the cells alone (tests/fleet_app_test.c). COMMAND and the turn
      * status go to the header, where the shell shows the hint under NONE. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The header's slab and the Back action go one level back inside Fleet -
+     * from a board or the lobby to the start screen - and only from the
+     * start screen home (DS §63.1). Appended fields: the API version stays. */
+    .back = fleet_back,
+    .back_slab_in_app = true,
 };

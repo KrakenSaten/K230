@@ -105,4 +105,22 @@ int fleet_store_match_stale(enum fleet_store_transport t);
  * it could not be written (or there is no save to mark). */
 int fleet_store_match_set_stale(enum fleet_store_transport t, int stale);
 
+/* ---- preferences: prefs.v1 ---------------------------------------------------
+ *
+ * The two things Fleet remembers about how the player likes to play: whether
+ * its sound effects are on, and whether a multiplayer fleet is set out for
+ * them. Text, one key=0|1 a line. Nothing in a match depends on it: a file
+ * that is missing, unreadable or from another build is the defaults, and a
+ * write that fails loses nothing but the preference. QUICK PLAY reads none
+ * of it but the sound. */
+#define FLEET_STORE_PREFS_FILE "prefs.v1"
+struct fleet_prefs {
+    uint8_t sound;          /* sound effects, when the system's volume allows */
+    uint8_t auto_deploy;    /* multiplayer: the fleet is set out at random */
+};
+void fleet_store_prefs_defaults(struct fleet_prefs *p);
+/* 0 read, 1 none stored, -1 unreadable; p holds the defaults unless 0. */
+int fleet_store_prefs_load(struct fleet_prefs *p);
+int fleet_store_prefs_save(const struct fleet_prefs *p);
+
 #endif

@@ -13,6 +13,8 @@
 #define POCKETFLEET_APP_H
 
 #include "engine/fleet_rules.h"
+#include "engine/fleet_store.h"
+#include "ui/fleet_sound.h"
 
 #include "lvgl.h"
 #include "pocketui.h"
@@ -29,6 +31,11 @@ enum fleet_screen {
     FLEET_SCREEN_LOBBY,
     /* Multiplayer: the chat with the opponent, from Battle or Result. */
     FLEET_SCREEN_CHAT,
+    /* Fleet 2.0: the start screen - QUICK PLAY, MULTIPLAYER, RESUME, CUSTOM
+     * GAME and the settings (DS §63.1). Last again, so every screen before it
+     * keeps its place; it is the one the app opens on. Command is what
+     * CUSTOM GAME leads to. */
+    FLEET_SCREEN_HOME,
     FLEET_SCREEN_COUNT
 };
 
@@ -45,6 +52,7 @@ struct fleet_battle_ui;
 struct fleet_result_ui;
 struct fleet_lobby_ui;
 struct fleet_chat_ui;
+struct fleet_home_ui;
 struct fleet_session;
 struct fleet_link;
 
@@ -119,6 +127,25 @@ struct fleet_app {
     struct fleet_result_ui *result;
     struct fleet_lobby_ui *lobby;
     struct fleet_chat_ui *chat;
+    struct fleet_home_ui *home;
+
+    /* ---- Fleet 2.0 --------------------------------------------------------- */
+    /* What the player keeps: sound, and whether a multiplayer fleet is set
+     * out for them (fleet_store.h). QUICK PLAY reads neither of a match's
+     * terms from here: those are fixed. */
+    struct fleet_prefs prefs;
+    struct fleet_sound sound;
+    lv_timer_t *tick;                         /* sound's poll, and nothing else */
+    /* The match in play was begun by QUICK PLAY (or resumed as one cannot be
+     * told): PLAY AGAIN then starts another the same way. */
+    uint8_t quick;
+    /* A new single-player match was asked for over one that is not finished:
+     * the next press of the same key replaces it. Any other key disarms. */
+    uint8_t replace_armed;
+    uint32_t mp_invite_sid;                   /* the invitation already announced */
+    uint8_t mp_my_turn;                       /* as last announced */
+    uint8_t mp_over_cued;                     /* the match's end has been sounded */
+    lv_timer_t *mp_finish;                    /* the Result, after the last shot lands */
 
     /* ---- multiplayer (fleet_mp.c) ---------------------------------------- */
     uint8_t mode;                             /* enum fleet_mode */
@@ -313,5 +340,56 @@ struct fleet_board *fleet_app_deploy_board(struct fleet_app *app);
  * size too. Called when the app is built, on every screen change and after
  * every refresh; at Small it changes nothing. */
 void fleet_app_hold_type(struct fleet_app *app);
+
+/* ---- Fleet 2.0 (docs/apps/POCKETFLEET.md, "Fleet 2.0") ----------------------- */
+
+lv_obj_t *fleet_screen_home_create(struct fleet_app *app, lv_obj_t *parent);
+void fleet_screen_home_refresh(struct fleet_app *app);
+void fleet_screen_home_relayout(struct fleet_app *app, int wide);
+/* The start screen's picture moves only while it is the screen on show. */
+void fleet_screen_home_enter(struct fleet_app *app);
+void fleet_screen_home_leave(struct fleet_app *app);
+
+/* The start screen. */
+void fleet_app_home(struct fleet_app *app);
+/* One action to a playable battle: Classic rules, Officer, the fleet set out
+ * at random, straight to the board. Depends on no earlier setting. With an
+ * unfinished single-player match in hand it does not start: it arms, and
+ * returns 0; the second call replaces that match. Returns 1 when the battle
+ * was started. */
+int fleet_app_quick_play(struct fleet_app *app);
+/* Whether an unfinished single-player match would be lost by starting
+ * another: one stored and offered, or one in play now. */
+int fleet_app_solo_in_hand(const struct fleet_app *app);
+/* The same guard for CUSTOM GAME's DEPLOY FLEET: 1 when it went on to
+ * deployment, 0 when it armed instead. */
+int fleet_app_custom_match(struct fleet_app *app);
+/* After a finished single-player match: another, begun the way that one was. */
+void fleet_app_play_again(struct fleet_app *app);
+/* One level back, as the header's slab and the Back action ask it: 1 when
+ * the app went back, 0 on the start screen. */
+int fleet_app_back(struct fleet_app *app);
+
+/* Sound (ui/fleet_sound.h). A cue is asked for and forgotten: whether it was
+ * heard is not the game's business. */
+void fleet_app_cue(struct fleet_app *app, enum fleet_cue cue);
+void fleet_app_cue_after(struct fleet_app *app, enum fleet_cue cue, unsigned delay_ms);
+/* The cue for a shot's result, timed to the picture's impact. */
+void fleet_app_cue_shot(struct fleet_app *app, enum fleet_shot_result result);
+/* The two preferences, set and stored. */
+void fleet_app_set_sound(struct fleet_app *app, int on);
+void fleet_app_set_auto_deploy(struct fleet_app *app, int on);
+
+/* Deploy's RANDOM, as a call: every ship set out afresh from the screen's own
+ * stream (the match seed's in single player, the OS's in multiplayer). */
+void fleet_screen_deploy_auto(struct fleet_app *app);
+/* Multiplayer, the match has reached deployment. With automatic deployment
+ * chosen the fleet is set out from fresh OS entropy and committed through the
+ * session exactly as CONFIRM does, and the board is shown; otherwise, or if
+ * the commit is refused, the Deploy screen is. */
+void fleet_app_mp_deploy(struct fleet_app *app);
+/* Invite the opponent of the finished match again: the ordinary invitation,
+ * to the same identity. Returns 0 when it went out. */
+int fleet_app_mp_rematch(struct fleet_app *app);
 
 #endif

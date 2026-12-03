@@ -7,9 +7,12 @@
 void audio_effects_init(struct audio_effects *m)
 {
     memset(m,0,sizeof(*m));const unsigned duration[]={10080,4800,2400,14400,14400,8640,19200,7200,19200,19200,
-        2400,14400,19200,12000,9600,19200,18432};
+        2400,14400,19200,12000,9600,19200,18432,
+        /* Fleet (17-26): key, invitation, your turn, aim, gun, splash, hit, sunk, won, lost. */
+        1680,19200,16800,1200,13440,19200,19200,19200,19200,19200};
     for(unsigned k=0;k<AUDIO_EFFECT_KINDS;k++){
         m->length[k]=duration[k];uint32_t seed=0x52454c41u+k*117;
+        double lp=0;
         for(unsigned i=0;i<duration[k];i++){
             seed=seed*1664525u+1013904223u;double noise=((int)(seed>>16)-32768)/32768.0,t=i/48000.0;
             double env=1-(double)i/duration[k],v=0;
@@ -32,6 +35,18 @@ void audio_effects_init(struct audio_effects *m)
              * Their low gain leaves room for the combat transients. */
             if(k==15)v=(sin(t*6.283185307*62)*.09+noise*.04)*(.35+.65*pow(.5+.5*sin(t*6.283185307*26),4))*sin(3.141592653589793*i/duration[k]);
             if(k==16){static const double note[]={164.81,196.00,246.94,293.66};double local=(i%4608)/48000.0;v=(sin(t*6.283185307*note[i/4608])*.12+sin(t*6.283185307*note[i/4608]*2)*.03)*exp(-local*28)*env;}
+            /* Fleet's sonar room: pings for people, weight for guns, water
+             * as low-passed noise. Quiet beside the combat games' bank. */
+            if(k==17)v=(sin(t*6.283185307*1480)*.30+noise*.10)*exp(-t*150);
+            if(k==18){double u=i<8400?t:t-.175;v=(sin(u*6.283185307*(i<8400?988:1319))*.36+sin(u*6.283185307*(i<8400?1976:2637))*.08)*exp(-u*13)*(env<.2?env*5:1);}
+            if(k==19){double u=i<7200?t:t-.15;v=sin(u*6.283185307*1175)*(i<7200?.40:.13)*exp(-u*16)*(env<.2?env*5:1);}
+            if(k==20)v=sin(t*6.283185307*1860)*.22*exp(-t*190);
+            if(k==21)v=(noise*.50*exp(-t*38)+sin(6.283185307*(120*t-150*t*t))*.55*exp(-t*17))*(env<.15?env/.15:1);
+            if(k==22){lp+=(noise-lp)*.10;double sw=t<.05?t/.05:exp(-(t-.05)*10);v=(lp*1.55+noise*.07)*sw*(env<.2?env*5:1);}
+            if(k==23){lp+=(noise-lp)*.30;v=(lp*.62*exp(-t*13)+sin(6.283185307*(96*t-80*t*t))*.42*exp(-t*9)+sin(t*6.283185307*587)*.10*exp(-t*26))*(env<.2?env*5:1);}
+            if(k==24){lp+=(noise-lp)*.05;v=(sin(6.283185307*(170*t-150*t*t))*.42+lp*1.3+sin(t*6.283185307*(700+900*t))*.06*(sin(t*6.283185307*17)>0))*sin(3.141592653589793*i/duration[k]);}
+            if(k==25){static const double n3[]={523.25,659.25,783.99,1046.50};unsigned q=i/4800;double u=(i%4800)/48000.0;v=(sin(t*6.283185307*n3[q])*.30+sin(t*6.283185307*n3[q]*2)*.07)*(q==3?exp(-u*7):exp(-u*14))*(env<.15?env/.15:1);}
+            if(k==26){static const double n4[]={392.00,311.13,233.08,155.56};unsigned q=i/4800;double u=(i%4800)/48000.0;v=(sin(t*6.283185307*n4[q])*.32+sin(t*6.283185307*n4[q]*.5)*.12)*exp(-u*(q==3?6:11))*(env<.15?env/.15:1);}
             double attack=i<96?i/96.0:1;m->bank[k][i]=(int16_t)(v*attack*6500);
         }
     }

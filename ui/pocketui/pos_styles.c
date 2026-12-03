@@ -132,6 +132,11 @@ lv_color_t pos_game_color(enum pos_game_ink ink)
     return lv_color_hex(palette[ink>=0&&ink<POS_GAME_INK_COUNT?ink:POS_GAME_TEXT]);
 }
 
+lv_color_t pos_fleet_ink(enum pos_fleet_ink ink)
+{
+    return lv_color_hex(pos_fleet_rgb(ink));
+}
+
 uint32_t pos_cards_rgb(enum pos_cards_ink ink)
 {
     static const uint32_t palette[POS_CARDS_INK_COUNT] = {
@@ -1480,6 +1485,114 @@ static void fill_styles(void)
 
     /* The Kestrel's cockpit palette belongs to the game's artwork, as Relay
      * Nine's does. All interface type retains the shared size preferences. */
+    /* Fleet's sonar room (DS §63): colour over the system roles' geometry. */
+    s = &styles[POS_STYLE_FLEET_SCENE];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_ABYSS));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT));
+    s = &styles[POS_STYLE_FLEET_PANEL];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_PANEL));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_radius(s, 10);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT));
+    s = &styles[POS_STYLE_FLEET_CAPTION];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_ABYSS));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_BRASS));
+    s = &styles[POS_STYLE_FLEET_TEXT];
+    reset(s);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT));
+    s = &styles[POS_STYLE_FLEET_TEXT_DIM];
+    reset(s);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT_DIM));
+    s = &styles[POS_STYLE_FLEET_TEXT_SONAR];
+    reset(s);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_SONAR));
+    s = &styles[POS_STYLE_FLEET_TEXT_BRASS];
+    reset(s);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_BRASS));
+    s = &styles[POS_STYLE_FLEET_TEXT_EMBER];
+    reset(s);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_FIRE));
+    s = &styles[POS_STYLE_FLEET_TEXT_INK];
+    reset(s);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_ABYSS));
+    s = &styles[POS_STYLE_FLEET_BUTTON];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_PANEL_HI));
+    /* Flat, said outright: this role is also laid over the brass key to step
+     * it down (the start screen's QUICK PLAY under RESUME), and must not
+     * inherit that key's gradient. */
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_SEA_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 10);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT));
+    s = &styles[POS_STYLE_FLEET_BUTTON_PRIMARY];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_BRASS));
+    lv_style_set_bg_grad_color(s, pos_fleet_ink(POS_FLEET_BRASS_LO));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_VER);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_FLAME));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 10);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_ABYSS));
+    s = &styles[POS_STYLE_FLEET_BUTTON_FIRE];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_FIRE));
+    lv_style_set_bg_grad_color(s, pos_fleet_ink(POS_FLEET_EMBER));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_VER);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_FLAME));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 10);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_ABYSS));
+    s = &styles[POS_STYLE_FLEET_BUTTON_PRESSED];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_SEA_LIT));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_SONAR));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT));
+    s = &styles[POS_STYLE_FLEET_BUTTON_DISABLED];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_PANEL));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 10);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_STEEL_LO));
+    s = &styles[POS_STYLE_FLEET_SELECTED];
+    reset(s);
+    lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_SONAR_DIM));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_SONAR));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_text_color(s, pos_fleet_ink(POS_FLEET_TEXT));
+    s = &styles[POS_STYLE_FLEET_DIVIDER];
+    reset(s);
+    lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_border_side(s, LV_BORDER_SIDE_BOTTOM);
+
     s = &styles[POS_STYLE_ROTOR_BACKDROP];
     reset(s);
     lv_style_set_bg_color(s, lv_color_hex(0x111b35));

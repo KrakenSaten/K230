@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#define AUDIO_EFFECT_KINDS 17
+#define AUDIO_EFFECT_KINDS 27
 #define AUDIO_EFFECT_ROTOR_GUN 10
 #define AUDIO_EFFECT_ROTOR_LAUNCH 11
 #define AUDIO_EFFECT_ROTOR_BOOM 12
@@ -14,6 +14,18 @@
 #define AUDIO_EFFECT_ROTOR_SHIELD 14
 #define AUDIO_EFFECT_ROTOR_MOTOR 15
 #define AUDIO_EFFECT_ROTOR_MUSIC 16
+/* Fleet (docs/apps/POCKETFLEET.md, Sound): stable wire IDs, appended. */
+#define AUDIO_EFFECT_FLEET_KEY 17
+#define AUDIO_EFFECT_FLEET_INVITE 18
+#define AUDIO_EFFECT_FLEET_TURN 19
+#define AUDIO_EFFECT_FLEET_AIM 20
+#define AUDIO_EFFECT_FLEET_GUN 21
+#define AUDIO_EFFECT_FLEET_SPLASH 22
+#define AUDIO_EFFECT_FLEET_HIT 23
+#define AUDIO_EFFECT_FLEET_SUNK 24
+#define AUDIO_EFFECT_FLEET_WON 25
+#define AUDIO_EFFECT_FLEET_LOST 26
+#define AUDIO_EFFECT_FLEET_COUNT 10
 #define AUDIO_EFFECT_FRAMES 19200
 struct audio_effects { int16_t bank[AUDIO_EFFECT_KINDS][AUDIO_EFFECT_FRAMES]; unsigned length[AUDIO_EFFECT_KINDS]; struct {unsigned kind,at;bool active;} voice[4];unsigned dropped,played; };
 void audio_effects_init(struct audio_effects *m);

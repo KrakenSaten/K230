@@ -323,3 +323,71 @@ int fleet_store_match_load_for(enum fleet_store_transport t, uint8_t *buf, size_
     fclose(f);
     return (int)got;
 }
+
+/* ---- preferences -------------------------------------------------------- */
+
+void fleet_store_prefs_defaults(struct fleet_prefs *p)
+{
+    if (p) {
+        p->sound = 1;
+        p->auto_deploy = 1;
+    }
+}
+
+int fleet_store_prefs_load(struct fleet_prefs *p)
+{
+    char path[sizeof(path_buf)];
+    char line[64];
+    FILE *f;
+
+    if (!p) {
+        return -1;
+    }
+    fleet_store_prefs_defaults(p);
+    snprintf(path, sizeof(path), "%s/%s", fleet_store_dir(), FLEET_STORE_PREFS_FILE);
+    f = fopen(path, "r");
+    if (!f) {
+        return errno == ENOENT ? 1 : -1;
+    }
+    /* key=0|1 lines. A line this build does not know is another build's and
+     * is skipped; a value that is neither is the default. */
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "sound=", 6) == 0 && (line[6] == '0' || line[6] == '1')) {
+            p->sound = (uint8_t)(line[6] == '1');
+        } else if (strncmp(line, "auto_deploy=", 12) == 0 && (line[12] == '0' || line[12] == '1')) {
+            p->auto_deploy = (uint8_t)(line[12] == '1');
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+int fleet_store_prefs_save(const struct fleet_prefs *p)
+{
+    char path[sizeof(path_buf)];
+    char tmp[sizeof(path_buf) + 8];
+    FILE *f;
+
+    if (!p) {
+        return -1;
+    }
+    make_dirs(fleet_store_dir());
+    snprintf(path, sizeof(path), "%s/%s", fleet_store_dir(), FLEET_STORE_PREFS_FILE);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    f = fopen(tmp, "w");
+    if (!f) {
+        return -1;
+    }
+    if (fprintf(f, "sound=%d\nauto_deploy=%d\n", p->sound ? 1 : 0, p->auto_deploy ? 1 : 0) < 0 ||
+        fflush(f) != 0) {
+        fclose(f);
+        unlink(tmp);
+        return -1;
+    }
+    fclose(f);
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}

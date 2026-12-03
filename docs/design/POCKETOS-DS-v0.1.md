@@ -6059,3 +6059,178 @@ pause and the way out - keeps to the safe area. Back leaves it first.
 3. The visible name `RetroAmp` on the launcher (the id stays `mp3`).
 4. Resume: the folder of the track last played comes back before the
    folder last shown (`docs/apps/RETROAMP.md`, Remembered).
+
+## 63. Amendment AT — Fleet 2.0 [ACCEPTED]
+
+**Accepted by the product owner, 2026-12-03,** with PR 210: all five
+decisions of §63.7, as built. The first acceptance was given on host
+evidence, with the motion timings of §63.4 provisional. The same day the
+build was installed on Unit A (`e5c192dc`), the owner played a round of
+Fleet 2.0 on it and accepted the result; with that the timings stand as
+built and this amendment is final. What that round covered beyond the
+owner's word that it was played and accepted is not recorded, and §63.6
+keeps what was checked apart from what was not.
+
+It adds to §28 (Fleet in landscape) and §46.4 (Fleet's held type), both of
+which stand: the two shapes, the cell rule, the board's geometry,
+aim-then-confirm, the four nudges and the no-scroll rule of §28.6 are
+exactly as accepted, and are still held by `tests/fleet_app_test.c` and
+`tests/fleet_lint.sh`. Nothing is renumbered. The app is described in
+`docs/apps/POCKETFLEET.md`, "Fleet 2.0".
+
+**Why.** Fleet is the one game with working multiplayer and looked like the
+settings page it was built from: panels of text round a grid of squares, a
+form to fill in before a first shot, and no sound. This amendment says what
+making it a game costs the system.
+
+### 63.1 A start screen, and one action to a battle
+
+- Fleet opens on a **start screen**: a picture, then RESUME BATTLE (only
+  with an unfinished single-player match), QUICK PLAY, MULTIPLAYER, CUSTOM
+  GAME and SETTINGS (two keys: sound; who sets out a multiplayer fleet). The
+  whole screen is on the display in both shapes; nothing on it scrolls.
+- **QUICK PLAY is one press to a playable board** on fixed terms (Classic,
+  Officer, the fleet set out at random). It reads no earlier setting.
+- **CUSTOM GAME** is the Command screen of §28.3, unchanged in what it
+  offers: the level, the roster, manual deployment, both transports.
+- **Never replaced by one press.** A key that would replace an unfinished
+  match arms first - it turns to FIRE's colour, names what would be lost -
+  and acts on the second press; any other key disarms. RESUME stands above
+  it. This is the two-press rule the power actions and FORFEIT already use.
+- **Back is one level**: from a board, the lobby, Custom Game or
+  a result to the start screen; from the start screen, home. Fleet declares
+  `back` and `back_slab_in_app`.
+
+### 63.2 An authored look: Fleet's inks
+
+Fleet no longer takes its colours from the Doors theme. Its boards, plates
+and keys are drawn from **24 game inks** (`enum pos_fleet_ink`,
+`pos_fleet_ink()`; §61.1), the same in every theme, Neon included:
+
+| | |
+| --- | --- |
+| ground | `ABYSS` - true black: on this panel, pixels switched off (§1) |
+| water | `DEEP`, `SEA`, `SEA_LIT`, `SEA_LINE` |
+| yours | `SONAR`, `SONAR_DIM` - the sweep, the reticle, ready, chosen |
+| theirs | `FIRE`, `FLAME`, `EMBER`, `EMBER_DIM` - a hit, incoming fire, a ship lost |
+| steel | `STEEL`, `STEEL_HI`, `STEEL_LO`, `DECK`, `SMOKE`, `FOAM` |
+| the one way on | `BRASS`, `BRASS_LO` - titles, and the primary key |
+| plates and type | `PANEL`, `PANEL_HI`, `PANEL_LINE`, `TEXT`, `TEXT_DIM` |
+
+- Outdoor lifts what is lit and leaves the grounds; Night dims everything
+  to 55 % and warms what is lit. The grounds are not warmed: a near-black
+  warmed is a grey.
+- Sixteen roles, `POS_STYLE_FLEET_*`, carry the inks onto LVGL objects.
+  Each is **colour only** and is added over the system role that gives the
+  object its type and geometry (a Fleet key is still §9's 64 px button), so
+  §46.4's held type and every measured size are untouched.
+- §2 holds: no state is a colour alone. A miss is a ring and a point, a hit
+  a four-pointed burst, a ship sunk a cross (and her wreck), the aimed
+  square brackets and hairlines, whose turn it is a caption in words and a
+  lit frame.
+- The contrast floor for every pair drawn is held by
+  `tests/fleet_theme_test.c` in the three modes.
+- The shell's header over Fleet stays the theme's. Under a light or a
+  coloured theme the app's body is black below it, as RetroAmp's is (§62.1).
+
+### 63.3 Drawn, not stored
+
+The hulls, the marks, the effects and the scope are drawn at run time from
+rectangles, triangles and lines (`apps/fleet/ui/fleet_art.c`): no image
+asset was added and the image does not grow by art. A hull is described
+once along its length and across its beam and drawn into whatever box its
+squares make, so it is correct at 48 x 48, 51 x 40 and 20 x 20.
+
+### 63.4 Motion
+
+As §12: never blocking, and absent under reduced motion. One timer a board
+on show (66 ms), none on a board that is not. A shot is a 240 ms flight and
+a 620 ms impact; the opponent's reply is paced 900 ms after it; the last
+shot of a match is seen to land (1250 ms) before Result. Under reduced
+motion every one of these is an instant change of state. These are the
+values as built, accepted by the owner after a round played on Unit A
+(63.7, 5). They were judged by eye in play; no frame rate or load was
+measured.
+
+### 63.5 Sound
+
+- Ten cues, through the foreground effects service of ADR-014: ten entries
+  (ids 17-26) appended to its bank. Fleet opens no device and adds no
+  service; volume, mute, the peak ceiling and route recovery are the
+  platform's.
+- **Fleet does not hold the audio.** The service is started for a cue and
+  released 2.5 s after the last, so the audio lock is free between turns.
+  Busy, muted, covered or absent, a cue is dropped at once and nothing
+  waits.
+- A switch of its own (SETTINGS, on by default). No music. No microphone.
+- Cues follow the match, not the network: once an invitation, once a ply,
+  once a turn.
+
+### 63.6 Validation
+
+**On the host** (counts in PR 210):
+
+- `fleet_app_test` at Small, Medium and Large; `fleet_theme_test`; the
+  native engine, protocol, match, session, simulator and view tests;
+  `fleet_lint`; `style_lint`; `fleet_shell_test.sh`; `make
+  fleet-sound-test` against the real effects service on ALSA null; the
+  riscv64 cross-build of the shell and `pos-audio-effects`.
+- Pictures of every screen in both orientations: `docs/design/shots/fleet2`.
+- Against an unchanged master peer, over two real `peerd` processes in
+  network namespaces (`tests/fleet_compat_e2e.py`, 2026-12-03, master
+  `f2343cd9`): the Fleet 2.0 app, pressing its own keys, invited master's
+  headless player, deployed and committed automatically, played a whole
+  match, pressed REMATCH and played a second; then was invited by master,
+  accepted and played a third. 29 checks, no failure: every match ended on
+  both sides with one win and one loss, both fleets verified, no violation,
+  no resync, the same number of plies (145, 109, 150). No defect was found
+  and nothing was changed for it.
+
+**On Unit A, 2026-12-03** (build `e5c192dc`: the shell and the matching
+`pos-audio-effects`; nothing else on the unit changed):
+
+- A startup check over the serial console: the shell reported its build,
+  the services were running, Fleet opened to its start screen and the
+  unit's own screen capture showed it drawn, a single-player save already
+  on the unit was byte-identical afterwards and was offered as RESUME, no
+  error was logged. That first start found one defect - with a save
+  waiting, QUICK PLAY under RESUME kept the brass key's gradient and the
+  SETTINGS caption was cut in landscape - which was fixed (`e5c192dc`) and
+  reinstalled.
+- **The owner played one round of Fleet 2.0 on the unit and accepted the
+  result.** This is the practical acceptance of the look, the start, the
+  motion and the sound as the owner met them in that round. It is the
+  owner's judgement; no item-by-item record of it exists.
+
+**Not performed** - none of these is to be read as passed:
+
+- two units playing each other, over LoRa or the local network: the
+  invitation, automatic deployment on both sides, a match, REMATCH, a link
+  lost and found, and a Fleet 2.0 unit against one still on an earlier
+  Fleet (the host check above is the local network's path with a headless
+  master player; LoRa, with meshcored and the airtime governor's real
+  waits, was in none of it);
+- measurements: frame rate and CPU load of the boards' timers, and how long
+  the effects service takes to start (a cue is dropped past 0.7 s);
+- sound beside another audio owner (RetroAmp, Recorder, Wave, Video) on the
+  unit - verified only against a second effects client on the host;
+- portrait, Night, Outdoor and reduced motion on a unit, unless the owner's
+  round happened to include them;
+- the kit's rollback script, which has not been run.
+
+### 63.7 Decided by the owner (2026-12-03: all five accepted)
+
+1. **Accepted.** Fleet has a look of its own, outside the theme (63.2) - as
+   the card table, the Terminal's palettes and RetroAmp have.
+2. **Accepted.** The app opens on the start screen, with QUICK PLAY, and
+   Command is CUSTOM GAME (63.1).
+3. **Accepted.** Automatic deployment is the multiplayer default, with the
+   choice on the lobby (63.1; `docs/apps/FLEET_MULTIPLAYER.md`, "Fleet
+   2.0").
+4. **Accepted.** All ten sound effects, on by default and under the
+   system's volume and mute, through the effects service and released
+   between turns (63.5) - ten more entries in the bank that Relay Nine and
+   RotorTerror share.
+5. **Accepted.** The animations and the timings of 63.4, as built -
+   provisionally on host evidence, and finally after the owner's round on
+   Unit A the same day.

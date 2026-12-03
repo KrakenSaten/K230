@@ -568,3 +568,46 @@ uint32_t pos_packet_rgb_mode(enum pos_packet_kind kind, enum pos_mode mode)
     }
     return rgb;
 }
+
+/* ---- Fleet's inks (pos_theme.h, DS section 63) ---------------------------- */
+
+uint32_t pos_fleet_rgb_in(enum pos_fleet_ink ink, enum pos_mode m)
+{
+    static const uint32_t palette[POS_FLEET_INK_COUNT] = {
+        [POS_FLEET_ABYSS] = 0x000000,     [POS_FLEET_DEEP] = 0x020812,
+        [POS_FLEET_SEA] = 0x061a2e,       [POS_FLEET_SEA_LIT] = 0x0b2d4b,
+        [POS_FLEET_SEA_LINE] = 0x17486f,  [POS_FLEET_FOAM] = 0xc4f1ff,
+        [POS_FLEET_SONAR] = 0x35e0c6,     [POS_FLEET_SONAR_DIM] = 0x0d5953,
+        [POS_FLEET_STEEL] = 0x93a7b8,     [POS_FLEET_STEEL_HI] = 0xdde7ef,
+        [POS_FLEET_STEEL_LO] = 0x4b5c6d,  [POS_FLEET_DECK] = 0x25303c,
+        [POS_FLEET_FIRE] = 0xff7a1f,      [POS_FLEET_FLAME] = 0xffd65a,
+        [POS_FLEET_EMBER] = 0xe8402f,     [POS_FLEET_EMBER_DIM] = 0x571510,
+        [POS_FLEET_SMOKE] = 0x5c646e,     [POS_FLEET_BRASS] = 0xe9bd62,
+        [POS_FLEET_BRASS_LO] = 0x9c7128,  [POS_FLEET_TEXT] = 0xe6f0f7,
+        [POS_FLEET_TEXT_DIM] = 0x8097aa,  [POS_FLEET_PANEL] = 0x040c15,
+        [POS_FLEET_PANEL_HI] = 0x0a1b2c,  [POS_FLEET_PANEL_LINE] = 0x1b3852,
+    };
+    uint32_t rgb = palette[ink >= 0 && ink < POS_FLEET_INK_COUNT ? ink : POS_FLEET_TEXT];
+    unsigned luma = (((rgb >> 16) & 255u) * 3u + ((rgb >> 8) & 255u) * 6u + (rgb & 255u)) / 10u;
+
+    if (m == POS_MODE_NIGHT) {
+        /* Dimmed, and what is lit is warmed. The grounds are only dimmed:
+         * warming a near-black lifts it, and a board at night wants its
+         * water darker, not greyer. */
+        rgb = pos_mix(rgb, 0x000000, 0.45);
+        if (luma > 72u) {
+            rgb = pos_mix(rgb, 0xffb060, 0.15);
+        }
+    } else if (m == POS_MODE_OUTDOOR) {
+        /* What is drawn in is lifted; the grounds stay as dark as they are. */
+        if (luma > 72u) {
+            rgb = pos_mix(rgb, 0xffffff, 0.15);
+        }
+    }
+    return rgb;
+}
+
+uint32_t pos_fleet_rgb(enum pos_fleet_ink ink)
+{
+    return pos_fleet_rgb_in(ink, pos_theme_current_mode());
+}

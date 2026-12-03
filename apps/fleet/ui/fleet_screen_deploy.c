@@ -12,6 +12,7 @@
  */
 #include "../fleet_app.h"
 
+#include "fleet_art.h"
 #include "fleet_grid.h"
 #include "fleet_widgets.h"
 
@@ -21,6 +22,9 @@
 #include <stdlib.h>
 
 #define ROSTER_ROW 56
+/* A roster row's picture of its ship: this many px a square, this tall. */
+#define PLATE_UNIT 13
+#define PLATE_H 16
 
 struct fleet_deploy_ui {
     struct fleet_app *app;
@@ -109,6 +113,7 @@ static void on_cell(void *user, int row, int col)
         return;
     }
     message(ui, "");
+    fleet_app_cue(ui->app, FLEET_CUE_AIM);
     select_next_unplaced(ui);
     fleet_screen_deploy_refresh(ui->app);
 }
@@ -152,15 +157,73 @@ static void on_rotate(lv_event_t *e)
     fleet_screen_deploy_refresh(ui->app);
 }
 
-static void on_auto(lv_event_t *e)
+/* RANDOM: every ship set out afresh from the screen's own stream. Pressed
+ * again it gives another layout, so a fleet can be rolled until it suits. */
+static void deploy_auto(struct fleet_deploy_ui *ui)
 {
-    struct fleet_deploy_ui *ui = lv_event_get_user_data(e);
     struct fleet_board *board = player_board(ui->app);
 
     fleet_board_clear(board);
     fleet_board_autoplace(board, &ui->rng);
     message(ui, "");
+}
+
+void fleet_screen_deploy_auto(struct fleet_app *app)
+{
+    if (app && app->deploy) {
+        deploy_auto(app->deploy);
+    }
+}
+
+static void on_auto(lv_event_t *e)
+{
+    struct fleet_deploy_ui *ui = lv_event_get_user_data(e);
+
+    deploy_auto(ui);
+    fleet_app_cue(ui->app, FLEET_CUE_KEY);
     fleet_screen_deploy_refresh(ui->app);
+}
+
+/* A row of the roster carries its ship, drawn: as long as she is, in steel
+ * once placed, faint while she waits and in the sweep's colour while she is
+ * the one being placed. The words beside it say the same. */
+static void roster_draw(lv_event_t *e)
+{
+    struct fleet_deploy_ui *ui = lv_event_get_user_data(e);
+    lv_obj_t *row = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    const struct fleet_board *board = player_board(ui->app);
+    lv_area_t a;
+    lv_area_t st;
+    lv_area_t box;
+    int ship = -1;
+    int i;
+
+    for (i = 0; i < FLEET_SHIP_COUNT; i++) {
+        if (lv_obj_get_parent(ui->name[i]) == row) {
+            ship = i;
+        }
+    }
+    if (ship < 0 || !layer) {
+        return;
+    }
+    lv_obj_get_coords(row, &a);
+    lv_obj_get_coords(ui->state[ship], &st);
+    box.x2 = st.x1 - 14;
+    box.x1 = box.x2 - fleet_ship_length((enum fleet_ship)ship) * PLATE_UNIT + 1;
+    box.y1 = (a.y1 + a.y2) / 2 - PLATE_H / 2;
+    box.y2 = box.y1 + PLATE_H - 1;
+    {
+        lv_area_t nm;
+
+        lv_obj_get_coords(ui->name[ship], &nm);
+        if (box.x1 < nm.x2 + 8) {
+            return;         /* no room beside the name: the words are enough */
+        }
+    }
+    fleet_art_ship(layer, &box, (enum fleet_ship)ship, 0,
+                   ship == ui->selected ? FLEET_ART_GHOST : FLEET_ART_PLATE,
+                   board->ships[ship].placed || ship == ui->selected ? LV_OPA_COVER : LV_OPA_40);
 }
 
 static void on_clear(lv_event_t *e)
@@ -189,6 +252,7 @@ static void on_confirm(lv_event_t *e)
             message(ui, "The fleet could not be committed. Try again.");
             return;
         }
+        fleet_app_cue(ui->app, FLEET_CUE_KEY);
         fleet_screen_battle_enter(ui->app);
         fleet_app_show(ui->app, FLEET_SCREEN_BATTLE);
         return;
@@ -234,21 +298,23 @@ lv_obj_t *fleet_screen_deploy_create(struct fleet_app *app, lv_obj_t *parent)
         row = fleet_row(panel, ROSTER_ROW, i < FLEET_SHIP_COUNT - 1);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(row, on_roster, LV_EVENT_CLICKED, ui);
-        ui->name[i] = pocketui_label(row, fleet_ship_name((enum fleet_ship)i),
-                                     POS_STYLE_ROW_TITLE);
-        ui->state[i] = pocketui_label(row, "PENDING", POS_STYLE_CAPTION);
+        lv_obj_add_event_cb(row, roster_draw, LV_EVENT_DRAW_MAIN, ui);
+        ui->name[i] = fleet_label(row, fleet_ship_name((enum fleet_ship)i), POS_STYLE_ROW_TITLE,
+                                  POS_STYLE_FLEET_TEXT);
+        ui->state[i] = fleet_label(row, "PENDING", POS_STYLE_CAPTION, POS_STYLE_FLEET_TEXT_DIM);
     }
 
     box = fleet_hbox(ui->controls_col, 56, 8);
     fleet_button_paired(box, "TURN", on_rotate, ui);
-    fleet_button_paired(box, "AUTO", on_auto, ui);
+    fleet_button_paired(box, "RANDOM", on_auto, ui);
     fleet_button_paired(box, "CLEAR", on_clear, ui);
 
-    ui->message = pocketui_label(ui->controls_col, "", POS_STYLE_STATUS_WARN_TEXT);
+    ui->message = fleet_label(ui->controls_col, "", POS_STYLE_STATUS_WARN_TEXT,
+                              POS_STYLE_FLEET_TEXT_EMBER);
     lv_label_set_long_mode(ui->message, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->message, LV_PCT(100));
 
-    ui->confirm = pocketui_button(ui->controls_col, "CONFIRM DEPLOYMENT", on_confirm, ui);
+    ui->confirm = fleet_button_primary(ui->controls_col, "CONFIRM DEPLOYMENT", on_confirm, ui);
     return screen;
 }
 
@@ -299,14 +365,11 @@ static void deploy_refresh(struct fleet_app *app)
     for (i = 0; i < FLEET_SHIP_COUNT; i++) {
         int placed = board->ships[i].placed;
 
-        lv_obj_remove_style(ui->name[i], pos_style(POS_STYLE_ACCENT_TEXT), 0);
-        if (i == ui->selected) {
-            pos_style_add(ui->name[i], POS_STYLE_ACCENT_TEXT, 0);
-        }
-        lv_obj_remove_style(ui->state[i], pos_style(POS_STYLE_STATUS_OK_TEXT), 0);
-        lv_obj_remove_style(ui->state[i], pos_style(POS_STYLE_TEXT_MUTED), 0);
-        pos_style_add(ui->state[i], placed ? POS_STYLE_STATUS_OK_TEXT : POS_STYLE_TEXT_MUTED, 0);
+        fleet_tone(ui->name[i], i == ui->selected ? POS_STYLE_FLEET_TEXT_SONAR
+                                                  : POS_STYLE_FLEET_TEXT);
+        fleet_tone(ui->state[i], placed ? POS_STYLE_FLEET_TEXT_SONAR : POS_STYLE_FLEET_TEXT_DIM);
         lv_label_set_text(ui->state[i], placed ? "PLACED" : "PENDING");
+        lv_obj_invalidate(lv_obj_get_parent(ui->name[i]));
     }
     /* Outline where the selected ship would go if it is still waiting. */
     if (!board->ships[ui->selected].placed) {
