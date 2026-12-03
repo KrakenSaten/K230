@@ -65,6 +65,23 @@ lv_obj_t *fleet_panel(lv_obj_t *parent, const char *title)
     return panel;
 }
 
+void fleet_panel_set_pad_ver(lv_obj_t *panel, int32_t pad)
+{
+    lv_obj_t *cap = panel ? lv_obj_get_child(panel, 0) : NULL;
+
+    if (!panel) {
+        return;
+    }
+    lv_obj_set_style_pad_ver(panel, pad, 0);
+    /* The caption is placed against the panel's padding (panel_caption): a
+     * panel whose padding changes has to put it back on the border. */
+    if (cap && lv_obj_has_flag(cap, LV_OBJ_FLAG_IGNORE_LAYOUT)) {
+        lv_obj_align(cap, LV_ALIGN_TOP_LEFT,
+                     CAPTION_INSET - lv_obj_get_style_pad_left(panel, LV_PART_MAIN),
+                     -pad - CAPTION_RISE);
+    }
+}
+
 lv_obj_t *fleet_list_panel(lv_obj_t *parent, const char *title)
 {
     lv_obj_t *panel = pocketui_card(parent);

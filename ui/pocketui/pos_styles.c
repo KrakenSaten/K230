@@ -1525,6 +1525,10 @@ static void fill_styles(void)
     s = &styles[POS_STYLE_FLEET_BUTTON];
     reset(s);
     lv_style_set_bg_color(s, pos_fleet_ink(POS_FLEET_PANEL_HI));
+    /* Flat, said outright: this role is also laid over the brass key to step
+     * it down (the start screen's QUICK PLAY under RESUME), and must not
+     * inherit that key's gradient. */
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
     lv_style_set_bg_opa(s, LV_OPA_COVER);
     lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_SEA_LINE));
     lv_style_set_border_width(s, 1);

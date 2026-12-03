@@ -294,7 +294,7 @@ lv_obj_t *fleet_screen_home_create(struct fleet_app *app, lv_obj_t *parent)
     lv_label_set_text(ui->custom_note, "CHOOSE THE OPPONENT \xc2\xb7 PLACE YOUR OWN FLEET");
 
     ui->settings = fleet_panel(ui->menu, "SETTINGS");
-    lv_obj_set_style_pad_ver(ui->settings, 14, 0);
+    fleet_panel_set_pad_ver(ui->settings, 14);
     row = fleet_hbox(ui->settings, TOGGLE_H, HOME_GAP);
     fleet_app_allow_overflow(row);
     ui->sound = fleet_button_paired(row, "SOUND", on_sound, app);
@@ -327,9 +327,11 @@ void fleet_screen_home_relayout(struct fleet_app *app, int wide)
     lv_obj_set_height(ui->screen, h > 0 ? h : LV_PCT(100));
     lv_obj_set_style_pad_row(ui->screen, HOME_GAP, 0);
     fleet_app_box_column(ui->menu, wide);
-    lv_obj_set_style_pad_row(ui->menu, HOME_GAP, 0);
+    /* Across the page, with RESUME shown, five keys and the settings have
+     * 432 px between them: the gaps give, the keys stay a finger's size. */
+    lv_obj_set_style_pad_row(ui->menu, wide ? 8 : HOME_GAP, 0);
     /* The settings plate's caption rises over its border: room for it. */
-    lv_obj_set_style_margin_top(ui->settings, 6, 0);
+    lv_obj_set_style_margin_top(ui->settings, 10, 0);
     lv_obj_set_style_pad_top(ui->menu, 0, 0);
     if (wide) {
         lv_obj_set_size(ui->hero, LV_PCT(44), LV_PCT(100));
@@ -356,7 +358,7 @@ void fleet_screen_home_relayout(struct fleet_app *app, int wide)
         lv_obj_set_height(ui->quick, wide ? POCKETUI_TOUCH_MIN : KEY_H + 12);
         lv_obj_set_height(ui->multi, key);
         lv_obj_set_height(ui->custom, key);
-        lv_obj_set_style_pad_ver(ui->settings, wide ? 10 : 14, 0);
+        fleet_panel_set_pad_ver(ui->settings, wide ? 10 : 14);
         lv_obj_set_height(lv_obj_get_parent(ui->sound), wide ? 48 : TOGGLE_H);
         lv_obj_set_height(ui->sound, wide ? 48 : TOGGLE_H);
         lv_obj_set_height(ui->deploy, wide ? 48 : TOGGLE_H);

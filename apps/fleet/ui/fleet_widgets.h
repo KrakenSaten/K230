@@ -27,6 +27,9 @@
  * title may be NULL for an untitled panel; it is shown as given, so pass
  * upper case. */
 lv_obj_t *fleet_panel(lv_obj_t *parent, const char *title);
+/* Change a captioned panel's top and bottom padding, keeping its caption on
+ * the border. */
+void fleet_panel_set_pad_ver(lv_obj_t *panel, int32_t pad);
 /* A panel whose rows run edge to edge (DS §7 list panel: padding 0 20). */
 lv_obj_t *fleet_list_panel(lv_obj_t *parent, const char *title);
 
