@@ -5955,8 +5955,9 @@ Rules:
 
 **Accepted by the product owner, 2026-12-02,** with PR 209
 (`claude/retroamp-doors-a9fcfb`): all four decisions of §62.7, as built.
-The acceptance rests on host evidence only (§62.6); nothing here was
-checked on a unit. It replaces the MP3 screen of §40 (§40.1-§40.3 and
+The acceptance was given on host evidence (§62.6); an automated pass on
+Unit A followed the same day and was accepted by the owner on 2026-12-03
+(§62.6). It replaces the MP3 screen of §40 (§40.1-§40.3 and
 §40.5; §40.4, the launcher place and icon, stands, with the label now
 `RetroAmp`). Nothing else is renumbered. The app is described in
 `docs/apps/RETROAMP.md`.
@@ -6034,16 +6035,22 @@ The fullscreen visualiser uses `pocketos_shell_set_fullscreen()`: its
 picture runs under the panel's corners on purpose; its bar - which holds
 pause and the way out - keeps to the safe area. Back leaves it first.
 
-### 62.6 Validation on the host
+### 62.6 Validation
 
 - `mp3_app_test` 86 checks, `make mp3-test` (decoder 59, library 64,
   session 55, controller 82, lint), `style_lint` clean; the shell and
   `pos-mp3` (with FFmpeg) cross-built for the K230.
 - Pictures of both orientations, the seven visualisations, fullscreen and
   the four skins: `docs/apps/RETROAMP.md`, Tests.
-- Not validated: anything on a unit (`docs/apps/RETROAMP.md`, the last
-  section); Night and Outdoor were not pictured; contrast figures are
-  computed, not measured.
+- On Unit A, 2026-12-02 (build `1c6f545c`, landscape, taps injected over
+  serial; accepted by the owner 2026-12-03): the screen draws as on the
+  host; MP3, FLAC and AAC play in real time under every visualisation;
+  the load of each is in `docs/apps/RETROAMP.md`, "On Unit A". Two defects
+  were found there and fixed.
+- Not validated: how it sounds and how smooth each picture is, whether
+  picture and sound are in step, real-finger targets, portrait on a unit,
+  Night and Outdoor (not pictured either), the skins beyond one picture of
+  AMBER; contrast figures are computed, not measured. Left to normal use.
 
 ### 62.7 Decided by the owner (2026-12-02: all four accepted)
 

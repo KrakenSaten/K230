@@ -9,10 +9,11 @@ The playback back end (FFmpeg, the helper, the formats, the audio rules,
 the errors) is unchanged and is described in `docs/apps/MP3.md`. This page
 is the screen and what was added to it.
 
-Status: **built and tested on the host; cross-built; a first pass on Unit A
-(2026-12-02, below).** The
-design amendment is DS §62 (ACCEPTED by the owner 2026-12-02, on host
-evidence). What is still open is at the end.
+Status: **built and tested on the host; cross-built; an automated pass on
+Unit A (2026-12-02, below), accepted by the owner on 2026-12-03.** The
+design amendment is DS §62 (ACCEPTED 2026-12-02). Unit A keeps the test
+build `1c6f545c` and its rollback folder. What was not checked is at the
+end: it is left to normal use, and none of it is claimed.
 
 ## Where the look comes from
 
@@ -220,7 +221,12 @@ Found and fixed (`1c6f545c`), then seen right on the unit:
 - With mastered MP3s every spectrum band sat in the top third. The tilt now
   turns about 1 kHz (bass down, treble up), as the family's does.
 
+The measured load is accepted for this milestone (owner, 2026-12-03): no
+optimisation is planned without a practical problem to solve.
+
 ## Not checked
+
+Left to normal manual use; nothing below has been seen to pass.
 
 1. **By ear and eye** (the owner's): that it sounds right, and that the
    picture is in step with the sound (the 80 ms delay is the buffer's
