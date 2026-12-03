@@ -265,4 +265,35 @@ uint32_t pos_fleet_rgb(enum pos_fleet_ink ink);
 /* The same in a named mode, for a test that walks all three. */
 uint32_t pos_fleet_rgb_in(enum pos_fleet_ink ink, enum pos_mode mode);
 
+/* Radar's inks (docs/apps/POCKETRADAR.md, DS §64): a phosphor tube. One
+ * green for everything the sensor paints, a white-green for what is hot
+ * under the beam, amber for what is armed and worth most, magenta for what
+ * must be left alone, red for the sector failing - on a true black ground.
+ * A game's authored palette (§61.1), the same in every theme; dimmed and
+ * warmed in Night and lifted in Outdoor as Fleet's is. For Radar's draw
+ * callbacks and the POS_STYLE_RADAR_ roles only. */
+enum pos_radar_ink {
+    POS_RADAR_BLACK = 0,    /* the ground */
+    POS_RADAR_GLASS,        /* the tube's face */
+    POS_RADAR_GRID,         /* range rings, bearing ticks */
+    POS_RADAR_GRID_HI,      /* the rim, the cardinals */
+    POS_RADAR_PHOS,         /* the phosphor: returns, the beam, text */
+    POS_RADAR_PHOS_DIM,     /* afterglow, a trail */
+    POS_RADAR_PHOS_HOT,     /* fresh under the beam; a figure that matters */
+    POS_RADAR_AMBER,        /* armed, ENGAGE, a high-value target, a record */
+    POS_RADAR_AMBER_DIM,
+    POS_RADAR_MAGENTA,      /* a decoy; a foul */
+    POS_RADAR_MAGENTA_DIM,
+    POS_RADAR_RED,          /* a track lost; the sector critical */
+    POS_RADAR_RED_DIM,
+    POS_RADAR_TEXT,
+    POS_RADAR_TEXT_DIM,
+    POS_RADAR_PANEL,
+    POS_RADAR_PANEL_LINE,
+    POS_RADAR_KEY,
+    POS_RADAR_INK_COUNT
+};
+uint32_t pos_radar_rgb(enum pos_radar_ink ink);
+uint32_t pos_radar_rgb_in(enum pos_radar_ink ink, enum pos_mode mode);
+
 #endif

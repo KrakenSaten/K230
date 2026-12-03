@@ -9,7 +9,9 @@ void audio_effects_init(struct audio_effects *m)
     memset(m,0,sizeof(*m));const unsigned duration[]={10080,4800,2400,14400,14400,8640,19200,7200,19200,19200,
         2400,14400,19200,12000,9600,19200,18432,
         /* Fleet (17-26): key, invitation, your turn, aim, gun, splash, hit, sunk, won, lost. */
-        1680,19200,16800,1200,13440,19200,19200,19200,19200,19200};
+        1680,19200,16800,1200,13440,19200,19200,19200,19200,19200,
+        /* Radar (27-36): start, select, lock, hit, foul, lost, level, critical, record, over. */
+        15360,1440,5760,12480,13440,10560,14400,13440,19200,19200};
     for(unsigned k=0;k<AUDIO_EFFECT_KINDS;k++){
         m->length[k]=duration[k];uint32_t seed=0x52454c41u+k*117;
         double lp=0;
@@ -47,6 +49,21 @@ void audio_effects_init(struct audio_effects *m)
             if(k==24){lp+=(noise-lp)*.05;v=(sin(6.283185307*(170*t-150*t*t))*.42+lp*1.3+sin(t*6.283185307*(700+900*t))*.06*(sin(t*6.283185307*17)>0))*sin(3.141592653589793*i/duration[k]);}
             if(k==25){static const double n3[]={523.25,659.25,783.99,1046.50};unsigned q=i/4800;double u=(i%4800)/48000.0;v=(sin(t*6.283185307*n3[q])*.30+sin(t*6.283185307*n3[q]*2)*.07)*(q==3?exp(-u*7):exp(-u*14))*(env<.15?env/.15:1);}
             if(k==26){static const double n4[]={392.00,311.13,233.08,155.56};unsigned q=i/4800;double u=(i%4800)/48000.0;v=(sin(t*6.283185307*n4[q])*.32+sin(t*6.283185307*n4[q]*.5)*.12)*exp(-u*(q==3?6:11))*(env<.15?env/.15:1);}
+            /* Radar's tube: square-ish electronic tones, short and dry, so a
+             * busy scope is a rhythm rather than a wash. sq() is a sine pushed
+             * towards a square by its own third and fifth. */
+#define SQ(f) (sin(t*6.283185307*(f))+sin(t*6.283185307*(f)*3)*.28+sin(t*6.283185307*(f)*5)*.12)
+            if(k==27){static const double n5[]={329.63,493.88,659.25,987.77};unsigned q=i/3840;double u=(i%3840)/48000.0;v=SQ(n5[q])*.20*exp(-u*(q==3?9:22))*(env<.12?env/.12:1);}
+            if(k==28)v=SQ(1245)*.16*exp(-t*170);
+            if(k==29){double u=i<2400?t:t-.05;v=SQ(i<2400?1568:2093)*.19*exp(-u*38)*(env<.2?env*5:1);}
+            if(k==30){lp+=(noise-lp)*.45;v=(SQ(880-2600*t*(t<.12?1:0))*.20*exp(-t*20)+lp*.55*exp(-t*26)+sin(6.283185307*(140*t-180*t*t))*.30*exp(-t*14))*(env<.15?env/.15:1);}
+            if(k==31){double w=sin(t*6.283185307*31)>0?1:.35;v=(SQ(196)*.20+SQ(207.65)*.16)*w*exp(-t*9)*(env<.15?env/.15:1);}
+            if(k==32)v=SQ(440-900*t)*.17*exp(-t*11)*(env<.2?env*5:1);
+            if(k==33){static const double n6[]={523.25,659.25,783.99};unsigned q=i/4800;double u=(i%4800)/48000.0;v=SQ(n6[q])*.18*exp(-u*(q==2?10:20))*(env<.12?env/.12:1);}
+            if(k==34){double u=(i%6720)/48000.0;v=SQ(622.25)*.20*exp(-u*24)*(env<.1?env*10:1);}
+            if(k==35){static const double n7[]={523.25,659.25,783.99,1046.50,1318.51};unsigned q=i/3840;double u=(i%3840)/48000.0;v=(SQ(n7[q])*.17+sin(t*6.283185307*n7[q]*2)*.05)*exp(-u*(q==4?7:18))*(env<.1?env*10:1);}
+            if(k==36){static const double n8[]={392.00,329.63,261.63,196.00};unsigned q=i/4800;double u=(i%4800)/48000.0;v=SQ(n8[q])*.19*exp(-u*(q==3?6:13))*(env<.12?env/.12:1);}
+#undef SQ
             double attack=i<96?i/96.0:1;m->bank[k][i]=(int16_t)(v*attack*6500);
         }
     }

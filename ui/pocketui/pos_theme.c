@@ -611,3 +611,40 @@ uint32_t pos_fleet_rgb(enum pos_fleet_ink ink)
 {
     return pos_fleet_rgb_in(ink, pos_theme_current_mode());
 }
+
+/* ---- Radar's inks (pos_theme.h, DS section 64) ------------------------------ */
+
+uint32_t pos_radar_rgb_in(enum pos_radar_ink ink, enum pos_mode m)
+{
+    static const uint32_t palette[POS_RADAR_INK_COUNT] = {
+        [POS_RADAR_BLACK] = 0x000000,       [POS_RADAR_GLASS] = 0x010a04,
+        [POS_RADAR_GRID] = 0x0f4a22,        [POS_RADAR_GRID_HI] = 0x1f8a40,
+        [POS_RADAR_PHOS] = 0x45f582,        [POS_RADAR_PHOS_DIM] = 0x1c7f41,
+        [POS_RADAR_PHOS_HOT] = 0xd9ffe6,    [POS_RADAR_AMBER] = 0xffb62e,
+        [POS_RADAR_AMBER_DIM] = 0x6e4a0c,   [POS_RADAR_MAGENTA] = 0xff59d6,
+        [POS_RADAR_MAGENTA_DIM] = 0x5c1a50, [POS_RADAR_RED] = 0xff4a3d,
+        [POS_RADAR_RED_DIM] = 0x581410,     [POS_RADAR_TEXT] = 0xc6ffd9,
+        [POS_RADAR_TEXT_DIM] = 0x62b07c,    [POS_RADAR_PANEL] = 0x020d06,
+        [POS_RADAR_PANEL_LINE] = 0x155a2c,  [POS_RADAR_KEY] = 0x052412,
+    };
+    uint32_t rgb = palette[ink >= 0 && ink < POS_RADAR_INK_COUNT ? ink : POS_RADAR_TEXT];
+    unsigned luma = (((rgb >> 16) & 255u) * 3u + ((rgb >> 8) & 255u) * 6u + (rgb & 255u)) / 10u;
+
+    if (m == POS_MODE_NIGHT) {
+        /* Dimmed; what is lit is warmed, the grounds only dimmed (as Fleet). */
+        rgb = pos_mix(rgb, 0x000000, 0.45);
+        if (luma > 72u) {
+            rgb = pos_mix(rgb, 0xffb060, 0.15);
+        }
+    } else if (m == POS_MODE_OUTDOOR) {
+        if (luma > 72u) {
+            rgb = pos_mix(rgb, 0xffffff, 0.15);
+        }
+    }
+    return rgb;
+}
+
+uint32_t pos_radar_rgb(enum pos_radar_ink ink)
+{
+    return pos_radar_rgb_in(ink, pos_theme_current_mode());
+}

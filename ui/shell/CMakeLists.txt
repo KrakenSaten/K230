@@ -198,6 +198,7 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/radar/engine/radar_score.c
     ${REPO_DIR}/apps/radar/ui/radar_scope.c
     ${REPO_DIR}/apps/radar/ui/radar_screens.c
+    ${REPO_DIR}/core/audio_effects/fx_client.c
     ${REPO_DIR}/core/pocketpaths.c
     ${REPO_DIR}/apps/clock/clock_app.c
     ${REPO_DIR}/apps/clock/clock_engine.c
@@ -754,6 +755,7 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/radar/engine/radar_types.c
         ${REPO_DIR}/apps/radar/ui/radar_scope.c
         ${REPO_DIR}/apps/radar/ui/radar_screens.c
+        ${REPO_DIR}/core/audio_effects/fx_client.c
         ../pocketui/pos_app_icons.c
         ../pocketui/pocketui.c
         ../pocketui/pos_display.c

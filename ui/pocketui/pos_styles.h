@@ -184,6 +184,26 @@ enum pos_style_role {
     POS_STYLE_FLEET_BUTTON_DISABLED,
     POS_STYLE_FLEET_SELECTED,       /* a chosen segment, row or toggle */
     POS_STYLE_FLEET_DIVIDER,
+    /* Radar 2.0 (DS §64): the phosphor tube. Colour only, over the system
+     * role that gives an object its type and geometry - as Fleet's are. */
+    POS_STYLE_RADAR_SCENE,          /* the app's ground: true black */
+    POS_STYLE_RADAR_PANEL,          /* an instrument plate */
+    POS_STYLE_RADAR_TEXT,
+    POS_STYLE_RADAR_TEXT_DIM,
+    POS_STYLE_RADAR_TEXT_HOT,       /* a figure that matters now */
+    POS_STYLE_RADAR_TEXT_AMBER,     /* armed, worth, a record */
+    POS_STYLE_RADAR_TEXT_MAGENTA,   /* a decoy */
+    POS_STYLE_RADAR_TEXT_RED,       /* lost, critical */
+    POS_STYLE_RADAR_KEY,            /* a quiet key */
+    POS_STYLE_RADAR_KEY_GO,         /* the one way on: phosphor */
+    POS_STYLE_RADAR_KEY_ENGAGE,     /* ENGAGE, armed: amber */
+    POS_STYLE_RADAR_KEY_HOLD,       /* ENGAGE on a decoy: it will cost */
+    POS_STYLE_RADAR_KEY_PRESSED,
+    POS_STYLE_RADAR_KEY_DISABLED,
+    POS_STYLE_RADAR_CELL_ON,        /* a block of sector integrity, held */
+    POS_STYLE_RADAR_CELL_OFF,       /* spent */
+    POS_STYLE_RADAR_CELL_CRIT,      /* the last one */
+    POS_STYLE_RADAR_DIVIDER,
     POS_STYLE_COUNT
 };
 
@@ -283,6 +303,8 @@ lv_color_t pos_game_color(enum pos_game_ink ink);
 
 /* Fleet's inks as LVGL colours (enum pos_fleet_ink, pos_theme.h). */
 lv_color_t pos_fleet_ink(enum pos_fleet_ink ink);
+/* Radar's inks as LVGL colours (enum pos_radar_ink, pos_theme.h). */
+lv_color_t pos_radar_ink(enum pos_radar_ink ink);
 
 /* The Lamplight card table's authored palette (ui/cards: Blackjack, Hold'em,
  * Klondike; DS §61.1). Like Relay Nine's inks above, these are a game's art and not

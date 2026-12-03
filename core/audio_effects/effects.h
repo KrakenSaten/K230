@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#define AUDIO_EFFECT_KINDS 27
+#define AUDIO_EFFECT_KINDS 37
 #define AUDIO_EFFECT_ROTOR_GUN 10
 #define AUDIO_EFFECT_ROTOR_LAUNCH 11
 #define AUDIO_EFFECT_ROTOR_BOOM 12
@@ -26,6 +26,18 @@
 #define AUDIO_EFFECT_FLEET_WON 25
 #define AUDIO_EFFECT_FLEET_LOST 26
 #define AUDIO_EFFECT_FLEET_COUNT 10
+/* Radar (docs/apps/POCKETRADAR.md, Sound): stable wire IDs, appended. */
+#define AUDIO_EFFECT_RADAR_START 27
+#define AUDIO_EFFECT_RADAR_SELECT 28
+#define AUDIO_EFFECT_RADAR_LOCK 29
+#define AUDIO_EFFECT_RADAR_HIT 30
+#define AUDIO_EFFECT_RADAR_FOUL 31
+#define AUDIO_EFFECT_RADAR_LOST 32
+#define AUDIO_EFFECT_RADAR_LEVEL 33
+#define AUDIO_EFFECT_RADAR_CRITICAL 34
+#define AUDIO_EFFECT_RADAR_RECORD 35
+#define AUDIO_EFFECT_RADAR_OVER 36
+#define AUDIO_EFFECT_RADAR_COUNT 10
 #define AUDIO_EFFECT_FRAMES 19200
 struct audio_effects { int16_t bank[AUDIO_EFFECT_KINDS][AUDIO_EFFECT_FRAMES]; unsigned length[AUDIO_EFFECT_KINDS]; struct {unsigned kind,at;bool active;} voice[4];unsigned dropped,played; };
 void audio_effects_init(struct audio_effects *m);

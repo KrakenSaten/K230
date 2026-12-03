@@ -40,7 +40,8 @@ enum radar_scope_flash {
     RADAR_FLASH_NONE = 0,
     RADAR_FLASH_HIT,      /* a target was destroyed: a burst that widens out */
     RADAR_FLASH_FOUL,     /* a decoy was engaged: the same burst, in warn */
-    RADAR_FLASH_FADED     /* a track was lost: a ring that closes in */
+    RADAR_FLASH_FADED,    /* a track was lost: a ring that closes in */
+    RADAR_FLASH_LOCK      /* a lock completed: a ring that snaps onto the contact */
 };
 
 /* A square object of the given side; the scope is inscribed in it. */
@@ -74,5 +75,35 @@ void radar_scope_point(const lv_obj_t *scope, int bearing, int range, int *dx, i
 /* The inverse: a pixel offset from the centre back to bearing and range.
  * Returns 0, or -1 when the offset falls outside the scope. */
 int radar_scope_polar(const lv_obj_t *scope, int dx, int dy, int *bearing, int *range);
+
+/* ---- Radar 2.0 (DS section 64) ------------------------------------------------
+ *
+ * All of this is picture. None of it is read by, or changes, the run. */
+
+/* An effect with what it was worth: the number rises off the place and
+ * fades, and a hit that made a streak says so under it. Up to six at once;
+ * the oldest gives way. value 0 shows no number. */
+void radar_scope_burst(lv_obj_t *scope, enum radar_scope_flash kind, int bearing, int range,
+                       int32_t value, int streak);
+/* Words across the glass for a moment: a headline and a line under it. */
+void radar_scope_announce(lv_obj_t *scope, const char *text, const char *sub);
+/* Forget every effect and announcement: a new run starts clean. */
+void radar_scope_clear_effects(lv_obj_t *scope);
+/* The sector on its last block: the rim and the hub go red. */
+void radar_scope_set_alarm(lv_obj_t *scope, int on);
+/* How much decoration is drawn: 0 all of it, 1 without trails, bloom and half
+ * the beam's fan, 2 without the fan at all. Markers, locks, effects and every
+ * word are drawn at every level. */
+void radar_scope_set_detail(lv_obj_t *scope, int detail);
+int radar_scope_detail(lv_obj_t *scope);
+/* Standby: the game's name, the prompt and the score to beat on the glass,
+ * under a slow beam of the scope's own. */
+void radar_scope_set_standby(lv_obj_t *scope, int on, uint32_t best);
+/* One step of standby's beam. Does nothing during a run or with motion off. */
+void radar_scope_idle_step(lv_obj_t *scope);
+
+/* Development aid (POCKETRADAR_SCREEN): draw every effect and announcement as
+ * if it were this old, so a still is a chosen moment of one. 0 is real time. */
+void radar_scope_debug_freeze(lv_obj_t *scope, uint32_t age_ms);
 
 #endif

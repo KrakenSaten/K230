@@ -13,6 +13,7 @@
 #include "app.h"
 #include "pocketlog/pocketlog.h"
 #include "pocketui.h"
+#include "ui/radar_scope.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -21,6 +22,12 @@
 /* Gap between panels (DS section 7). RADAR_COL_GAP, the gutter across the
  * page, is in radar_app.h because the screens want it too. */
 #define RADAR_PANEL_GAP 22
+/* The most ticks stepped on one turn of the clock, and the window the
+ * clock's lateness is judged over (radar_clock). */
+#define RADAR_CATCHUP_MAX 3
+#define RADAR_PACE_WINDOW 40
+/* Standby's beam and the sound poll. */
+#define RADAR_AUX_MS 66
 
 lv_obj_t *radar_app_screen_container(lv_obj_t *parent)
 {
@@ -242,6 +249,65 @@ void radar_app_show(struct radar_app *app, enum radar_screen screen)
                                                                       : "STANDBY");
 }
 
+/* ---- sound ------------------------------------------------------------- */
+
+/* The least time between two of the same cue, by cue: a selection may tick
+ * as fast as a finger moves, a track lost is said once however many go
+ * through together, and the rest are single events by nature. */
+static const uint16_t cue_gap_ms[AUDIO_EFFECT_RADAR_COUNT] = {
+    [AUDIO_EFFECT_RADAR_SELECT - AUDIO_EFFECT_RADAR_START] = 90,
+    [AUDIO_EFFECT_RADAR_LOCK - AUDIO_EFFECT_RADAR_START] = 150,
+    [AUDIO_EFFECT_RADAR_HIT - AUDIO_EFFECT_RADAR_START] = 120,
+    [AUDIO_EFFECT_RADAR_LOST - AUDIO_EFFECT_RADAR_START] = 450,
+};
+
+void radar_app_cue(struct radar_app *app, unsigned effect)
+{
+    unsigned i = effect - AUDIO_EFFECT_RADAR_START;
+    uint32_t now = lv_tick_get();
+
+    if (!app || effect < AUDIO_EFFECT_RADAR_START || i >= AUDIO_EFFECT_RADAR_COUNT) {
+        return;
+    }
+    if (app->cue_at[i] && now - app->cue_at[i] < cue_gap_ms[i]) {
+        return;
+    }
+    app->cue_at[i] = now ? now : 1;
+    fx_client_play(&app->sound, effect);
+}
+
+void radar_app_set_sound(struct radar_app *app, int on)
+{
+    if (!app) {
+        return;
+    }
+    app->sound_on = (uint8_t)(on != 0);
+    fx_client_set_enabled(&app->sound, on);
+    if (app->storage_ok && radar_store_sound_save(on) != 0) {
+        /* A preference lost is not worth a word on the screen. */
+        LOG_WARN("radar: cannot write the sound preference under %s", radar_store_dir());
+    }
+    if (on) {
+        radar_app_cue(app, AUDIO_EFFECT_RADAR_LOCK);
+    }
+}
+
+/* Standby's beam and the sound client's poll. The poll does no I/O that can
+ * block (fx_client.c), and neither has anything to do with the run. */
+static void radar_aux(lv_timer_t *timer)
+{
+    struct radar_app *app = lv_timer_get_user_data(timer);
+
+    if (!app) {
+        return;
+    }
+    fx_client_poll(&app->sound, pocketos_shell_volume_effective(),
+                   pocketos_shell_app_in_front() ? 1 : 0);
+    if (app->current == RADAR_SCREEN_SCAN && app->run.state != RADAR_RUN_ACTIVE) {
+        radar_scope_idle_step(radar_screen_scan_scope(app));
+    }
+}
+
 /* ---- the run ----------------------------------------------------------- */
 
 void radar_app_begin(struct radar_app *app)
@@ -264,10 +330,19 @@ void radar_app_begin(struct radar_app *app)
     radar_run_new(&app->run, seed);
     radar_run_start(&app->run);
     app->new_best = 0;
+    app->new_streak = 0;
+    app->new_level = 0;
+    app->late = 0;
+    app->paced = 0;
+    radar_screen_scan_reset(app);
+    radar_scope_set_detail(radar_screen_scan_scope(app), 0);
+    app->clock_at = lv_tick_get();
     if (app->clock) {
         lv_timer_resume(app->clock);
+        lv_timer_reset(app->clock);
     }
     radar_app_show(app, RADAR_SCREEN_SCAN);
+    radar_app_cue(app, AUDIO_EFFECT_RADAR_START);
 }
 
 void radar_app_finish(struct radar_app *app)
@@ -278,8 +353,15 @@ void radar_app_finish(struct radar_app *app)
     if (app->clock) {
         lv_timer_pause(app->clock);
     }
+    /* The two other records the file keeps, compared before the run is
+     * folded in: a first run sets neither, there being nothing to beat. */
+    app->new_streak = (uint8_t)(app->record.runs > 0 &&
+                                app->run.score.best_streak > app->record.best_streak);
+    app->new_level = (uint8_t)(app->record.runs > 0 &&
+                               radar_run_level(&app->run) > (int)app->record.best_level);
     app->new_best = (uint8_t)radar_record_note_run(&app->record, &app->run.score,
                                                    radar_run_level(&app->run));
+    radar_app_cue(app, app->new_best ? AUDIO_EFFECT_RADAR_RECORD : AUDIO_EFFECT_RADAR_OVER);
     if (app->storage_ok && radar_store_save(&app->record) != 0) {
         /* One failure is enough: retrying would spend the rest of the
          * session writing to a filesystem that has already said no. */
@@ -294,10 +376,51 @@ static void radar_clock(lv_timer_t *timer)
 {
     struct radar_app *app = lv_timer_get_user_data(timer);
 
+    uint32_t owed;
+    int steps;
+    int i;
+
     if (!app || app->run.state != RADAR_RUN_ACTIVE) {
         return;
     }
-    radar_screen_scan_tick(app);
+    /* Real time, whatever a frame costs. The timer asks for 50 ms and gets
+     * it when the frame before was quick; when it was not, the ticks that
+     * went by are stepped now - three at most, so a stall is absorbed over a
+     * few frames instead of in one lurch. The run itself counts ticks and
+     * nothing else, so this changes when a tick happens and never what one
+     * does: a seed and its actions replay exactly as before. */
+    owed = lv_tick_elaps(app->clock_at);
+    steps = (int)(owed / RADAR_TICK_MS);
+    if (steps < 1) {
+        steps = 1;
+    }
+    if (steps > RADAR_CATCHUP_MAX) {
+        steps = RADAR_CATCHUP_MAX;
+        app->clock_at = lv_tick_get();
+    } else {
+        app->clock_at += (uint32_t)steps * RADAR_TICK_MS;
+    }
+    for (i = 0; i < steps && app->run.state == RADAR_RUN_ACTIVE; i++) {
+        radar_screen_scan_tick(app);
+    }
+    /* Frames coming late is the one honest sign that the picture costs too
+     * much here. Over each window of forty, a quarter of them late takes a
+     * step of decoration off the scope; a clean window puts one back. */
+    if (steps > 1) {
+        app->late++;
+    }
+    if (++app->paced >= RADAR_PACE_WINDOW) {
+        lv_obj_t *scope = radar_screen_scan_scope(app);
+        int detail = radar_scope_detail(scope);
+
+        if (app->late >= RADAR_PACE_WINDOW / 4) {
+            radar_scope_set_detail(scope, detail + 1);
+        } else if (app->late == 0 && detail > 0) {
+            radar_scope_set_detail(scope, detail - 1);
+        }
+        app->late = 0;
+        app->paced = 0;
+    }
     if (radar_run_is_over(&app->run)) {
         radar_app_finish(app);
     }
@@ -404,7 +527,49 @@ static void debug_open(struct radar_app *app)
     } else if (strcmp(want, "decoy") == 0) {
         debug_warm(app, RADAR_DEBUG_WARMUP);
         debug_acquire(app, 0);
-    } else if (strcmp(want, "result") == 0) {
+    } else if (strcmp(want, "hit") == 0) {
+        /* A target engaged through the key's own path, and the picture held
+         * a moment into it: the splinters out, the number rising. */
+        debug_warm(app, RADAR_DEBUG_WARMUP);
+        debug_acquire(app, 1);
+        app->run.score.streak = 2;
+        radar_app_show(app, RADAR_SCREEN_SCAN);
+        radar_screen_scan_engage(app);
+        radar_scope_debug_freeze(radar_screen_scan_scope(app), 150);
+        return;
+    } else if (strcmp(want, "dense") == 0) {
+        /* Level 8: a full scope, some of it already identified. */
+        int n;
+
+        debug_warm(app, RADAR_LEVEL_TICKS * 9);
+        debug_acquire(app, 0);
+        radar_run_deselect(&app->run);
+        debug_acquire(app, 1);
+        /* And let the scope fill again behind the lock that is held. */
+        for (n = 0; n < 14; n++) {
+            app->run.score.integrity = RADAR_INTEGRITY_MAX;
+            radar_run_tick(&app->run);
+            radar_run_clear_events(&app->run);
+        }
+        app->run.score.points = 18450;
+        app->run.score.streak = 4;
+    } else if (strcmp(want, "critical") == 0) {
+        debug_warm(app, RADAR_LEVEL_TICKS * 3);
+        app->run.score.points = 6210;
+        app->run.score.integrity = RADAR_INTEGRITY_MISS;
+        app->run.score.missed = 4;
+        radar_app_show(app, RADAR_SCREEN_SCAN);
+        radar_screen_scan_tick(app);
+        radar_scope_debug_freeze(radar_screen_scan_scope(app), 300);
+        return;
+    } else if (strcmp(want, "levelup") == 0) {
+        debug_warm(app, RADAR_LEVEL_TICKS - 1);
+        app->run.score.points = 2380;
+        radar_app_show(app, RADAR_SCREEN_SCAN);
+        radar_screen_scan_tick(app);
+        radar_scope_debug_freeze(radar_screen_scan_scope(app), 300);
+        return;
+    } else if (strcmp(want, "result") == 0 || strcmp(want, "result_beaten") == 0) {
         int idle = 0;
         int fumbles = 0;
 
@@ -438,6 +603,15 @@ static void debug_open(struct radar_app *app)
             radar_run_tick(&app->run);
             radar_run_clear_events(&app->run);
         }
+        if (strcmp(want, "result_beaten") == 0) {
+            /* The other ending: a record already on file that this run did
+             * not reach, and a streak that did beat the one on file. */
+            app->record.best_score = (uint32_t)app->run.score.points + 4120u;
+            app->record.best_streak = 1;
+            app->record.best_level = RADAR_LEVEL_MAX;
+            app->record.runs = 7;
+            app->record.engaged = 400;
+        }
         radar_app_finish(app);
         return;
     } else {
@@ -459,6 +633,9 @@ static void *radar_create(lv_obj_t *root)
     app->body = root;
     app->storage_ok = 1;
     app->reduced_motion = (uint8_t)(pocketos_shell_reduced_motion() != 0);
+    app->sound_on = (uint8_t)(radar_store_sound_load() != 0);
+    fx_client_init(&app->sound);
+    fx_client_set_enabled(&app->sound, app->sound_on);
 
     /* A run exists from the start so the scope has something to paint; it is
      * READY, so nothing moves until the player says so. */
@@ -483,6 +660,8 @@ static void *radar_create(lv_obj_t *root)
      * what the layout itself put there. */
     app->frame = lv_obj_create(root);
     lv_obj_remove_style_all(app->frame);
+    /* The tube's ground: true black, which on this panel is pixels off. */
+    pos_style_add(app->frame, POS_STYLE_RADAR_SCENE, 0);
     lv_obj_set_size(app->frame, LV_PCT(100), LV_PCT(100));
     lv_obj_set_flex_flow(app->frame, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(app->frame, LV_DIR_VER);
@@ -497,6 +676,8 @@ static void *radar_create(lv_obj_t *root)
     if (app->clock) {
         lv_timer_pause(app->clock);
     }
+
+    app->aux = lv_timer_create(radar_aux, RADAR_AUX_MS, app);
 
     radar_app_show(app, RADAR_SCREEN_SCAN);
     debug_open(app);
@@ -517,6 +698,13 @@ static void radar_destroy(void *priv)
         lv_timer_delete(app->clock);
         app->clock = NULL;
     }
+    if (app->aux) {
+        lv_timer_delete(app->aux);
+        app->aux = NULL;
+    }
+    /* The effects service goes with the app: bounded, and it holds nothing
+     * of the game (fx_client.c). */
+    fx_client_destroy(&app->sound);
     /* Nothing may lay out against a half-freed app: the shell deletes the
      * body's children after this returns, and a layout pass in between would
      * reach the screens through a struct that is already gone. */
