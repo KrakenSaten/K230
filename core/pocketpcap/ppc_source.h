@@ -52,6 +52,7 @@ enum ppc_open_err {
     PPC_OPEN_BADARG,    /* a source spec that does not parse */
     PPC_OPEN_NOMEM,
     PPC_OPEN_OTHER,
+    PPC_OPEN_BADFILE,   /* R5: a saved capture that is not one (damaged, cut, another link type) */
 };
 
 const char *ppc_open_err_code(enum ppc_open_err e);
@@ -102,6 +103,9 @@ void ppc_source_close(struct ppc_source *s);
 /* The individual openers, for ppc_source_open(). */
 enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_open_opts *o);
 enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg);
+/* R5: a saved capture from a descriptor the caller opened and checked; the
+ * source owns fd from here, also on failure. */
+enum ppc_open_err ppc_source_open_fd(struct ppc_source *s, int fd);
 enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg);
 enum ppc_open_err ppc_source_open_synthair(struct ppc_source *s, const char *arg);
 

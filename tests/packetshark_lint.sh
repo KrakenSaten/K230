@@ -61,10 +61,19 @@ check "the app opens no network socket (only the helper's socketpair)" "$([ -z "
 hits=$(code $A/psk_app.c $A/psk_model.c $A/ui/*.c | grep -nE '\b(fopen|open|openat|unlink|rename|mkdir|opendir|fork|exec[lv]p?e?)\(')
 check "the screens and the model never touch files or start processes" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(code $A/psk_saves.c | grep -nE '\b(fopen|open|openat|read|pread|fread|rename|mkdir|unlink|system|fork|exec[lv]p?e?)\(')
-check "the saved captures are listed and deleted, never opened or read (M8)" \
+check "the saved captures are listed and deleted, never opened or read by the shell (M8; R5 reopens through the helper)" \
     "$([ -z "$hits" ] && [ "$(code $A/psk_saves.c | grep -cE '\bunlinkat\(')" = "1" ] &&
        code $A/psk_saves.c | grep -q 'AT_SYMLINK_NOFOLLOW' && code $A/psk_saves.c | grep -q 'ppc_save_name_ok(name)' &&
        echo 1 || echo 0)"
+# R5: a saved capture is reopened by the helper alone, by its name, through
+# the captures folder's descriptor; the record reader is the helper's only.
+check "R5: the shell asks for a name only, the helper opens saved files only through the folder, never by a path" \
+    "$(code $A/psk_session.c | grep -q 'ppc_cmd_format_reopen(line, sizeof(line), name)' &&
+       sed -n -E '/^static int open_saved\(/,/^}/p' $H | grep -q 'openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY | O_NONBLOCK)' &&
+       sed -n -E '/^static int open_saved\(/,/^}/p' $H | grep -q 'sb.st_nlink != 1' &&
+       [ "$(code $H | grep -cE '\bopen_saved\(h->cap_dirfd, ')" = "2" ] && echo 1 || echo 0)"
+check "R5: the record is read back in the helper alone, never in the shell" \
+    "$(! grep -rq 'ppc_reread' $A ui/shell/CMakeLists.txt && grep -q 'ppc_reread_parse(rec_buf' $H && echo 1 || echo 0)"
 hits=$(code $A/psk_app.c | grep -nE 'case (LV_KEY_ENTER|. .|.s.):' -A3 | grep -E 'PSK_ACT_START|psk_sheet_answer|psk_saves_delete')
 check "no key starts a capture, answers a sheet or deletes a file (ADR-016 rule 1)" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(grep -rlE '\bfork\(' $A $C tools/capture --include='*.c' | sort | tr '\n' ' ')

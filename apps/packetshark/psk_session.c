@@ -91,6 +91,14 @@ int psk_session_capture(struct psk_session *s, const char *iface, enum ppc_keep 
     return n < 0 ? -1 : send_raw(s, line, n);
 }
 
+int psk_session_reopen(struct psk_session *s, const char *name)
+{
+    char line[PPC_LINE_MAX];
+    int n = ppc_cmd_format_reopen(line, sizeof(line), name);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
 int psk_session_hold(struct psk_session *s, bool on)
 {
     char line[32];

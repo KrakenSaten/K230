@@ -65,6 +65,7 @@
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_report.h"
+#include "pocketpcap/ppc_reread.h"
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_source.h"
 #include "pocketpcap/ppc_stats.h"
@@ -125,6 +126,10 @@
 /* A part file nobody has written to for this long is abandoned: a save
  * writes on every turn of its helper's loop until it is whole (R3). */
 #define PART_STALE_S 600
+/* The largest saved capture a reopen reads (R5): what SAVE can write - the
+ * byte ring, a record header for every summary the store keeps, the file's
+ * header - with room to spare. A larger file is not one SAVE made. */
+#define REOPEN_MAX_BYTES (PPC_STORE_RING_BYTES + 16u * PPC_STORE_SUMMARIES + 1024u * 1024u)
 #define TUNER_READY_MS 6000
 #define TUNER_REAP_MS 3000 /* a refused tuner's time to put the adapter back and end */
 #define AIR_EVERY_MS 1000
@@ -218,6 +223,14 @@ struct helper {
     char save_part[PPC_SAVE_NAME + 8]; /* names inside the captures folder (cap_dirfd) */
     char save_path[PPC_SAVE_NAME + 8];
     int cap_dirfd;            /* the captures folder, opened before the privilege drop; -1: none */
+    /* R5: a saved capture reopened - read-only, offline, through cap_dirfd */
+    int reopen;               /* this helper replays a saved capture */
+    int reopen_fd;            /* the capture's descriptor until the source takes it; -1 */
+    char reopen_name[PPC_SAVE_NAME];
+    uint64_t reopen_bytes;    /* the file's size as it was opened */
+    uint8_t reopen_rec;       /* enum ppc_rr before the record is parsed: NONE, UNREADABLE, TOOLARGE or OK (read) */
+    size_t reopen_rec_len;    /* the record's bytes in rec_buf */
+    int reopen_said;          /* `reopened` has gone */
     int conf_fd;              /* the source descriptor the system call filter keeps receive-only; -1: none */
     pid_t parent;             /* the shell that started this helper */
     pid_t self_pid;           /* this helper: the tuner checks it is still its parent */
@@ -491,6 +504,7 @@ static void release_lock(struct helper *h)
 
 static void close_inherited(void);
 static void stop_capture(struct helper *h, enum ppc_reason why, const char *detail);
+static void say_reopened(struct helper *h);
 
 /* One status line from the tuner. Its lines carry no address or name, and
  * none is logged (ADR-016 amendment 4, rule 30). */
@@ -1154,6 +1168,11 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
         say_net(h, 0);
         say_air(h, 0);
     }
+    /* R5: however a reopened capture's replay ended (its end, or STOP part
+     * of the way: then its record cannot match what was read), say so */
+    if (h->reopen) {
+        say_reopened(h);
+    }
 }
 
 static void ingest(struct helper *h)
@@ -1174,7 +1193,12 @@ static void ingest(struct helper *h)
         if (n == PPC_SRC_ERR) {
             /* The source error text can name the interface; nothing else.
              * A live source failing is the link going; a replay failing is
-             * a damaged file. */
+             * a damaged file. A reopened file that is damaged or cut is
+             * rejected: said so, and nothing of it is offered as whole. */
+            if (h->reopen) {
+                say_error(h, "badfile", h->src.err);
+                h->reopen_said = 1; /* rejected: never said to have been read */
+            }
             stop_capture(h, h->src.live ? PPC_REASON_LINK : PPC_REASON_ERROR, h->src.err);
             return;
         }
@@ -1189,7 +1213,10 @@ static void ingest(struct helper *h)
             }
             return;
         }
-        if (++h->full_batches >= SHED_AFTER_FULL_BATCHES && !h->shed) {
+        /* R5: a reopened file has no kernel ring to fall behind: it is read
+         * as fast as the loop takes it, and every packet is stored (found on
+         * Unit B: a full capture shed 31 720 of its 44 520 packets). */
+        if (++h->full_batches >= SHED_AFTER_FULL_BATCHES && !h->shed && !h->reopen) {
             /* The kernel ring is not being emptied: classify and count,
              * stop storing, until a dispatch comes back short (§12.3). */
             ev_tick(h); /* up to here the capture was watching */
@@ -1486,7 +1513,15 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         }
         o.iface = h->src_iface;
     }
-    e = ppc_source_open(&h->src, spec, &o);
+    if (h->reopen) {
+        /* R5: the saved capture, as checked and opened by cmd_reopen; the
+         * source owns the descriptor from here */
+        memset(&h->src, 0, sizeof(h->src));
+        e = ppc_source_open_fd(&h->src, h->reopen_fd);
+        h->reopen_fd = -1;
+    } else {
+        e = ppc_source_open(&h->src, spec, &o);
+    }
     if (e == PPC_OPEN_OK && c->air && h->src.linktype != 127u) {
         ppc_source_close(&h->src);
         snprintf(h->src.err, sizeof(h->src.err), "the source is not radiotap 802.11");
@@ -1541,7 +1576,9 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->used = 1;
     /* The captures folder, while the helper may still reach it: SAVE writes
      * through this descriptor after the drop (ADR-016 rule 9, amended). */
-    h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    if (h->cap_dirfd < 0) {
+        h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    }
     if (h->cap_dirfd >= 0) {
         parts_sweep(h->cap_dirfd);
     }
@@ -2559,6 +2596,182 @@ static int save_writes(const struct helper *h, const struct ppc_record *r)
     return r && r->cap_len > 0 && ppc_store_has_bytes(&h->store, r);
 }
 
+static char rec_buf[PPC_REPORT_MAX]; /* (tentative: defined with the record, below) */
+
+/* ---- reopening a saved capture (R5; ADR-016 amendment 6, accepted 2026-12-02) ----------------------- *
+ *
+ * `reopen <name>`: a capture SAVE wrote, replayed into this helper's tables
+ * as a stopped capture, read-only and offline. Before anything is read, as
+ * root and through the captures folder's descriptor (never a path):
+ *   - the name is one SAVE makes (ppc_save_name_ok);
+ *   - the file is opened without following a link, and must be a regular
+ *     file with one name, owned by the capture identity, root (saves before
+ *     amendment 2) or this process's user (the host tests), writable by no
+ *     group or other user, and no larger than SAVE can write;
+ *   - its record, when there is one, the same, at most PPC_REPORT_MAX bytes,
+ *     read whole into memory.
+ * Then the capture is START's: the same privilege drop and system call
+ * filter before the first byte of either file is parsed (the record is
+ * parsed only once the file has been read to its end), no interface, no
+ * tuner, no capture filter, nothing sent anywhere. The file is replayed as
+ * it was saved, every byte it holds: what it holds is what was retained. A
+ * damaged, cut or foreign file ends the replay with its reason and is
+ * rejected. Neither file is written, renamed or removed; SAVE and MARK are
+ * refused. When the replay ends, `reopened` says what became of the record
+ * and its figures (protocol 10). */
+
+/* A saved file under the captures folder, checked. Its descriptor, or -1
+ * with *code set: "nofile", "notours", "toolarge", "unsafe". */
+static int open_saved(int dirfd, const char *name, uint64_t max, uint64_t *size, const char **code)
+{
+    struct stat sb;
+    uid_t me = geteuid();
+    int fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY | O_NONBLOCK);
+
+    if (fd < 0) {
+        *code = errno == ENOENT ? "nofile" : "unsafe";
+        return -1;
+    }
+    if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_nlink != 1 || (sb.st_mode & (S_IWGRP | S_IWOTH))) {
+        *code = "unsafe";
+        close(fd);
+        return -1;
+    }
+    if (sb.st_uid != (uid_t)POS_CAPTURE_ID && sb.st_uid != 0 && sb.st_uid != me) {
+        *code = "notours";
+        close(fd);
+        return -1;
+    }
+    if (sb.st_size < 0 || (uint64_t)sb.st_size > max) {
+        *code = "toolarge";
+        close(fd);
+        return -1;
+    }
+    *size = (uint64_t)sb.st_size;
+    return fd;
+}
+
+static void cmd_start(struct helper *h, const struct ppc_cmd *c);
+
+static void cmd_reopen(struct helper *h, const struct ppc_cmd *c)
+{
+    char dirbuf[POCKETOS_PATH_MAX];
+    char json[PPC_SAVE_NAME];
+    struct ppc_cmd start;
+    const char *code = "nofile";
+    uint64_t jsize = 0;
+    int jfd;
+
+    if (h->used) {
+        say_error(h, "state", "this helper has captured once; a new capture is a new helper");
+        return;
+    }
+    if (!ppc_save_name_ok(c->name) || ppc_record_name_of(c->name, json, sizeof(json)) != 0) {
+        say_error(h, "badarg", "not a saved capture's name");
+        return;
+    }
+    h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    if (h->cap_dirfd < 0) {
+        say_error(h, "nodir", "the captures folder cannot be used");
+        return;
+    }
+    h->reopen_fd = open_saved(h->cap_dirfd, c->name, REOPEN_MAX_BYTES, &h->reopen_bytes, &code);
+    if (h->reopen_fd < 0) {
+        LOG_WARN("capture: reopen refused (%s)", code);
+        say_error(h, code, strcmp(code, "nofile") == 0     ? "the saved capture is not there"
+                           : strcmp(code, "toolarge") == 0 ? "larger than a saved capture can be"
+                           : strcmp(code, "notours") == 0  ? "not a file PacketShark saved"
+                                                           : "not a plain file only PacketShark may write");
+        close(h->cap_dirfd);
+        h->cap_dirfd = -1;
+        return;
+    }
+    /* Its record, whole, or why there is none to read. */
+    h->reopen_rec = PPC_RR_NONE;
+    h->reopen_rec_len = 0;
+    jfd = open_saved(h->cap_dirfd, json, PPC_REPORT_MAX, &jsize, &code);
+    if (jfd >= 0) {
+        size_t off = 0;
+
+        while (off < jsize) {
+            ssize_t r = read(jfd, &rec_buf[off], (size_t)jsize - off);
+
+            if (r < 0 && errno == EINTR) {
+                continue;
+            }
+            if (r <= 0) {
+                break;
+            }
+            off += (size_t)r;
+        }
+        close(jfd);
+        h->reopen_rec = off == jsize ? PPC_RR_OK : PPC_RR_UNREADABLE;
+        h->reopen_rec_len = off == jsize ? off : 0;
+    } else if (strcmp(code, "nofile") != 0) {
+        h->reopen_rec = strcmp(code, "toolarge") == 0 ? PPC_RR_TOOLARGE : PPC_RR_UNREADABLE;
+    }
+    h->reopen = 1;
+    snprintf(h->reopen_name, sizeof(h->reopen_name), "%s", c->name);
+    memset(&start, 0, sizeof(start));
+    start.kind = PPC_CMD_START;
+    snprintf(start.iface, sizeof(start.iface), "saved");
+    start.keep = PPC_KEEP_FULL; /* every byte the file holds, and no more: what it holds is what was retained */
+    start.cfilter = PPC_CFILTER_ALL;
+    {
+        unsigned long long size = h->reopen_bytes;
+
+        LOG_INFO("capture: reopening a saved capture of %llu B (record %s)", size, ppc_rr_name(h->reopen_rec));
+    }
+    cmd_start(h, &start);
+    if (!h->src_open) {
+        /* START refused it (a damaged header, a link type that is not one
+         * SAVE writes): nothing more is read */
+        h->reopen = 0;
+    }
+}
+
+/* The replay has ended: the record, parsed now that the helper is confined,
+ * and checked against what the file held. */
+static void say_reopened(struct helper *h)
+{
+    struct ppc_evt_reopened r;
+    struct ppc_reread rr;
+    char line[PPC_LINE_MAX];
+
+    if (!h->reopen || h->reopen_said) {
+        return;
+    }
+    h->reopen_said = 1;
+    memset(&r, 0, sizeof(r));
+    memset(&rr, 0, sizeof(rr));
+    rr.status = h->reopen_rec;
+    if (h->reopen_rec == PPC_RR_OK) {
+        ppc_reread_parse(rec_buf, h->reopen_rec_len, h->reopen_name, &rr);
+        ppc_reread_matches(&rr, h->st.seen, h->reopen_bytes);
+        memset(rec_buf, 0, h->reopen_rec_len);
+    }
+    snprintf(r.name, sizeof(r.name), "%s", h->reopen_name);
+    r.rec = rr.status;
+    r.version = rr.version;
+    r.keep = rr.status == PPC_RR_OK ? rr.keep : PPC_REOPEN_KEEP_UNKNOWN;
+    r.air = rr.status == PPC_RR_OK ? rr.air : (uint8_t)h->air;
+    if (rr.status == PPC_RR_OK) {
+        r.losses_known = rr.losses_known;
+        r.stopped_by = rr.stopped_by;
+        r.frames_lost = rr.frames_lost;
+        r.counted_only = rr.counted_only;
+        r.held = rr.held;
+        r.records_expired = rr.records_expired;
+        r.bytes_expired = rr.bytes_expired;
+        r.marks = rr.marks;
+        r.duration_ms = rr.duration_ms;
+        snprintf(r.started_utc, sizeof(r.started_utc), "%s", rr.started_utc);
+        snprintf(r.iface, sizeof(r.iface), "%s", rr.iface);
+    }
+    LOG_INFO("capture: reopened %llu packets, record %s", (unsigned long long)h->st.seen, ppc_rr_name(r.rec));
+    out_line(h, line, ppc_evt_format_reopened(line, sizeof(line), &r), 0);
+}
+
 /* `save`: the stopped capture's packets, as they are in the buffer, to one
  * new .pcap in the captures folder: 0700 folder, 0600 file, written under
  * another name and renamed when whole, never over a file that is there.
@@ -2571,6 +2784,11 @@ static void cmd_save(struct helper *h)
 
     if (h->state != PPC_STATE_STOPPED || !h->store_ready || h->save_fd >= 0) {
         say_error(h, "state", "only a stopped capture can be saved");
+        return;
+    }
+    if (h->reopen) {
+        /* R5: it is saved already; a reopened capture writes nothing */
+        say_saved(h, PPC_SAVE_FAIL, "reopened", 0);
         return;
     }
     h->save_done = 0;
@@ -3278,6 +3496,12 @@ static void cmd_mark(struct helper *h)
         say_error(h, "state", "nothing has been captured");
         return;
     }
+    if (h->reopen) {
+        /* R5: a mark is a moment of a capture as it runs; a reopened one
+         * is not running (its record's marks are listed by the app) */
+        say_error(h, "state", "a reopened capture takes no mark");
+        return;
+    }
     if (h->src_open && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
         read_drops(h);
     }
@@ -3597,6 +3821,9 @@ static int command(struct helper *h, const char *line)
     case PPC_CMD_SAVE:
         cmd_save(h);
         return 0;
+    case PPC_CMD_REOPEN:
+        cmd_reopen(h, &c);
+        return 0;
     case PPC_CMD_DISCARD:
         LOG_INFO("capture: discarded by the app");
         return 1;
@@ -3744,6 +3971,7 @@ static int run_session(const char *source_spec)
     h.lock_fd = -1;
     h.save_fd = -1;
     h.cap_dirfd = -1;
+    h.reopen_fd = -1;
     h.conf_fd = -1;
     h.tune_w = -1;
     h.tune_r = -1;

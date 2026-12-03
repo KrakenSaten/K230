@@ -272,5 +272,25 @@ else
     skip "the abandoned parts' owners: run as root"
 fi
 
+# ---- R5: reopening, by owner, as root (the unit's case) ------------------------------------------
+if [ "$root" = "1" ]; then
+    { printf 'start synth0 headers 0 all 0\n'; sleep 0.8; printf 'stop\nsave\n'; sleep 1; printf 'quit\n'; } |
+        POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:500:1 > "$T/rs" 2>&1
+    rp=$(grep -P '^saved\tdone\t' "$T/rs" | head -1 | cut -f6)
+    { printf 'reopen %s\n' "$rp"; sleep 1; printf 'quit\n'; } | POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session > "$T/ro" 2>&1
+    check "R5: as root, a capture the identity saved reopens with its record, the helper as the identity" \
+        "$([ -n "$rp" ] && grep -qP "^reopened\t$rp\tok\t" "$T/ro" && grep -qP "^note\tidentity\tswitched uid=$ID " "$T/ro" &&
+           echo 1 || echo 0)"
+    cp "$SV/$rp" "$SV/capture-20200101-000009.pcap"
+    chown 1000:1000 "$SV/capture-20200101-000009.pcap"
+    chmod 600 "$SV/capture-20200101-000009.pcap"
+    { printf 'reopen capture-20200101-000009.pcap\n'; sleep 0.6; printf 'quit\n'; } |
+        POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session > "$T/ro2" 2>&1
+    check "R5: as root, another user's file is refused (notours), nothing read" \
+        "$(grep -qP '^error\tnotours\t' "$T/ro2" && ! grep -qP '^reopened\t' "$T/ro2" && echo 1 || echo 0)"
+else
+    skip "R5: reopening by owner: run as root"
+fi
+
 echo "pos_capture_priv_test: $failed failure(s)"
 exit $((failed > 0))

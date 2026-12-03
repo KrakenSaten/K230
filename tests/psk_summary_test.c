@@ -74,7 +74,7 @@ int main(void)
 {
     static struct psk_model m;
     struct psk_sum s;
-    struct psk_sum_setup set = { false, PPC_CFILTER_ALL, false };
+    struct psk_sum_setup set = { false, PPC_CFILTER_ALL, false, false, NULL };
     char line[PPC_LINE_MAX];
 
     /* Ethernet, every frame seen */
@@ -198,6 +198,80 @@ int main(void)
     check("record failure words", strcmp(psk_record_fail_text("toolarge"), "IT WOULD BE TOO LARGE") == 0 &&
                                       strcmp(psk_record_fail_text("io"), "IT COULD NOT BE WRITTEN") == 0 &&
                                       strcmp(psk_record_fail_text(NULL), "IT COULD NOT BE WRITTEN") == 0);
+    /* R5: a reopened capture - how it was made and seen is the record's */
+    {
+        struct ppc_evt_reopened ro;
+
+        stopped(&m);
+        m.c.seen = 3000;
+        m.have_net = true;
+        m.nt.hosts = 9;
+        m.nt.dhcp_servers = 1;
+        memset(&ro, 0, sizeof(ro));
+        snprintf(ro.name, sizeof(ro.name), "capture-20261201-101500.pcap");
+        set.full = false;
+        set.simulated = false;
+        set.reopened = true;
+        set.ro = NULL;
+        psk_summary(&m, &set, &s);
+        check("reopen: while the file is read, the record line says so",
+              strcmp(s.text[PSK_SUM_RECORD], "READING THE SAVED CAPTURE") == 0 &&
+                  strcmp(s.text[PSK_SUM_DURATION], "READING THE FILE") == 0);
+        ro.rec = 1;
+        ro.version = 2;
+        ro.keep = PPC_KEEP_FULL;
+        ro.losses_known = 1;
+        ro.frames_lost = 12;
+        ro.counted_only = 3;
+        ro.marks = 2;
+        ro.duration_ms = 253000;
+        ro.stopped_by = PPC_REASON_USER;
+        ro.records_expired = 1204;
+        set.ro = &ro;
+        psk_summary(&m, &set, &s);
+        check("reopen: every line has a caption and one line of text", clean(&s));
+        check("reopen: the duration and why it stopped are the record's",
+              strcmp(s.text[PSK_SUM_DURATION], "04:13 \xc2\xb7 STOPPED BY YOU") == 0);
+        check("reopen: the losses are the record's, a warning, and the file's packets",
+              strcmp(s.text[PSK_SUM_COVERAGE], "! 12 LOST \xc2\xb7 3 COUNTED ONLY \xc2\xb7 3 000 PACKETS IN THE FILE") == 0 &&
+                  s.sev[PSK_SUM_COVERAGE] == PSK_SEV_WARN);
+        check("reopen: the marks are listed from the record, not replayed",
+              strcmp(s.text[PSK_SUM_MARKS], "2 IN THE RECORD \xc2\xb7 NOT REPLAYED") == 0);
+        check("reopen: the limits say it is a file, FULL, what was not counted, what left the buffer, no direction",
+              strcmp(s.text[PSK_SUM_LIMITS], "REOPENED FROM A FILE \xc2\xb7 FULL \xc2\xb7 LOSS BEFORE CAPTURE NOT COUNTED \xc2\xb7 "
+                                             "1 204 LEFT THE BUFFER BEFORE SAVE \xc2\xb7 DIRECTION NOT KNOWN") == 0);
+        check("reopen: the record read, its schema and the file's name",
+              strcmp(s.text[PSK_SUM_RECORD], "RECORD READ (SCHEMA 2) \xc2\xb7 capture-20261201-101500.pcap") == 0 &&
+                  s.sev[PSK_SUM_RECORD] == PSK_SEV_OK);
+        ro.frames_lost = 0;
+        ro.counted_only = 0;
+        ro.losses_known = 0;
+        psk_summary(&m, &set, &s);
+        check("reopen: losses the record did not know are never NO LOSS COUNTED",
+              strncmp(s.text[PSK_SUM_COVERAGE], "! LOSSES NOT KNOWN", 18) == 0 && s.sev[PSK_SUM_COVERAGE] == PSK_SEV_WARN);
+        memset(&ro, 0, sizeof(ro));
+        snprintf(ro.name, sizeof(ro.name), "capture-0003.pcap");
+        ro.rec = 0;
+        ro.keep = PPC_REOPEN_KEEP_UNKNOWN;
+        psk_summary(&m, &set, &s);
+        check("reopen without a record: nothing of how it was made or seen is made up",
+              strcmp(s.text[PSK_SUM_DURATION], "NOT KNOWN WITHOUT ITS RECORD") == 0 &&
+                  strcmp(s.text[PSK_SUM_COVERAGE], "NOT KNOWN WITHOUT ITS RECORD \xc2\xb7 3 000 PACKETS IN THE FILE") == 0 &&
+                  strcmp(s.text[PSK_SUM_MARKS], "NOT KNOWN") == 0 && strstr(s.text[PSK_SUM_LIMITS], "STORED BYTES NOT KNOWN") &&
+                  strcmp(s.text[PSK_SUM_RECORD], "! NO RECORD BESIDE IT \xc2\xb7 capture-0003.pcap") == 0 &&
+                  s.sev[PSK_SUM_RECORD] == PSK_SEV_WARN);
+        {
+            char w[96];
+
+            check("reopen: each way a record is not read has its words",
+                  strcmp(psk_reopen_record_text(3, 9, w, sizeof(w)), "RECORD OF A NEWER SCHEMA (9): NOT READ") == 0 &&
+                      strstr(psk_reopen_record_text(4, 0, w, sizeof(w)), "ANOTHER CAPTURE'S") &&
+                      strstr(psk_reopen_record_text(5, 0, w, sizeof(w)), "DOES NOT MATCH") &&
+                      strstr(psk_reopen_record_text(2, 0, w, sizeof(w)), "DAMAGED"));
+        }
+        set.reopened = false;
+        set.ro = NULL;
+    }
     printf("psk_summary_test: %d failure(s)\n", failed);
     return failed > 0;
 }

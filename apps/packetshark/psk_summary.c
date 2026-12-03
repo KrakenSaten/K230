@@ -58,6 +58,150 @@ static void line(struct psk_sum *o, unsigned i, const char *caption, unsigned se
     o->sev[i] = (uint8_t)sev;
 }
 
+const char *psk_reopen_record_text(unsigned rec, unsigned version, char *buf, size_t buflen)
+{
+    switch (rec) {
+    case 1: /* PPC_RR_OK */
+        snprintf(buf, buflen, "RECORD READ (SCHEMA %u)", version);
+        break;
+    case 0:
+        snprintf(buf, buflen, "NO RECORD BESIDE IT");
+        break;
+    case 3:
+        snprintf(buf, buflen, "RECORD OF A NEWER SCHEMA (%u): NOT READ", version);
+        break;
+    case 4:
+        snprintf(buf, buflen, "THE RECORD BESIDE IT IS ANOTHER CAPTURE'S: NOT READ");
+        break;
+    case 5:
+        snprintf(buf, buflen, "THE RECORD DOES NOT MATCH THE FILE: NOT READ");
+        break;
+    case 6:
+        snprintf(buf, buflen, "RECORD LARGER THAN ONE CAN BE: NOT READ");
+        break;
+    case 7:
+        snprintf(buf, buflen, "RECORD NOT A FILE PACKETSHARK MAY READ: NOT READ");
+        break;
+    default:
+        snprintf(buf, buflen, "RECORD DAMAGED: NOT READ");
+        break;
+    }
+    return buf;
+}
+
+/* R5: a reopened capture. What the record says of how it was made and seen;
+ * what the packets say of what was in it; nothing the record did not hold
+ * is made up (a replay has no losses, no HOLD, no marks of its own). */
+static void reopen_summary(const struct psk_model *m, const struct psk_sum_setup *s, struct psk_sum *o)
+{
+    const struct ppc_evt_reopened *r = s->ro;
+    bool rec = r && r->rec == 1;
+    char a[32];
+    char b[64];
+    char t[160];
+
+    line(o, PSK_SUM_DURATION, "DURATION", rec ? PSK_SEV_OK : PSK_SEV_NOTE);
+    if (rec) {
+        snprintf(o->text[PSK_SUM_DURATION], sizeof(o->text[0]), "%s" DOT "%s", psk_fmt_elapsed(r->duration_ms, a, sizeof(a)),
+                 stopped_by((enum ppc_reason)r->stopped_by));
+    } else {
+        snprintf(o->text[PSK_SUM_DURATION], sizeof(o->text[0]), "%s", r ? "NOT KNOWN WITHOUT ITS RECORD" : "READING THE FILE");
+    }
+
+    line(o, PSK_SUM_COVERAGE, "COVERAGE", PSK_SEV_NOTE);
+    t[0] = '\0';
+    if (rec) {
+        uint64_t lost = r->frames_lost;
+
+        if (!r->losses_known) {
+            add(t, sizeof(t), "! LOSSES NOT KNOWN");
+            o->sev[PSK_SUM_COVERAGE] = PSK_SEV_WARN;
+        } else if (lost) {
+            snprintf(b, sizeof(b), "! %s LOST", psk_fmt_count(lost, a, sizeof(a)));
+            add(t, sizeof(t), b);
+            o->sev[PSK_SUM_COVERAGE] = PSK_SEV_WARN;
+        }
+        if (r->counted_only) {
+            snprintf(b, sizeof(b), "%s COUNTED ONLY", psk_fmt_count(r->counted_only, a, sizeof(a)));
+            add(t, sizeof(t), b);
+        }
+        if (r->held) {
+            snprintf(b, sizeof(b), "%s HELD", psk_fmt_count(r->held, a, sizeof(a)));
+            add(t, sizeof(t), b);
+        }
+        if (!t[0]) {
+            add(t, sizeof(t), "NO LOSS COUNTED");
+            o->sev[PSK_SUM_COVERAGE] = PSK_SEV_OK;
+        }
+    } else {
+        add(t, sizeof(t), "NOT KNOWN WITHOUT ITS RECORD");
+    }
+    snprintf(b, sizeof(b), "%s PACKETS IN THE FILE", psk_fmt_count(m->c.seen, a, sizeof(a)));
+    add(t, sizeof(t), b);
+    snprintf(o->text[PSK_SUM_COVERAGE], sizeof(o->text[0]), "%s", t);
+
+    /* SEEN and FINDINGS: of the packets, as the analyses read them again */
+    line(o, PSK_SUM_SEEN, "SEEN", PSK_SEV_OK);
+    if (m->air) {
+        snprintf(o->text[PSK_SUM_SEEN], sizeof(o->text[0]), "%s NETWORK%s" DOT "%s DEVICE%s BY PSEUDONYM",
+                 psk_fmt_count(m->at.bss, a, sizeof(a)), m->at.bss == 1 ? "" : "S",
+                 psk_fmt_count(m->at.sta, b, sizeof(b)), m->at.sta == 1 ? "" : "S");
+    } else if (m->have_net) {
+        snprintf(o->text[PSK_SUM_SEEN], sizeof(o->text[0]), "%s DEVICE%s" DOT "%s DHCP SERVER%s",
+                 psk_fmt_count(m->nt.hosts, a, sizeof(a)), m->nt.hosts == 1 ? "" : "S",
+                 psk_fmt_count(m->nt.dhcp_servers, b, sizeof(b)), m->nt.dhcp_servers == 1 ? "" : "S");
+    } else {
+        snprintf(o->text[PSK_SUM_SEEN], sizeof(o->text[0]), "NOT ANALYZED");
+        o->sev[PSK_SUM_SEEN] = PSK_SEV_NOTE;
+    }
+    line(o, PSK_SUM_FINDINGS, "FINDINGS", PSK_SEV_NOTE);
+    if (m->air) {
+        snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "NONE DRAWN IN AIR");
+    } else {
+        snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "%s TO CHECK" DOT "READ AGAIN FROM THE FILE",
+                 psk_fmt_count(m->nt.events_warn, a, sizeof(a)));
+        if (m->nt.events_warn) {
+            o->sev[PSK_SUM_FINDINGS] = PSK_SEV_WARN;
+        }
+    }
+
+    line(o, PSK_SUM_MARKS, "MARKS", PSK_SEV_NOTE);
+    if (rec && r->marks) {
+        snprintf(o->text[PSK_SUM_MARKS], sizeof(o->text[0]), "%s IN THE RECORD" DOT "NOT REPLAYED",
+                 psk_fmt_count(r->marks, a, sizeof(a)));
+    } else {
+        snprintf(o->text[PSK_SUM_MARKS], sizeof(o->text[0]), "%s", rec ? "NONE IN THE RECORD" : "NOT KNOWN");
+    }
+
+    line(o, PSK_SUM_LIMITS, "LIMITS", PSK_SEV_NOTE);
+    t[0] = '\0';
+    add(t, sizeof(t), "REOPENED FROM A FILE");
+    if (rec) {
+        add(t, sizeof(t), r->keep == PPC_KEEP_FULL ? "FULL" : "HEADERS ONLY");
+        add(t, sizeof(t), r->air ? "RADIO AND DRIVER LOSS NOT COUNTED" : "LOSS BEFORE CAPTURE NOT COUNTED");
+        if (r->records_expired) {
+            snprintf(b, sizeof(b), "%s LEFT THE BUFFER BEFORE SAVE", psk_fmt_count(r->records_expired, a, sizeof(a)));
+            add(t, sizeof(t), b);
+        }
+    } else {
+        add(t, sizeof(t), "STORED BYTES NOT KNOWN");
+    }
+    if (!m->air) {
+        add(t, sizeof(t), "DIRECTION NOT KNOWN");
+    }
+    snprintf(o->text[PSK_SUM_LIMITS], sizeof(o->text[0]), "%s", t);
+
+    line(o, PSK_SUM_RECORD, "RECORD", rec ? PSK_SEV_OK : r ? PSK_SEV_WARN : PSK_SEV_NOTE);
+    if (r) {
+        char w[80];
+
+        snprintf(o->text[PSK_SUM_RECORD], sizeof(o->text[0]), "%s%s" DOT "%s", rec ? "" : "! ",
+                 psk_reopen_record_text(r->rec, r->version, w, sizeof(w)), r->name);
+    } else {
+        snprintf(o->text[PSK_SUM_RECORD], sizeof(o->text[0]), "READING THE SAVED CAPTURE");
+    }
+}
+
 void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struct psk_sum *o)
 {
     const struct ppc_counters *c = &m->c;
@@ -68,6 +212,10 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
     unsigned i;
 
     memset(o, 0, sizeof(*o));
+    if (s && s->reopened) {
+        reopen_summary(m, s, o);
+        return;
+    }
 
     /* How long, and why it ended. */
     line(o, PSK_SUM_DURATION, "DURATION", PSK_SEV_OK);

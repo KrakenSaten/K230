@@ -89,6 +89,8 @@ unsigned psk_session_poll(struct psk_session *s, struct psk_model *m, int64_t no
 int psk_session_capture(struct psk_session *s, const char *iface, enum ppc_keep keep, int promisc,
                         enum ppc_cfilter cf, uint32_t limit_s);
 int psk_session_hold(struct psk_session *s, bool on);
+/* R5: a saved capture, by its name (never a path), read-only. */
+int psk_session_reopen(struct psk_session *s, const char *name);
 int psk_session_stop(struct psk_session *s);
 int psk_session_discard(struct psk_session *s);
 /* Ask for a window of rows; the model takes only the answer to the newest

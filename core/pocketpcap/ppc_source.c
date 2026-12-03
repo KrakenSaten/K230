@@ -12,7 +12,7 @@
 const char *ppc_open_err_code(enum ppc_open_err e)
 {
     static const char *const codes[] = { "ok",       "nodev",     "down",   "perm",   "notether", "notradio",
-                                         "nobackend", "filter", "badarg", "nomem", "source" };
+                                         "nobackend", "filter", "badarg", "nomem", "source",   "badfile" };
 
     return (unsigned)e < sizeof(codes) / sizeof(codes[0]) ? codes[e] : "source";
 }

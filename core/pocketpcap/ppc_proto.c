@@ -392,6 +392,12 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
         c->kind = PPC_CMD_INTEL;
     } else if (strcmp(f[0], "save") == 0) {
         c->kind = n == 1 ? PPC_CMD_SAVE : PPC_CMD_BAD;
+    } else if (strcmp(f[0], "reopen") == 0) {
+        /* R5: only a name the helper makes; never a path */
+        if (n != 2 || copy(c->name, sizeof(c->name), f[1]) != 0 || !ppc_save_name_ok(c->name)) {
+            return c->kind;
+        }
+        c->kind = PPC_CMD_REOPEN;
     } else if (strcmp(f[0], "stop") == 0) {
         c->kind = n == 1 ? PPC_CMD_STOP : PPC_CMD_BAD;
     } else if (strcmp(f[0], "discard") == 0) {
@@ -1401,6 +1407,41 @@ int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_
                (unsigned long long)bytes, nm);
 }
 
+int ppc_cmd_format_reopen(char *buf, size_t n, const char *name)
+{
+    if (!ppc_save_name_ok(name)) {
+        return -1;
+    }
+    return fmt(buf, n, "reopen\t%s\n", name);
+}
+
+static const char *const keep_word3[3] = { "headers", "full", "unknown" };
+static const char *const rr_word[] = { "none",  "ok",       "bad",      "newer",
+                                       "other", "mismatch", "toolarge", "unreadable" };
+#define RR_WORDS (sizeof(rr_word) / sizeof(rr_word[0]))
+
+int ppc_evt_format_reopened(char *buf, size_t n, const struct ppc_evt_reopened *r)
+{
+    char nm[PPC_SAVE_NAME];
+    char ifc[PPC_IFACE_MAX];
+    char utc[24];
+    unsigned k = r->keep == PPC_KEEP_HEADERS ? 0u : r->keep == PPC_KEEP_FULL ? 1u : 2u;
+
+    if (!ppc_save_name_ok(r->name) || r->rec >= RR_WORDS) {
+        return -1;
+    }
+    field_text(nm, sizeof(nm), r->name);
+    field_text(ifc, sizeof(ifc), r->iface);
+    field_text(utc, sizeof(utc), r->started_utc);
+    return fmt(buf, n,
+               "reopened\t%s\t%s\t%u\t%s\t%s\t%llu\t%u\t%llu\t%llu\t%llu\t%llu\t%u\t%llu\t%s\t%s\t%s\n", nm,
+               rr_word[r->rec], (unsigned)r->version, keep_word3[k], r->air ? "air" : "ethernet",
+               (unsigned long long)r->frames_lost, r->losses_known ? 1u : 0u, (unsigned long long)r->counted_only,
+               (unsigned long long)r->held, (unsigned long long)r->records_expired,
+               (unsigned long long)r->bytes_expired, (unsigned)r->marks, (unsigned long long)r->duration_ms,
+               utc[0] ? utc : "-", ppc_reason_name((enum ppc_reason)r->stopped_by), ifc[0] ? ifc : "-");
+}
+
 int ppc_evt_format_record(char *buf, size_t n, int written, uint64_t bytes, const char *name)
 {
     char nm[PPC_SAVE_NAME];
@@ -2169,6 +2210,57 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
             return e->kind;
         }
         e->kind = PPC_EVT_RECORD;
+    } else if (strcmp(f[0], "reopened") == 0) {
+        struct ppc_evt_reopened *r = &e->u.reopened;
+        uint32_t v = 0;
+        uint32_t lk = 0;
+        unsigned i;
+        int found = -1;
+
+        memset(r, 0, sizeof(*r));
+        if (n != 17 || copy(r->name, sizeof(r->name), f[1]) != 0 || !ppc_save_name_ok(r->name)) {
+            return e->kind;
+        }
+        for (i = 0; i < RR_WORDS; i++) {
+            if (strcmp(f[2], rr_word[i]) == 0) {
+                found = (int)i;
+            }
+        }
+        if (found < 0 || u32(f[3], &v) != 0 || v > 255u) {
+            return e->kind;
+        }
+        r->rec = (uint8_t)found;
+        r->version = (uint8_t)v;
+        r->keep = strcmp(f[4], "headers") == 0 ? PPC_KEEP_HEADERS : strcmp(f[4], "full") == 0 ? PPC_KEEP_FULL
+                  : strcmp(f[4], "unknown") == 0                    ? PPC_REOPEN_KEEP_UNKNOWN
+                                                                    : 0xfeu;
+        if (r->keep == 0xfeu || (strcmp(f[5], "ethernet") != 0 && strcmp(f[5], "air") != 0)) {
+            return e->kind;
+        }
+        r->air = strcmp(f[5], "air") == 0;
+        if (u64(f[6], &r->frames_lost) != 0 || u32(f[7], &lk) != 0 || lk > 1u || u64(f[8], &r->counted_only) != 0 ||
+            u64(f[9], &r->held) != 0 || u64(f[10], &r->records_expired) != 0 || u64(f[11], &r->bytes_expired) != 0 ||
+            u32(f[12], &r->marks) != 0 || u64(f[13], &r->duration_ms) != 0) {
+            return e->kind;
+        }
+        r->losses_known = (uint8_t)lk;
+        if (strcmp(f[14], "-") != 0 && copy(r->started_utc, sizeof(r->started_utc), f[14]) != 0) {
+            return e->kind;
+        }
+        found = -1;
+        for (i = 0; i <= PPC_REASON_ERROR; i++) {
+            if (strcmp(f[15], ppc_reason_name((enum ppc_reason)i)) == 0) {
+                found = (int)i;
+            }
+        }
+        if (found < 0) {
+            return e->kind;
+        }
+        r->stopped_by = (uint8_t)found;
+        if (strcmp(f[16], "-") != 0 && copy(r->iface, sizeof(r->iface), f[16]) != 0) {
+            return e->kind;
+        }
+        e->kind = PPC_EVT_REOPENED;
     } else {
         e->kind = PPC_EVT_NONE;
     }

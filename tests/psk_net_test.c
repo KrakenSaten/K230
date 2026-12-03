@@ -701,6 +701,10 @@ static void test_overview(void)
     n = psk_net_device_lines(&M, "02:00:5e:99:99:99", dl, PSK_DIAG_LINES);
     check("R4 device: one no longer listed says so", n == 1 && strcmp(dl[0].text, "NO LONGER LISTED") == 0);
     check("R4 device: never more lines than asked for", psk_net_device_lines(&M, "02:00:5e:10:00:02", dl, 1) == 1);
+    M.reopened = true;
+    check("R5: a reopened capture's network is said to be read again from a file, not watched for a time",
+          strncmp(psk_net_confidence(&M, PSK_DIAG_NET, b, sizeof(b)), "Read again from a saved capture", 31) == 0);
+    M.reopened = false;
 }
 
 int main(void)

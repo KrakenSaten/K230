@@ -3,8 +3,10 @@
  * ADR-016 rules 9 and 10): the .pcap files the capture helper wrote to the
  * captures folder (/root/Captures on the unit, ppc_captures_dir()).
  *
- * The app never opens a capture: it reads the folder's names, sizes and
- * dates, and removes one file when the owner confirms. Only names the
+ * The shell never opens a capture: it reads the folder's names, sizes and
+ * dates, and removes one file when the owner confirms. Since R5 a capture
+ * can be reopened, by its name, by a new and confined helper (protocol 10,
+ * ADR-016 amendment 6, accepted 2026-12-02); the shell still reads no byte of it. Only names the
  * helper could have made (ppc_save_name_ok()) are listed or deleted, only
  * regular files, and never through a link, so nothing outside the folder
  * can be named. No packet byte is read here: the shell stays free of the

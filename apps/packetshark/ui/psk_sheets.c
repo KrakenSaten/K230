@@ -496,14 +496,35 @@ bool psk_fsheet_shown(const struct psk_app *a)
 /* ---- the saved captures (M8; ADR-016 rules 9, 10 and 16) -------------------------------- *
  *
  * The newest PSK_SAVES_ROWS files of the captures folder, each with its size
- * and age; a tap on one asks whether to delete it. The app lists and deletes
- * (psk_saves.c); it never opens a capture. */
+ * and age, OPEN and DELETE. The app lists and deletes (psk_saves.c); since
+ * R5 OPEN has the helper reopen one, read-only (ADR-016 amendment 6,
+ * accepted 2026-12-02): the shell itself never reads a capture or its record. */
 
-static void on_ss_row(lv_event_t *e)
+static void on_ss_open(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+
+    psk_reopen(a, (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e)));
+}
+
+static void on_ss_delete(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
 
     psk_saved_delete_ask(a, (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e)));
+}
+
+/* A word to tap at a row's end, a finger's size. */
+static lv_obj_t *row_action(lv_obj_t *row, const char *word, lv_event_cb_t cb, struct psk_app *a, int index)
+{
+    lv_obj_t *b = psk_button(row, word, false, cb, a);
+
+    lv_obj_set_width(b, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_width(b, POCKETUI_TOUCH_MIN + 24, 0);
+    lv_obj_set_height(b, PSK_ROW_H);
+    lv_obj_set_style_pad_hor(b, 12, 0);
+    lv_obj_set_user_data(b, (void *)(intptr_t)index);
+    return b;
 }
 
 static void on_ss_close(lv_event_t *e)
@@ -541,7 +562,6 @@ void psk_ssheet_build(struct psk_app *a)
     for (i = 0; i < PSK_SAVES_ROWS; i++) {
         lv_obj_t *r = psk_box(card);
         lv_obj_t *left = psk_box(r);
-        lv_obj_t *act;
 
         lv_obj_set_width(r, LV_PCT(100));
         lv_obj_set_height(r, LV_SIZE_CONTENT);
@@ -551,11 +571,7 @@ void psk_ssheet_build(struct psk_app *a)
         lv_obj_set_style_pad_column(r, 8, 0);
         lv_obj_set_style_pad_ver(r, 6, 0);
         pos_style_add(r, POS_STYLE_DIVIDER, 0);
-        pos_style_add(r, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
-        lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICK_FOCUSABLE);
         lv_obj_set_user_data(r, (void *)(intptr_t)i);
-        lv_obj_add_event_cb(r, on_ss_row, LV_EVENT_CLICKED, a);
         lv_obj_set_width(left, 1);
         lv_obj_set_flex_grow(left, 1);
         lv_obj_set_height(left, LV_SIZE_CONTENT);
@@ -568,8 +584,8 @@ void psk_ssheet_build(struct psk_app *a)
         a->ss_sub[i] = pocketui_label(left, "", POS_STYLE_CAPTION);
         lv_label_set_long_mode(a->ss_sub[i], LV_LABEL_LONG_WRAP);
         lv_obj_set_width(a->ss_sub[i], LV_PCT(100));
-        act = pocketui_label(r, "DELETE", POS_STYLE_CAPTION);
-        pos_style_add(act, POS_STYLE_ACCENT_TEXT, 0);
+        a->ss_open[i] = row_action(r, "OPEN", on_ss_open, a, i);
+        a->ss_del[i] = row_action(r, "DELETE", on_ss_delete, a, i);
         a->ss_row[i] = r;
     }
     buttons = psk_box(card);
@@ -596,7 +612,7 @@ void psk_ssheet_paint(struct psk_app *a)
     } else {
         snprintf(note, sizeof(note),
                  "%u in Captures on this device, %s%s. Files in /root can be read over SSH on this image until a "
-                 "device password is set. Tap one to delete it.",
+                 "device password is set. OPEN reopens one, read-only; DELETE asks, then deletes it.",
                  (unsigned)a->saves_count, psk_fmt_bytes(a->saves_bytes, n, sizeof(n)),
                  a->saves_count > (uint32_t)a->nsaves ? "; the newest are listed" : "");
     }

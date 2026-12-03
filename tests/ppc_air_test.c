@@ -450,7 +450,7 @@ static void test_plan_and_proto(void)
                                                                    "\t1\t1\t1\t9\tx",
                                                                    &e) == PPC_EVT_BAD);
     for (i = 0; i < 2; i++) {
-        check(i ? "the evidence kinds: twenty-two counts" : "protocol 9 (8 brought AIR)", i ? PPC_EV_KINDS == 23 : PPC_PROTO_VERSION == 9);
+        check(i ? "the evidence kinds: twenty-two counts" : "protocol 10 (8 brought AIR)", i ? PPC_EV_KINDS == 23 : PPC_PROTO_VERSION == 10);
     }
 }
 

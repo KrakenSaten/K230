@@ -175,6 +175,8 @@ static const struct ppc_source_ops file_ops = {
     .close = file_close,
 };
 
+static enum ppc_open_err finish_open(struct ppc_source *s, struct file_src *f, uint32_t pps);
+
 enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg)
 {
     char path[FILE_PATH_MAX];
@@ -209,6 +211,34 @@ enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg)
         free(f);
         return PPC_OPEN_NODEV;
     }
+    return finish_open(s, f, pps);
+}
+
+/* A saved capture reopened (R5): the descriptor was opened through the
+ * captures folder's, and checked, by the caller. As fast as the loop takes
+ * it; a damaged or cut file ends the replay with the reader's reason. */
+enum ppc_open_err ppc_source_open_fd(struct ppc_source *s, int fd)
+{
+    struct file_src *f = calloc(1, sizeof(*f));
+
+    if (!f) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        snprintf(s->err, sizeof(s->err), "out of memory");
+        return PPC_OPEN_NOMEM;
+    }
+    f->fd = -1;
+    if (ppc_pcap_open_fd(&f->rd, fd) != 0) {
+        snprintf(s->err, sizeof(s->err), "%s", f->rd.err);
+        free(f);
+        return PPC_OPEN_BADFILE;
+    }
+    return finish_open(s, f, 0);
+}
+
+static enum ppc_open_err finish_open(struct ppc_source *s, struct file_src *f, uint32_t pps)
+{
     f->pps = pps;
     {
         const char *self = getenv("POCKETOS_CAPTURE_SELF_MAC");

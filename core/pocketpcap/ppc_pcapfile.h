@@ -53,6 +53,10 @@ struct ppc_pcap_reader {
 
 /* 0, or -1 with r->err set (nothing to close). */
 int ppc_pcap_open(struct ppc_pcap_reader *r, const char *path);
+/* The same from a descriptor the caller opened (R5: a saved capture, opened
+ * through the captures folder's descriptor). The reader owns fd from here,
+ * also when it fails (it is closed then). */
+int ppc_pcap_open_fd(struct ppc_pcap_reader *r, int fd);
 /* 1 with *out filled (data valid until the next call), 0 at a clean end of
  * the file, -1 for a damaged file (r->err says why). pkttype is UNKNOWN. */
 int ppc_pcap_next(struct ppc_pcap_reader *r, struct ppc_frame *out);
