@@ -9,8 +9,10 @@ everything it says holds for both.
 Status: merged, landscape included (DS §28). **Fleet 2.0** - the start
 screen, Quick Play, the sonar-room look, sound and the shorter multiplayer
 journey - is described in the next section; DS §63 (**ACCEPTED**
-2026-12-03, its motion timings provisionally until seen on a unit) is its
-design record. The rules, the AI, the save formats and the multiplayer protocol are
+2026-12-03, final after a round played by the owner on Unit A that day) is
+its design record, and its §63.6 says what was validated on the host, what
+on the unit, and what has not been checked - two units playing each other
+first among it. The rules, the AI, the save formats and the multiplayer protocol are
 what they were.
 
 ## Fleet 2.0

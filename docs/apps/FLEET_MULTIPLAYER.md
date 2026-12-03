@@ -473,6 +473,12 @@ LoRa (the mesh link and the airtime governor's real waits), two units, and
 a master *app* on the other side - master's side is its headless player,
 which is master's session, link and match with an AI for a finger.
 
+On hardware, as of 2026-12-03: Fleet 2.0 runs on Unit A and the owner has
+played and accepted a round on it. **No match between two units has been
+played with it**, on either transport; that remains to be done, and Unit B
+was left on its earlier build so that the first one is also a
+cross-version match.
+
 ## Airtime
 
 Per frame, zero hops, the MeshCore profile: 22 bytes 304.1 ms, 38 bytes

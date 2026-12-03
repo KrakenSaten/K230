@@ -6063,11 +6063,13 @@ pause and the way out - keeps to the safe area. Back leaves it first.
 ## 63. Amendment AT — Fleet 2.0 [ACCEPTED]
 
 **Accepted by the product owner, 2026-12-03,** with PR 210: all five
-decisions of §63.7, as built. The motion timings of §63.4 are accepted
-**provisionally**, until they have been judged in practice on a unit; the
-other four are accepted outright. The acceptance was given on host evidence
-(§63.6); nothing here has been checked on a unit, and §63.6 lists what the
-hardware pass has to look at.
+decisions of §63.7, as built. The first acceptance was given on host
+evidence, with the motion timings of §63.4 provisional. The same day the
+build was installed on Unit A (`e5c192dc`), the owner played a round of
+Fleet 2.0 on it and accepted the result; with that the timings stand as
+built and this amendment is final. What that round covered beyond the
+owner's word that it was played and accepted is not recorded, and §63.6
+keeps what was checked apart from what was not.
 
 It adds to §28 (Fleet in landscape) and §46.4 (Fleet's held type), both of
 which stand: the two shapes, the cell rule, the board's geometry,
@@ -6145,9 +6147,10 @@ As §12: never blocking, and absent under reduced motion. One timer a board
 on show (66 ms), none on a board that is not. A shot is a 240 ms flight and
 a 620 ms impact; the opponent's reply is paced 900 ms after it; the last
 shot of a match is seen to land (1250 ms) before Result. Under reduced
-motion every one of these is an instant change of state. These are host
-values, accepted provisionally (63.7, 5): they stand as built until a unit
-has shown whether any of them wants changing.
+motion every one of these is an instant change of state. These are the
+values as built, accepted by the owner after a round played on Unit A
+(63.7, 5). They were judged by eye in play; no frame rate or load was
+measured.
 
 ### 63.5 Sound
 
@@ -6165,13 +6168,13 @@ has shown whether any of them wants changing.
 
 ### 63.6 Validation
 
-On the host only:
+**On the host** (counts in PR 210):
 
-- `fleet_app_test` at Small and Large; `fleet_theme_test`; the native
-  engine, protocol, match, session, simulator and view tests;
+- `fleet_app_test` at Small, Medium and Large; `fleet_theme_test`; the
+  native engine, protocol, match, session, simulator and view tests;
   `fleet_lint`; `style_lint`; `fleet_shell_test.sh`; `make
-  fleet-sound-test` against the real effects service on ALSA null. Counts
-  are in the pull request.
+  fleet-sound-test` against the real effects service on ALSA null; the
+  riscv64 cross-build of the shell and `pos-audio-effects`.
 - Pictures of every screen in both orientations: `docs/design/shots/fleet2`.
 - Against an unchanged master peer, over two real `peerd` processes in
   network namespaces (`tests/fleet_compat_e2e.py`, 2026-12-03, master
@@ -6183,18 +6186,37 @@ On the host only:
   no resync, the same number of plies (145, 109, 150). No defect was found
   and nothing was changed for it.
 
-Not validated, and not to be read as passed:
+**On Unit A, 2026-12-03** (build `e5c192dc`: the shell and the matching
+`pos-audio-effects`; nothing else on the unit changed):
 
-- anything on a unit: the picture on the AMOLED, frame rate and CPU load of
-  the boards' timers on the K230, real-finger targets on the start screen,
-  how any cue sounds through the speaker and whether it lands with its
-  picture, the service's start time on the unit (a cue is dropped if it
-  takes longer than 0.7 s);
-- multiplayer between two units, over LoRa or the local network, with the
-  new flow. The host check above is the local network's path with one side
-  a headless player; LoRa (meshcored, the airtime governor's real waits)
-  and two screens were not part of it;
-- Night and Outdoor beyond computed contrast; the cross build.
+- A startup check over the serial console: the shell reported its build,
+  the services were running, Fleet opened to its start screen and the
+  unit's own screen capture showed it drawn, a single-player save already
+  on the unit was byte-identical afterwards and was offered as RESUME, no
+  error was logged. That first start found one defect - with a save
+  waiting, QUICK PLAY under RESUME kept the brass key's gradient and the
+  SETTINGS caption was cut in landscape - which was fixed (`e5c192dc`) and
+  reinstalled.
+- **The owner played one round of Fleet 2.0 on the unit and accepted the
+  result.** This is the practical acceptance of the look, the start, the
+  motion and the sound as the owner met them in that round. It is the
+  owner's judgement; no item-by-item record of it exists.
+
+**Not performed** - none of these is to be read as passed:
+
+- two units playing each other, over LoRa or the local network: the
+  invitation, automatic deployment on both sides, a match, REMATCH, a link
+  lost and found, and a Fleet 2.0 unit against one still on an earlier
+  Fleet (the host check above is the local network's path with a headless
+  master player; LoRa, with meshcored and the airtime governor's real
+  waits, was in none of it);
+- measurements: frame rate and CPU load of the boards' timers, and how long
+  the effects service takes to start (a cue is dropped past 0.7 s);
+- sound beside another audio owner (RetroAmp, Recorder, Wave, Video) on the
+  unit - verified only against a second effects client on the host;
+- portrait, Night, Outdoor and reduced motion on a unit, unless the owner's
+  round happened to include them;
+- the kit's rollback script, which has not been run.
 
 ### 63.7 Decided by the owner (2026-12-03: all five accepted)
 
@@ -6209,5 +6231,6 @@ Not validated, and not to be read as passed:
    system's volume and mute, through the effects service and released
    between turns (63.5) - ten more entries in the bank that Relay Nine and
    RotorTerror share.
-5. **Accepted provisionally.** The animations and the timings of 63.4, as
-   built, pending practical evaluation on a unit.
+5. **Accepted.** The animations and the timings of 63.4, as built -
+   provisionally on host evidence, and finally after the owner's round on
+   Unit A the same day.
