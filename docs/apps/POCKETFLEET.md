@@ -6,8 +6,99 @@ its protocol, its screens and its tests - is docs/apps/FLEET_MULTIPLAYER.md
 (ADR-008, Proposed); this document is the game and the single-player app, and
 everything it says holds for both.
 
-Status: merged. Landscape (DS §28, **ACCEPTED** 2026-09-18) is on branch
-`feature/fleet-landscape`, not yet merged.
+Status: merged, landscape included (DS §28). **Fleet 2.0** - the start
+screen, Quick Play, the sonar-room look, sound and the shorter multiplayer
+journey - is described in the next section; DS §63 (PROPOSED) is its design
+record. The rules, the AI, the save formats and the multiplayer protocol are
+what they were.
+
+## Fleet 2.0
+
+Fleet opens on a **start screen**, not on a form:
+
+| Key | What one press does |
+| --- | --- |
+| RESUME BATTLE | only when an unfinished single-player match is waiting: back to it |
+| QUICK PLAY | a battle, at once: Classic rules, Officer, your fleet set out at random, the board on screen and your shot to fire |
+| MULTIPLAYER | the lobby - or straight back into a match in hand |
+| CUSTOM GAME | the Command screen: choose the opponent's level, place the fleet yourself |
+| SETTINGS | two keys: SOUND, and who sets out a multiplayer fleet (AUTO / MANUAL) |
+
+**Quick Play is the same game every time.** Its terms are fixed and read from
+nothing the player set before - the level Custom Game was left on is neither
+used nor changed. It is the Deploy screen's own path with two presses taken
+out: the fleet is set out by RANDOM's code from the same stream
+(`fleet_screen_deploy_auto`), and the match is started and stored as CONFIRM
+starts and stores it. A match is still reproduced by `(seed, difficulty,
+actions)`.
+
+**An unfinished match is never replaced by one press.** With one waiting,
+RESUME stands first; QUICK PLAY's first press starts nothing - the key turns
+to `REPLACE SAVED BATTLE?` and says the saved battle would be lost - and only
+the same key again replaces it. Any other key disarms. Custom Game's DEPLOY
+FLEET is held to the same rule (it used to replace silently).
+
+**Back is one level.** The header's slab and the Back action go from a board,
+the lobby, Custom Game or a result to the start screen, and only from the
+start screen home (`.back`, `.back_slab_in_app`). Leaving a single-player
+board settles the turn in flight, stores it, and offers the match as RESUME.
+Leaving a multiplayer board goes to the lobby, where the match is resumed or
+forfeited; the match plays on.
+
+**The look** is Fleet's own (DS §63.2): a sonar room on a true black ground,
+drawn from a palette of game inks (`pos_fleet_ink`, DS §61.1) that is the
+same in every theme, lifted in Outdoor and dimmed in Night. Nothing is an
+image file: the five hulls, a shot's flight, a splash, a blast, the reticle
+and the scope are drawn by `ui/fleet_art.c` from a few rectangles, triangles
+and lines, sized from the box they are given, so one ship is right on the
+48 px board, the 51 x 40 one and the 20 px one. The board's geometry, the
+tap path and both layouts are untouched: `fleet_grid.c` draws differently
+and measures and hits exactly as before.
+
+**What a board may show of the opponent is unchanged, and narrower than it
+looks.** A square of the target board is drawn from what a shot at it was
+told and nothing else. A hull is drawn there only for a ship that has been
+sunk, and only when the reports leave no doubt which squares were hers -
+in multiplayer `build_target()` attributes a hull only when it is
+unambiguous, and where it is not, each known square carries a cross and no
+silhouette is guessed. The water's light (the sweep's afterglow, the swell)
+is worked out from a square's place, never its contents. A shot's picture
+plays the same flight for a hit and a miss; the square shows its result when
+the flight ends, and the sound is timed to that moment.
+
+**Sound** (ten cues, `ui/fleet_sound.c`): a key, an invitation, your turn,
+the reticle moving, a gun, a splash, a hit, a ship sunk, won, lost. Fleet
+opens no audio device. The cues are ten new entries (17-26) in the
+foreground effects service's bank (ADR-014, `core/audio_effects`), and the
+service - the one owner of the hardware, with the system volume, the peak
+ceiling and route recovery - plays them. What is Fleet's own is the
+lifetime: the service is started when a cue is asked for and let go 2.5 s
+after the last, so between turns the audio lock is free; a cue that cannot
+sound (sound off, system muted, another app playing, no service on the
+build, a slow start) is dropped at once, never queued for later and never
+waited for. A device whose `pos-audio-effects` predates this build ignores
+ids it does not know: Fleet is silent there, and nothing else changes.
+Cues follow the match, not the packets: an invitation is announced once a
+session id, a shot once a ply, the turn once it becomes yours - a frame sent
+again or a resync replayed is heard as nothing. No microphone, no music.
+
+**Multiplayer**, as a journey: MULTIPLAYER, tap a player, INVITE - and when
+both are in, a battle. With FLEET · AUTO (the default; the key is on the
+lobby beside INVITE and ACCEPT, and in SETTINGS) the fleet is set out from
+fresh OS entropy and committed through `fleet_session_deploy()` exactly as
+CONFIRM commits it; with FLEET · MANUAL the Deploy screen is shown as
+before. Nobody is invited and nothing is accepted without a press. After a
+match, REMATCH invites the same opponent - the same key - again: an ordinary
+invitation under a new session id, theirs to accept. The protocol, the
+commit/reveal, the saves and the airtime rules are untouched
+(docs/apps/FLEET_MULTIPLAYER.md, "Fleet 2.0").
+
+Kept in `$POCKETOS_STATE_DIR/fleet/prefs.v1` (text, `sound=0|1`,
+`auto_deploy=0|1`): unreadable or absent is the defaults, and nothing in a
+match depends on it.
+
+Not done in 2.0, on purpose: music; a scrolling history of shots (the log
+line still carries the last exchange); new modes, ranks or progress.
 
 ## Layers
 
@@ -169,7 +260,11 @@ heading uses it.
 Superseded by the platform: `POS_STYLE_BUTTON_DISABLED` exists, and
 `fleet_button_set_enabled()` swaps the primary role for it.
 
-### D5 — own hulls are outlined, not filled
+### D5 — own hulls are outlined, not filled (SUPERSEDED by Fleet 2.0)
+
+Fleet 2.0 draws a hull as a hull (DS §63.2): a steel rim on a dark deck,
+which keeps the lit area low for the same reason. The text below is the
+v0.0.10 record.
 
 DS §9's segmented meter suggests a bright fill for an "on" block. A ship on
 your own grid uses `surface_raised` with a 2 px `text_secondary` border
@@ -177,7 +272,10 @@ instead. `surface_raised` is one RGB565 step from `surface` (DS feasibility
 H1), so fill alone does not separate a hull from water, and DS §1 limits
 large lit areas on the AMOLED. The border does the work.
 
-### D6 — `accent_secondary` is unused
+### D6 — `accent_secondary` is unused (SUPERSEDED by Fleet 2.0)
+
+Fleet 2.0 uses no theme token on its boards at all; yours and theirs are the
+inks `SONAR` and `FIRE`/`EMBER`. The text below is the v0.0.10 record.
 
 DS caveat C6 says to keep it for two-series charts and not to invent uses.
 PocketFleet does not use it. The two series on the grid are carried by
@@ -186,41 +284,44 @@ green or red.
 
 ## Colour contract
 
-PocketFleet invents no colours. `tests/fleet_theme_test.c` states every
-foreground/background pair the grid actually draws and holds every theme (six since DS §32)
-in all three modes to a floor. Worst ratio observed across the whole matrix:
+Fleet's colours are its own inks (`enum pos_fleet_ink`, `ui/pocketui/
+pos_theme.h`), written in the theme engine and nowhere else, so
+`tests/style_lint.sh` holds in Fleet as everywhere. `tests/fleet_theme_test.c`
+states every foreground/ground pair the boards, the art and the
+`POS_STYLE_FLEET_` roles draw - 27 of them - and holds the palette to a floor
+in Normal, Outdoor and Night. Worst ratios across the three modes (all in
+Night, which is below AA by design, DS §13):
 
-| Pair | Tokens | Worst |
+| Pair | Inks | Worst |
 | --- | --- | --- |
-| marks on your fire | `text_on_accent` on `radio_tx` | 3.34 |
-| marks on incoming fire | `text_on_accent` on `radio_rx` | 3.68 |
-| miss dot on a spent square | `text_secondary` on `bg` | 3.12 |
-| grid captions | `text_secondary` on `bg` | 3.12 |
-| own hull border on its fill | `text_secondary` on `surface_raised` | 2.80 |
-| crosshair on open water | `focus` on `surface` | 3.17 |
-| sweep over open water | `accent_primary` on `surface` | 3.17 |
-| spent square border | `line` on `bg` | 1.26 |
-| spent square against open water | `bg` on `surface` | 1.05 |
+| text on the ground | `TEXT` on `ABYSS` | 6.24 |
+| quiet text and grid captions | `TEXT_DIM` on `ABYSS` | 3.39 |
+| brass titles; ink on the brass key | `BRASS` / `ABYSS` | 4.76 |
+| the reticle on open water | `SONAR` on `SEA` | 4.32 |
+| a miss's ring on a spent square | `FOAM` on `DEEP` | 5.85 |
+| a hit on open water | `FIRE` on `SEA` | 3.41 |
+| a hull's rim on open water | `STEEL` on `SEA` | 3.54 |
+| the cross on a wreck | `FLAME` on `EMBER_DIM` | 4.68 |
+| open water against a spent square | `SEA` on `DEEP` | 1.06 |
 
-The last row is deliberately near 1: a spent square is told from open water
-by its dot and its border, never by its fill. This is DS §2's rule that
-colour never carries meaning alone, applied to the two states the panel
-cannot separate on its own.
+The last row is deliberately near 1, as its predecessor was: a spent square
+is told from open water by its ring and its point, never by its fill (DS §2).
 
 Cell language, with a shape behind every colour:
 
-| State | Fill | Structure | Mark |
-| --- | --- | --- | --- |
-| open water | `surface` | — | — |
-| aimed | `surface` | 2 px `focus` | — |
-| spent, nothing there | `bg` | 1 px `line` | `text_secondary` dot |
-| your hit | `radio_tx` | — | solid square |
-| ship you sank | `radio_tx` | 2 px border | cross |
-| your ship, afloat | `surface_raised` | 2 px `text_secondary` | — |
-| enemy hit on you | `radio_rx` | — | solid square |
-| your ship, sunk | `radio_rx` | 2 px border | cross |
+| State | Ground | Mark |
+| --- | --- | --- |
+| open water | `SEA`, lit a little by the sweep and the swell | - |
+| aimed | tinted | four brackets, a centre cross, hairlines along its row and column, its column letter and row number lit on the board's edge |
+| spent, nothing there | `DEEP` | a ring and a point |
+| a hit (yours or theirs) | ember-tinted | a four-pointed burst, burning |
+| a ship sunk | dark ember | a cross on each of her squares, over her wreck where her whole hull is known |
+| your ship, afloat | water | her hull: steel rim, dark deck, her own fittings |
+| your ship, sunk | dark | her hull gone dark, crossed |
 
-`status_error` is never used in the game. It stays reserved for error state.
+Yours is teal (`SONAR`) and theirs is fire throughout - the frame of the
+board the turn is about, the readout's caption, the reticle - and each is
+also said in words: `YOUR TURN` / `ENEMY TURN`.
 
 ## Persistence behaviour
 
@@ -247,45 +348,55 @@ Cell language, with a shape behind every colour:
 
 | Event | Motion | Timing |
 | --- | --- | --- |
-| target grid idle | rotating radius with a four-step fading tail | 80 ms step, 6°, ~4.8 s per turn |
-| shot resolves | ring on the cell widens and fades | 320 ms |
-| opponent replies | paced after your own result | 420 ms |
+| a board on show | one timer a board: the sweep, the fires, the reticle's breath, a slow swell | 66 ms a step; the sweep 5°, ~4.8 s a turn |
+| a shot | a ring closes on the square, then a splash or a blast; a ship going down takes a blast on each known square in turn | 240 ms flight, 620 ms impact, 90 ms a square |
+| a shot with no answer yet (multiplayer) | the ring stays on the square, closing again and again | until the report, 8 s at most |
+| the opponent replies (single player) | paced after your own result | 900 ms |
+| the last shot of a match | seen to land before Result | 1250 ms |
+| the start screen | the scope's sweep, while it is the screen on show | 66 ms |
+| the lobby | pulses along the link picture | the multiplayer tick, 100 ms |
 
-Nothing blocks: the pause is a timer, taps keep moving the crosshair, and
+Nothing blocks: every pause is a timer, taps keep moving the reticle, and
 FIRE is simply not armed while the enemy is firing. Leaving the screen or
 closing the app settles a pending reply at once, so a turn is never left
-half played. Only the grid is invalidated, never the screen.
+half played. Only the board is invalidated, never the screen; a board not on
+show has no timer at all. Multiplayer's packets are pumped by their own
+timer and wait for none of this.
 
-With reduced motion there is no sweep, no ring and no pause: the whole
-exchange is one instant state change (DS §12). The preference comes from the
-platform accessor `pocketos_shell_reduced_motion()`, read once when the app
-opens.
+With reduced motion there is no sweep, no flight, no blast and no pause: the
+whole exchange is one instant state change (DS §12), a sound lands with the
+change rather than 240 ms after it, and the start screen and the link
+picture are still. The preference comes from the platform accessor
+`pocketos_shell_reduced_motion()`, read once when the app opens.
 
 The grids are registered with `pos_theme_watch()`, so the theme engine
-repaints them on a theme or mode change; a custom-drawn object is not
-covered by `lv_obj_report_style_change`. The app falls back to subscribing
-to `pos_event_theme_changed()` itself if the engine's watch table is full,
+repaints them on a mode change; a custom-drawn object is not covered by
+`lv_obj_report_style_change`. The app falls back to subscribing to
+`pos_event_theme_changed()` itself if the engine's watch table is full,
 which is the contract that function documents.
 
 ## Development aid
 
-`POCKETFLEET_SCREEN=command|deploy|battle|battle_paced|result` opens the app
-on that screen from a fixed seed, so the simulator can render each one for
+`POCKETFLEET_SCREEN=command|deploy|battle|battle_paced|result|defeat|quick`
+opens the app on that screen from a fixed seed (`quick` calls Quick Play
+itself; `defeat` is the other ending; unset, it is the start screen), so the simulator can render each one for
 review the way the shell's own `--screenshot` does. It is inert unless set.
 `battle_paced` takes a shot through the FIRE path so a headless run
 exercises the paced reply and its teardown.
 
 ## Screenshots
 
-`docs/design/shots/fleet-<screen>-<theme>[-<mode>].png`, four screens across
-all five themes in Normal, plus `ice` in Outdoor and Night, and
-`fleet-battle-reduced-motion.png` as the A/B for the sweep.
+Fleet 2.0, both orientations: `docs/design/shots/fleet2/<screen>-<portrait|
+landscape>.png` - start, Quick Play, Custom Game, deploy, battle, result,
+defeat, lobby, an invitation, multiplayer battle, waiting, result and chat.
+The pictures under `docs/design/shots/fleet-*.png` are of v0.0.10 - v0.5 and
+are kept as the record of that design.
 
 Regenerate one with:
 
 ```bash
-POCKETFLEET_SCREEN=battle pocketos-shell --open fleet --theme ice --mode normal \
-    --screenshot docs/design/shots/fleet-battle-ice.png --exit-after-ms 1000
+POCKETFLEET_SCREEN=battle pocketos-shell --open fleet --rotation landscape \
+    --screenshot docs/design/shots/fleet2/battle-landscape.png --exit-after-ms 900
 ```
 
 ## Tests
@@ -296,7 +407,23 @@ POCKETFLEET_SCREEN=battle pocketos-shell --open fleet --theme ice --mode normal 
 | `tests/fleet_rules_test` | deployment, firing, turn order, win, determinism |
 | `tests/fleet_ai_test` | no-cheat replay, legality, termination, strategy, strength order |
 | `tests/fleet_save_test` | codec round trips, impossible saves, resume equivalence, the file |
-| `tests/fleet_theme_test` | the colour contract above, every theme by three modes |
+| `tests/fleet_theme_test` | the colour contract above: Fleet's inks, 27 pairs by three modes |
+| `make fleet-sound-test` | the sound client against the real effects service on ALSA null: started for a cue, a held cue sent when due, dropped at once while the audio is another's, the session and the lock let go when quiet, nothing started while muted, covered or off, recovery after a kill, no child left |
 | `tests/fleet_lint.sh` | the structural rules |
 | `tests/fleet_shell_test.sh` | persistence and pacing in the running shell, and every screen rendered in landscape |
 | `tests/fleet_app_test` | the app under a real pointer device: the shape rule, all four screens in both shapes, every cell of the board hit at its centre and its four corners at three sizes, the gaps and the gutter, aim-then-confirm, and the display turned under a match in progress |
+
+`tests/fleet_app_test` also holds Fleet 2.0 (its section 9): the start screen
+whole in view in both shapes with every key a finger's size; one press of
+QUICK PLAY to a stored, playable Officer match whatever Custom Game was left
+on; a turn played on it; Back to the start screen and RESUME offered;
+QUICK PLAY and DEPLOY FLEET over an unfinished match arming and starting
+nothing, RESUME continuing the same match, the second press replacing it;
+the two settings stored and read back; multiplayer from MULTIPLAYER to a
+battle with one INVITE, the Deploy screen never shown and the fleet
+committed through the session, twice with two different fleets; an
+invitation shown, never accepted for the player, announced once however
+often the host repeats it; one report sounded a ply and none again when the
+match is looked at or resynced; REMATCH inviting the same key under a new
+session. The sections before it are the v0.5 app's, entered through CUSTOM
+GAME with the fleet placed by hand, and pass unchanged in what they check.

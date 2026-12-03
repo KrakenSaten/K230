@@ -406,6 +406,49 @@ mp_deploy|mp_battle|mp_waiting|mp_lost|mp_result|mp_chat` the app drives the mat
 into that state on a skipped clock, for screenshots. Both are inert unless
 set, and nothing either does reaches a radio.
 
+### Fleet 2.0: the shorter journey
+
+Nothing in this document's protocol, session, saves or airtime changed with
+Fleet 2.0 (docs/apps/POCKETFLEET.md, "Fleet 2.0"): `apps/fleet/net` and
+`apps/fleet/link` are byte for byte what they were, the golden `match.v1`
+fixture still decodes, and a 2.0 device plays an earlier one as an earlier
+one plays itself. What changed is how many presses stand between a player
+and a board.
+
+- **In.** The start screen's MULTIPLAYER opens the lobby on the transport
+  the session is on, or resumes the match in hand on whichever holds it.
+  Where both transports are on offer the lobby carries the choice (`USE
+  LORA` / `USE LOCAL NETWORK`), and Custom Game keeps its two buttons.
+  Opening Fleet still engages nothing: only that press does.
+- **Whom.** A row is chosen by key, and INVITE goes to that key looked up
+  again in the list as it stands - never to a row's place. (It always
+  followed the key; the lookup is now by the kept key itself.)
+- **Deploying.** With `FLEET · AUTO` (the default, a key on the lobby and
+  in SETTINGS) the fleet is set out when the match reaches Deploy - from
+  `getrandom()`, a fresh stream a match - and handed to
+  `fleet_session_deploy()`, the call CONFIRM makes: salt, commitment, save
+  before send, all as before. If that call refuses, the Deploy screen is
+  shown with the fleet on it. `FLEET · MANUAL` is the Deploy screen as it
+  was. A match resumed in Deploy, uncommitted, is treated the same way.
+- **Nothing by itself.** No invitation is sent without INVITE or REMATCH,
+  and none is accepted without ACCEPT; an invitation that arrives while the
+  player is on the start screen is named on the MULTIPLAYER key and sounded
+  once, and waits.
+- **Again.** REMATCH on Result (once the match is DONE) calls
+  `fleet_session_invite()` with the finished match's `peer_key`: an
+  ordinary INVITE under a new session id. The opponent sees an invitation
+  and answers it. No message was added.
+- **Seeing it.** The lobby's match panel is captioned by state (`INVITATION
+  SENT`, `INCOMING INVITATION`, `MATCH IN PROGRESS`, ...) and draws the
+  link: this device, the other, and what is passing between them. On the
+  board a shot fired and not yet reported keeps a closing ring on its
+  square; `YOUR TURN` / `ENEMY TURN` caption the readout and light the frame
+  of the board the turn is about; an unread chat line lights the chat key.
+  The words for each state are `fleet_view_mp.c`'s, unchanged.
+- **Hearing it.** Cues are tied to what the match counts once - a session
+  id, a ply, the turn changing hands, the end - so retries, duplicates and
+  resyncs are silent.
+
 ## Airtime
 
 Per frame, zero hops, the MeshCore profile: 22 bytes 304.1 ms, 38 bytes
