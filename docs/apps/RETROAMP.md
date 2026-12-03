@@ -236,8 +236,9 @@ Left to normal manual use; nothing below has been seen to pass.
    The animation slows itself when it must; where it settles was not read.
 3. **A real finger**: every tap above was injected. The volume slider's
    short travel, the clock target, holding PREV/NEXT to wind.
-4. **Portrait** on the unit (the keyboard base holds it in landscape), and
-   the three other skins beyond one picture of AMBER; Night and Outdoor.
+4. **Portrait** on the unit (the keyboard base holds it in landscape); the
+   ICE and RUBY skins there (CLASSIC and AMBER were pictured); Night and
+   Outdoor.
 5. Ogg Vorbis and Opus on this build (the test file was not made); files
    with embedded cover art.
 6. Recorder taking the device; the rollback script.
