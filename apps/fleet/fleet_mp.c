@@ -48,6 +48,9 @@
 /* Often enough that an answer is on the screen as it arrives; the session
  * does nothing on a tick with nothing due. */
 #define MP_POLL_MS 100
+/* From the last shot of a match to its Result screen: the shot's flight, its
+ * blast and a breath (fleet_screen_battle.c, FINISH_PACE_MS). */
+#define MP_FINISH_MS 1250
 
 int64_t fleet_app_now(struct fleet_app *app)
 {
@@ -140,7 +143,7 @@ static void refresh_status(struct fleet_app *app)
     char status[64];
 
     if (app->mode == FLEET_MODE_MULTI && app->current != FLEET_SCREEN_COMMAND &&
-        app->mp && app->mp->engaged && fleet_app_mp_status(app, status, sizeof(status)) == 0) {
+        app->current != FLEET_SCREEN_HOME && app->mp && app->mp->engaged && fleet_app_mp_status(app, status, sizeof(status)) == 0) {
         pocketos_shell_set_status_hint(status);
     }
 }
@@ -148,6 +151,9 @@ static void refresh_status(struct fleet_app *app)
 static void refresh_current(struct fleet_app *app)
 {
     switch (app->current) {
+    case FLEET_SCREEN_HOME:
+        fleet_screen_home_refresh(app);
+        return;
     case FLEET_SCREEN_COMMAND:
         fleet_screen_command_refresh(app);
         return;
@@ -172,6 +178,21 @@ static void refresh_current(struct fleet_app *app)
     refresh_status(app);
 }
 
+/* The Result, a moment after the last shot (see steer). It does nothing if
+ * the player has left the board meanwhile or the match is somehow not over:
+ * the timer is a courtesy to the picture and decides nothing. */
+static void on_mp_finish(lv_timer_t *t)
+{
+    struct fleet_app *app = lv_timer_get_user_data(t);
+
+    app->mp_finish = NULL;      /* a one-shot timer deletes itself after this */
+    if (app->mode == FLEET_MODE_MULTI && app->mp && app->mp->ready &&
+        app->current == FLEET_SCREEN_BATTLE &&
+        (app->mp->m.phase == FLEET_MP_REVEAL || app->mp->m.phase == FLEET_MP_DONE)) {
+        fleet_app_show(app, FLEET_SCREEN_RESULT);
+    }
+}
+
 /* Put the player on the screen the match's phase belongs to, when the phase
  * moves on by itself: the invitation accepted, the match over. A phase the
  * player moved by pressing something has already been shown. */
@@ -185,19 +206,70 @@ static void steer(struct fleet_app *app)
         return;
     }
     if (m->phase == FLEET_MP_DEPLOY && was < FLEET_MP_DEPLOY) {
-        fleet_board_clear(&app->mp_fleet);
-        fleet_screen_deploy_enter(app);
-        fleet_app_show(app, FLEET_SCREEN_DEPLOY);
+        /* Both players are in: the fleet is set out for the player who chose
+         * that, and committed; otherwise it is theirs to place. */
+        fleet_app_mp_deploy(app);
     } else if (m->phase == FLEET_MP_BATTLE && app->current == FLEET_SCREEN_DEPLOY) {
         fleet_screen_battle_enter(app);
         fleet_app_show(app, FLEET_SCREEN_BATTLE);
     } else if ((m->phase == FLEET_MP_REVEAL || m->phase == FLEET_MP_DONE) &&
                (app->current == FLEET_SCREEN_BATTLE || app->current == FLEET_SCREEN_DEPLOY)) {
-        fleet_app_show(app, FLEET_SCREEN_RESULT);
+        /* From the board, the shot that ended it is seen to land first: the
+         * Result follows on a timer, and at once where nothing is animated.
+         * The match itself is not waiting for this - it is over, and the
+         * session goes on comparing fleets underneath. */
+        if (app->current == FLEET_SCREEN_BATTLE && !app->reduced_motion &&
+            m->end_reason == FLEET_END_NONE && !app->mp_finish) {
+            app->mp_finish = lv_timer_create(on_mp_finish, MP_FINISH_MS, app);
+            if (app->mp_finish) {
+                lv_timer_set_repeat_count(app->mp_finish, 1);
+                return;
+            }
+        }
+        if (!app->mp_finish) {
+            fleet_app_show(app, FLEET_SCREEN_RESULT);
+        }
     } else if (m->phase <= FLEET_MP_ACCEPTING && app->current != FLEET_SCREEN_COMMAND &&
+               app->current != FLEET_SCREEN_HOME &&
                app->current != FLEET_SCREEN_LOBBY && was >= FLEET_MP_DEPLOY) {
         fleet_app_show(app, FLEET_SCREEN_LOBBY);
     }
+}
+
+/* Sound follows the match, never the packets: each cue is tied to something
+ * the match itself counts once - an invitation's session id, the turn
+ * becoming ours, the match ending - so a frame sent again, a duplicate
+ * answered again or a resync replayed changes nothing here and is heard as
+ * nothing. A shot's own cue is given where its ply is shown, once
+ * (fleet_screen_battle.c). first: the match was only just read - nothing has
+ * happened, so nothing sounds. */
+static void follow_sound(struct fleet_app *app, int first)
+{
+    const struct fleet_match *m = &app->mp->m;
+    int mine = m->phase == FLEET_MP_BATTLE && fleet_match_my_turn(m) && m->pending == FLEET_NO_CELL;
+    int over = m->phase == FLEET_MP_REVEAL || m->phase == FLEET_MP_DONE;
+
+    if (m->phase == FLEET_MP_INVITED) {
+        if (m->sid != app->mp_invite_sid) {
+            app->mp_invite_sid = m->sid;
+            if (!first) {
+                fleet_app_cue(app, FLEET_CUE_INVITE);
+            }
+        }
+    }
+    if (mine && !app->mp_my_turn && !first && app->mode == FLEET_MODE_MULTI) {
+        /* After the report of the shot that made it ours, not over it. */
+        fleet_app_cue_after(app, FLEET_CUE_TURN, m->resolved ? 900 : 0);
+    }
+    app->mp_my_turn = (uint8_t)mine;
+    if (over && !app->mp_over_cued && !first && app->mode == FLEET_MODE_MULTI) {
+        if (m->outcome == FLEET_OUTCOME_WIN) {
+            fleet_app_cue_after(app, FLEET_CUE_WON, 900);
+        } else if (m->outcome == FLEET_OUTCOME_LOSS) {
+            fleet_app_cue_after(app, FLEET_CUE_LOST, 900);
+        }
+    }
+    app->mp_over_cued = (uint8_t)over;
 }
 
 void fleet_app_mp_changed(struct fleet_app *app)
@@ -230,7 +302,9 @@ void fleet_app_mp_changed(struct fleet_app *app)
          * the lobby with the match in hand - rather than being steered from
          * "no match yet" to the match's phase. */
         app->mp_phase = app->mp->m.phase;
+        follow_sound(app, 1);
     } else if (app->mp->ready) {
+        follow_sound(app, 0);
         steer(app);
     }
     app->mp_revision = rev;
@@ -480,6 +554,10 @@ void fleet_mp_destroy(struct fleet_app *app)
         lv_timer_delete(app->mp_timer);
         app->mp_timer = NULL;
     }
+    if (app->mp_finish) {
+        lv_timer_delete(app->mp_finish);
+        app->mp_finish = NULL;
+    }
     close_session(app);
 }
 
@@ -594,9 +672,7 @@ void fleet_app_mp_resume(struct fleet_app *app)
     switch (m->phase) {
     case FLEET_MP_DEPLOY:
         if (!m->committed) {
-            fleet_board_clear(&app->mp_fleet);
-            fleet_screen_deploy_enter(app);
-            fleet_app_show(app, FLEET_SCREEN_DEPLOY);
+            fleet_app_mp_deploy(app);
             break;
         }
         /* fall through */
@@ -613,6 +689,56 @@ void fleet_app_mp_resume(struct fleet_app *app)
         fleet_app_show(app, FLEET_SCREEN_LOBBY);
         break;
     }
+}
+
+void fleet_app_mp_deploy(struct fleet_app *app)
+{
+    if (!app || !app->mp || !app->mp->ready) {
+        return;
+    }
+    fleet_board_clear(&app->mp_fleet);
+    /* A fresh stream from the OS for this match and no other (see
+     * fleet_screen_deploy_enter): a fleet is shown to the opponent when a
+     * match ends, and the next must not follow from it. */
+    fleet_screen_deploy_enter(app);
+    if (app->prefs.auto_deploy) {
+        fleet_screen_deploy_auto(app);
+        /* The commitment is the session's own, made exactly as CONFIRM makes
+         * it: saved before a packet leaves, and held to by the reveal. Only
+         * the press is gone, because the player asked for it to be. */
+        if (fleet_board_complete(&app->mp_fleet) &&
+            fleet_session_deploy(app->mp, &app->mp_fleet, fleet_app_now(app)) == 0) {
+            app->mp_phase = app->mp->m.phase;
+            fleet_screen_battle_enter(app);
+            fleet_app_show(app, FLEET_SCREEN_BATTLE);
+            return;
+        }
+        /* Refused: the fleet stands on Deploy for the player to confirm. */
+    }
+    fleet_app_show(app, FLEET_SCREEN_DEPLOY);
+}
+
+int fleet_app_mp_rematch(struct fleet_app *app)
+{
+    uint8_t key[FLEET_KEY_BYTES];
+    char name[FLEET_MATCH_NAME_MAX];
+    int rc;
+
+    if (!app || !app->mp || !app->mp->ready || app->mp->m.phase != FLEET_MP_DONE) {
+        return -1;
+    }
+    /* The opponent by identity - the key the finished match was played
+     * against - and an invitation like any other: a new session id, theirs
+     * to accept or decline. Nothing is assumed of them and nothing of the
+     * old match is reused; inviting retires it as dismissing it would. */
+    memcpy(key, app->mp->m.peer_key, sizeof(key));
+    fleet_session_peer_name(app->mp, name, sizeof(name));
+    rc = fleet_session_invite(app->mp, key, name, fleet_app_now(app));
+    app->mode = FLEET_MODE_MULTI;
+    app->mp_phase = app->mp->m.phase;
+    fleet_screen_lobby_enter(app);
+    fleet_app_show(app, FLEET_SCREEN_LOBBY);
+    return rc == 0 ? 0 : -1;
 }
 
 void fleet_app_chat(struct fleet_app *app)
@@ -728,6 +854,10 @@ int fleet_mp_debug(struct fleet_app *app, const char *want)
     if (!app->mp) {
         return 1;
     }
+    /* The pictures place by hand from a fixed seed, so they come out the
+     * same every time; mp_auto is the one that lets the app deploy. Not
+     * stored: this is the session's copy of the preference. */
+    app->prefs.auto_deploy = (uint8_t)(strcmp(want, "mp_auto") == 0);
     if (strncmp(want, "lan_", 4) == 0) {
         /* The local network's lobby, against whatever answers as peerd:
          * as it opens, after an address has been asked, and after the six
@@ -768,8 +898,16 @@ int fleet_mp_debug(struct fleet_app *app, const char *want)
         return 1;
     }
     fleet_session_invite(app->mp, peer.key, peer.name, fleet_app_now(app));
-    for (i = 0; i < 600 && app->mp->m.phase != FLEET_MP_DEPLOY; i++) {
+    for (i = 0; i < 600 && app->mp->m.phase < FLEET_MP_DEPLOY; i++) {
         skip(app, 100);
+    }
+    if (strcmp(want, "mp_auto") == 0) {
+        /* Invited, accepted, deployed and committed with no press but
+         * INVITE: wait for the virtual opponent's fleet, and it is a battle. */
+        for (i = 0; i < 600 && app->mp->m.phase != FLEET_MP_BATTLE; i++) {
+            skip(app, 100);
+        }
+        return 1;
     }
     if (strcmp(want, "mp_deploy") == 0) {
         fleet_rng_seed(&rng, 4242);
@@ -831,5 +969,12 @@ int fleet_mp_debug(struct fleet_app *app, const char *want)
         fleet_app_chat(app);
     }
     fleet_app_mp_changed(app);
+    if (app->mp_finish) {
+        /* The clock was skipped, not lived through: the pause before the
+         * Result is a picture's, and this picture is the Result. */
+        lv_timer_delete(app->mp_finish);
+        app->mp_finish = NULL;
+        fleet_app_show(app, FLEET_SCREEN_RESULT);
+    }
     return 1;
 }

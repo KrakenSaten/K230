@@ -166,6 +166,24 @@ enum pos_style_role {
     POS_STYLE_HUB_LOBBY_TEXT,      /* sans 16, the lobby's pale blue */
     POS_STYLE_HUB_GHOST,           /* a disabled lobby button: dashed line and mono 16 medium, lobby blue */
     POS_STYLE_HUB_GHOST_GLYPH,     /* its padlock: an A8 glyph in the same blue */
+    /* Fleet 2.0 (DS §63): the sonar room. Colour only - each is added over
+     * the system role that gives the object its type and its geometry. */
+    POS_STYLE_FLEET_SCENE,          /* the app's ground: true black */
+    POS_STYLE_FLEET_PANEL,          /* a console plate and its hairline */
+    POS_STYLE_FLEET_CAPTION,        /* a plate's caption: brass on the ground */
+    POS_STYLE_FLEET_TEXT,
+    POS_STYLE_FLEET_TEXT_DIM,
+    POS_STYLE_FLEET_TEXT_SONAR,     /* yours, ready, selected */
+    POS_STYLE_FLEET_TEXT_BRASS,     /* titles and figures */
+    POS_STYLE_FLEET_TEXT_EMBER,     /* theirs, refused, lost */
+    POS_STYLE_FLEET_TEXT_INK,       /* on brass or fire: the ground's black */
+    POS_STYLE_FLEET_BUTTON,         /* a secondary key */
+    POS_STYLE_FLEET_BUTTON_PRIMARY, /* the brass key: the one way on */
+    POS_STYLE_FLEET_BUTTON_FIRE,    /* FIRE, armed */
+    POS_STYLE_FLEET_BUTTON_PRESSED,
+    POS_STYLE_FLEET_BUTTON_DISABLED,
+    POS_STYLE_FLEET_SELECTED,       /* a chosen segment, row or toggle */
+    POS_STYLE_FLEET_DIVIDER,
     POS_STYLE_COUNT
 };
 
@@ -262,6 +280,9 @@ enum pos_game_ink {
     POS_GAME_PRESSED, POS_GAME_INK_COUNT
 };
 lv_color_t pos_game_color(enum pos_game_ink ink);
+
+/* Fleet's inks as LVGL colours (enum pos_fleet_ink, pos_theme.h). */
+lv_color_t pos_fleet_ink(enum pos_fleet_ink ink);
 
 /* The Lamplight card table's authored palette (ui/cards: Blackjack, Hold'em,
  * Klondike; DS §61.1). Like Relay Nine's inks above, these are a game's art and not

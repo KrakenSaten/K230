@@ -6,6 +6,7 @@
  */
 #include "../fleet_app.h"
 
+#include "fleet_art.h"
 #include "fleet_view.h"
 #include "fleet_view_mp.h"
 #include "fleet_widgets.h"
@@ -16,8 +17,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#define PIP_SIZE 14
-#define PIP_GAP 4
+/* A roster row's picture of its ship: px a square, and how tall. */
+#define PLATE_UNIT 14
+#define PLATE_H 16
 
 struct fleet_command_ui {
     struct fleet_app *app;
@@ -68,12 +70,17 @@ static void on_difficulty(lv_event_t *e)
 
 static void on_deploy(lv_event_t *e)
 {
-    fleet_app_new_match(lv_event_get_user_data(e));
+    /* On to deployment - or, over a match that is not finished, armed: the
+     * key then says what a second press replaces (fleet_app_custom_match). */
+    fleet_app_custom_match(lv_event_get_user_data(e));
 }
 
 static void on_resume(lv_event_t *e)
 {
-    fleet_app_resume(lv_event_get_user_data(e));
+    struct fleet_app *app = lv_event_get_user_data(e);
+
+    app->replace_armed = 0;
+    fleet_app_resume(app);
 }
 
 /* One of the two ways in, shown and not to be pressed, or back as it was.
@@ -82,10 +89,10 @@ static void on_resume(lv_event_t *e)
 static void way_enabled(lv_obj_t *button, int enabled)
 {
     if (enabled) {
-        lv_obj_remove_style(button, pos_style(POS_STYLE_BUTTON_DISABLED), 0);
+        lv_obj_remove_style(button, pos_style(POS_STYLE_FLEET_BUTTON_DISABLED), 0);
         lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
     } else if (lv_obj_has_flag(button, LV_OBJ_FLAG_CLICKABLE)) {
-        pos_style_add(button, POS_STYLE_BUTTON_DISABLED, 0);
+        pos_style_add(button, POS_STYLE_FLEET_BUTTON_DISABLED, 0);
         lv_obj_remove_flag(button, LV_OBJ_FLAG_CLICKABLE);
     }
     lv_obj_invalidate(button);
@@ -115,26 +122,29 @@ static void on_local_network(lv_event_t *e)
     fleet_app_multiplayer_on(lv_event_get_user_data(e), FLEET_MP_LAN);
 }
 
-/* Hull length drawn as blocks, in the spirit of the segmented meter (DS §9). */
+/* The ship herself, as long as she is, at the end of her row. */
+static void plate_draw(lv_event_t *e)
+{
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+
+    if (layer) {
+        lv_obj_get_coords(obj, &a);
+        fleet_art_ship(layer, &a, (enum fleet_ship)(intptr_t)lv_event_get_user_data(e), 0,
+                       FLEET_ART_PLATE, LV_OPA_COVER);
+    }
+}
+
 static void ship_pips(lv_obj_t *parent, enum fleet_ship ship)
 {
     lv_obj_t *box = lv_obj_create(parent);
-    int n;
 
     lv_obj_remove_style_all(box);
-    lv_obj_set_size(box, LV_SIZE_CONTENT, PIP_SIZE);
-    lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_column(box, PIP_GAP, 0);
+    lv_obj_set_size(box, fleet_ship_length(ship) * PLATE_UNIT, PLATE_H);
     lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
-    for (n = 0; n < fleet_ship_length(ship); n++) {
-        lv_obj_t *pip = lv_obj_create(box);
-
-        lv_obj_remove_style_all(pip);
-        pos_style_add(pip, POS_STYLE_SLAB, 0);
-        lv_obj_set_size(pip, PIP_SIZE, PIP_SIZE);
-        lv_obj_set_style_radius(pip, 2, 0);
-        lv_obj_remove_flag(pip, LV_OBJ_FLAG_SCROLLABLE);
-    }
+    lv_obj_remove_flag(box, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(box, plate_draw, LV_EVENT_DRAW_MAIN, (void *)(intptr_t)ship);
 }
 
 lv_obj_t *fleet_screen_command_create(struct fleet_app *app, lv_obj_t *parent)
@@ -166,7 +176,7 @@ lv_obj_t *fleet_screen_command_create(struct fleet_app *app, lv_obj_t *parent)
         lv_obj_add_event_cb(lv_obj_get_child(bar, i), on_difficulty, LV_EVENT_CLICKED, app);
     }
     ui->segments = bar;
-    ui->brief = pocketui_label(panel, "", POS_STYLE_TEXT_SECONDARY);
+    ui->brief = fleet_label(panel, "", POS_STYLE_TEXT_SECONDARY, POS_STYLE_FLEET_TEXT_DIM);
     lv_label_set_long_mode(ui->brief, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->brief, LV_PCT(100));
 
@@ -174,25 +184,26 @@ lv_obj_t *fleet_screen_command_create(struct fleet_app *app, lv_obj_t *parent)
     for (i = 0; i < FLEET_SHIP_COUNT; i++) {
         lv_obj_t *row = fleet_row(panel, POCKETUI_ROW_H, i < FLEET_SHIP_COUNT - 1);
 
-        pocketui_label(row, fleet_ship_name((enum fleet_ship)i), POS_STYLE_ROW_TITLE);
+        fleet_label(row, fleet_ship_name((enum fleet_ship)i), POS_STYLE_ROW_TITLE,
+                    POS_STYLE_FLEET_TEXT);
         ship_pips(row, (enum fleet_ship)i);
     }
 
     panel = fleet_list_panel(ui->right, "ENGAGEMENT");
-    pocketui_kv_row(panel, "Waters", "10 \xc3\x97 10");
-    pocketui_kv_row(panel, "Shots per turn", "1");
-    pocketui_kv_row(panel, "Hulls to sink", "17");
+    fleet_kv_row(panel, "Waters", "10 \xc3\x97 10");
+    fleet_kv_row(panel, "Shots per turn", "1");
+    fleet_kv_row(panel, "Hulls to sink", "17");
 
     panel = fleet_panel(ui->right, "SAVED ENGAGEMENT");
     ui->saved = panel;
-    ui->saved_state = pocketui_label(panel, "", POS_STYLE_TEXT_SECONDARY);
+    ui->saved_state = fleet_label(panel, "", POS_STYLE_TEXT_SECONDARY, POS_STYLE_FLEET_TEXT_DIM);
     lv_label_set_long_mode(ui->saved_state, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->saved_state, LV_PCT(100));
     ui->resume = fleet_button_secondary(panel, "RESUME", on_resume, app);
 
     panel = fleet_panel(ui->left, "MULTIPLAYER");
     ui->multi = panel;
-    ui->multi_state = pocketui_label(panel, "", POS_STYLE_TEXT_SECONDARY);
+    ui->multi_state = fleet_label(panel, "", POS_STYLE_TEXT_SECONDARY, POS_STYLE_FLEET_TEXT_DIM);
     lv_label_set_long_mode(ui->multi_state, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->multi_state, LV_PCT(100));
     ui->multi_row = fleet_hbox(panel, LV_SIZE_CONTENT, 12);
@@ -206,7 +217,7 @@ lv_obj_t *fleet_screen_command_create(struct fleet_app *app, lv_obj_t *parent)
     lv_obj_set_flex_grow(ui->multi_lan, 1);
     lv_obj_add_flag(ui->multi_lan, LV_OBJ_FLAG_HIDDEN);
 
-    ui->deploy = pocketui_button(ui->foot, "DEPLOY FLEET", on_deploy, app);
+    ui->deploy = fleet_button_primary(ui->foot, "DEPLOY FLEET", on_deploy, app);
     return screen;
 }
 
@@ -316,12 +327,22 @@ static void command_refresh(struct fleet_app *app)
     lv_label_set_text(ui->brief,
                       fleet_view_difficulty_brief((enum fleet_difficulty)app->difficulty));
 
-    lv_obj_remove_style(ui->saved_state, pos_style(POS_STYLE_STATUS_WARN_TEXT), 0);
+    fleet_tone(ui->saved_state, POS_STYLE_FLEET_TEXT_DIM);
+    /* DEPLOY FLEET over a match that is not finished says so, and asks twice. */
+    lv_label_set_text(lv_obj_get_child(ui->deploy, 0),
+                      app->replace_armed ? "REPLACE SAVED BATTLE?" : "DEPLOY FLEET");
+    fleet_button_set_fire(ui->deploy, app->replace_armed);
     if (app->resumable) {
         char status[48];
 
         fleet_view_status(&app->game, status, sizeof(status));
-        lv_label_set_text_fmt(ui->saved_state, "An engagement is waiting: %s.", status);
+        if (app->replace_armed) {
+            lv_label_set_text_fmt(ui->saved_state, "Press again to replace the engagement that "
+                                                   "is waiting (%s). RESUME continues it.", status);
+            fleet_tone(ui->saved_state, POS_STYLE_FLEET_TEXT_EMBER);
+        } else {
+            lv_label_set_text_fmt(ui->saved_state, "An engagement is waiting: %s.", status);
+        }
         lv_obj_remove_flag(ui->resume, LV_OBJ_FLAG_HIDDEN);
     } else {
         if (app->storage_ok) {
@@ -330,7 +351,7 @@ static void command_refresh(struct fleet_app *app)
         } else {
             /* A warning, not an error: the game plays perfectly well without
              * it, only Resume is gone. */
-            pos_style_add(ui->saved_state, POS_STYLE_STATUS_WARN_TEXT, 0);
+            fleet_tone(ui->saved_state, POS_STYLE_FLEET_TEXT_EMBER);
             lv_label_set_text(ui->saved_state, "Storage is unavailable. This engagement "
                                                "lasts for the session only.");
         }

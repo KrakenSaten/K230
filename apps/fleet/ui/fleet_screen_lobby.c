@@ -24,6 +24,7 @@
 #include "../link/fleet_link_peer.h"
 #include "../link/fleet_session.h"
 #include "app.h"
+#include "fleet_art.h"
 #include "fleet_view_mp.h"
 #include "fleet_widgets.h"
 #include "pos_input.h"
@@ -38,6 +39,19 @@
 #define ASK_GAP 12
 /* A dotted IPv4 address at its longest. */
 #define ADDRESS_MAX 15
+/* The picture of the link in the match panel, and the room a row leaves for
+ * its contact mark. */
+#define LINKBAR_H 76
+#define ROW_MARK_W 30
+
+/* What the link picture shows (lobby_body decides; the draw reads no match). */
+enum link_show {
+    LINK_SHOW_DOWN = 0,     /* no service, no radio, no network */
+    LINK_SHOW_OPEN,         /* listening: nobody chosen */
+    LINK_SHOW_OUT,          /* our invitation on its way */
+    LINK_SHOW_IN,           /* theirs, waiting for an answer */
+    LINK_SHOW_JOINED,       /* a match in hand */
+};
 
 enum lobby_action {
     ACT_NONE = 0,
@@ -69,6 +83,16 @@ struct fleet_lobby_ui {
     lv_obj_t *act;
     lv_obj_t *alt;
     lv_obj_t *back;
+    /* Fleet 2.0, after everything that was here so each keeps its place:
+     * the match panel itself, the picture of the link in it, and under the
+     * two actions the two choices that used to be made elsewhere - who sets
+     * out the fleet, and which way the match travels. */
+    lv_obj_t *engage;
+    lv_obj_t *linkbar;
+    lv_obj_t *options;
+    lv_obj_t *deploy_mode;
+    lv_obj_t *transport;
+    uint8_t link_show;
     struct fleet_link_peer peers[PEER_ROWS];
     int count;
     /* The player chosen, by key: the list re-sorts as nodes are heard, so a
@@ -158,6 +182,7 @@ static void on_row(lv_event_t *e)
         if (ui->row[i] == row) {
             memcpy(ui->chosen, ui->peers[i].key, FLEET_KEY_BYTES);
             ui->has_chosen = 1;
+            fleet_app_cue(ui->app, FLEET_CUE_AIM);
             /* The player has chosen for themselves: an answer to an address
              * asked earlier does not take the choice from them. */
             ui->answer_taken = 1;
@@ -180,10 +205,20 @@ static void run(struct fleet_lobby_ui *ui, uint8_t kind)
     }
     switch (kind) {
     case ACT_INVITE:
-        if (ui->selected >= 0 && ui->selected < ui->count) {
-            ui->refused = fleet_session_invite(s, ui->peers[ui->selected].key,
-                                               ui->peers[ui->selected].name, now) ==
-                          FLEET_SESSION_OTHER_MATCH;
+        /* To the player chosen, by identity: the key kept when the row was
+         * pressed, looked up again in the list as it stands now. A row's
+         * place is never what an invitation follows - the list re-sorts as
+         * devices are heard - and a player no longer listed is not invited. */
+        if (ui->has_chosen) {
+            int i;
+
+            for (i = 0; i < ui->count; i++) {
+                if (memcmp(ui->peers[i].key, ui->chosen, FLEET_KEY_BYTES) == 0) {
+                    ui->refused = fleet_session_invite(s, ui->chosen, ui->peers[i].name, now) ==
+                                  FLEET_SESSION_OTHER_MATCH;
+                    break;
+                }
+            }
         }
         break;
     case ACT_CANCEL:
@@ -229,7 +264,157 @@ static void on_act(lv_event_t *e)
 {
     struct fleet_lobby_ui *ui = lv_event_get_user_data(e);
 
+    fleet_app_cue(ui->app, FLEET_CUE_KEY);
     run(ui, ui->act_kind);
+}
+
+static void on_deploy_mode(lv_event_t *e)
+{
+    struct fleet_lobby_ui *ui = lv_event_get_user_data(e);
+
+    /* The player's own choice, made where the invitation is: with AUTO the
+     * fleet is set out and committed as soon as both are in. */
+    fleet_app_set_auto_deploy(ui->app, !ui->app->prefs.auto_deploy);
+    fleet_app_cue(ui->app, FLEET_CUE_KEY);
+    fleet_screen_lobby_refresh(ui->app);
+}
+
+static void on_transport(lv_event_t *e)
+{
+    struct fleet_lobby_ui *ui = lv_event_get_user_data(e);
+    struct fleet_app *app = ui->app;
+
+    /* The other way to play, while both are on offer: the session moves, and
+     * the lobby opens again on it (fleet_app_multiplayer_on refuses when a
+     * match or an invitation holds it where it is). */
+    fleet_app_cue(app, FLEET_CUE_KEY);
+    fleet_app_multiplayer_on(app, app->mp_transport == FLEET_MP_LAN ? FLEET_MP_MESH : FLEET_MP_LAN);
+}
+
+/* A row's contact mark: a blip, ringed when this is the player chosen. */
+static void row_draw(lv_event_t *e)
+{
+    struct fleet_lobby_ui *ui = lv_event_get_user_data(e);
+    lv_obj_t *row = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    int32_t cx;
+    int32_t cy;
+    int lit = 0;
+    int i;
+
+    if (!layer) {
+        return;
+    }
+    for (i = 0; i < PEER_ROWS; i++) {
+        if (ui->row[i] == row) {
+            lit = i == ui->selected;
+        }
+    }
+    lv_obj_get_coords(row, &a);
+    cx = a.x1 + ROW_MARK_W / 2 - 2;
+    cy = (a.y1 + a.y2) / 2;
+    fleet_art_disc(layer, cx, cy, 4, pos_fleet_ink(lit ? POS_FLEET_SONAR : POS_FLEET_STEEL), LV_OPA_COVER);
+    fleet_art_ring(layer, cx, cy, 9, lit ? 2 : 1,
+                   pos_fleet_ink(lit ? POS_FLEET_SONAR : POS_FLEET_SEA_LINE), LV_OPA_COVER);
+    if (lit) {
+        fleet_art_ring(layer, cx, cy, 13, 1, pos_fleet_ink(POS_FLEET_SONAR), LV_OPA_50);
+    }
+}
+
+/* The link, drawn: this device on the left, the other on the right, and
+ * between them what is passing - nothing, an invitation going out or coming
+ * in, or a match. The words above it say the same. */
+static void linkbar_draw(lv_event_t *e)
+{
+    struct fleet_lobby_ui *ui = lv_event_get_user_data(e);
+    lv_obj_t *obj = lv_event_get_target_obj(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t a;
+    lv_area_t ship;
+    int32_t cy;
+    int32_t x1;
+    int32_t x2;
+    int32_t len = 92;
+    int32_t beam = 24;
+    int32_t x;
+    uint32_t t = ui->app->reduced_motion ? 0 : lv_tick_get() / 6;
+    int show = ui->link_show;
+    lv_color_t wire;
+
+    if (!layer) {
+        return;
+    }
+    lv_obj_get_coords(obj, &a);
+    cy = (a.y1 + a.y2) / 2;
+    ship.x1 = a.x1 + 2;
+    ship.x2 = ship.x1 + len - 1;
+    ship.y1 = cy - beam / 2;
+    ship.y2 = ship.y1 + beam - 1;
+    fleet_art_ship(layer, &ship, FLEET_SHIP_DESTROYER, 0,
+                   show == LINK_SHOW_DOWN ? FLEET_ART_PLATE : FLEET_ART_GHOST, LV_OPA_COVER);
+    x1 = ship.x2 + 12;
+    ship.x2 = a.x2 - 2;
+    ship.x1 = ship.x2 - len + 1;
+    x2 = ship.x1 - 12;
+    if (show >= LINK_SHOW_OUT) {
+        fleet_art_ship(layer, &ship, FLEET_SHIP_DESTROYER, 0,
+                       show == LINK_SHOW_JOINED ? FLEET_ART_GHOST : FLEET_ART_PLATE, LV_OPA_COVER);
+    } else {
+        fleet_art_ship(layer, &ship, FLEET_SHIP_DESTROYER, 0, FLEET_ART_PLATE, LV_OPA_30);
+    }
+    if (x2 - x1 < 24) {
+        return;
+    }
+    switch (show) {
+    case LINK_SHOW_JOINED:
+        wire = pos_fleet_ink(POS_FLEET_SONAR);
+        fleet_art_line(layer, x1, cy, x2, cy, 2, wire, LV_OPA_COVER);
+        fleet_art_disc(layer, (x1 + x2) / 2, cy, 5, wire, LV_OPA_COVER);
+        break;
+    case LINK_SHOW_OUT:
+    case LINK_SHOW_IN: {
+        /* Pulses along the way, in the direction the invitation travels. */
+        int32_t span = x2 - x1;
+        int n;
+
+        wire = pos_fleet_ink(POS_FLEET_BRASS);
+        for (x = x1; x < x2; x += 10) {
+            fleet_art_disc(layer, x, cy, 1, pos_fleet_ink(POS_FLEET_SEA_LINE), LV_OPA_COVER);
+        }
+        for (n = 0; n < 3; n++) {
+            int32_t at = (int32_t)((t + (uint32_t)n * (uint32_t)span / 3u) % (uint32_t)span);
+
+            x = show == LINK_SHOW_OUT ? x1 + at : x2 - at;
+            fleet_art_disc(layer, x, cy, 4, wire, LV_OPA_COVER);
+        }
+        if (show == LINK_SHOW_IN) {
+            fleet_art_ring(layer, (ship.x1 + ship.x2) / 2, cy, beam + 4 + (int32_t)(t % 12), 2, wire,
+                           (lv_opa_t)(255 - (t % 12) * 18));
+        }
+        break;
+    }
+    case LINK_SHOW_OPEN:
+        /* Listening: rings going out from this device. */
+        wire = pos_fleet_ink(POS_FLEET_SONAR);
+        for (x = x1; x < x2; x += 10) {
+            fleet_art_disc(layer, x, cy, 1, pos_fleet_ink(POS_FLEET_SEA_LINE), LV_OPA_COVER);
+        }
+        fleet_art_ring(layer, a.x1 + 2 + len / 2, cy, beam + (int32_t)(t % 24), 1, wire,
+                       (lv_opa_t)(220 - (t % 24) * 9));
+        break;
+    default: {
+        /* Nothing to travel over: the way is broken, and marked as broken. */
+        int32_t mx = (x1 + x2) / 2;
+
+        wire = pos_fleet_ink(POS_FLEET_FIRE);
+        fleet_art_line(layer, x1, cy, mx - 14, cy, 2, pos_fleet_ink(POS_FLEET_STEEL_LO), LV_OPA_COVER);
+        fleet_art_line(layer, mx + 14, cy, x2, cy, 2, pos_fleet_ink(POS_FLEET_STEEL_LO), LV_OPA_COVER);
+        fleet_art_line(layer, mx - 6, cy - 6, mx + 6, cy + 6, 2, wire, LV_OPA_COVER);
+        fleet_art_line(layer, mx + 6, cy - 6, mx - 6, cy + 6, 2, wire, LV_OPA_COVER);
+        break;
+    }
+    }
 }
 
 static void on_alt(lv_event_t *e)
@@ -324,7 +509,7 @@ static void on_back(lv_event_t *e)
     struct fleet_app *app = lv_event_get_user_data(e);
 
     app->mp_forfeit_armed = 0;
-    fleet_app_show(app, FLEET_SCREEN_COMMAND);
+    fleet_app_show(app, FLEET_SCREEN_HOME);
 }
 
 lv_obj_t *fleet_screen_lobby_create(struct fleet_app *app, lv_obj_t *parent)
@@ -352,11 +537,13 @@ lv_obj_t *fleet_screen_lobby_create(struct fleet_app *app, lv_obj_t *parent)
         ui->row[i] = fleet_row(ui->players, PEER_ROW_H, i < PEER_ROWS - 1);
         lv_obj_add_flag(ui->row[i], LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_event_cb(ui->row[i], on_row, LV_EVENT_CLICKED, ui);
-        ui->row_label[i] = pocketui_label(ui->row[i], "", POS_STYLE_ROW_TITLE);
+        lv_obj_add_event_cb(ui->row[i], row_draw, LV_EVENT_DRAW_MAIN, ui);
+        lv_obj_set_style_pad_left(ui->row[i], ROW_MARK_W, 0);
+        ui->row_label[i] = fleet_label(ui->row[i], "", POS_STYLE_ROW_TITLE, POS_STYLE_FLEET_TEXT);
         lv_label_set_long_mode(ui->row_label[i], LV_LABEL_LONG_DOT);
         lv_obj_set_width(ui->row_label[i], LV_PCT(100));
     }
-    ui->empty = pocketui_label(ui->players, "", POS_STYLE_TEXT_SECONDARY);
+    ui->empty = fleet_label(ui->players, "", POS_STYLE_TEXT_SECONDARY, POS_STYLE_FLEET_TEXT_DIM);
     lv_label_set_long_mode(ui->empty, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->empty, LV_PCT(100));
     /* A list panel has no padding of its own down the page - its rows run
@@ -365,17 +552,28 @@ lv_obj_t *fleet_screen_lobby_create(struct fleet_app *app, lv_obj_t *parent)
     lv_obj_set_style_pad_ver(ui->empty, 16, 0);
     ui->visible = fleet_button_secondary(ui->left, "MAKE VISIBLE", on_visible, ui);
 
-    panel = fleet_panel(ui->right, "ENGAGEMENT");
-    ui->link_line = pocketui_label(panel, "", POS_STYLE_CAPTION);
+    panel = fleet_panel(ui->right, "MATCH");
+    ui->engage = panel;
+    ui->link_line = fleet_label(panel, "", POS_STYLE_CAPTION, POS_STYLE_FLEET_TEXT_DIM);
     lv_label_set_long_mode(ui->link_line, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->link_line, LV_PCT(100));
-    ui->session_line = pocketui_label(panel, "", POS_STYLE_TEXT_SECONDARY);
+    ui->session_line = fleet_label(panel, "", POS_STYLE_TEXT_SECONDARY, POS_STYLE_FLEET_TEXT);
     lv_label_set_long_mode(ui->session_line, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->session_line, LV_PCT(100));
-    ui->act = pocketui_button(ui->right, "INVITE", on_act, ui);
+    ui->linkbar = lv_obj_create(panel);
+    lv_obj_remove_style_all(ui->linkbar);
+    lv_obj_set_size(ui->linkbar, LV_PCT(100), LINKBAR_H);
+    lv_obj_remove_flag(ui->linkbar, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_remove_flag(ui->linkbar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->linkbar, linkbar_draw, LV_EVENT_DRAW_MAIN, ui);
+    ui->act = fleet_button_primary(ui->right, "INVITE", on_act, ui);
     ui->alt = fleet_button_secondary(ui->right, "DECLINE", on_alt, ui);
+    ui->options = fleet_hbox(ui->right, 56, 12);
+    fleet_app_allow_overflow(ui->options);
+    ui->deploy_mode = fleet_button_paired(ui->options, "FLEET", on_deploy_mode, ui);
+    ui->transport = fleet_button_paired(ui->options, "VIA", on_transport, ui);
 
-    ui->back = fleet_button_secondary(ui->foot, "COMMAND", on_back, app);
+    ui->back = fleet_button_secondary(ui->foot, "MENU", on_back, app);
 
     /* Last, though it stands in the left column: a field joining the focus
      * group is scrolled into view, which lays the frame out while this
@@ -443,6 +641,11 @@ void fleet_screen_lobby_tick(struct fleet_app *app)
         if (ui->field_enabled) {
             pos_input_focus(ui->field);
         }
+    }
+    /* The link picture's pulses, ten times a second and only while the lobby
+     * is the screen on show; still under reduced motion. */
+    if (ui && ui->linkbar && !app->reduced_motion) {
+        lv_obj_invalidate(ui->linkbar);
     }
 }
 
@@ -631,10 +834,9 @@ static void refresh_players(struct fleet_lobby_ui *ui, int can_choose)
             fleet_view_mp_peer_row(&ui->peers[i], now, text, sizeof(text));
         }
         lv_label_set_text(ui->row_label[i], text);
-        lv_obj_remove_style(ui->row_label[i], pos_style(POS_STYLE_ACCENT_TEXT), 0);
-        if (i == ui->selected && can_choose) {
-            pos_style_add(ui->row_label[i], POS_STYLE_ACCENT_TEXT, 0);
-        }
+        fleet_tone(ui->row_label[i], i == ui->selected && can_choose ? POS_STYLE_FLEET_TEXT_SONAR
+                                                                     : POS_STYLE_FLEET_TEXT);
+        lv_obj_invalidate(ui->row[i]);
     }
     if (on_lan(ui)) {
         refresh_lan(ui, now);
@@ -695,6 +897,91 @@ static void refresh_transport(struct fleet_lobby_ui *ui)
 
 static void lobby_body(struct fleet_app *app, struct fleet_lobby_ui *ui);
 
+/* The LoRa link's state in a player's words: the two that are the ordinary
+ * case are said short, and the two that need the player to do something keep
+ * the link layer's full sentence. */
+static const char *radio_words(enum fleet_link_state state)
+{
+    switch (state) {
+    case FLEET_LINK_UP:
+        return "RADIO READY \xc2\xb7 LISTENING FOR PLAYERS";
+    case FLEET_LINK_CONNECTING:
+        return "CONNECTING TO THE RADIO\xe2\x80\xa6";
+    default:
+        return fleet_link_state_text(state);
+    }
+}
+
+static void set_toggle(lv_obj_t *key, const char *text, int on, int shown)
+{
+    set_button(key, text, shown);
+    lv_obj_remove_style(key, pos_style(POS_STYLE_FLEET_SELECTED), 0);
+    if (on) {
+        pos_style_add(key, POS_STYLE_FLEET_SELECTED, 0);
+    }
+}
+
+/* The match panel's caption and picture, and the two choices under the
+ * actions: read off the session and the link, like everything else here. */
+static void lobby_options(struct fleet_app *app, struct fleet_lobby_ui *ui)
+{
+    struct fleet_session *s = app->mp;
+    const struct fleet_match *m = s && s->ready ? &s->m : NULL;
+    enum fleet_link_state state =
+        app->link ? app->link->ops->state(app->link->ctx) : FLEET_LINK_NO_SERVICE;
+    lv_obj_t *caption = lv_obj_get_child(ui->engage, 0);
+    const char *title = "MATCH";
+    int before = !m || m->phase <= FLEET_MP_ACCEPTING || m->phase == FLEET_MP_DONE;
+    int choice = fleet_app_mp_choice(app);
+
+    ui->link_show = LINK_SHOW_OPEN;
+    fleet_tone(ui->session_line, POS_STYLE_FLEET_TEXT);
+    if (!s || state == FLEET_LINK_NO_SERVICE || state == FLEET_LINK_RADIO_OFF) {
+        ui->link_show = LINK_SHOW_DOWN;
+    }
+    if (m) {
+        switch (m->phase) {
+        case FLEET_MP_INVITING:
+        case FLEET_MP_ACCEPTING:
+            title = m->phase == FLEET_MP_INVITING ? "INVITATION SENT" : "JOINING";
+            ui->link_show = m->phase == FLEET_MP_INVITING ? LINK_SHOW_OUT : LINK_SHOW_IN;
+            break;
+        case FLEET_MP_INVITED:
+            title = "INCOMING INVITATION";
+            ui->link_show = LINK_SHOW_IN;
+            fleet_tone(ui->session_line, POS_STYLE_FLEET_TEXT_BRASS);
+            break;
+        case FLEET_MP_DONE:
+            title = "MATCH OVER";
+            break;
+        case FLEET_MP_IDLE:
+            break;
+        default:
+            title = "MATCH IN PROGRESS";
+            if (ui->link_show != LINK_SHOW_DOWN) {
+                ui->link_show = LINK_SHOW_JOINED;
+            }
+            break;
+        }
+    }
+    if (caption && strcmp(lv_label_get_text(caption), title) != 0) {
+        lv_label_set_text(caption, title);
+    }
+    lv_obj_invalidate(ui->linkbar);
+
+    /* Who sets out the fleet: offered until the match has begun, and said in
+     * full so the key reads as the state it is in. */
+    set_toggle(ui->deploy_mode, app->prefs.auto_deploy ? "FLEET \xc2\xb7 AUTO" : "FLEET \xc2\xb7 MANUAL",
+               app->prefs.auto_deploy, s && before);
+    /* Which way it travels: only where there is a choice to make now. */
+    set_toggle(ui->transport, on_lan(ui) ? "USE LORA" : "USE LOCAL NETWORK", 0, choice);
+    if ((s && before) || choice) {
+        lv_obj_remove_flag(ui->options, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(ui->options, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void lobby_refresh(struct fleet_app *app)
 {
     struct fleet_lobby_ui *ui = app ? app->lobby : NULL;
@@ -704,6 +991,7 @@ static void lobby_refresh(struct fleet_app *app)
     }
     lobby_body(app, ui);
     refresh_transport(ui);
+    lobby_options(app, ui);
 }
 
 static void lobby_body(struct fleet_app *app, struct fleet_lobby_ui *ui)
@@ -723,8 +1011,7 @@ static void lobby_body(struct fleet_app *app, struct fleet_lobby_ui *ui)
         refresh_players(ui, 0);
         return;
     }
-    lv_label_set_text(ui->link_line,
-                      fleet_link_state_text(app->link->ops->state(app->link->ctx)));
+    lv_label_set_text(ui->link_line, radio_words(app->link->ops->state(app->link->ctx)));
     if (!s->ready) {
         enum fleet_link_state state = app->link->ops->state(app->link->ctx);
 

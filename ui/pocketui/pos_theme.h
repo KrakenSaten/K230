@@ -227,4 +227,42 @@ typedef void (*pos_theme_listener_t)(void *user);
 int pos_theme_add_listener(pos_theme_listener_t cb, void *user);
 void pos_theme_remove_listener(pos_theme_listener_t cb, void *user);
 
+/* Fleet's inks (docs/apps/POCKETFLEET.md, DS §63): a sonar room on a true
+ * black ground - deep water, a teal sweep for what is yours, ember for what
+ * comes at you, steel hulls, brass for titles and the one way on. A game's
+ * authored palette (§61.1), the same in every theme; dimmed and warmed in
+ * Night and lifted in Outdoor as the Terminal's and RetroAmp's are. For
+ * Fleet's draw callbacks and the POS_STYLE_FLEET_ roles only. */
+enum pos_fleet_ink {
+    POS_FLEET_ABYSS = 0,   /* the ground */
+    POS_FLEET_DEEP,        /* a spent square; the board's seams */
+    POS_FLEET_SEA,         /* open water */
+    POS_FLEET_SEA_LIT,     /* water under the sweep, a swell */
+    POS_FLEET_SEA_LINE,    /* range rings, guide lines */
+    POS_FLEET_FOAM,        /* a splash, a wake */
+    POS_FLEET_SONAR,       /* yours: the sweep, the reticle, ready */
+    POS_FLEET_SONAR_DIM,
+    POS_FLEET_STEEL,       /* a hull */
+    POS_FLEET_STEEL_HI,
+    POS_FLEET_STEEL_LO,
+    POS_FLEET_DECK,
+    POS_FLEET_FIRE,        /* a hit */
+    POS_FLEET_FLAME,       /* its heart */
+    POS_FLEET_EMBER,       /* theirs: incoming fire, a ship lost */
+    POS_FLEET_EMBER_DIM,
+    POS_FLEET_SMOKE,
+    POS_FLEET_BRASS,
+    POS_FLEET_BRASS_LO,
+    POS_FLEET_TEXT,
+    POS_FLEET_TEXT_DIM,
+    POS_FLEET_PANEL,
+    POS_FLEET_PANEL_HI,
+    POS_FLEET_PANEL_LINE,
+    POS_FLEET_INK_COUNT
+};
+/* 0xRRGGBB in the display mode in force. Pure: no LVGL. */
+uint32_t pos_fleet_rgb(enum pos_fleet_ink ink);
+/* The same in a named mode, for a test that walks all three. */
+uint32_t pos_fleet_rgb_in(enum pos_fleet_ink ink, enum pos_mode mode);
+
 #endif

@@ -39,6 +39,8 @@ static void panel_caption(lv_obj_t *panel, const char *title)
      * border rule it sits on; the caption role gives it mono 14 tracking. */
     pos_style_add(cap, POS_STYLE_SCREEN, 0);
     pos_style_add(cap, POS_STYLE_CAPTION, 0);
+    /* Brass on the room's own black, over the roles that give it its type. */
+    pos_style_add(cap, POS_STYLE_FLEET_CAPTION, 0);
     lv_obj_set_style_pad_hor(cap, CAPTION_PAD, 0);
     lv_obj_add_flag(cap, LV_OBJ_FLAG_IGNORE_LAYOUT);
     /* The caption sits on the border, which is outside the content box the
@@ -57,6 +59,7 @@ lv_obj_t *fleet_panel(lv_obj_t *parent, const char *title)
 {
     lv_obj_t *panel = pocketui_card(parent);
 
+    pos_style_add(panel, POS_STYLE_FLEET_PANEL, 0);
     lv_obj_set_style_pad_row(panel, 12, 0);
     panel_caption(panel, title);
     return panel;
@@ -66,6 +69,7 @@ lv_obj_t *fleet_list_panel(lv_obj_t *parent, const char *title)
 {
     lv_obj_t *panel = pocketui_card(parent);
 
+    pos_style_add(panel, POS_STYLE_FLEET_PANEL, 0);
     lv_obj_set_style_pad_ver(panel, 0, 0);
     lv_obj_set_style_pad_row(panel, 0, 0);
     panel_caption(panel, title);
@@ -80,7 +84,8 @@ static lv_obj_t *button_with_role(lv_obj_t *parent, const char *text, enum pos_s
 
     lv_obj_remove_style_all(btn);
     pos_style_add(btn, role, 0);
-    pos_style_add(btn, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+    pos_style_add(btn, POS_STYLE_FLEET_BUTTON, 0);
+    pos_style_add(btn, POS_STYLE_FLEET_BUTTON_PRESSED, LV_STATE_PRESSED);
     lv_obj_set_width(btn, LV_PCT(100));
     lv_obj_set_height(btn, height);
     lv_obj_add_flag(btn, LV_OBJ_FLAG_CLICKABLE);
@@ -110,23 +115,86 @@ lv_obj_t *fleet_button_paired(lv_obj_t *parent, const char *text, lv_event_cb_t 
     return btn;
 }
 
+lv_obj_t *fleet_button_primary(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user)
+{
+    lv_obj_t *btn = pocketui_button(parent, text, cb, user);
+
+    pos_style_add(btn, POS_STYLE_FLEET_BUTTON_PRIMARY, 0);
+    pos_style_add(btn, POS_STYLE_FLEET_BUTTON_PRESSED, LV_STATE_PRESSED);
+    return btn;
+}
+
 void fleet_button_set_enabled(lv_obj_t *button, int enabled)
 {
     if (!button) {
         return;
     }
+    /* The disabled look goes on top of whatever the key is, and comes off
+     * again: the key underneath is never rebuilt. */
+    lv_obj_remove_style(button, pos_style(POS_STYLE_FLEET_BUTTON_DISABLED), 0);
     if (enabled) {
-        lv_obj_remove_style(button, pos_style(POS_STYLE_BUTTON_DISABLED), 0);
-        pos_style_add(button, POS_STYLE_BUTTON_PRIMARY, 0);
         lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
     } else {
-        lv_obj_remove_style(button, pos_style(POS_STYLE_BUTTON_PRIMARY), 0);
-        pos_style_add(button, POS_STYLE_BUTTON_DISABLED, 0);
+        pos_style_add(button, POS_STYLE_FLEET_BUTTON_DISABLED, 0);
         lv_obj_remove_flag(button, LV_OBJ_FLAG_CLICKABLE);
     }
     /* The label carries only the button font, so it inherits the colour the
      * state above just set. */
     lv_obj_invalidate(button);
+}
+
+void fleet_button_set_fire(lv_obj_t *button, int fire)
+{
+    if (!button) {
+        return;
+    }
+    lv_obj_remove_style(button, pos_style(POS_STYLE_FLEET_BUTTON_FIRE), 0);
+    if (fire) {
+        pos_style_add(button, POS_STYLE_FLEET_BUTTON_FIRE, 0);
+    }
+    lv_obj_invalidate(button);
+}
+
+lv_obj_t *fleet_label(lv_obj_t *parent, const char *text, enum pos_style_role type,
+                      enum pos_style_role tone)
+{
+    lv_obj_t *label = pocketui_label(parent, text, type);
+
+    pos_style_add(label, tone, 0);
+    return label;
+}
+
+void fleet_tone(lv_obj_t *obj, enum pos_style_role tone)
+{
+    static const enum pos_style_role tones[] = {
+        POS_STYLE_FLEET_TEXT, POS_STYLE_FLEET_TEXT_DIM, POS_STYLE_FLEET_TEXT_SONAR,
+        POS_STYLE_FLEET_TEXT_BRASS, POS_STYLE_FLEET_TEXT_EMBER, POS_STYLE_FLEET_TEXT_INK,
+    };
+    unsigned i;
+
+    if (!obj) {
+        return;
+    }
+    for (i = 0; i < sizeof(tones) / sizeof(tones[0]); i++) {
+        if (tones[i] != tone) {
+            lv_obj_remove_style(obj, pos_style(tones[i]), 0);
+        }
+    }
+    /* Removing first and adding again keeps the tone on top of any role a
+     * refresh put back; adding a style an object already has moves nothing. */
+    lv_obj_remove_style(obj, pos_style(tone), 0);
+    pos_style_add(obj, tone, 0);
+}
+
+lv_obj_t *fleet_kv_row(lv_obj_t *parent, const char *key, const char *value)
+{
+    lv_obj_t *v = pocketui_kv_row(parent, key, value);
+    lv_obj_t *row = lv_obj_get_parent(v);
+
+    pos_style_add(row, POS_STYLE_FLEET_DIVIDER, 0);
+    pos_style_add(lv_obj_get_child(row, 0), POS_STYLE_FLEET_TEXT_DIM, 0);
+    pos_style_add(v, POS_STYLE_FLEET_TEXT, 0);
+    return v;
 }
 
 lv_obj_t *fleet_segments(lv_obj_t *parent, const char *const *labels, int count)
@@ -148,6 +216,8 @@ lv_obj_t *fleet_segments(lv_obj_t *parent, const char *const *labels, int count)
         /* The caption role sits on the segment, not the label, so the label
          * inherits the colour a selected segment sets over it. */
         pos_style_add(seg, POS_STYLE_CAPTION, 0);
+        pos_style_add(seg, POS_STYLE_FLEET_BUTTON, 0);
+        pos_style_add(seg, POS_STYLE_FLEET_BUTTON_PRESSED, LV_STATE_PRESSED);
         lv_obj_set_flex_grow(seg, 1);
         /* Local height beats the 64 px the button role would impose when the
          * segment is selected. */
@@ -204,10 +274,9 @@ void fleet_segments_select(lv_obj_t *bar, int index)
     for (i = 0; i < count; i++) {
         lv_obj_t *seg = lv_obj_get_child(bar, (int32_t)i);
 
-        lv_obj_remove_style(seg, pos_style(POS_STYLE_BUTTON_PRIMARY), 0);
+        lv_obj_remove_style(seg, pos_style(POS_STYLE_FLEET_SELECTED), 0);
         if ((int)i == index) {
-            pos_style_add(seg, POS_STYLE_BUTTON_PRIMARY, 0);
-            lv_obj_set_height(seg, SEGMENT_H);
+            pos_style_add(seg, POS_STYLE_FLEET_SELECTED, 0);
         }
     }
 }
@@ -219,6 +288,7 @@ lv_obj_t *fleet_row(lv_obj_t *parent, int height, int divider)
     lv_obj_remove_style_all(row);
     if (divider) {
         pos_style_add(row, POS_STYLE_DIVIDER, 0);
+        pos_style_add(row, POS_STYLE_FLEET_DIVIDER, 0);
     }
     lv_obj_set_size(row, LV_PCT(100), height);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);

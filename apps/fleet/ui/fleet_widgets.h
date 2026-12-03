@@ -58,4 +58,19 @@ lv_obj_t *fleet_row(lv_obj_t *parent, int height, int divider);
 /* Horizontal box that spreads its children apart. */
 lv_obj_t *fleet_hbox(lv_obj_t *parent, int height, int gap);
 
+/* ---- Fleet 2.0: the sonar room's keys and type (DS §63) --------------------- */
+
+/* The brass key: the one way on from a screen. 64 px. */
+lv_obj_t *fleet_button_primary(lv_obj_t *parent, const char *text, lv_event_cb_t cb, void *user);
+/* FIRE's colour on and off, on a brass key. */
+void fleet_button_set_fire(lv_obj_t *button, int fire);
+/* A label in a system type role and one of Fleet's tones
+ * (POS_STYLE_FLEET_TEXT...). */
+lv_obj_t *fleet_label(lv_obj_t *parent, const char *text, enum pos_style_role type,
+                      enum pos_style_role tone);
+/* Change an object's tone, whatever it had. */
+void fleet_tone(lv_obj_t *obj, enum pos_style_role tone);
+/* pocketui_kv_row() in Fleet's inks; returns the value label. */
+lv_obj_t *fleet_kv_row(lv_obj_t *parent, const char *key, const char *value);
+
 #endif

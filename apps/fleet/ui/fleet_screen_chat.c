@@ -227,7 +227,7 @@ lv_obj_t *fleet_screen_chat_create(struct fleet_app *app, lv_obj_t *parent)
     ui->panel = fleet_panel(screen, "CHAT");
     lv_obj_set_width(ui->panel, LV_PCT(100));
     lv_obj_set_flex_flow(ui->panel, LV_FLEX_FLOW_COLUMN);
-    ui->status = pocketui_label(ui->panel, "", POS_STYLE_VALUE);
+    ui->status = fleet_label(ui->panel, "", POS_STYLE_VALUE, POS_STYLE_FLEET_TEXT_BRASS);
     lv_label_set_long_mode(ui->status, LV_LABEL_LONG_DOT);
     lv_obj_set_width(ui->status, LV_PCT(100));
 
@@ -239,13 +239,13 @@ lv_obj_t *fleet_screen_chat_create(struct fleet_app *app, lv_obj_t *parent)
     lv_obj_set_style_pad_row(ui->list, 8, 0);
     lv_obj_set_scroll_dir(ui->list, LV_DIR_VER);
     for (i = 0; i < FLEET_CHAT_HISTORY; i++) {
-        ui->line[i] = pocketui_label(ui->list, "", POS_STYLE_TEXT_PRIMARY);
+        ui->line[i] = fleet_label(ui->list, "", POS_STYLE_TEXT_PRIMARY, POS_STYLE_FLEET_TEXT);
         ui->line_mine[i] = 0;
         lv_label_set_long_mode(ui->line[i], LV_LABEL_LONG_WRAP);
         lv_obj_set_width(ui->line[i], LV_PCT(100));
         lv_obj_add_flag(ui->line[i], LV_OBJ_FLAG_HIDDEN);
     }
-    ui->empty = pocketui_label(ui->list, "", POS_STYLE_TEXT_SECONDARY);
+    ui->empty = fleet_label(ui->list, "", POS_STYLE_TEXT_SECONDARY, POS_STYLE_FLEET_TEXT_DIM);
     lv_label_set_long_mode(ui->empty, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->empty, LV_PCT(100));
 
@@ -266,7 +266,7 @@ lv_obj_t *fleet_screen_chat_create(struct fleet_app *app, lv_obj_t *parent)
     /* Out of the focus group until the chat is shown (judge()). */
     ui->field_enabled = 1;
     set_field_enabled(ui, 0);
-    ui->send = pocketui_button(ui->composer, "SEND", on_send, ui);
+    ui->send = fleet_button_primary(ui->composer, "SEND", on_send, ui);
     lv_obj_set_size(ui->send, SEND_W, POCKETUI_TOUCH_MIN);
     ui->send_enabled = 1;
     set_send_enabled(ui, 0);
@@ -350,10 +350,11 @@ static void chat_refresh(struct fleet_app *app)
         }
         if (ui->line_mine[i] != (int8_t)l->mine) {
             ui->line_mine[i] = (int8_t)l->mine;
-            lv_obj_remove_style(ui->line[i], pos_style(POS_STYLE_TEXT_PRIMARY), 0);
-            lv_obj_remove_style(ui->line[i], pos_style(POS_STYLE_TEXT_SECONDARY), 0);
-            /* Theirs in the text colour, ours a step quieter. */
-            pos_style_add(ui->line[i], l->mine ? POS_STYLE_TEXT_SECONDARY : POS_STYLE_TEXT_PRIMARY, 0);
+            /* A conversation, laid out as one: theirs from the left in the
+             * text colour, ours from the right in the sweep's - the side and
+             * the name both say whose a line is, not the colour alone. */
+            fleet_tone(ui->line[i], l->mine ? POS_STYLE_FLEET_TEXT_SONAR : POS_STYLE_FLEET_TEXT);
+            lv_obj_set_style_text_align(ui->line[i], l->mine ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, 0);
         }
         fleet_view_mp_chat_line(l, peer, text, sizeof(text));
         lv_label_set_text(ui->line[i], text);

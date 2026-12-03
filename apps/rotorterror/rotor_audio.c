@@ -16,7 +16,7 @@
 #include <time.h>
 #include <unistd.h>
 
-_Static_assert(RT_SOUNDS==AUDIO_EFFECT_KINDS,"Effects bank and client must agree");
+_Static_assert(RT_SOUNDS<=AUDIO_EFFECT_KINDS,"The bank holds every sound this client names");
 _Static_assert(RT_GUN==AUDIO_EFFECT_ROTOR_GUN,"Stable effects wire IDs");
 
 static uint64_t now(void)
