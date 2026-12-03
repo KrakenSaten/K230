@@ -103,7 +103,10 @@
 /* Long enough for the opponent's paced reply to have been played and the log
  * line rewritten with both halves of the exchange (fleet_screen_battle.c,
  * REPLY_PACE_MS). */
-#define REPLY_SETTLE_MS 700
+#define REPLY_SETTLE_MS 2400
+/* And for the Result screen to follow the shot that ended a match
+ * (FINISH_PACE_MS): the last shot is seen to land first. */
+#define FINISH_SETTLE_MS 1500
 
 /* A panel's child 0 is its caption (DS 2), so its content starts at 1. */
 #define KID_PANEL_FIRST 1
@@ -158,6 +161,12 @@ void pocketos_shell_set_status_hint(const char *text)
 
 void pocketos_shell_go_home(void) { g_home_calls++; }
 int pocketos_shell_reduced_motion(void) { return g_reduced_motion; }
+/* Sound (apps/fleet/ui/fleet_sound.c): the system's volume, and whether the
+ * app is in front. No effects service exists here, so a cue asked for is
+ * counted by the app and heard by nobody. */
+static int g_volume = 60;
+int pocketos_shell_volume_effective(void) { return g_volume; }
+bool pocketos_shell_app_in_front(void) { return true; }
 const char *pocketos_shell_radio_state(void) { return NULL; }
 int64_t pocketos_shell_system_day(void) { return -1; }
 
@@ -263,6 +272,7 @@ static void tap_obj(lv_obj_t *obj)
 /* ---- the app's lifecycle, as the shell runs it -------------------------- */
 
 static lv_obj_t *g_content;
+static int g_stay_home;     /* app_start leaves the app on its start screen */
 static lv_obj_t *app_root;
 static lv_obj_t *app_body;
 static struct fleet_app *app;
@@ -298,6 +308,20 @@ static void app_start(void)
     lv_obj_set_scroll_dir(app_body, LV_DIR_VER);
     app = app_fleet.create(app_body);
     pump(120);
+    /* Fleet 2.0 opens on its start screen, which section 9 below holds to its
+     * own rules. Everything before that was written against Command with a
+     * fleet placed by hand, and still tests exactly that: CUSTOM GAME is what
+     * leads there, so the app is taken there as that key takes it, and the
+     * multiplayer fleet is left to the player (the preference's other value;
+     * automatic deployment is section 9's). */
+    if (!g_stay_home) {
+        if (app->current == FLEET_SCREEN_HOME) {
+            fleet_app_show(app, FLEET_SCREEN_COMMAND);
+        }
+        app->prefs.auto_deploy = 0;
+        app->quick = 0;
+        pump(60);
+    }
 }
 
 static void app_stop(void)
@@ -433,6 +457,17 @@ static lv_obj_t *command_resume(void)
     return kid(command_saved(), (int)lv_obj_get_child_count(command_saved()) - 1);
 }
 static lv_obj_t *command_segments(void) { return kid(kid(command_col(0), 0), KID_PANEL_FIRST); }
+
+/* The start screen: the picture, then the keys in a column. */
+#define HOME_RESUME 0
+#define HOME_QUICK 1
+#define HOME_MULTI 2
+#define HOME_CUSTOM 3
+#define HOME_SETTINGS 4
+static lv_obj_t *home_screen(void) { return screen_of(FLEET_SCREEN_HOME); }
+static lv_obj_t *home_hero(void) { return kid(home_screen(), 0); }
+static lv_obj_t *home_key(int i) { return kid(kid(home_screen(), 1), i); }
+static lv_obj_t *home_toggle(int i) { return kid(kid(home_key(HOME_SETTINGS), 1), i); }
 
 static lv_obj_t *result_heading(void) { return kid(screen_of(FLEET_SCREEN_RESULT), 0); }
 static lv_obj_t *result_panels(void) { return kid(screen_of(FLEET_SCREEN_RESULT), 1); }
@@ -1712,7 +1747,7 @@ static int lobby_row_lit(int i)
     lv_style_value_t accent;
 
     return visible(lobby_player_row(i)) &&
-           lv_style_get_prop(pos_style(POS_STYLE_ACCENT_TEXT), LV_STYLE_TEXT_COLOR, &accent) ==
+           lv_style_get_prop(pos_style(POS_STYLE_FLEET_TEXT_SONAR), LV_STYLE_TEXT_COLOR, &accent) ==
                LV_STYLE_RES_FOUND &&
            lv_color_eq(lv_obj_get_style_text_color(kid(lobby_player_row(i), 0), 0), accent.color);
 }
@@ -1844,6 +1879,8 @@ static void test_multiplayer(enum pos_rotation rotation)
     check("FIRE cannot be pressed on the opponent's turn", fire_only_on_turn);
     check("and every press on ours took the shot", every_press_sent);
     check("the match played to its end", app->mp->m.phase == FLEET_MP_DONE);
+    /* The last shot is seen to land before the Result is shown. */
+    mp_wait(FINISH_SETTLE_MS);
     check_one_screen(FLEET_SCREEN_RESULT);
     check("the Result names the outcome",
           strcmp(text_of(result_heading()), "Enemy fleet destroyed") == 0 ||
@@ -1851,11 +1888,32 @@ static void test_multiplayer(enum pos_rotation rotation)
     check_str("and the opponent's fleet was verified", text_of(result_value(0, 3)), "Verified");
     check("the Result stays inside the body", inside_body(screen_of(FLEET_SCREEN_RESULT)));
     check_in_view("Result: the outcome", result_heading());
-    check_in_view("Result: the way back to the lobby", kid(result_foot(), 0));
-    tap_obj(kid(result_foot(), 0));
-    check_one_screen(FLEET_SCREEN_LOBBY);
-    check("MULTIPLAYER put the finished match away",
-          app->mp->m.phase == FLEET_MP_IDLE && app->mp->m.tomb[0].kind == FLEET_TOMB_ENDED);
+    check_in_view("Result: REMATCH", kid(result_foot(), 0));
+    check_str("the first key offers the same opponent again", text_of(kid(kid(result_foot(), 0), 0)),
+              "REMATCH");
+    {
+        /* REMATCH is the ordinary invitation, to the identity the finished
+         * match was played against, under a new session: nothing of the old
+         * match is reused and nothing is assumed of the opponent. */
+        uint8_t peer[FLEET_KEY_BYTES];
+        uint32_t old_sid = app->mp->m.sid;
+
+        memcpy(peer, app->mp->m.peer_key, sizeof(peer));
+        tap_obj(kid(result_foot(), 0));
+        check_one_screen(FLEET_SCREEN_LOBBY);
+        check("REMATCH put the finished match away",
+              app->mp->m.tomb[0].kind == FLEET_TOMB_ENDED);
+        check("and invited, as INVITE does", app->mp->m.phase == FLEET_MP_INVITING &&
+              app->mp->m.role == FLEET_ROLE_HOST);
+        check("the same opponent, by key", memcmp(app->mp->m.peer_key, peer, sizeof(peer)) == 0);
+        check("under a new session", app->mp->m.sid != 0 && app->mp->m.sid != old_sid);
+        /* It goes when the airtime governor lets it, like any invitation
+         * sent straight after a match: what is owed is the invitation. */
+        check("the invitation is what is owed now", app->mp->m.ob == FLEET_OB_INVITE);
+        check_str("the lobby offers to withdraw it", text_of(kid(lobby_act(), 0)), "CANCEL");
+        tap_obj(lobby_act());
+        check("and CANCEL withdraws it", app->mp->m.phase == FLEET_MP_IDLE);
+    }
     app_stop();
     unsetenv("POCKETFLEET_MP_FAKE");
 }
@@ -2085,9 +2143,11 @@ static void test_multiplayer_auto_varies(void)
     }
     tap_obj(lobby_act());
     check_one_screen(FLEET_SCREEN_RESULT);
-    tap_obj(kid(result_foot(), 0));
-    check("the first match is put away", app->current == FLEET_SCREEN_LOBBY &&
+    tap_obj(kid(result_foot(), 1));
+    check("MENU puts the first match away", app->current == FLEET_SCREEN_HOME &&
           app->mp->m.phase == FLEET_MP_IDLE);
+    tap_obj(home_key(HOME_MULTI));
+    check("and MULTIPLAYER opens the lobby again", app->current == FLEET_SCREEN_LOBBY);
     /* The opponent puts its end of the match away after 30 s. */
     mp_wait(31000);
     second = mp_auto_fleet();
@@ -2349,6 +2409,7 @@ static void test_multiplayer_chat(enum pos_rotation rotation)
         for (i = 0; i < 300 && app->mp->m.phase != FLEET_MP_DONE; i++) {
             mp_wait(100);
         }
+        mp_wait(FINISH_SETTLE_MS);
         check_one_screen(FLEET_SCREEN_RESULT);
         check_str("game over: the header says so", g_hint, "GAME OVER");
         check("Result offers the chat", visible(result_chat()));
@@ -2366,7 +2427,7 @@ static void test_multiplayer_chat(enum pos_rotation rotation)
         tap_obj(chat_board());
         check("BOARD goes back to the Result, where the match now is",
               app->current == FLEET_SCREEN_RESULT);
-        tap_obj(kid(result_foot(), 0));
+        tap_obj(kid(result_foot(), 1));
         check("putting the match away forgets its chat", app->mp->m.phase == FLEET_MP_IDLE &&
               app->mp->m.chat.count == 0);
     }
@@ -2529,6 +2590,16 @@ static lv_obj_t *lobby_under(void) { return kid(lobby_col(0), 1); }
 static lv_obj_t *lobby_ask_row(void) { return kid(lobby_col(0), 2); }
 static lv_obj_t *lobby_ask(void) { return kid(lobby_ask_row(), 1); }
 static lv_obj_t *lobby_back(void) { return kid(kid(lobby_screen(), 1), 0); }
+/* MENU leads to the start screen; the cases here go on from Command, which
+ * CUSTOM GAME leads to from there. */
+static void lobby_to_command(void)
+{
+    tap_obj(lobby_back());
+    if (app->current == FLEET_SCREEN_HOME) {
+        fleet_app_show(app, FLEET_SCREEN_COMMAND);
+        pump(60);
+    }
+}
 static lv_obj_t *lobby_link_line(void) { return kid(kid(lobby_col(1), 0), KID_PANEL_FIRST); }
 
 static lv_obj_t *lobby_field(void)
@@ -2638,7 +2709,7 @@ static void test_lan_choice(enum pos_rotation rotation)
           app->mp->m.profile == &fleet_profile_mesh);
     check_str("with the mesh's button", text_of(kid(lobby_under(), 0)), "MAKE VISIBLE");
     check("and a row that counts hops", strstr(text_of(kid(lobby_player_row(0), 0)), "DIRECT") != NULL);
-    tap_obj(lobby_back());
+    lobby_to_command();
     check("back on Command with nothing begun, both are still on offer",
           app->current == FLEET_SCREEN_COMMAND && fleet_app_mp_choice(app));
 
@@ -2663,7 +2734,7 @@ static void test_lan_choice(enum pos_rotation rotation)
     tap_obj(lobby_player_row(0));
     tap_obj(lobby_act());
     check("INVITE sent one invitation", app->mp->m.phase == FLEET_MP_INVITING && app->mp->sent == 1);
-    tap_obj(lobby_back());
+    lobby_to_command();
     check("an invitation open: the network's button leads back to it, LoRa's stands disabled",
           !fleet_app_mp_choice(app) && command_enabled(command_lan_button()) &&
           command_disabled(command_multi_button()) &&
@@ -2953,13 +3024,13 @@ static void test_lan_stale_overwritten(void)
         mp_wait(100);
     }
     check("forfeited, the match is over", app->mp->m.phase == FLEET_MP_DONE);
-    tap_obj(lobby_back());
+    lobby_to_command();
     check("a finished match not yet put away does not hold the other transport back",
           fleet_app_mp_choice(app) && visible(command_lan_button()));
     tap_obj(command_lan_button());
     check_str("put away", text_of(kid(lobby_alt(), 0)), "CLOSE");
     tap_obj(lobby_alt());
-    tap_obj(lobby_back());
+    lobby_to_command();
     check("with it put away, Command has no match waiting and offers both again",
           !fleet_app_mp_waiting(app) && fleet_app_mp_choice(app) &&
           strcmp(text_of(kid(command_multi_button(), 0)), "LORA") == 0);
@@ -3066,7 +3137,7 @@ static void test_lan_recovery(void)
           app->current == FLEET_SCREEN_LOBBY && app->mp_transport == FLEET_MP_LAN &&
           app->mp->engaged && app->mp_saved &&
           strcmp(text_of(kid(lobby_act(), 0)), "TRY AGAIN") == 0);
-    tap_obj(lobby_back());
+    lobby_to_command();
     check("back on Command the match is still what is offered",
           strcmp(text_of(kid(command_lan_button(), 0)), "RESUME MATCH") == 0 &&
           command_disabled(command_multi_button()));
@@ -3171,7 +3242,7 @@ static void test_lan_lobby(enum pos_rotation rotation)
     /* Leaving the lobby takes the field out of the keys' way, and this
      * device off the network: it is announced only while the lobby is open. */
     check("so far nothing has asked peerd to hide this device", !lan_hidden_logged());
-    tap_obj(lobby_back());
+    lobby_to_command();
     check_one_screen(FLEET_SCREEN_COMMAND);
     check("back on Command, peerd is asked to hide it", lan_until(lan_hidden_logged));
     {
@@ -3252,7 +3323,7 @@ static void test_lan_silence(void)
     tap_obj(lobby_act());
     check("an invitation goes out to the device that answered",
           app->mp->m.phase == FLEET_MP_INVITING && lan_until(lan_sent_logged));
-    tap_obj(lobby_back());
+    lobby_to_command();
     check_one_screen(FLEET_SCREEN_COMMAND);
     mp_wait(3000);
     usleep(50000);
@@ -3263,11 +3334,11 @@ static void test_lan_silence(void)
     tap_obj(command_lan_button());
     tap_obj(lobby_act());
     check("cancelled, there is no invitation", app->mp->m.phase == FLEET_MP_IDLE);
-    tap_obj(lobby_back());
+    lobby_to_command();
     check("and now leaving the lobby hides it", lan_until(lan_hidden_logged));
     tap_obj(command_lan_button());
     mp_wait(300);
-    tap_obj(lobby_back());
+    lobby_to_command();
     tap_obj(command_lan_button());
     mp_wait(1200);
     check("coming back to the lobby, the old answer is not still standing there",
@@ -3324,6 +3395,321 @@ static void test_lan(void)
     }
 }
 
+/* ---- 9. Fleet 2.0: the start screen, one action to a battle, automatic
+ *         deployment, and sound that follows the match (DS section 63) ------ */
+
+static void fleet2_fresh(void)
+{
+    char path[600];
+
+    snprintf(path, sizeof(path), "%s/fleet/save.v1", state_dir);
+    unlink(path);
+    snprintf(path, sizeof(path), "%s/fleet/prefs.v1", state_dir);
+    unlink(path);
+    mp_fresh();
+}
+
+static unsigned shot_cues(void)
+{
+    return app->sound.asked[FLEET_CUE_SPLASH] + app->sound.asked[FLEET_CUE_HIT] +
+           app->sound.asked[FLEET_CUE_SUNK];
+}
+
+/* A square of the target board not fired at yet, tapped, and FIRE. */
+static int solo_turn(void)
+{
+    const struct fleet_board *b = &app->game.board[FLEET_SIDE_OPPONENT];
+    lv_area_t cell;
+    int i;
+
+    for (i = 0; i < FLEET_CELLS && b->shot[i]; i++) {
+    }
+    if (i == FLEET_CELLS ||
+        fleet_grid_cell_rect(battle_board(), i / FLEET_GRID, i % FLEET_GRID, &cell) != 0) {
+        return -1;
+    }
+    tap_at((cell.x1 + cell.x2) / 2, (cell.y1 + cell.y2) / 2);
+    tap_obj(battle_fire());
+    return 0;
+}
+
+static void test_start_screen(enum pos_rotation rotation, int reduced)
+{
+    struct fleet_prefs stored;
+    uint32_t seed;
+    int i;
+
+    phase = reduced ? "start screen, reduced motion"
+                    : (rotation == POS_ROTATION_0 ? "start screen, tall" : "start screen, wide");
+    fleet2_fresh();
+    unsetenv("POCKETFLEET_MP_FAKE");
+    with_screen(NULL);
+    g_reduced_motion = reduced;
+    g_stay_home = 1;
+    use_display(rotation, PANEL_CORNER);
+    app_start();
+
+    check_one_screen(FLEET_SCREEN_HOME);
+    check_str("the header names the place", g_hint, "NAVAL COMMAND");
+    check("the whole start screen is inside the body", inside_body(home_screen()));
+    check("and nothing of it is scrolled to", lv_obj_get_scroll_y(frame_of()) == 0);
+    check_in_view("Start: the picture", home_hero());
+    check_in_view("Start: QUICK PLAY", home_key(HOME_QUICK));
+    check_in_view("Start: MULTIPLAYER", home_key(HOME_MULTI));
+    check_in_view("Start: CUSTOM GAME", home_key(HOME_CUSTOM));
+    check_in_view("Start: the settings", home_key(HOME_SETTINGS));
+    check("with nothing to resume, RESUME is not offered", !visible(home_key(HOME_RESUME)));
+    for (i = HOME_QUICK; i <= HOME_CUSTOM; i++) {
+        check("every key is a finger's size",
+              lv_obj_get_height(home_key(i)) >= POCKETUI_TOUCH_MIN);
+    }
+    check_str("QUICK PLAY is named", text_of(kid(home_key(HOME_QUICK), 0)), "QUICK PLAY");
+
+    /* One action: a playable battle on the standard terms. */
+    app->difficulty = FLEET_ADMIRAL;        /* what CUSTOM GAME was last left on */
+    tap_obj(home_key(HOME_QUICK));
+    check_one_screen(FLEET_SCREEN_BATTLE);
+    check_int("one press and the match is in play, the player to fire", app->game.phase,
+              FLEET_PHASE_PLAYER);
+    check_int("against Officer, whatever Custom Game was left on", app->game.difficulty,
+              FLEET_OFFICER);
+    check_int("which Quick Play did not touch", app->difficulty, FLEET_ADMIRAL);
+    check("the player's fleet is set out, whole",
+          fleet_board_complete(&app->game.board[FLEET_SIDE_PLAYER]));
+    check("and so is the opponent's", fleet_board_complete(&app->game.board[FLEET_SIDE_OPPONENT]));
+    check("nothing has been fired", app->game.stats[FLEET_SIDE_PLAYER].shots == 0);
+    check("the match was stored as it began", app->storage_ok && fleet_store_has_save());
+    check_in_view("Quick Play: the board", battle_board());
+    check_in_view("Quick Play: FIRE", battle_fire());
+    seed = app->game.seed;
+
+    /* It is a real battle: aim, fire, and the exchange is played. */
+    check_int("a turn can be played at once", solo_turn(), 0);
+    pump(REPLY_SETTLE_MS);
+    check_int("the shot was fired", app->game.stats[FLEET_SIDE_PLAYER].shots, 1);
+    check_int("and answered", app->game.stats[FLEET_SIDE_OPPONENT].shots, 1);
+    check_int("one gun each way", (long)app->sound.asked[FLEET_CUE_GUN], 2);
+    check_int("and one report for each shot, no more", (long)shot_cues(), 2);
+
+    /* Back is one level, and leaves a match to come back to. */
+    check_int("Back leaves the board for the start screen", app_fleet.back(app), 1);
+    pump(60);
+    check_one_screen(FLEET_SCREEN_HOME);
+    check("RESUME is offered now", visible(home_key(HOME_RESUME)));
+    check_in_view("Start: RESUME", home_key(HOME_RESUME));
+    check_in_view("Start: QUICK PLAY, with RESUME over it", home_key(HOME_QUICK));
+    check_in_view("Start: the settings, with RESUME shown", home_key(HOME_SETTINGS));
+
+    /* Never replaced by one press. */
+    tap_obj(home_key(HOME_QUICK));
+    check_one_screen(FLEET_SCREEN_HOME);
+    check("QUICK PLAY over an unfinished match starts nothing", app->game.seed == seed &&
+          app->game.stats[FLEET_SIDE_PLAYER].shots == 1);
+    check("it arms, and says what it would replace", app->replace_armed &&
+          strcmp(text_of(kid(home_key(HOME_QUICK), 0)), "REPLACE SAVED BATTLE?") == 0);
+    check("the stored match is still there", fleet_store_has_save());
+    tap_obj(home_key(HOME_CUSTOM));
+    check("another key disarms it", !app->replace_armed && app->current == FLEET_SCREEN_COMMAND);
+    check_int("Back from Custom Game is the start screen", app_fleet.back(app), 1);
+    pump(60);
+    check_str("and QUICK PLAY is itself again", text_of(kid(home_key(HOME_QUICK), 0)), "QUICK PLAY");
+
+    /* RESUME is the same match. */
+    tap_obj(home_key(HOME_RESUME));
+    check_one_screen(FLEET_SCREEN_BATTLE);
+    check("RESUME continues the match that was left", app->game.seed == seed &&
+          app->game.stats[FLEET_SIDE_PLAYER].shots == 1 &&
+          app->game.phase == FLEET_PHASE_PLAYER);
+    app_fleet.back(app);
+    pump(60);
+
+    /* Custom Game's DEPLOY FLEET is held to the same rule. */
+    tap_obj(home_key(HOME_CUSTOM));
+    tap_obj(command_deploy());
+    check("DEPLOY FLEET over an unfinished match starts nothing either",
+          app->current == FLEET_SCREEN_COMMAND && app->game.seed == seed && app->replace_armed);
+    app_fleet.back(app);
+    pump(60);
+
+    /* Asked twice, it is replaced. */
+    tap_obj(home_key(HOME_QUICK));
+    tap_obj(home_key(HOME_QUICK));
+    check_one_screen(FLEET_SCREEN_BATTLE);
+    check("the second press replaces it with a new battle",
+          app->game.stats[FLEET_SIDE_PLAYER].shots == 0 &&
+          app->game.phase == FLEET_PHASE_PLAYER && app->game.difficulty == FLEET_OFFICER);
+    app_fleet.back(app);
+    pump(60);
+
+    /* The two settings, kept. */
+    check("sound is on by default, the fleet set out by default", app->prefs.sound == 1 &&
+          app->prefs.auto_deploy == 1);
+    tap_obj(home_toggle(0));
+    check_str("the key says what it is", text_of(kid(home_toggle(0), 0)), "SOUND OFF");
+    tap_obj(home_toggle(1));
+    check("both were stored", fleet_store_prefs_load(&stored) == 0 && stored.sound == 0 &&
+          stored.auto_deploy == 0);
+    check("with sound off the effects service is never started",
+          app->sound.pid <= 0 && app->sound.queued == 0);
+    check_int("Back on the start screen is the shell's", app_fleet.back(app), 0);
+    app_stop();
+
+    /* And read again by the next start; a saved match is still offered. */
+    app_start();
+    check("the settings are as they were left", app->prefs.sound == 0 &&
+          app->prefs.auto_deploy == 0);
+    check("and the match in hand is offered", visible(home_key(HOME_RESUME)));
+    tap_obj(home_toggle(0));
+    tap_obj(home_toggle(1));
+    check("and back to the defaults", app->prefs.sound == 1 && app->prefs.auto_deploy == 1);
+    app_stop();
+    g_stay_home = 0;
+    g_reduced_motion = 0;
+    fleet2_fresh();
+}
+
+/* Invite, and it is a battle: the fleet is set out and committed for the
+ * player who chose that, through the session's own commit. */
+static void test_multiplayer_auto_deploy(void)
+{
+    uint8_t layout[2][FLEET_LAYOUT_BYTES];
+    int run;
+
+    phase = "multiplayer, automatic deployment";
+    for (run = 0; run < 2; run++) {
+        int saw_deploy = 0;
+        int turns = 0;
+        int i;
+
+        fleet2_fresh();
+        setenv("POCKETFLEET_MP_FAKE", run ? "think=300,delay=100,seed=9" : "think=300,delay=100,seed=5", 1);
+        g_stay_home = 1;
+        use_display(POS_ROTATION_270, PANEL_CORNER);
+        app_start();
+        check("automatic deployment is the default", app->prefs.auto_deploy == 1);
+        mp_wait(1000);
+        check("the start screen engages nothing and sends nothing",
+              !app->mp->engaged && app->mp->sent == 0);
+        tap_obj(home_key(HOME_MULTI));
+        mp_wait(500);
+        check_one_screen(FLEET_SCREEN_LOBBY);
+        check("opening the lobby invites nobody", app->mp->m.phase == FLEET_MP_IDLE);
+        check("the choice of who deploys is on the lobby, and says AUTO",
+              visible(kid(kid(lobby_col(1), 3), 0)) &&
+              strstr(text_of(kid(kid(kid(lobby_col(1), 3), 0), 0)), "AUTO") != NULL);
+        tap_obj(lobby_player_row(0));
+        tap_obj(lobby_act());
+        check("INVITE invited", app->mp->m.phase == FLEET_MP_INVITING);
+        for (i = 0; i < 300 && app->mp->m.phase < FLEET_MP_BATTLE; i++) {
+            mp_wait(100);
+            saw_deploy |= app->current == FLEET_SCREEN_DEPLOY;
+        }
+        check("both in, and it is a battle with no further press",
+              app->mp->m.phase == FLEET_MP_BATTLE && app->current == FLEET_SCREEN_BATTLE);
+        check("the Deploy screen was never shown", !saw_deploy);
+        check("the fleet was committed through the session", app->mp->m.committed &&
+              fleet_board_complete(&app->mp->m.own));
+        check("and the commitment is of the fleet on the board", app->mp->m.have_peer_commit);
+        memcpy(layout[run], app->mp->m.own_layout, FLEET_LAYOUT_BYTES);
+        check_battle_never_scrolls("automatic deployment, the board it lands on");
+
+        /* Turns go on as they always did. */
+        for (i = 0; i < 600 && turns < 4 && app->mp->m.phase == FLEET_MP_BATTLE; i++) {
+            if (fleet_match_my_turn(&app->mp->m) && app->mp->m.pending == FLEET_NO_CELL) {
+                if (mp_our_turn(0) == 0) {
+                    turns++;
+                }
+            }
+            mp_wait(100);
+        }
+        for (i = 0; i < 100 && app->mp->m.pending != FLEET_NO_CELL; i++) {
+            mp_wait(100);
+        }
+        check_int("four turns were played", turns, 4);
+        check("and answered", app->mp->m.resolved >= 7);
+        /* One report a ply, however often the match is looked at again. */
+        check_int("one report sounded for each ply resolved", (long)shot_cues(),
+                  app->mp->m.resolved);
+        {
+            unsigned before = shot_cues();
+            unsigned turn_before = app->sound.asked[FLEET_CUE_TURN];
+            int resolved_before = app->mp->m.resolved;
+
+            for (i = 0; i < 5; i++) {
+                fleet_app_mp_changed(app);
+                fleet_screen_battle_refresh(app);
+                fleet_session_resume(app->mp, fleet_app_now(app));
+                mp_wait(100);
+            }
+            for (i = 0; i < 50 && app->mp->m.pending != FLEET_NO_CELL; i++) {
+                mp_wait(100);
+            }
+            /* The opponent may have fired meanwhile: that is a new ply, and
+             * is heard. Nothing else is. */
+            check_int("a match looked at again, and resynced, sounds no ply twice",
+                      (long)(shot_cues() - before),
+                      (long)(app->mp->m.resolved - resolved_before));
+            check("nor announces a turn that was already ours",
+                  app->sound.asked[FLEET_CUE_TURN] - turn_before <= 1);
+        }
+        check("your turn was announced as often as it came round, not more",
+              app->sound.asked[FLEET_CUE_TURN] >= 3 &&
+              app->sound.asked[FLEET_CUE_TURN] <= (unsigned)turns + 2);
+        check_int("Back from the board is the lobby, the match kept", app_fleet.back(app), 1);
+        pump(60);
+        check("the match is still in play", app->current == FLEET_SCREEN_LOBBY &&
+              app->mp->m.phase == FLEET_MP_BATTLE);
+        app_stop();
+        g_stay_home = 0;
+        unsetenv("POCKETFLEET_MP_FAKE");
+    }
+    check("two matches, two fleets: each set out from fresh entropy",
+          memcmp(layout[0], layout[1], FLEET_LAYOUT_BYTES) != 0);
+    fleet2_fresh();
+}
+
+/* An invitation arrives: announced once, never answered for the player. */
+static void test_multiplayer_invited(void)
+{
+    int i;
+
+    phase = "multiplayer, an invitation";
+    fleet2_fresh();
+    setenv("POCKETFLEET_MP_FAKE", "invite=1000,think=300,delay=100,seed=3", 1);
+    g_stay_home = 1;
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+    app_start();
+    mp_wait(3000);
+    check("nothing is heard before the player opens multiplayer",
+          !app->mp->engaged && app->sound.asked[FLEET_CUE_INVITE] == 0);
+    tap_obj(home_key(HOME_MULTI));
+    for (i = 0; i < 100 && app->mp->m.phase != FLEET_MP_INVITED; i++) {
+        mp_wait(100);
+    }
+    check("the invitation is shown", app->mp->m.phase == FLEET_MP_INVITED &&
+          app->current == FLEET_SCREEN_LOBBY);
+    check_str("with ACCEPT", text_of(kid(lobby_act(), 0)), "ACCEPT");
+    check_str("and DECLINE", text_of(kid(lobby_alt(), 0)), "DECLINE");
+    check_in_view("Invitation: ACCEPT", lobby_act());
+    check_in_view("Invitation: DECLINE", lobby_alt());
+    mp_wait(8000);
+    check("it is not accepted for the player, however long it waits",
+          app->mp->m.phase == FLEET_MP_INVITED);
+    check_int("and it was announced once, though the host asked again and again",
+              (long)app->sound.asked[FLEET_CUE_INVITE], 1);
+    tap_obj(lobby_act());
+    for (i = 0; i < 300 && app->mp->m.phase < FLEET_MP_BATTLE; i++) {
+        mp_wait(100);
+    }
+    check("accepted, deployed for the player, and in battle",
+          app->mp->m.phase == FLEET_MP_BATTLE && app->current == FLEET_SCREEN_BATTLE &&
+          app->mp->m.committed);
+    app_stop();
+    g_stay_home = 0;
+    unsetenv("POCKETFLEET_MP_FAKE");
+    fleet2_fresh();
+}
+
 int main(void)
 {
     lv_indev_t *finger;
@@ -3367,7 +3753,7 @@ int main(void)
     phase = "command, tall";
     check_one_screen(FLEET_SCREEN_COMMAND);
     check_frame(TALL_W, TALL_H, PANEL_CORNER);
-    check_str("the status bar is told where we are", g_hint, "COMMAND");
+    check_str("the status bar is told where we are", g_hint, "CUSTOM GAME");
     check_int("the difficulty bar has four segments",
               (int)lv_obj_get_child_count(command_segments()), FLEET_DIFFICULTY_COUNT);
     {
@@ -3973,6 +4359,14 @@ int main(void)
     test_multiplayer_chat(POS_ROTATION_0);
     test_multiplayer_chat(POS_ROTATION_270);
     test_lan();
+
+    /* ---- 9. Fleet 2.0 ------------------------------------------------------ */
+
+    test_start_screen(POS_ROTATION_0, 0);
+    test_start_screen(POS_ROTATION_270, 0);
+    test_start_screen(POS_ROTATION_270, 1);
+    test_multiplayer_auto_deploy();
+    test_multiplayer_invited();
     {
         char mp_file[600];
 
