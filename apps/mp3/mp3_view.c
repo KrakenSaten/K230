@@ -1,11 +1,12 @@
 /*
- * The MP3 screen's view model. See mp3_view.h.
+ * The RetroAmp screen's view model. See mp3_view.h.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "mp3_view.h"
 
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
@@ -43,51 +44,79 @@ static const char *base_name(const char *path)
     return s && s[1] ? s + 1 : path;
 }
 
-void mp3_view_row(const struct mp3_ctl *c, int index, char *title, size_t tlen, char *caption, size_t clen)
+/* A file name without its extension: what a playlist calls the track. */
+static void bare_name(char *dst, size_t n, const char *name)
+{
+    char *dot;
+
+    mp3_copy(dst, n, name);
+    dot = strrchr(dst, '.');
+    if (dot && dot != dst && mp3_library_is_audio(name)) {
+        *dot = '\0';
+    }
+}
+
+void mp3_view_row(const struct mp3_ctl *c, int index, struct mp3_view_row *row)
 {
     const struct mp3_entry *e;
 
-    title[0] = '\0';
-    caption[0] = '\0';
+    memset(row, 0, sizeof(*row));
     if (!c->list || index < 0 || index >= c->list->n) {
         return;
     }
     e = &c->list->e[index];
-    snprintf(title, tlen, "%s", e->name);
+    row->kind = e->kind;
+    row->current = mp3_ctl_row_is_current(c, index) != 0;
     switch (e->kind) {
     case MP3_ENTRY_PLACE:
-        snprintf(caption, clen, "%s", e->place < c->n_places ? c->places[e->place].path : "");
+        mp3_copy(row->title, sizeof(row->title), e->name);
+        snprintf(row->detail, sizeof(row->detail), "%s", e->place < c->n_places ? c->places[e->place].path : "");
         break;
     case MP3_ENTRY_FOLDER:
-        snprintf(caption, clen, "Folder");
+        mp3_copy(row->title, sizeof(row->title), e->name);
         break;
     default: {
-        char size[24];
+        int q = index - c->list->folders;
 
-        mp3_view_size(e->bytes, size, sizeof(size));
-        snprintf(caption, clen, "%s%s", mp3_ctl_row_is_current(c, index) ? "NOW  " : "",
-                 e->bytes == 0 ? "empty file" : size);
+        bare_name(row->title, sizeof(row->title), e->name);
+        snprintf(row->number, sizeof(row->number), "%d", q + 1);
+        /* The length, for a track of the queue that has told it. */
+        if (c->q_ms && q >= 0 && q < c->q_n && c->q_ms[q] > 0 && strcmp(c->list->dir, c->q_dir) == 0 &&
+            strcmp(c->queue[q].name, e->name) == 0) {
+            mp3_view_time(c->q_ms[q], row->detail, sizeof(row->detail));
+        } else if (e->bytes == 0) {
+            snprintf(row->detail, sizeof(row->detail), "EMPTY");
+        } else {
+            mp3_view_size(e->bytes, row->detail, sizeof(row->detail));
+        }
         break;
     }
     }
 }
 
-static void chip(const struct mp3_ctl *c, struct mp3_view *v)
+static void state(const struct mp3_ctl *c, struct mp3_view *v)
 {
     const struct mp3_player *p = &c->player;
 
-    v->chip_kind = MP3_CHIP_OFF;
     if (!mp3_ctl_active(c)) {
-        v->chip = c->q_index >= 0 ? "STOPPED" : "READY";
-        return;
-    }
-    if (p->pending || p->state == MP3_PLAYER_STARTING) {
-        v->chip = "OPENING";
+        v->show = c->q_index >= 0 ? MP3_SHOW_STOPPED : MP3_SHOW_READY;
+        v->state = c->q_index >= 0 ? "STOPPED" : "READY";
+    } else if (p->pending || p->state == MP3_PLAYER_STARTING) {
+        v->show = MP3_SHOW_OPENING;
+        v->state = "OPENING";
     } else if (p->state == MP3_PLAYER_PAUSED) {
-        v->chip = "PAUSED";
+        v->show = MP3_SHOW_PAUSED;
+        v->state = "PAUSED";
     } else {
-        v->chip = "PLAYING";
-        v->chip_kind = MP3_CHIP_ACTIVE;
+        v->show = MP3_SHOW_PLAYING;
+        v->state = "PLAYING";
+    }
+}
+
+static void upper(char *s)
+{
+    for (; *s; s++) {
+        *s = (char)toupper((unsigned char)*s);
     }
 }
 
@@ -97,12 +126,15 @@ static void deck(const struct mp3_ctl *c, struct mp3_view *v)
     const char *name = mp3_ctl_current_name(c);
     int facts = mp3_ctl_player_is_current(c);
     int running = mp3_ctl_active(c);
-    int64_t pos = running && facts ? p->pos_ms : 0;
+    int64_t pos = running && facts ? p->pos_ms : !running && c->q_index >= 0 ? c->resume_ms : 0;
     int64_t total = facts ? p->total_ms : 0;
+    int64_t shown;
+    char t[16];
 
-    v->counter[0] = '\0';
     if (c->q_n > 0 && c->q_index >= 0) {
-        snprintf(v->counter, sizeof(v->counter), "%d / %d", c->q_index + 1, c->q_n);
+        snprintf(v->track, sizeof(v->track), "TRACK %d/%d", c->q_index + 1, c->q_n);
+    } else {
+        snprintf(v->track, sizeof(v->track), "TRACK --/--");
     }
     if (!name[0]) {
         snprintf(v->title, sizeof(v->title), "Nothing playing");
@@ -111,7 +143,7 @@ static void deck(const struct mp3_ctl *c, struct mp3_view *v)
         mp3_copy(v->title, sizeof(v->title), p->title);
         mp3_copy(v->subtitle, sizeof(v->subtitle), p->artist[0] ? p->artist : name);
     } else {
-        mp3_copy(v->title, sizeof(v->title), name);
+        bare_name(v->title, sizeof(v->title), name);
         mp3_copy(v->subtitle, sizeof(v->subtitle), facts && p->artist[0] ? p->artist : base_name(c->q_dir));
     }
     if (total > 0 && pos > total) {
@@ -128,11 +160,65 @@ static void deck(const struct mp3_ctl *c, struct mp3_view *v)
     v->seek_enabled = running && facts && !p->pending && p->seekable && total > 0 &&
                       (p->state == MP3_PLAYER_PLAYING || p->state == MP3_PLAYER_PAUSED);
 
-    v->play_label = running && !p->want_paused ? "PAUSE" : "PLAY";
+    /* The clock: what has played, or what is left when that was asked for
+     * and the length is known. Always two digits of minutes, as a deck has. */
+    v->clock_lit = name[0] != '\0';
+    shown = c->prefs.remaining && total > 0 ? total - pos : pos;
+    if (shown >= 3600 * 1000) {
+        snprintf(v->clock, sizeof(v->clock), "%s%d:%02d:%02d", c->prefs.remaining && total > 0 ? "-" : "",
+                 (int)(shown / 3600000), (int)(shown / 60000 % 60), (int)(shown / 1000 % 60));
+    } else {
+        snprintf(v->clock, sizeof(v->clock), "%s%02d:%02d", c->prefs.remaining && total > 0 ? "-" : "",
+                 (int)(shown / 60000), (int)(shown / 1000 % 60));
+    }
+
+    v->format_lit = running && facts && p->rate > 0;
+    if (v->format_lit) {
+        mp3_copy(v->codec, sizeof(v->codec), p->codec[0] ? p->codec : "audio");
+        upper(v->codec);
+        if (p->rate % 1000 == 0) {
+            snprintf(v->rate, sizeof(v->rate), "%u KHZ", p->rate / 1000);
+        } else {
+            snprintf(v->rate, sizeof(v->rate), "%u.%u KHZ", p->rate / 1000, p->rate % 1000 / 100);
+        }
+        v->channels = p->channels >= 2 ? "STEREO" : "MONO";
+    } else {
+        snprintf(v->codec, sizeof(v->codec), "---");
+        snprintf(v->rate, sizeof(v->rate), "--- KHZ");
+        v->channels = "STEREO";
+    }
+    v->shuffle = c->prefs.shuffle != 0;
+    v->repeat = c->prefs.repeat;
+
+    v->pause_shown = running && !p->want_paused;
     v->play_enabled = running || c->q_index >= 0 || (c->list && c->list->tracks > 0);
-    v->prev_enabled = c->q_n > 0 && c->q_index >= 0;
-    v->next_enabled = c->q_n > 0 && c->q_index >= 0 && c->q_index + 1 < c->q_n;
+    v->prev_enabled = mp3_ctl_has_prev(c) != 0;
+    v->next_enabled = mp3_ctl_has_next(c) != 0;
     v->stop_enabled = running;
+
+    /* The line under the clock. */
+    v->marquee_notice = c->message[0] != '\0';
+    v->marquee_tone = c->tone;
+    if (c->message[0]) {
+        snprintf(v->marquee, sizeof(v->marquee), "%s", c->message);
+    } else if (!name[0]) {
+        snprintf(v->marquee, sizeof(v->marquee), "RETROAMP  -  Choose a track in the list");
+        v->marquee_tone = MP3_TONE_MUTED;
+    } else {
+        if (!running && c->resume_ms > 0) {
+            mp3_view_time(c->resume_ms, t, sizeof(t));
+            snprintf(v->marquee, sizeof(v->marquee), "%d. %s  -  PLAY carries on from %s", c->q_index + 1, v->title, t);
+        } else if (facts && p->title[0] && p->artist[0]) {
+            snprintf(v->marquee, sizeof(v->marquee), "%d. %s - %s", c->q_index + 1, p->artist, p->title);
+        } else {
+            snprintf(v->marquee, sizeof(v->marquee), "%d. %s", c->q_index + 1, v->title);
+        }
+        if (total > 0 && !(c->resume_ms > 0 && !running)) {
+            size_t l = strlen(v->marquee);
+
+            snprintf(v->marquee + l, sizeof(v->marquee) - l, " (%s)", v->total);
+        }
+    }
 }
 
 static void volume(const struct mp3_ctl *c, struct mp3_view *v)
@@ -146,10 +232,10 @@ static void volume(const struct mp3_ctl *c, struct mp3_view *v)
     } else if (muted) {
         snprintf(v->volume, sizeof(v->volume), "MUTED");
     } else {
-        snprintf(v->volume, sizeof(v->volume), "%d %%", level);
+        snprintf(v->volume, sizeof(v->volume), "VOL %d%%", level);
     }
-    v->vol_down_enabled = available && !muted && level > MP3_VOLUME_MIN;
-    v->vol_up_enabled = available && (muted || level < MP3_VOLUME_MAX);
+    v->volume_level = available && !muted ? level : 0;
+    v->volume_enabled = available != 0;
 }
 
 static void side(const struct mp3_ctl *c, struct mp3_view *v)
@@ -158,6 +244,7 @@ static void side(const struct mp3_ctl *c, struct mp3_view *v)
 
     v->up_enabled = l && l->dir[0];
     v->note[0] = '\0';
+    v->count[0] = '\0';
     if (!l || !l->dir[0]) {
         snprintf(v->caption, sizeof(v->caption), "LIBRARY");
     } else {
@@ -166,6 +253,11 @@ static void side(const struct mp3_ctl *c, struct mp3_view *v)
         const char *rest = strlen(l->dir) > rn ? l->dir + rn : "";
 
         snprintf(v->caption, sizeof(v->caption), "%s%s", label ? label : c->root, rest);
+        if (l->tracks > 0) {
+            snprintf(v->count, sizeof(v->count), "%d TRACK%s", l->tracks, l->tracks == 1 ? "" : "S");
+        } else if (l->folders > 0) {
+            snprintf(v->count, sizeof(v->count), "%d FOLDER%s", l->folders, l->folders == 1 ? "" : "S");
+        }
     }
     if (c->loading) {
         snprintf(v->note, sizeof(v->note), "Reading the folder...");
@@ -181,15 +273,9 @@ static void side(const struct mp3_ctl *c, struct mp3_view *v)
 
 void mp3_view_refresh(const struct mp3_ctl *c, struct mp3_view *v)
 {
-    chip(c, v);
+    state(c, v);
     deck(c, v);
     volume(c, v);
     side(c, v);
-    snprintf(v->status, sizeof(v->status), "%s", c->message);
-    v->status_tone = c->tone;
-    if (!v->status[0] && c->q_index < 0 && !mp3_ctl_active(c)) {
-        snprintf(v->status, sizeof(v->status), "Choose a track in the list.");
-        v->status_tone = MP3_TONE_MUTED;
-    }
-    v->hint = mp3_ctl_active(c) && c->player.state == MP3_PLAYER_PLAYING ? "PLAYING" : NULL;
+    v->hint = v->show == MP3_SHOW_PLAYING ? "PLAYING" : NULL;
 }

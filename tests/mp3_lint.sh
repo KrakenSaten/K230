@@ -55,7 +55,14 @@ none "the screen does not sleep, sync, write files or start threads" \
 none "no touch keyboard in the app" 'pocketos_shell_keyboard|pos_keyboard' apps/mp3/mp3_app.c
 none "the only thread is the scanner's" 'pthread_create' $(ls apps/mp3/*.c | grep -v mp3_library.c) $TOOL
 check "the scanner's thread is there" "$(grep -q 'pthread_create' apps/mp3/mp3_library.c && echo 1 || echo 0)"
-none "no LVGL outside the screen" 'lvgl\.h|lv_obj|lv_timer' $(ls apps/mp3/*.c apps/mp3/*.h | grep -v mp3_app.c) $TOOL
+none "no LVGL outside the screen and its drawing" 'lvgl\.h|lv_obj|lv_timer|pocketui\.h' \
+    $(ls apps/mp3/*.c apps/mp3/*.h | grep -vE 'mp3_(app|draw)\.[ch]$') $TOOL
+none "the drawing holds no objects, timers, files or threads" 'lv_obj_create|lv_timer|fopen|pthread' apps/mp3/mp3_draw.c
+check "the picture is the decoded music's: the analyser is fed in pos-mp3, before the volume" \
+    "$(grep -B4 'apply_gain(p->buf' tools/mp3/pos_mp3.c | grep -q 'mp3_vis_feed' && echo 1 || echo 0)"
+none "nothing in RetroAmp opens a capture stream" 'POCKETAUDIO_CAPTURE|pocketaudio_read' $APP $TOOL
+check "a picture never waits for the app: frames are sent MSG_DONTWAIT" \
+    "$(grep -q 'MSG_DONTWAIT | MSG_NOSIGNAL' tools/mp3/pos_mp3.c && echo 1 || echo 0)"
 check "the core audio layer is unchanged by MP3 (no mp3 words in it)" \
     "$(grep -qiE 'mp3' core/pocketaudio/*.c core/pocketaudio/*.h && echo 0 || echo 1)"
 if [ -x tools/mp3/pos-mp3 ]; then
@@ -71,7 +78,7 @@ check "the shell registers the app, after 2048" \
 check "the launcher puts it in the Apps folder, after DeskBuddy (DS §47)" \
     "$(grep -A1 '{ "deskbuddy", HOME_GROUP_FOLDERS' ui/shell/home_layout.c | grep -q '{ "mp3", HOME_GROUP_FOLDERS, HOME_HUE_APPS, HOME_FOLDER_APPS }' &&
        echo 1 || echo 0)"
-for src in mp3_app.c mp3_ctl.c mp3_view.c mp3_player.c mp3_session.c mp3_library.c; do
+for src in mp3_app.c mp3_draw.c mp3_viz.c mp3_prefs.c mp3_ctl.c mp3_view.c mp3_player.c mp3_session.c mp3_library.c; do
     check "the shell builds apps/mp3/$src" \
         "$(grep -q "apps/mp3/$src" ui/shell/CMakeLists.txt && echo 1 || echo 0)"
 done

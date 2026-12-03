@@ -241,6 +241,31 @@ static void parsing(void)
 {
     struct mp3_event ev;
 
+    {
+        /* A picture: two levels, then MP3_VIS_BANDS and MP3_VIS_SCOPE bytes in hex. */
+        struct mp3_vis_data vis;
+        char line[MP3_LINE_MAX];
+        char hex[2 * MP3_VIS_SCOPE + 1];
+        int k;
+
+        for (k = 0; k < 2 * MP3_VIS_SCOPE; k++) {
+            hex[k] = "0123456789abcdef"[k % 16];
+        }
+        hex[2 * MP3_VIS_SCOPE] = 0;
+        snprintf(line, sizeof(line), "vis 200 255 %.*s %s", 2 * MP3_VIS_BANDS, hex, hex);
+        check("vis: the levels, the bands and the scope", mp3_session_parse_vis(line, &vis) && vis.rms == 200 &&
+                                                              vis.peak == 255 && vis.bands[0] == 0x01 &&
+                                                              vis.bands[1] == 0x23 && vis.scope[7] == 0xef &&
+                                                              strlen(line) < MP3_LINE_MAX);
+        line[strlen(line) - 1] = 0;
+        check("vis: a short frame is refused", !mp3_session_parse_vis(line, &vis));
+        snprintf(line, sizeof(line), "vis 256 0 %.*s %s", 2 * MP3_VIS_BANDS, hex, hex);
+        check("vis: a level out of range is refused", !mp3_session_parse_vis(line, &vis));
+        snprintf(line, sizeof(line), "vis 1 2 %.*s %s", 2 * MP3_VIS_BANDS, hex, hex);
+        line[12] = 'G';
+        check("vis: anything but hex is refused", !mp3_session_parse_vis(line, &vis));
+        check("vis is not an event: nothing is queued for it", !mp3_session_parse_line("vis 1 2 00 00", &ev));
+    }
     check("ready", mp3_session_parse_line("ready fake-k230", &ev) && ev.kind == MP3_EV_READY &&
                        strcmp(ev.text, "fake-k230") == 0);
     check("meta title keeps UTF-8 and spaces",

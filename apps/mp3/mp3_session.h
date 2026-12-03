@@ -30,6 +30,8 @@
 #ifndef POCKETMP3_SESSION_H
 #define POCKETMP3_SESSION_H
 
+#include "mp3_protocol.h"
+
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -73,8 +75,20 @@ struct mp3_event {
     char text[MP3_EVENT_TEXT_MAX];
 };
 
+/* What is being heard, from the helper's newest `vis` line (mp3_protocol.h).
+ * Not an event and never queued: a frame replaces the one before it, read or
+ * not, so a slow screen costs pictures and nothing else. */
+struct mp3_vis_data {
+    uint8_t bands[MP3_VIS_BANDS];
+    uint8_t scope[MP3_VIS_SCOPE];
+    uint8_t rms;
+    uint8_t peak;
+};
+
 struct mp3_session {
     enum mp3_session_state state;
+    struct mp3_vis_data vis;   /* the newest frame */
+    unsigned vis_seq;          /* bumped for every frame taken */
     pid_t pid;
     char helper[MP3_HELPER_PATH_MAX];
     unsigned recoveries;       /* detached recover runs started */
@@ -122,6 +136,9 @@ int mp3_session_active(const struct mp3_session *s);
 
 /* $POCKETOS_MP3_HELPER, else /usr/bin/pos-mp3. */
 const char *mp3_session_helper_path(void);
+
+/* One `vis` line (no newline). 1 with *out filled when it is well formed. */
+int mp3_session_parse_vis(const char *line, struct mp3_vis_data *out);
 
 /* One event line (no newline). 1 when it is a known, well-formed event. */
 int mp3_session_parse_line(const char *line, struct mp3_event *ev);

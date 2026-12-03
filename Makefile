@@ -1996,9 +1996,11 @@ else
 MP3_DEC_OBJS := $(MP3_DEC_WAV_OBJS)
 MP3_DEC_LIBS :=
 endif
-POS_MP3_OBJS := $(MP3_TOOL_DIR)/pos_mp3.o $(MP3_DEC_OBJS) $(AUDIO_OBJS) $(AUDIO_ALSA_OBJS) $(PATHS_OBJS)
+POS_MP3_OBJS := $(MP3_TOOL_DIR)/pos_mp3.o $(MP3_TOOL_DIR)/mp3_vis.o $(MP3_DEC_OBJS) $(AUDIO_OBJS) \
+                $(AUDIO_ALSA_OBJS) $(PATHS_OBJS)
 MP3_APP_OBJS := $(MP3_DIR)/mp3_session.o $(MP3_DIR)/mp3_player.o $(MP3_DIR)/mp3_library.o \
-                $(MP3_DIR)/mp3_ctl.o $(MP3_DIR)/mp3_view.o $(PATHS_OBJS)
+                $(MP3_DIR)/mp3_ctl.o $(MP3_DIR)/mp3_view.o $(MP3_DIR)/mp3_prefs.o $(MP3_DIR)/mp3_viz.o \
+                $(PATHS_OBJS)
 MP3_TESTS := tests/mp3_decoder_test tests/mp3_library_test tests/mp3_session_test tests/mp3_ctl_test \
              tests/pos-mp3-testhooks
 
@@ -2021,7 +2023,8 @@ tools/mp3/pos-mp3: $(POS_MP3_OBJS)
 tests/pos_mp3_hooks.o: tools/mp3/pos_mp3.c
 	$(CC) $(ALL_CFLAGS) -I$(MP3_DIR) -I$(MP3_TOOL_DIR) -Itests -DPOS_MP3_TEST_HOOKS=1 -c -o $@ $<
 
-tests/pos-mp3-testhooks: tests/pos_mp3_hooks.o tests/fake_audio_backend.o $(MP3_DEC_WAV_OBJS) \
+tests/pos-mp3-testhooks: tests/pos_mp3_hooks.o $(MP3_TOOL_DIR)/mp3_vis.o tests/fake_audio_backend.o \
+                         $(MP3_DEC_WAV_OBJS) \
                          $(AUDIO_OBJS) $(AUDIO_ALSA_OBJS) $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lasound -lm
 

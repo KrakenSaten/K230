@@ -7,9 +7,11 @@
  *   pos-mp3 probe FILE
  *       What the decoder makes of FILE: codec, rate, channels, length, tags.
  *       Opens no audio.
- *   pos-mp3 play [--start-ms MS] [--volume-percent V] [--events]
+ *   pos-mp3 play [--start-ms MS] [--volume-percent V] [--events] [--vis]
  *                [--allow-unverified] FILE
  *       FILE to the speaker, from MS; V is the system volume, 1..100.
+ *       --vis also reports what is being heard, for RetroAmp's
+ *       visualisations (tools/mp3/mp3_vis.h).
  *   pos-mp3 recover
  *       Undo what a helper that died without closing left switched
  *       (pocketaudio_recover).
@@ -48,6 +50,7 @@
 #define _GNU_SOURCE
 #include "mp3_decoder.h"
 #include "mp3_protocol.h"
+#include "mp3_vis.h"
 #include "pocketaudio/pocketaudio.h"
 #ifdef POS_MP3_TEST_HOOKS
 /* tests/pos-mp3-testhooks only: POS_MP3_FAKE_AUDIO=<dir> replaces the sound
@@ -65,6 +68,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -75,6 +79,7 @@
 #define DRAIN_MS 1000
 /* 2^-2: the 12 dB between full scale and POCKETAUDIO_PEAK_CEILING. */
 #define HEADROOM_SHIFT 2
+#define MP3_VIS_LINE_MAX 320
 
 static volatile sig_atomic_t stop_requested;
 static int events_mode;
@@ -113,6 +118,45 @@ static void emit(const char *fmt, ...)
     }
 }
 
+/* A visualisation frame: sent only if the app's end takes it now. The audio
+ * loop never waits for a picture - a frame that does not fit is dropped (the
+ * next one is 33 ms away). stdout is always flushed (emit), so writing to
+ * the descriptor here keeps the lines whole; the one case that must finish
+ * is a line the socket took part of. */
+static void emit_vis(const struct mp3_vis_frame *f)
+{
+    char bands[2 * MP3_VIS_BANDS + 1];
+    char scope[2 * MP3_VIS_SCOPE + 1];
+    char line[MP3_VIS_LINE_MAX];
+    ssize_t w;
+    int n;
+
+    mp3_vis_hex(f, bands, scope);
+    n = snprintf(line, sizeof(line), "vis %u %u %s %s\n", f->rms, f->peak, bands, scope);
+    if (n <= 0 || (size_t)n >= sizeof(line)) {
+        return;
+    }
+    w = send(STDOUT_FILENO, line, (size_t)n, MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (w < 0) {
+        if (errno == EPIPE || errno == ECONNRESET) {
+            parent_gone = 1;
+        }
+        return; /* full (or not a socket: a terminal has no use for frames) */
+    }
+    while (w < n) {
+        ssize_t m = send(STDOUT_FILENO, line + w, (size_t)(n - w), MSG_NOSIGNAL);
+
+        if (m < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            parent_gone = 1;
+            return;
+        }
+        w += m;
+    }
+}
+
 static void fail_event(const char *code, const char *text)
 {
     char clean[200];
@@ -139,7 +183,7 @@ static void usage(void)
 {
     fprintf(stderr, "usage: pos-mp3 info\n"
                     "       pos-mp3 probe FILE\n"
-                    "       pos-mp3 play [--start-ms MS] [--volume-percent V] [--events]\n"
+                    "       pos-mp3 play [--start-ms MS] [--volume-percent V] [--events] [--vis]\n"
                     "                    [--allow-unverified] FILE\n"
                     "       pos-mp3 recover\n");
 }
@@ -150,6 +194,7 @@ struct opts {
     long long start_ms;
     int volume_percent;
     int allow_unverified;
+    int vis;
     const char *path;
 };
 
@@ -182,6 +227,8 @@ static int parse_opts(int argc, char **argv, struct opts *o)
             events_mode = 1;
         } else if (strcmp(a, "--allow-unverified") == 0) {
             o->allow_unverified = 1;
+        } else if (strcmp(a, "--vis") == 0) {
+            o->vis = 1;
         } else if (strcmp(a, "--start-ms") == 0 && v) {
             if (parse_ll(v, 0, 1000LL * 3600 * 48, &o->start_ms) != 0) {
                 fail_event(MP3_ERR_USAGE, "start-ms out of range");
@@ -489,6 +536,9 @@ struct play {
     size_t len;
     size_t off;
     int16_t buf[POCKETAUDIO_PERIOD_FRAMES];
+    int vis_on;
+    uint64_t vis_due;    /* samples written since the last frame */
+    struct mp3_vis vis;
 };
 
 static int64_t pos_ms(const struct play *p)
@@ -511,6 +561,7 @@ static void do_seek(struct play *p, int64_t ms)
         p->base_ms = ms;
         p->heard = 0;
         p->len = p->off = 0;
+        mp3_vis_reset(&p->vis);
     }
     emit("progress %lld", (long long)pos_ms(p));
 }
@@ -555,6 +606,8 @@ static int cmd_play(const struct opts *o)
         return MP3_EXIT_AUDIO;
     }
     p->gain = gain_for(o->volume_percent);
+    p->vis_on = o->vis;
+    mp3_vis_init(&p->vis);
     if (p->info.title[0]) {
         emit("meta title %s", p->info.title);
     }
@@ -588,6 +641,7 @@ static int cmd_play(const struct opts *o)
             pocketaudio_close(s); /* amplifier off first, inside pocketaudio */
             s = NULL;
             paused = 1;
+            mp3_vis_reset(&p->vis);
             emit("paused");
         }
         if (resume_wanted) {
@@ -623,6 +677,11 @@ static int cmd_play(const struct opts *o)
                 }
                 break;
             }
+            if (p->vis_on) {
+                /* Before the volume: the picture is the music's, not the
+                 * speaker's. */
+                mp3_vis_feed(&p->vis, p->buf, (size_t)n);
+            }
             apply_gain(p->buf, (size_t)n, p->gain);
             p->len = (size_t)n;
             p->off = 0;
@@ -644,6 +703,16 @@ static int cmd_play(const struct opts *o)
         p->stalls = 0;
         p->off += (size_t)w;
         p->heard += (uint64_t)w;
+        if (p->vis_on) {
+            p->vis_due += (uint64_t)w;
+            if (p->vis_due >= MP3_DEC_RATE / MP3_VIS_PER_SECOND) {
+                struct mp3_vis_frame frame;
+
+                p->vis_due = 0;
+                mp3_vis_frame(&p->vis, &frame);
+                emit_vis(&frame);
+            }
+        }
         if (mono_ms() - last_progress >= MP3_PROGRESS_EVERY_MS) {
             emit("progress %lld", (long long)pos_ms(p));
             last_progress = mono_ms();

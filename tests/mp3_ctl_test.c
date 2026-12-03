@@ -258,7 +258,7 @@ static void first_screen(void)
     mp3_ctl_open(&c, &vol, helper);
     v = seen(&c);
     check("opening: the places are being read, nothing plays",
-          c.loading && strcmp(v->chip, "READY") == 0 && strcmp(v->title, "Nothing playing") == 0 && !v->hint);
+          c.loading && strcmp(v->state, "READY") == 0 && strcmp(v->title, "Nothing playing") == 0 && !v->hint);
     WAIT(&c, 3000, listing(&c, ""));
     v = seen(&c);
     check("the first screen: the places (Music, Home), LIBRARY, UP off",
@@ -266,16 +266,15 @@ static void first_screen(void)
               !v->up_enabled && !v->note[0]);
     check("nothing to play yet: PLAY, PREV, NEXT, STOP and seeking off; it says what to do",
           !v->play_enabled && !v->prev_enabled && !v->next_enabled && !v->stop_enabled && !v->seek_enabled &&
-              strcmp(v->status, "Choose a track in the list.") == 0 && strcmp(v->play_label, "PLAY") == 0);
+              strstr(v->marquee, "Choose a track in the list") != NULL && !v->pause_shown);
     check("the time reads 0:00 of --:--, the volume 70 %, both steps on",
-          strcmp(v->elapsed, "0:00") == 0 && strcmp(v->total, "--:--") == 0 && strcmp(v->volume, "70 %") == 0 &&
-              v->vol_down_enabled && v->vol_up_enabled && v->progress == 0);
+          strcmp(v->elapsed, "0:00") == 0 && strcmp(v->total, "--:--") == 0 && strcmp(v->volume, "VOL 70%") == 0 &&
+              v->volume_enabled && v->volume_level == 70 && v->progress == 0);
     {
-        char title[64];
-        char caption[600];
+        struct mp3_view_row r;
 
-        mp3_view_row(&c, 0, title, sizeof(title), caption, sizeof(caption));
-        check("a place's row: its name and its folder", strcmp(title, "Music") == 0 && strcmp(caption, music) == 0);
+        mp3_view_row(&c, 0, &r);
+        check("a place's row: its name and its folder", strcmp(r.title, "Music") == 0 && strcmp(r.detail, music) == 0);
     }
     go(&c, NULL);
     v = seen(&c);
@@ -304,10 +303,10 @@ static void transport(void)
     mp3_ctl_open_entry(&c, row(&c, "a1.wav"), mono_ms());
     v = seen(&c);
     check("a track tapped: OPENING at once, its name and folder shown, 1 / 3",
-          strcmp(v->chip, "OPENING") == 0 && strcmp(v->title, "a1.wav") == 0 && strcmp(v->subtitle, "album") == 0 &&
-              strcmp(v->counter, "1 / 3") == 0 && strcmp(v->play_label, "PAUSE") == 0 && v->stop_enabled);
+          strcmp(v->state, "OPENING") == 0 && strcmp(v->title, "a1") == 0 && strcmp(v->subtitle, "album") == 0 &&
+              strcmp(v->track, "TRACK 1/3") == 0 && v->pause_shown && v->stop_enabled);
     check("then PLAYING, with the header hint", WAIT(&c, 3000, playing(&c, "a1.wav")) &&
-                                                   strcmp(seen(&c)->chip, "PLAYING") == 0 &&
+                                                   strcmp(seen(&c)->state, "PLAYING") == 0 &&
                                                    seen(&c)->hint && strcmp(seen(&c)->hint, "PLAYING") == 0);
     v = seen(&c);
     check("  its length is known and it can seek; the row says NOW",
@@ -316,28 +315,28 @@ static void transport(void)
     check("  the position moves", c.player.pos_ms >= 200 && seen(&c)->progress > 100);
 
     mp3_ctl_play_pause(&c, mono_ms());
-    check("PAUSE: the button says PLAY at once", strcmp(seen(&c)->play_label, "PLAY") == 0);
+    check("PAUSE: the button says PLAY at once", !seen(&c)->pause_shown);
     check("  and the chip PAUSED when the helper has closed the device",
-          WAIT(&c, 1000, c.player.state == MP3_PLAYER_PAUSED) && strcmp(seen(&c)->chip, "PAUSED") == 0 &&
+          WAIT(&c, 1000, c.player.state == MP3_PLAYER_PAUSED) && strcmp(seen(&c)->state, "PAUSED") == 0 &&
               !seen(&c)->hint);
     held = c.player.pos_ms;
     pump(&c, 500);
     check("  paused, the position holds", c.player.pos_ms == held);
     mp3_ctl_play_pause(&c, mono_ms());
     check("PLAY resumes", WAIT(&c, 1000, c.player.state == MP3_PLAYER_PLAYING) &&
-                              strcmp(seen(&c)->play_label, "PAUSE") == 0);
+                              seen(&c)->pause_shown);
 
     mp3_ctl_stop(&c, mono_ms());
     check("STOP: stopped, the time back to 0:00, STOP off",
-          WAIT(&c, 1000, !mp3_player_running(&c.player)) && strcmp(seen(&c)->chip, "STOPPED") == 0 &&
+          WAIT(&c, 1000, !mp3_player_running(&c.player)) && strcmp(seen(&c)->state, "STOPPED") == 0 &&
               strcmp(seen(&c)->elapsed, "0:00") == 0 && !seen(&c)->stop_enabled && seen(&c)->play_enabled);
     pump(&c, 300);
     check("  and it stays stopped: the next track does not start", !mp3_player_running(&c.player) &&
                                                                    c.q_index == 0);
     mp3_ctl_next(&c, mono_ms());
     check("NEXT while stopped chooses the next track and plays nothing",
-          c.q_index == 1 && !mp3_player_running(&c.player) && strcmp(seen(&c)->title, "a2.wav") == 0 &&
-              strcmp(seen(&c)->counter, "2 / 3") == 0);
+          c.q_index == 1 && !mp3_player_running(&c.player) && strcmp(seen(&c)->title, "a2") == 0 &&
+              strcmp(seen(&c)->track, "TRACK 2/3") == 0);
     mp3_ctl_prev(&c, mono_ms());
     check("PREV while stopped goes back", c.q_index == 0 && !mp3_player_running(&c.player));
     mp3_ctl_prev(&c, mono_ms());
@@ -353,14 +352,14 @@ static void transport(void)
 
     /* The end: a1 -> a2 -> a3 -> the end of the folder. */
     check("a track's end starts the next", WAIT(&c, 3000, playing(&c, "a2.wav")));
-    check("and the next", WAIT(&c, 3000, playing(&c, "a3.wav")) && strcmp(seen(&c)->counter, "3 / 3") == 0 &&
+    check("and the next", WAIT(&c, 3000, playing(&c, "a3.wav")) && strcmp(seen(&c)->track, "TRACK 3/3") == 0 &&
                               !seen(&c)->next_enabled);
     mp3_ctl_next(&c, mono_ms());
     check("NEXT on the last track says so and carries on", strstr(c.message, "last track") &&
                                                             playing(&c, "a3.wav"));
     check("the queue's end stops, and says so",
           WAIT(&c, 3000, !mp3_player_running(&c.player)) && strcmp(c.message, "End of album.") == 0 &&
-              c.q_index == 2 && strcmp(seen(&c)->chip, "STOPPED") == 0);
+              c.q_index == 2 && strcmp(seen(&c)->state, "STOPPED") == 0);
     check("  each track had its own helper, one after another, never two at once (no device-busy)",
           card_playbacks() >= 7 && !strstr(c.message, "in use"));
     mp3_ctl_close(&c);
@@ -406,10 +405,9 @@ static void bad_tracks(void)
     mp3_ctl_open_entry(&c, row(&c, "m3 empty.wav"), mono_ms());
     check("an empty file: said so", WAIT(&c, 3000, !mp3_player_running(&c.player) && strstr(c.message, "empty")));
     check("  the row says it is empty", ({
-              char t[300];
-              char cap[300];
-              mp3_view_row(&c, row(&c, "m3 empty.wav"), t, sizeof(t), cap, sizeof(cap));
-              strstr(cap, "empty file") != NULL;
+              struct mp3_view_row r;
+              mp3_view_row(&c, row(&c, "m3 empty.wav"), &r);
+              strcmp(r.detail, "EMPTY") == 0 && strcmp(r.title, "m3 empty") == 0;
           }));
 
     mp3_ctl_open_entry(&c, row(&c, "m1.wav"), mono_ms());
@@ -471,7 +469,7 @@ static void failures(void)
     mp3_ctl_open_entry(&c, row(&c, "a1.wav"), mono_ms());
     check("the device in use: it says so and nothing plays",
           WAIT(&c, 3000, !mp3_player_running(&c.player) && c.message[0]) &&
-              strstr(c.message, "audio device is in use") && strcmp(seen(&c)->chip, "STOPPED") == 0);
+              strstr(c.message, "audio device is in use") && strcmp(seen(&c)->state, "STOPPED") == 0);
     close(fd);
     mp3_ctl_play_pause(&c, mono_ms());
     check("  and once it is free, PLAY plays", WAIT(&c, 3000, playing(&c, "a1.wav")) && !c.message[0]);
@@ -501,7 +499,7 @@ static void failures(void)
     mp3_ctl_play_pause(&c, mono_ms());
     check("a refused resume: still paused, PLAY offered again, and the reason shown",
           WAIT(&c, 1000, c.message[0] != '\0') && c.player.state == MP3_PLAYER_PAUSED &&
-              strcmp(seen(&c)->play_label, "PLAY") == 0 && strstr(c.message, "in use"));
+              !seen(&c)->pause_shown && strstr(c.message, "in use"));
     unsetenv("MP3_FAKE_RESUME_BUSY");
     mp3_ctl_close(&c);
 
@@ -576,7 +574,7 @@ static void volume(void)
     mp3_ctl_open_entry(&c, row(&c, "a1.wav"), mono_ms());
     WAIT(&c, 3000, c.player.state == MP3_PLAYER_PLAYING);
     mp3_ctl_volume_step(&c, 1, mono_ms());
-    check("VOL +: the system volume goes up a step", g_level == 80 && strcmp(seen(&c)->volume, "80 %") == 0);
+    check("VOL +: the system volume goes up a step", g_level == 80 && strcmp(seen(&c)->volume, "VOL 80%") == 0);
     pump(&c, 300);
     f = fopen(at("fake.log", NULL), "r");
     while (f && fgets(line, sizeof(line), f)) {
@@ -595,16 +593,16 @@ static void volume(void)
     g_level = 100;
     g_sets = 0;
     mp3_ctl_volume_step(&c, 1, mono_ms());
-    check("at 100 %, VOL + is off and changes nothing", g_sets == 0 && !seen(&c)->vol_up_enabled);
+    check("at 100 %, VOL + is off and changes nothing", g_sets == 0 && seen(&c)->volume_level == 100);
     g_level = 10;
     mp3_ctl_volume_step(&c, -1, mono_ms());
-    check("at 10 %, VOL - is off and changes nothing", g_sets == 0 && !seen(&c)->vol_down_enabled && g_level == 10);
+    check("at 10 %, VOL - is off and changes nothing", g_sets == 0 && seen(&c)->volume_level == 10 && g_level == 10);
     g_level = 50;
 
     g_muted = 1;
     check("muted in Controls while playing: playback pauses and it says why",
           WAIT(&c, 1000, c.player.state == MP3_PLAYER_PAUSED) && strstr(c.message, "muted") &&
-              strcmp(seen(&c)->volume, "MUTED") == 0 && !seen(&c)->vol_down_enabled && seen(&c)->vol_up_enabled);
+              strcmp(seen(&c)->volume, "MUTED") == 0 && seen(&c)->volume_level == 0 && seen(&c)->volume_enabled);
     mp3_ctl_play_pause(&c, mono_ms());
     pump(&c, 200);
     check("  PLAY while muted plays nothing", c.player.state == MP3_PLAYER_PAUSED);
@@ -620,7 +618,7 @@ static void volume(void)
     g_muted = 0;
     g_available = 0;
     check("no sound card: NO AUDIO, both steps off", strcmp(seen(&c)->volume, "NO AUDIO") == 0 &&
-                                                        !seen(&c)->vol_up_enabled && !seen(&c)->vol_down_enabled);
+                                                        !seen(&c)->volume_enabled);
     g_available = 1;
     g_level = 70;
     mp3_ctl_close(&c);
@@ -638,9 +636,10 @@ static void boundary(void)
           c.list->n == MP3_LIST_MAX && strstr(seen(&c)->note, "first 200"));
     mp3_ctl_open_entry(&c, MP3_LIST_MAX - 1, mono_ms());
     check("the last listed is the last in the queue: 200 / 200",
-          c.q_n == MP3_LIST_MAX && strcmp(seen(&c)->counter, "200 / 200") == 0 && !seen(&c)->next_enabled);
+          c.q_n == MP3_LIST_MAX && strcmp(seen(&c)->track, "TRACK 200/200") == 0 && !seen(&c)->next_enabled);
     mp3_ctl_close(&c);
 
+    mp3_resume_save("", "", 0);
     open_music(&c, helper);
     go(&c, "empty");
     check("an empty folder says what to do", strstr(seen(&c)->note, "No audio files") && !seen(&c)->play_enabled);
@@ -652,6 +651,8 @@ static void remembered(void)
     struct mp3_ctl c;
     char dir[512];
 
+    /* With no track to carry on with, it is the folder last shown. */
+    mp3_resume_save("", "", 0);
     open_music(&c, helper);
     go(&c, "album");
     mp3_ctl_close(&c);
@@ -659,6 +660,41 @@ static void remembered(void)
     mp3_ctl_open(&c, &vol, helper);
     check("reopening: the folder last shown comes back", WAIT(&c, 3000, listing(&c, dir)) &&
                                                          strcmp(seen(&c)->caption, "Music/album") == 0);
+    mp3_ctl_open_entry(&c, row(&c, "a1.wav"), mono_ms());
+    WAIT(&c, 3000, playing(&c, "a1.wav"));
+    mp3_ctl_close(&c);
+
+    /* A track was left part way: its folder comes back whatever was shown
+     * last, the track is chosen, and PLAY carries on from there. */
+    mp3_ctl_open(&c, &vol, helper);
+    WAIT(&c, 3000, listing(&c, dir));
+    go(&c, "book");
+    mp3_ctl_open_entry(&c, row(&c, "chapter.wav"), mono_ms());
+    WAIT(&c, 3000, playing(&c, "chapter.wav"));
+    mp3_ctl_seek_permille(&c, 500);
+    WAIT(&c, 1000, c.player.pos_ms >= 5900);
+    mp3_ctl_up(&c);
+    WAIT(&c, 2000, listing(&c, music));
+    mp3_ctl_close(&c);
+    snprintf(dir, sizeof(dir), "%s/book", music);
+    mp3_ctl_open(&c, &vol, helper);
+    check("a track left part way: its folder comes back, the track chosen, nothing playing",
+          WAIT(&c, 3000, listing(&c, dir)) && c.q_index == 0 && c.resume_ms >= 5900 &&
+              !mp3_player_running(&c.player) && strcmp(seen(&c)->state, "STOPPED") == 0 &&
+              strstr(seen(&c)->marquee, "PLAY carries on from"));
+    mp3_ctl_play_pause(&c, mono_ms());
+    check("  PLAY carries on from there", WAIT(&c, 3000, playing(&c, "chapter.wav")) && c.player.pos_ms >= 5900);
+    mp3_ctl_stop(&c, mono_ms());
+    WAIT(&c, 1000, !mp3_player_running(&c.player));
+    mp3_ctl_close(&c);
+    mp3_ctl_open(&c, &vol, helper);
+    check("  STOP forgets the place, not the track", WAIT(&c, 3000, listing(&c, dir)) && c.q_index == 0 &&
+                                                         c.resume_ms == 0);
+    mp3_ctl_close(&c);
+    snprintf(dir, sizeof(dir), "%s/album", music);
+    mp3_ctl_open(&c, &vol, helper);
+    WAIT(&c, 3000, !c.loading);
+    go(&c, "album");
     mp3_ctl_open_entry(&c, row(&c, "a1.wav"), mono_ms());
     WAIT(&c, 3000, playing(&c, "a1.wav"));
     mp3_ctl_close(&c);
@@ -757,6 +793,8 @@ int main(int argc, char **argv)
     write_wav(at("home/Music/album/a1.wav", NULL), 1200);
     write_wav(at("home/Music/album/a2.wav", NULL), 1200);
     write_wav(at("home/Music/album/a3.wav", NULL), 1200);
+    mkdir(at("home/Music/book", NULL), 0755);
+    write_wav(at("home/Music/book/chapter.wav", NULL), 12000);
     write_wav(at("home/Music/long/l1.wav", NULL), 5000);
     write_wav(at("home/Music/long/l2.wav", NULL), 5000);
     write_wav(at("home/Music/mixed/m1.wav", NULL), 600);

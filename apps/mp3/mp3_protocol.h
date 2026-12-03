@@ -24,6 +24,17 @@
  *   played                      the file played to its end
  *   stopped                     ended on request, device closed
  *   error <code> <text>         <code> is one of MP3_ERR_*
+ *   vis <rms> <peak> <bands> <scope>
+ *                               `play --vis` only, about MP3_VIS_PER_SECOND
+ *                               times a second while playing: what is being
+ *                               heard, for the visualisations. <rms> and
+ *                               <peak> are level bytes (0..255 over 60 dB),
+ *                               <bands> MP3_VIS_BANDS level bytes in hex,
+ *                               low to high, <scope> MP3_VIS_SCOPE bytes of
+ *                               waveform around 80 (tools/mp3/mp3_vis.h).
+ *                               Sent without waiting: a frame the app is too
+ *                               slow to take is dropped, never queued, so
+ *                               drawing cannot hold the audio up.
  *
  * Every event comes before the helper exits, so an app that has read up to
  * the exit knows how it ended: "played", "stopped", or "error".
@@ -44,6 +55,11 @@
 #define POCKETMP3_PROTOCOL_H
 
 #define MP3_PROGRESS_EVERY_MS 250
+
+/* The visualisation frame (`vis`, above). */
+#define MP3_VIS_BANDS 32
+#define MP3_VIS_SCOPE 96
+#define MP3_VIS_PER_SECOND 30
 
 /* The longest title or artist the helper reports, in bytes of UTF-8 (cut on
  * a character boundary). */

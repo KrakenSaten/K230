@@ -266,6 +266,9 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/mp3/mp3_player.c
     ${REPO_DIR}/apps/mp3/mp3_session.c
     ${REPO_DIR}/apps/mp3/mp3_library.c
+    ${REPO_DIR}/apps/mp3/mp3_prefs.c
+    ${REPO_DIR}/apps/mp3/mp3_viz.c
+    ${REPO_DIR}/apps/mp3/mp3_draw.c
     ${REPO_DIR}/apps/video/video_app.c
     ${REPO_DIR}/apps/video/video_state.c
     ${REPO_DIR}/apps/video/video_layout.c
@@ -1235,6 +1238,9 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/mp3/mp3_player.c
         ${REPO_DIR}/apps/mp3/mp3_session.c
         ${REPO_DIR}/apps/mp3/mp3_library.c
+        ${REPO_DIR}/apps/mp3/mp3_prefs.c
+        ${REPO_DIR}/apps/mp3/mp3_viz.c
+        ${REPO_DIR}/apps/mp3/mp3_draw.c
         ${REPO_DIR}/core/pocketpaths.c
         ${REPO_DIR}/core/pocketwav/pocketwav.c
         ../pocketui/pos_app_icons.c

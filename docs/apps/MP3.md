@@ -1,5 +1,13 @@
 # MP3
 
+> **The app is now RetroAmp** (`docs/apps/RETROAMP.md`, DS §62): a new
+> screen, shuffle, repeat, resume, skins and visualisations over the same
+> back end. This page remains the description of that back end - the
+> helper, FFmpeg, the formats, the audio rules, the errors - which is
+> unchanged apart from `play --vis` (Protocol, below). Where it describes
+> the v0.1 screen ("Show", the chip, VOL - / VOL +, "repeat and shuffle
+> left out"), RETROAMP.md is what is true now.
+
 Local music on the device: MP3 files (and the other formats below) already
 on its storage, played through the built-in speaker. Not a streaming app:
 nothing is fetched, nothing leaves the device, and there is no media
@@ -166,6 +174,13 @@ about 35 ms; closing while playing 0.3 s from tap to device closed.
 seek), `paused`, `resumed`, `played`, `stopped`, `error <code> <text>`;
 commands `pause`, `resume`, `stop`, `seek <ms>`, `volume <percent>`.
 `pos-mp3 info` and `pos-mp3 probe FILE` open no audio.
+
+`play --vis` adds `vis <rms> <peak> <bands> <scope>` about thirty times a
+second while playing: what is being heard, for RetroAmp's visualisations
+(two level bytes, 32 band bytes and 96 waveform bytes in hex; the analyser
+is `tools/mp3/mp3_vis.c`). It is sent without waiting and dropped when the
+app has not kept up, and it is not queued as an event in the app. A helper
+started without `--vis` behaves exactly as before.
 
 ## Tests
 
