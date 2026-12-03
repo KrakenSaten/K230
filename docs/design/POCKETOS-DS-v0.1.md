@@ -6234,3 +6234,147 @@ measured.
 5. **Accepted.** The animations and the timings of 63.4, as built -
    provisionally on host evidence, and finally after the owner's round on
    Unit A the same day.
+
+## 64. Amendment AU — Radar 2.0 [ACCEPTED]
+
+**Proposed 2026-12-03** with the Radar 2.0 pull request and **accepted
+2026-12-03** by the product owner: all four decisions of 64.6. Two points
+were first accepted provisionally (the real-time clock of 64.3 and the timing
+of the visual effects) and became **final the same day**, when the owner had
+played Radar 2.0 on Unit A and accepted it. It adds to §29
+(Radar in landscape), which stands: the two shapes, the scope's size rule and
+its cap, one stored geometry for the picture and the tap, and the tick that
+lays nothing out are exactly as accepted, and are still held by
+`tests/radar_app_test.c`, `tests/radar_scope_test.c` and
+`tests/radar_lint.sh`. Nothing is renumbered. The app is described in
+`docs/apps/POCKETRADAR.md`, "Radar 2.0". What was validated, on the host and
+on the unit, and what was not, is 64.5.
+
+**Why.** Radar played well and looked like a diagram of itself: grey rings,
+three numbers in a card, a button. It was also silent, and its speed followed
+the frame rate. This amendment says what making it an arcade game costs the
+system.
+
+### 64.1 One action, and a key that cannot be misread
+
+- In standby the scope carries the name, the prompt and the score to beat. A
+  tap on the scope, or START SCAN, starts a run; PLAY AGAIN is one press.
+- ENGAGE has four looks - start, unarmed, armed on a target, armed on a decoy
+  (`ENGAGE DECOY?`) - and is taller than §9's button: 148 px down the page,
+  and across it everything the two plates leave. The engine's safeguards are
+  untouched: nothing merely selected can be engaged, and a second tap on the
+  selected contact changes nothing.
+- A contact's class is hidden until its lock completes, as before. Nothing
+  drawn before that depends on it.
+
+### 64.2 An authored look: Radar's inks
+
+Radar no longer takes its colours from the Doors theme. Its scope, plates and
+keys are drawn from **18 game inks** (`enum pos_radar_ink`,
+`pos_radar_ink()`; §61.1), the same in every theme:
+
+| | |
+| --- | --- |
+| ground | `BLACK` - true black; `GLASS`, `PANEL`, `KEY` just off it |
+| the tube | `PHOS`, `PHOS_DIM`, `PHOS_HOT`; `GRID`, `GRID_HI`, `PANEL_LINE` |
+| armed, worth, a record | `AMBER`, `AMBER_DIM` |
+| a decoy, a foul | `MAGENTA`, `MAGENTA_DIM` |
+| lost, critical | `RED`, `RED_DIM` |
+| type | `TEXT`, `TEXT_DIM` |
+
+- Outdoor lifts what is lit; Night dims everything and warms what is lit,
+  the rule Fleet's inks use (§63.2).
+- Eighteen roles, `POS_STYLE_RADAR_*`, carry the inks onto LVGL objects, each
+  colour only and added over the system role that gives the object its type
+  and geometry.
+- It is deliberately not Fleet's palette: a different hue family, no brass,
+  no gradient, and one large lit surface at most (ENGAGE, armed).
+- §2 holds: every state keeps the shape it had, and gains none that is a
+  colour alone. The contrast floor for every pair drawn is held by
+  `tests/radar_theme_test.c` in the three modes.
+
+### 64.3 Motion, cost and time
+
+As §12: never blocking, and absent under reduced motion except for contact
+movement, which is the game. The scope is still the only thing a tick
+repaints.
+
+- **The clock keeps real time.** A late turn of the 50 ms timer steps the
+  ticks owed, three at most. A run is still its seed and its actions at
+  their ticks; only when a tick happens can differ, never what one does.
+- **Decoration gives way to time.** Late turns take decoration off the scope
+  in two steps and a clean window puts it back. No marker, lock, effect or
+  word is ever among what is taken.
+- Effects are drawn from timestamps (220 to 1500 ms); nothing is an
+  animation object and nothing is stored about a contact for its trail.
+
+### 64.4 Sound
+
+- Ten cues appended to the ADR-014 bank (ids 27-36); every earlier id is
+  where it was. No device opened by the app, no service added.
+- `core/audio_effects/fx_client.c`: Fleet's client with the game taken out,
+  so a third game needs no copy. Fleet keeps its own file, unchanged.
+- Radar does not hold the audio: started for a cue, released 2.5 s after the
+  last, and a cue dropped at once when it cannot sound.
+- Selective: the events that are decisions or consequences sound; arrivals do
+  not; each cue keeps a least gap from its own kind.
+- A switch of its own, on by default, kept in `radar/prefs.v1`.
+
+### 64.5 Validation
+
+**On the host:** `radar_app_test` (the v0.1 sections unchanged in what they
+check, and a new section 9), `radar_scope_test`, the five native engine and
+store tests with their sources unchanged, `radar_theme_test`, `radar_lint`,
+`style_lint`, `radar_shell_test.sh`, `make fx-client-test` against the real
+effects service on ALSA null, the Fleet, RotorTerror and Relay Nine audio
+tests against the enlarged bank, and one riscv64 cross-build. Counts are in
+the pull request. Pictures: `docs/design/shots/radar2`.
+
+**On Unit A** (2026-12-03, test build `889665cb`: the shell and the matching
+`pos-audio-effects`, with a rollback kept on the unit):
+
+- A startup check over the serial console: the shell reported its build, the
+  services were running, Radar opened in standby and the unit's own screen
+  capture matched the host picture, the effects service started and stopped
+  cleanly when muted, Fleet still opened, no error was logged. No run was
+  started and no cue was played by that check.
+- **The owner played Radar 2.0 on the unit and accepted the practical
+  gameplay experience.** This is the acceptance of the look, the start, the
+  play, the motion and the sound as the owner met them, and it is what makes
+  the clock (64.3) and the effect timings final. It is the owner's
+  judgement; no item-by-item record of it exists.
+
+**Not performed** - none of these is to be read as passed:
+
+- measurements: frame rate, CPU load, how often a turn of the clock comes
+  late and whether the scope ever sheds decoration on the unit, and how long
+  the effects service takes to start with a bank now 37 entries long;
+- sound beside another audio owner (RetroAmp, Recorder, Wave, Video) on the
+  unit;
+- portrait, Night, Outdoor, reduced motion, Medium and Large text on a unit,
+  unless the owner's play happened to include them (Night and Outdoor are
+  otherwise computed contrast only; the text sizes were not run on the host
+  either);
+- leaving Radar mid-run, sleep and wake during a run, and a record read back
+  after a restart, as separate checks;
+- Unit B, which was not given this build;
+- the kit's rollback script, which has not been run;
+- the full `make test`.
+
+### 64.6 Decided by the owner (2026-12-03: all four accepted)
+
+1. Radar with a look of its own, outside the theme (64.2). **Accepted.**
+2. The scope as the start key, and the four looks of ENGAGE at its new size
+   (64.1). **Accepted.**
+3. The clock keeping real time, with decoration giving way when frames are
+   late (64.3) - a change in how the game behaves on a slow frame.
+   **Accepted**: provisionally at first, final after the owner's play on
+   Unit A.
+4. Sound on by default through the shared effects service, with ten Radar
+   entries in the bank, and the shared client in `core/` (64.4).
+   **Accepted.**
+
+The timing of the visual effects (64.3: 220 to 1500 ms) was accepted
+provisionally with decision 3, since it can only be judged on the panel, and
+is **final** with it. The graphical design, the gameplay, the scoring, the
+cues and the record format stand as they are in this amendment.

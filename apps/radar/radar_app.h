@@ -21,6 +21,7 @@
 #ifndef POCKETRADAR_APP_H
 #define POCKETRADAR_APP_H
 
+#include "audio_effects/fx_client.h"
 #include "engine/radar_rules.h"
 #include "radar_store.h"
 
@@ -87,6 +88,25 @@ struct radar_app {
     uint8_t reduced_motion;
     uint8_t new_best;                       /* the finished run beat the record */
     lv_timer_t *clock;                      /* the engine tick; paused off-run */
+
+    /* ---- Radar 2.0 (DS section 64) --------------------------------------- */
+    /* The run's clock keeps real time whatever a frame costs: when the timer
+     * comes round late the ticks owed are stepped, a few at most, so the
+     * game is as fast on a slow frame as on a quick one. clock_at is the
+     * moment the last tick stepped belongs to. */
+    uint32_t clock_at;
+    /* How often, lately, more than one tick was owed: what the scope's level
+     * of decoration is taken from (radar_scope_set_detail). */
+    uint8_t late;
+    uint8_t paced;
+    /* Standby's beam and the sound client's poll: one slow timer, never the
+     * run's. */
+    lv_timer_t *aux;
+    struct fx_client sound;
+    uint8_t sound_on;                       /* the player's switch, kept */
+    uint32_t cue_at[AUDIO_EFFECT_RADAR_COUNT];  /* when each cue last went */
+    uint8_t new_streak;                     /* the run beat the best streak */
+    uint8_t new_level;                      /* and the best level */
     struct radar_scan_ui *scan;
     struct radar_result_ui *result;
 };
@@ -134,6 +154,17 @@ void radar_screen_scan_tick(struct radar_app *app);
 void radar_screen_scan_tap(struct radar_app *app, int bearing, int range);
 /* Take the shot, exactly as the ENGAGE button does. */
 void radar_screen_scan_engage(struct radar_app *app);
+
+/* A new run: its effects, its alarm and its once-a-run warning start clean. */
+void radar_screen_scan_reset(struct radar_app *app);
+/* The scope, for the app's own clock to pace its decoration by. */
+lv_obj_t *radar_screen_scan_scope(struct radar_app *app);
+
+/* Sound (core/audio_effects/fx_client.h). A cue is one of the bank's Radar
+ * effects; it is asked for and forgotten, and one that follows its own kind
+ * too closely is not asked for at all - a busy scope is not a wall of sound. */
+void radar_app_cue(struct radar_app *app, unsigned effect);
+void radar_app_set_sound(struct radar_app *app, int on);
 
 lv_obj_t *radar_screen_result_create(struct radar_app *app, lv_obj_t *parent);
 void radar_screen_result_refresh(struct radar_app *app);

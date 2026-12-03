@@ -137,6 +137,11 @@ lv_color_t pos_fleet_ink(enum pos_fleet_ink ink)
     return lv_color_hex(pos_fleet_rgb(ink));
 }
 
+lv_color_t pos_radar_ink(enum pos_radar_ink ink)
+{
+    return lv_color_hex(pos_radar_rgb(ink));
+}
+
 uint32_t pos_cards_rgb(enum pos_cards_ink ink)
 {
     static const uint32_t palette[POS_CARDS_INK_COUNT] = {
@@ -1590,6 +1595,132 @@ static void fill_styles(void)
     s = &styles[POS_STYLE_FLEET_DIVIDER];
     reset(s);
     lv_style_set_border_color(s, pos_fleet_ink(POS_FLEET_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_border_side(s, LV_BORDER_SIDE_BOTTOM);
+
+    /* Radar's phosphor tube (DS §64): colour over the system roles' geometry. */
+    s = &styles[POS_STYLE_RADAR_SCENE];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_BLACK));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_TEXT));
+    s = &styles[POS_STYLE_RADAR_PANEL];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_PANEL));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_TEXT));
+    s = &styles[POS_STYLE_RADAR_TEXT];
+    reset(s);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_TEXT));
+    s = &styles[POS_STYLE_RADAR_TEXT_DIM];
+    reset(s);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_TEXT_DIM));
+    s = &styles[POS_STYLE_RADAR_TEXT_HOT];
+    reset(s);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_PHOS_HOT));
+    s = &styles[POS_STYLE_RADAR_TEXT_AMBER];
+    reset(s);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_AMBER));
+    s = &styles[POS_STYLE_RADAR_TEXT_MAGENTA];
+    reset(s);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_MAGENTA));
+    s = &styles[POS_STYLE_RADAR_TEXT_RED];
+    reset(s);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_RED));
+    s = &styles[POS_STYLE_RADAR_KEY];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_KEY));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_TEXT));
+    /* The way on is drawn, not filled: a dark key with a phosphor edge and
+     * hot type. A slab of lit green this size would be the brightest thing
+     * on the panel; only ENGAGE, armed, is allowed that. */
+    s = &styles[POS_STYLE_RADAR_KEY_GO];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_KEY));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PHOS));
+    lv_style_set_border_width(s, 2);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_PHOS_HOT));
+    s = &styles[POS_STYLE_RADAR_KEY_ENGAGE];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_AMBER));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PHOS_HOT));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_BLACK));
+    s = &styles[POS_STYLE_RADAR_KEY_HOLD];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_MAGENTA_DIM));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_MAGENTA));
+    lv_style_set_border_width(s, 2);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_PHOS_HOT));
+    s = &styles[POS_STYLE_RADAR_KEY_PRESSED];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_GRID_HI));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PHOS_HOT));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_PHOS_HOT));
+    s = &styles[POS_STYLE_RADAR_KEY_DISABLED];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_PANEL));
+    lv_style_set_bg_grad_dir(s, LV_GRAD_DIR_NONE);
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_outline_width(s, 0);
+    lv_style_set_shadow_width(s, 0);
+    lv_style_set_radius(s, 8);
+    lv_style_set_text_color(s, pos_radar_ink(POS_RADAR_PHOS_DIM));
+    s = &styles[POS_STYLE_RADAR_CELL_ON];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_PHOS));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_width(s, 0);
+    lv_style_set_radius(s, 2);
+    s = &styles[POS_STYLE_RADAR_CELL_OFF];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_PANEL));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PANEL_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_radius(s, 2);
+    s = &styles[POS_STYLE_RADAR_CELL_CRIT];
+    reset(s);
+    lv_style_set_bg_color(s, pos_radar_ink(POS_RADAR_RED));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_width(s, 0);
+    lv_style_set_radius(s, 2);
+    s = &styles[POS_STYLE_RADAR_DIVIDER];
+    reset(s);
+    lv_style_set_border_color(s, pos_radar_ink(POS_RADAR_PANEL_LINE));
     lv_style_set_border_width(s, 1);
     lv_style_set_border_side(s, LV_BORDER_SIDE_BOTTOM);
 

@@ -289,3 +289,53 @@ int radar_store_clear(void)
     }
     return -1;
 }
+
+/* ---- preferences -------------------------------------------------------- */
+
+int radar_store_sound_load(void)
+{
+    char path[sizeof(path_buf)];
+    char line[32];
+    int sound = 1;
+    FILE *f;
+
+    snprintf(path, sizeof(path), "%s/%s", radar_store_dir(), RADAR_STORE_PREFS_FILE);
+    f = fopen(path, "r");
+    if (!f) {
+        return 1;
+    }
+    /* key=0|1 lines; anything else is another build's and is skipped. */
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "sound=", 6) == 0 && (line[6] == '0' || line[6] == '1')) {
+            sound = line[6] == '1';
+        }
+    }
+    fclose(f);
+    return sound;
+}
+
+int radar_store_sound_save(int sound)
+{
+    char path[sizeof(path_buf)];
+    char tmp[sizeof(path_buf) + 8];
+    FILE *f;
+
+    make_dirs(radar_store_dir());
+    snprintf(path, sizeof(path), "%s/%s", radar_store_dir(), RADAR_STORE_PREFS_FILE);
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    f = fopen(tmp, "w");
+    if (!f) {
+        return -1;
+    }
+    if (fprintf(f, "sound=%d\n", sound ? 1 : 0) < 0 || fflush(f) != 0) {
+        fclose(f);
+        unlink(tmp);
+        return -1;
+    }
+    fclose(f);
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}

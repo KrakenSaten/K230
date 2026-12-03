@@ -9,10 +9,93 @@ and reads no sensor of any kind. Every contact is invented by the engine
 from a recorded seed. It borrows the language of a tactical sensor because
 the game is played in that idiom, and it makes no claim beyond that.
 
-Status: phases P1 to P7 complete on branch `pocketradar-engine`, plus a
-visual reconciliation pass against the PocketRadar Visual Kit v0.1. Not
-merged. The app runs in the SDL simulator; nothing has run on hardware and
-nothing has been touched by a real finger.
+Status: merged and on units since v0.1; landscape is DS §29. **Radar 2.0** -
+the phosphor tube, one action to a run, effects that say what happened,
+sound, and a clock that keeps real time - is the next section; DS §64
+(ACCEPTED 2026-12-03, final after the owner's play on Unit A the same day)
+is its design record; its 64.5 says what was and was not validated. The
+engine, the rules, the scoring, the difficulty curve and `record.v1` are what they were: `apps/radar/engine/` has
+no change at all.
+
+## Radar 2.0
+
+**The look** is Radar's own (DS §64.2): a phosphor tube on a true black
+ground, drawn from a palette of game inks (`pos_radar_ink`, DS §61.1) that is
+the same in every theme, lifted in Outdoor and dimmed in Night. One green for
+everything the sensor paints, a white-green for what is hot under the beam,
+amber for what is armed and worth most, magenta for what must be left alone,
+red for the sector failing. It is not Fleet's room: Fleet is teal, brass and
+fire on navy water; Radar is a single phosphor with three warnings.
+
+**One action to a run.** In standby the scope carries the game's name, TAP TO
+SCAN and the score to beat, under a slow beam of its own. A tap anywhere on
+the scope starts the run; so does START SCAN. After a run, PLAY AGAIN is one
+press. The sound switch stands under the start key while nothing runs and is
+out of the way while something does.
+
+**What the scope says now**, none of it read by the run:
+
+| | |
+| --- | --- |
+| the beam | one bright line and a fan fading behind it - ten thin triangles, cheaper than the three filled arcs it replaces |
+| a return | blooms as the beam paints it; leaves two fading echoes where it was four and eight ticks ago, worked out from its own drift and age, so nothing is stored |
+| nearly through | a red ring round the marker, blinking by the track's own age. It marks urgency and never class |
+| acquiring | brackets, and the lock ring filling clockwise |
+| a lock | a ring snapping onto the contact; then, for a target, an amber ring with a line from the hub - a firing solution - and for a decoy a magenta ring and no line |
+| a hit | the shot, the return breaking up, and what it was worth rising off the place, with the streak over it |
+| a decoy engaged | its own cross, growing, in magenta; the penalty rising; the rim flashes |
+| a track through | its ring closes, and a red ring goes out from the hub: the sector took it |
+| a level | LEVEL n across the glass and a ring thrown from hub to rim |
+| the last block | CRITICAL, once; then the rim and the hub red until the end |
+
+A contact's class is still hidden until its lock completes. Before that every
+return is the same hollow circle with the same bloom, trail and urgency ring,
+all three computed from position, drift and age alone.
+
+**ENGAGE cannot be misread.** Four looks: START SCAN (dark, phosphor edge),
+ENGAGE unarmed (dark, dim, not pressable), ENGAGE on a locked target (solid
+amber - the one large lit thing on the screen, and only then), and
+`ENGAGE DECOY?` on a locked decoy (magenta edge). Engaging a decoy is still
+allowed and still a foul; it is now a decision nobody makes by mistake. Down
+the page the key is 148 px tall; across it, it takes everything the two
+plates leave.
+
+**The result** shows the score, the tube as an emblem (with rays for a
+record), six figures - a sixth, time on watch, from the run's tick count -
+and RECORD beside a best streak or level that beat the one on file. Those
+two comparisons are made from fields `record.v1` has always held.
+
+**Sound** (ten cues, ids 27-36 of the shared effects bank, ADR-014): start,
+select, lock, hit, decoy engaged, track lost, level, critical, record, run
+over. Short square-ish tones, dry, so a busy scope is a rhythm rather than a
+wash. Radar opens no audio device: it uses `core/audio_effects/fx_client.c`,
+the client Fleet 2.0 was validated with, made game-neutral - started for a
+cue, released 2.5 s after the last, a cue dropped at once when sound is off,
+the system muted, the audio another's, or the service absent. Selective by
+construction: a spawn is silent, a decoy left to fade is silent, a second tap
+on the selected contact is silent, and each cue has a least gap from its own
+kind (90 ms select, 150 ms lock, 120 ms hit, 450 ms lost), so three tracks
+through together are heard once. Fleet's, Relay Nine's and RotorTerror's ids
+are untouched. The switch is kept in `radar/prefs.v1` (`sound=0|1`), a text
+file beside the record and nothing to do with it.
+
+**Real time.** The run is still stepped by one 50 ms timer, and a run is
+still reproduced by its seed and the player's actions at their ticks. What is
+new is that the clock keeps real time when a frame is slow: a turn of the
+timer that comes late steps the ticks that went by (three at most; a longer
+stall is absorbed, not replayed). Before, a slow frame made the game slow.
+The same measurement paces the picture: when a quarter of the last forty
+turns came late the scope drops a step of decoration - first trails, bloom
+and half the fan, then the fan - and puts it back after a clean window.
+Markers, locks, effects and every word are drawn at every step.
+`tests/radar_app_test.c` plays one seed with one scripted operator twice,
+once fully decorated and once with reduced motion and the plainest scope,
+and requires the two `struct radar_run` to be identical to the byte.
+
+**Reduced motion** removes the beam's turn (a static bearing reference
+stays), the bloom and trails, every burst and the rise of a number - which
+then simply stands for its moment - and standby's animation. Contacts still
+move: that is the game.
 
 ## Layers
 
@@ -207,52 +290,53 @@ the build if anything in it sizes, moves or reshapes an object.
 Colour never carries a state on its own (DS section 2): every one of them has
 a shape, and the three interaction steps are legible with no colour at all.
 
-| State | Shape | Token |
+| State | Shape | Ink |
 | --- | --- | --- |
-| Unidentified | hollow circle | `radio_rx` |
-| Selected | plus corner brackets | `accent_primary` |
-| Acquiring | plus a ring filling clockwise from the top | `accent_primary` |
-| Acquired NORMAL | filled circle, whole ring | `radio_rx` / `radio_tx` |
-| Acquired FAST | triangle pointing at the hub | `radio_rx` |
-| Acquired DECOY | crossed diamond | `status_warn` |
-| Acquired HIGH VALUE | filled square inside a ring | `radio_tx` |
-| Engaged | ring bursting outwards, fading | `radio_tx` / `status_warn` |
-| Lost | ring closing inwards, fading | `text_secondary` |
+| Unidentified | hollow circle with a centre point | `PHOS` |
+| Selected, acquiring | plus corner brackets and a ring filling clockwise from the top | `PHOS_HOT` |
+| Acquired NORMAL | filled circle; whole lock ring, firing line | `PHOS` / `AMBER` |
+| Acquired FAST | filled triangle | `PHOS` / `AMBER` |
+| Acquired HIGH VALUE | filled square inside a ring | `AMBER` |
+| Acquired DECOY | crossed diamond; whole lock ring, no firing line | `MAGENTA` |
+| Nearly through | plus a thin ring, blinking | `RED` |
+| Engaged | the return breaking outwards, its worth rising | `AMBER` |
+| Decoy engaged | a growing cross | `MAGENTA` |
+| Lost | a ring closing inwards; a ring out from the hub | `RED` |
 
-Three of those are worth the words. A completed lock is drawn in `radio_tx`
-rather than the accent: acquiring is something the sensor is doing, being
-acquired means a shot is armed, and drawing the armed state in the transmit
-token keeps "orange means engage" true even in themes where the accent is
-itself the sensor colour. A decoy identified once keeps its crossed diamond
-after it is deselected, because what acquisition revealed is sticky, and
-time spent identifying something should not have to be spent twice. And a
-hit bursts outwards while a lost track closes inwards, so the two ways a
-contact can end are told apart by direction as well as by hue.
+The shapes are the ones this table always had. A decoy identified once keeps
+its crossed diamond after it is deselected, because what acquisition revealed
+is sticky. A hit bursts outwards while a lost track closes inwards, so the two
+ways a contact can end are told apart by direction as well as by hue. The
+contrast of every pair drawn is held in three modes by
+`tests/radar_theme_test.c`.
 
 ## Motion
 
 | Event | Motion | Timing |
 | --- | --- | --- |
-| Sweep | a filled wedge in three bands behind the leading edge | one turn per 4 s |
+| Sweep | a line and a ten-wedge fan behind it | one turn per 4 s (the engine's) |
+| Standby | the scope's own slow beam; the prompt breathing | one turn per 8 s, 66 ms steps |
 | Contact movement | inbound closure and bearing drift | every 50 ms tick |
 | Acquisition | the lock ring fills clockwise | 600 ms |
-| Engage | a ring bursts outwards and fades | 340 ms |
-| Track lost | a ring closes inwards and fades | 340 ms |
+| Lock | a ring snaps onto the contact | 220 ms |
+| Engage, foul, track lost | burst, cross, closing ring | 420 ms |
+| A number rising | the worth of a shot, or a penalty | 850 ms |
+| Level, critical | words across the glass | 1500 ms |
 
 Nothing here blocks input and nothing animates a whole screen. Only the
 scope object is ever invalidated, never the screen, and the effects are
 drawn from a timestamp rather than from an animation object, so a run that
 ends in the middle of one has nothing to clean up.
 
-The sweep is three abutting filled arcs plus a line, which is fewer draw
-calls than the eight radial spokes the first pass used and reads as a sweep
-rather than as a fan. The bands abut rather than nest: nested they stacked
-to roughly 60 % opacity where they overlapped, which washed out the range
-rings and swamped every contact the sweep crossed. There is no gradient
-anywhere - each band is a flat fill at a stated opacity.
+Nothing fills the disc: the ground is the panel's own black. The fan is ten
+triangles from the hub to the rim, each a flat fill at a stated opacity, and
+the rings are rounded-rectangle borders rather than arcs. Up to six effects
+run at once and the oldest gives way.
 
-Frame cost on the K230 is unmeasured. See hardware verification H1 in
-docs/KNOWN_ISSUES.md: measure before changing the design.
+Frame cost on the K230 is unmeasured (hardware verification H1 in
+docs/KNOWN_ISSUES.md). Radar 2.0 draws more per frame than v0.1 did, which
+is why the clock now keeps real time and the scope sheds decoration when
+frames come late: see "Real time" above.
 
 Reduced motion (`reduced_motion` in the settings store, read once at start)
 removes the rotating sweep, which becomes a static bearing reference at 000,
@@ -399,22 +483,10 @@ its approved deviation D2 (`docs/apps/POCKETFLEET.md`). The owner approved
 this for PocketRadar specifically, and directed that no storage service be
 added for this game.
 
-### D2 — the ENGAGE button is not orange in every theme
+### D2 — the ENGAGE button is not orange in every theme (SUPERSEDED by Radar 2.0)
 
-The visual direction asks for restrained orange on the engage action. The
-button uses `POS_STYLE_BUTTON_PRIMARY`, which resolves to `accent_primary`,
-and in `ice` and `olive` the accent is itself the cyan sensor colour, so the
-button comes out cyan there. Everything PocketRadar draws by hand does
-honour the direction — the armed lock ring, the high-value marker and the
-engage burst are all `radio_tx` — but a shared button role belongs to
-PocketUI and not to an app.
-
-Fixing it properly would mean a new role, something like
-`POS_STYLE_BUTTON_TX`, in `ui/pocketui/pos_styles.c`. That is a
-platform-wide change, which this phase was told not to make, so it has not
-been made. The global rule that an app names role styles and never colours
-is unchanged. `carbon` is the theme that matches the reference direction
-exactly, and is the one the screenshots use.
+Radar 2.0 draws nothing in a theme token: ENGAGE, armed, is `AMBER` in every
+theme, through the role `POS_STYLE_RADAR_KEY_ENGAGE` (DS §64.2).
 
 ## Tests
 
@@ -428,6 +500,8 @@ exactly, and is the one the screenshots use.
 | `tests/radar_lint.sh` | no LVGL, no I/O, no floating point and no platform entropy in the engine; one file touches the filesystem; the layout comes from the body and the corner clearance from the platform; the scope's geometry has one source; and the tick lays nothing out |
 | `tests/radar_scope_test.c` | the scope's pixel round trip, run at both the sizes the layout produces, with a range tolerance derived from the radius |
 | `tests/radar_app_test` | the app under a real pointer device: the shape rule, both screens in both shapes, the tap path at both scope sizes, selecting a contact by tapping it, the display turned under a run, and what a hundred ticks repaint |
+| `tests/radar_theme_test.c` | Radar's colour contract: 23 ink pairs in three modes, and the four inks a contact can be drawn in distinct |
+| `make fx-client-test` | the shared effects client against the real service on ALSA null, with Radar's cues: started for a cue, a held cue sent when due, dropped at once while the audio is another's, released when quiet, nothing started while muted, covered or off, recovery after a kill, no child left, an id past the bank refused |
 | `tests/radar_shell_test.sh` | the app in the running shell: every screen renders, a finished run stores its record, the next launch reads it back, damaged and foreign records are refused without stopping play, an unwritable directory is reported, and reduced motion drops the sweep but not the game |
 
 Verified with `make CC=gcc CFLAGS="-O2 -Werror" test`: 21 steps, 646 checks
@@ -441,31 +515,31 @@ was validated there remotely and then passed by the product owner with the
 unit in his hand, on all three questions
 (`docs/hardware/RADAR_LANDSCAPE_GATE.md`: PASS; DS §29 ACCEPTED 2026-09-18).
 
+`tests/radar_app_test` also holds Radar 2.0 (its section 9): standby whole on
+the first screen; a tap on the scope, and the key, each starting a run; the
+sound switch kept; a contact selected, locked and engaged with each step
+sounded once and the key saying what it would do; an unattended sector lost,
+with tracks through never heard more often than they happened, CRITICAL once
+and the ending once; PLAY AGAIN in one press; the clock stepping what is owed
+on a late turn and capping a stall; and the run identical to the byte with
+and without the picture.
+
 ## Screenshots
 
-Rendered from the SDL simulator with `$POCKETRADAR_SCREEN`, which opens the
-app in a named state from a fixed seed and leaves the clock paused so a shot
-is exactly the state it names. `carbon` is the theme whose tokens land
-closest to the Visual Kit palette — cyan `radio_rx`, signal-orange
-`radio_tx` — so it is the one the canonical shots use.
+Radar 2.0, both orientations: `docs/design/shots/radar2/<state>-<portrait|
+landscape>.png` - idle, scan, selected, acquired, decoy, hit, dense,
+critical, levelup, result (a record) and result_beaten. The pictures under
+`docs/design/shots/radar-*.png` are of v0.1 and are kept as its record.
+
+`$POCKETRADAR_SCREEN` opens the app in a named state from a fixed seed with
+the clock paused, and holds any effect at a chosen moment, so a still is
+exactly the state it names:
 
 ```bash
-export SDL_VIDEODRIVER=dummy POCKETRADAR_SCREEN=acquired
-pocketos-shell --open radar --theme carbon \
-    --screenshot docs/design/shots/radar-acquired.png --exit-after-ms 900
+export SDL_VIDEODRIVER=dummy POCKETRADAR_SCREEN=hit
+pocketos-shell --open radar --rotation landscape \
+    --screenshot docs/design/shots/radar2/hit-landscape.png --exit-after-ms 900
 ```
-
-| File | State |
-| --- | --- |
-| `radar-idle.png` | standby, empty sector, best score |
-| `radar-scan.png` | a run under way, four contacts, sweep |
-| `radar-selected.png` | a contact selected, lock part way round, ENGAGE disabled |
-| `radar-acquired.png` | a NORMAL target acquired, ENGAGE armed and priced |
-| `radar-decoy.png` | a DECOY acquired, DO NOT ENGAGE, ENGAGE still armed |
-| `radar-result.png` | the run over, statistics, new best |
-| `radar-scan-ice.png`, `radar-acquired-ice.png` | the same in Ice, the platform default theme when they were taken (before DS §32) |
-| `radar-scan-reduced-motion.png` | the sweep replaced by a static bearing reference |
-
 
 ## Not in v0.1
 
@@ -473,7 +547,5 @@ No radio, LoRa, Wi-Fi, BLE, PocketLink, GPS, real RF sensing, external
 sensors, maps, campaigns, achievements, cloud scoreboards, accounts or
 progression systems. PocketRadar is a local single-player micro-game.
 
-Audio and haptics are not implemented and nothing depends on them. The
-engine's event queue is the seam they would attach to when PocketOS has an
-audio service: acquire, engage, foul and warning are already distinct events
-carrying the class and the position they happened at.
+Sound arrived with Radar 2.0 (above), on the seam this section used to name:
+the engine's event queue. Haptics are not implemented.

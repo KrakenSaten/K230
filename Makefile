@@ -895,7 +895,7 @@ tests/fleet_theme_test.o: tests/fleet_theme_test.c ui/pocketui/pos_theme.h
 # engine, so RADAR_OBJS is pure computation (tests/radar_lint.sh).
 RADAR_DIR := apps/radar/engine
 RADAR_OBJS := $(RADAR_DIR)/radar_types.o $(RADAR_DIR)/radar_rng.o $(RADAR_DIR)/radar_rules.o $(RADAR_DIR)/radar_score.o
-RADAR_TESTS := tests/radar_rng_test tests/radar_types_test tests/radar_rules_test tests/radar_score_test tests/radar_store_test
+RADAR_TESTS := tests/radar_rng_test tests/radar_types_test tests/radar_rules_test tests/radar_score_test tests/radar_store_test tests/radar_theme_test
 # The store is the app's only door to the filesystem, so it sits beside the
 # app rather than inside the engine (tests/radar_lint.sh).
 RADAR_APP_OBJS := apps/radar/radar_store.o
@@ -908,6 +908,12 @@ apps/radar/radar_store.o: apps/radar/radar_store.c
 
 tests/radar_%_test.o: tests/radar_%_test.c
 	$(CC) $(ALL_CFLAGS) -I$(RADAR_DIR) -Iapps/radar -c -o $@ $<
+
+# Radar's colour contract: its inks, pair by pair, in the three display modes.
+tests/radar_theme_test.o: tests/radar_theme_test.c ui/pocketui/pos_theme.h
+	$(CC) $(ALL_CFLAGS) -Iui/pocketui -c -o $@ $<
+tests/radar_theme_test: tests/radar_theme_test.o $(THEME_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/radar_rng_test: tests/radar_rng_test.o $(RADAR_DIR)/radar_rng.o
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -2845,6 +2851,7 @@ test: all $(TEST_BINS)
 	./tests/radar_rules_test
 	./tests/radar_score_test
 	./tests/radar_store_test
+	./tests/radar_theme_test
 	./tests/timber_rng_test
 	./tests/timber_types_test
 	./tests/timber_tower_test
@@ -3374,6 +3381,14 @@ fleet-sound-test: audio-effects
 	mkdir -p out/fleet
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/fleet/ui -Icore tests/fleet_sound_test.c apps/fleet/ui/fleet_sound.c -o out/fleet/sound-test
 	out/fleet/sound-test $(CURDIR)/tools/audio-effects/pos-audio-effects
+
+# The shared effects client (Radar's, and any later game's) against the real
+# service on ALSA null, with Radar's cues.
+.PHONY: fx-client-test
+fx-client-test: audio-effects
+	mkdir -p out/audio-effects
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Icore/audio_effects tests/fx_client_test.c core/audio_effects/fx_client.c -o out/audio-effects/fx-client-test
+	out/audio-effects/fx-client-test $(CURDIR)/tools/audio-effects/pos-audio-effects
 
 .PHONY: relay-nine-test relay-nine-san-test
 relay-nine-test: audio-effects

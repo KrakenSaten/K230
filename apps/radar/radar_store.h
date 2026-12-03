@@ -84,4 +84,15 @@ int radar_store_load(struct radar_record *record);
  * otherwise. */
 int radar_store_clear(void);
 
+/* ---- the one preference: prefs.v1 --------------------------------------------
+ *
+ * Whether Radar's sound effects are on. A text file beside the record and
+ * nothing to do with it: record.v1 is exactly what it was. Missing,
+ * unreadable or from another build means on, and a failed write loses only
+ * the preference. */
+#define RADAR_STORE_PREFS_FILE "prefs.v1"
+/* 1 on (the default), 0 off. */
+int radar_store_sound_load(void);
+int radar_store_sound_save(int sound);
+
 #endif
