@@ -12,7 +12,8 @@ the game is played in that idiom, and it makes no claim beyond that.
 Status: merged and on units since v0.1; landscape is DS §29. **Radar 2.0** -
 the phosphor tube, one action to a run, effects that say what happened,
 sound, and a clock that keeps real time - is the next section; DS §64
-(PROPOSED) is its design record. The engine, the rules, the scoring, the
+(ACCEPTED 2026-12-03; the real-time clock and the effect timings
+provisionally, pending play on a unit) is its design record. The engine, the rules, the scoring, the
 difficulty curve and `record.v1` are what they were: `apps/radar/engine/` has
 no change at all.
 

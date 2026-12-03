@@ -6235,17 +6235,20 @@ measured.
    provisionally on host evidence, and finally after the owner's round on
    Unit A the same day.
 
-## 64. Amendment AU — Radar 2.0 [PROPOSED]
+## 64. Amendment AU — Radar 2.0 [ACCEPTED]
 
-**Proposed 2026-12-03** with the Radar 2.0 pull request. It adds to §29
+**Proposed 2026-12-03** with the Radar 2.0 pull request and **accepted
+2026-12-03** by the product owner: all four decisions of 64.6, two of them
+provisionally until Radar has been played on a unit (the real-time clock of
+64.3 and the timing of the visual effects). It adds to §29
 (Radar in landscape), which stands: the two shapes, the scope's size rule and
 its cap, one stored geometry for the picture and the tap, and the tick that
 lays nothing out are exactly as accepted, and are still held by
 `tests/radar_app_test.c`, `tests/radar_scope_test.c` and
 `tests/radar_lint.sh`. Nothing is renumbered. The app is described in
 `docs/apps/POCKETRADAR.md`, "Radar 2.0". The evidence is host evidence only
-(64.5); nothing here was checked on a unit, and the decisions of 64.6 are the
-product owner's.
+(64.5); nothing here was checked on a unit when it was accepted, and what is
+provisional in 64.6 waits for that.
 
 **Why.** Radar played well and looked like a diagram of itself: grey rings,
 three numbers in a card, a button. It was also silent, and its speed followed
@@ -6333,12 +6336,19 @@ real-finger selection of a drifting contact, how the cues sound and whether
 they land with the picture, the effects service's start time with a bank now
 37 entries long, Night and Outdoor beyond computed contrast.
 
-### 64.6 For the owner to decide
+### 64.6 Decided by the owner (2026-12-03: all four accepted)
 
-1. Radar with a look of its own, outside the theme (64.2).
+1. Radar with a look of its own, outside the theme (64.2). **Accepted.**
 2. The scope as the start key, and the four looks of ENGAGE at its new size
-   (64.1).
+   (64.1). **Accepted.**
 3. The clock keeping real time, with decoration giving way when frames are
    late (64.3) - a change in how the game behaves on a slow frame.
+   **Accepted provisionally**, pending practical evaluation on a unit.
 4. Sound on by default through the shared effects service, with ten Radar
    entries in the bank, and the shared client in `core/` (64.4).
+   **Accepted.**
+
+The timing of the visual effects (64.3: 220 to 1500 ms) is **accepted
+provisionally** with decision 3, for the same reason: it can only be judged
+on the panel. Until that evaluation the graphical design, the gameplay, the
+scoring, the cues and the record format stand as they are in this amendment.
