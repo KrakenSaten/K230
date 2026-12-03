@@ -412,7 +412,8 @@ Nothing in this document's protocol, session, saves or airtime changed with
 Fleet 2.0 (docs/apps/POCKETFLEET.md, "Fleet 2.0"): `apps/fleet/net` and
 `apps/fleet/link` are byte for byte what they were, the golden `match.v1`
 fixture still decodes, and a 2.0 device plays an earlier one as an earlier
-one plays itself. What changed is how many presses stand between a player
+one plays itself - which was run, not only argued: see "Against an unchanged
+peer" at the end of this section. What changed is how many presses stand between a player
 and a board.
 
 - **In.** The start screen's MULTIPLAYER opens the lobby on the transport
@@ -448,6 +449,29 @@ and a board.
 - **Hearing it.** Cues are tied to what the match counts once - a session
   id, a ply, the turn changing hands, the end - so retries, duplicates and
   resyncs are silent.
+
+**Against an unchanged peer** (`tests/fleet_compat_e2e_test.sh`, host only,
+not in `make test`). One device is the Fleet 2.0 app itself -
+`fleet_app_test` started with `FLEET_APP_TEST_COMPAT`, the real app on its
+real LAN link, pressing its own keys in real time - and the other is
+`tests/fleet_lan_player` **built from another tree**: on 2026-12-03, master
+`f2343cd9`, the last commit before Fleet 2.0. Between them, two shipped
+`peerd` processes in network namespaces of their own, as in "End to end
+over the local network".
+
+| Step | Result |
+| --- | --- |
+| Fleet 2.0 invites master from its lobby; master accepts | ok |
+| Fleet 2.0 deploys and commits with no press; master deploys its own; battle | ok |
+| a whole match, turn by turn | 145 plies; both fleets verified on both sides, no violation, no resync |
+| master's player replaced by a fresh one (same peerd, same identity); Fleet 2.0 presses REMATCH; master accepts it as any invitation | ok: same key, new session id |
+| the rematch, whole | 109 plies; verified both sides |
+| master invites Fleet 2.0; the invitation is shown and not answered for 3 s; ACCEPT; automatic deployment; a whole match | 150 plies; verified both sides |
+
+29 checks, no failure, and no change made for it. What it does not cover:
+LoRa (the mesh link and the airtime governor's real waits), two units, and
+a master *app* on the other side - master's side is its headless player,
+which is master's session, link and match with an AI for a finger.
 
 ## Airtime
 

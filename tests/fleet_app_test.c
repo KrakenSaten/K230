@@ -3710,6 +3710,194 @@ static void test_multiplayer_invited(void)
     fleet2_fresh();
 }
 
+/* ---- 10. Fleet 2.0 against another build, over two real peerds --------------
+ *
+ * Not part of the test's ordinary run. With FLEET_APP_TEST_COMPAT=host|guest
+ * this program is one device - the real app, its real LAN link, a real peerd
+ * whose socket is in $POCKETOS_RUNTIME_DIR - and plays the other device,
+ * which tests/fleet_compat_e2e.py starts from a different build of the tree
+ * (tests/fleet_lan_player of master: the session, the link and the match as
+ * they were before Fleet 2.0). Real time, real packets, the app's own keys.
+ *
+ *   host   MULTIPLAYER, the local network, tap the player, INVITE; the fleet
+ *          is deployed for us; a whole match; then REMATCH once the file
+ *          $FLEET_COMPAT_GO exists, and a second whole match
+ *   guest  MULTIPLAYER, the local network, wait for the invitation, ACCEPT;
+ *          the fleet is deployed for us; a whole match
+ *
+ * One line a step on stdout for the script to follow; exit 0 when every step
+ * was reached.
+ */
+
+/* Real time for the session's clock and LVGL's together. */
+static void rt_wait(int ms)
+{
+    int t;
+
+    for (t = 0; t < ms; t += 5) {
+        usleep(5000);
+        lv_tick_inc(5);
+        lv_timer_handler();
+    }
+}
+
+static int rt_until_phase(int phase, int seconds, int *saw_deploy)
+{
+    int i;
+
+    for (i = 0; i < seconds * 10; i++) {
+        if (app->mp && app->mp->ready && app->mp->m.phase >= phase) {
+            return 1;
+        }
+        if (saw_deploy && app->current == FLEET_SCREEN_DEPLOY) {
+            *saw_deploy = 1;
+        }
+        rt_wait(100);
+    }
+    return 0;
+}
+
+/* Play the match in hand to its end with the app's own keys: the first
+ * square not fired at, then FIRE, whenever the turn is ours. */
+static int compat_play(const char *label)
+{
+    const struct fleet_match *m = &app->mp->m;
+    int turns = 0;
+    int i;
+
+    for (i = 0; i < 4000 && m->phase == FLEET_MP_BATTLE; i++) {
+        if (app->current == FLEET_SCREEN_BATTLE && fleet_match_my_turn(m) &&
+            m->pending == FLEET_NO_CELL && mp_our_turn(0) == 0) {
+            turns++;
+        }
+        rt_wait(100);
+    }
+    for (i = 0; i < 600 && m->phase != FLEET_MP_DONE; i++) {
+        rt_wait(100);
+    }
+    rt_wait(FINISH_SETTLE_MS);
+    printf("%s phase=%s outcome=%d verify=%d plies=%d turns=%d reason=%d violations=%u resyncs=%u screen=%d\n",
+           label, fleet_match_phase_name((enum fleet_mp_phase)m->phase), m->outcome, m->verify,
+           m->resolved, turns, m->end_reason, m->stats.violations, m->stats.resyncs, app->current);
+    fflush(stdout);
+    return m->phase == FLEET_MP_DONE && m->verify == FLEET_VERIFY_OK &&
+           (m->outcome == FLEET_OUTCOME_WIN || m->outcome == FLEET_OUTCOME_LOSS) &&
+           m->end_reason == FLEET_END_NONE && m->stats.violations == 0 &&
+           app->current == FLEET_SCREEN_RESULT;
+}
+
+static int compat_step(const char *what, int ok)
+{
+    printf("%s %s\n", ok ? "STEP" : "STUCK", what);
+    fflush(stdout);
+    return ok;
+}
+
+static int test_compat(const char *role)
+{
+    int host = strcmp(role, "host") == 0;
+    int saw_deploy = 0;
+    uint8_t peer[FLEET_KEY_BYTES];
+    uint32_t sid;
+    int i;
+
+    phase = "compat";
+    unsetenv("POCKETFLEET_MP_FAKE");
+    with_screen(NULL);
+    g_stay_home = 1;
+    use_display(POS_ROTATION_270, PANEL_CORNER);
+    app_start();
+    if (!compat_step("multiplayer is available and the network is offered",
+                     app->mp != NULL && app->mp_lan_offered) ||
+        !compat_step("automatic deployment is on, as shipped", app->prefs.auto_deploy == 1)) {
+        return 1;
+    }
+    tap_obj(home_key(HOME_MULTI));
+    rt_wait(300);
+    /* The lobby opens on LoRa, which has no service here; the lobby's own
+     * key moves the session to the local network. */
+    if (app->mp_transport != FLEET_MP_LAN) {
+        tap_obj(kid(kid(lobby_col(1), 3), 1));
+        rt_wait(300);
+    }
+    if (!compat_step("the lobby is on the local network",
+                     app->current == FLEET_SCREEN_LOBBY && app->mp_transport == FLEET_MP_LAN)) {
+        return 1;
+    }
+    if (host) {
+        for (i = 0; i < 300 && !visible(lobby_player_row(0)); i++) {
+            rt_wait(100);
+        }
+        if (!compat_step("the other device is listed", visible(lobby_player_row(0)))) {
+            return 1;
+        }
+        printf("LISTED %s\n", text_of(kid(lobby_player_row(0), 0)));
+        tap_obj(lobby_player_row(0));
+        tap_obj(lobby_act());
+        if (!compat_step("INVITE invited", app->mp->m.phase == FLEET_MP_INVITING)) {
+            return 1;
+        }
+    } else {
+        if (!compat_step("an invitation arrived", rt_until_phase(FLEET_MP_INVITED, 60, NULL) &&
+                                                  app->mp->m.phase == FLEET_MP_INVITED)) {
+            return 1;
+        }
+        rt_wait(3000);
+        if (!compat_step("and waits for the player: nothing accepted it",
+                         app->mp->m.phase == FLEET_MP_INVITED) ||
+            !compat_step("announced once", app->sound.asked[FLEET_CUE_INVITE] == 1)) {
+            return 1;
+        }
+        tap_obj(lobby_act());
+    }
+    if (!compat_step("both in: a battle, the fleet deployed and committed for us",
+                     rt_until_phase(FLEET_MP_BATTLE, 90, &saw_deploy) &&
+                     app->mp->m.phase == FLEET_MP_BATTLE && app->mp->m.committed &&
+                     app->mp->m.have_peer_commit) ||
+        !compat_step("the Deploy screen was never shown", !saw_deploy) ||
+        !compat_step("the board is on screen", app->current == FLEET_SCREEN_BATTLE)) {
+        return 1;
+    }
+    if (!compat_step("match 1 played to its end, their fleet verified", compat_play("MATCH1"))) {
+        return 1;
+    }
+    if (!host) {
+        app_stop();
+        return 0;
+    }
+
+    /* REMATCH, once the script has put a fresh player on the other device. */
+    memcpy(peer, app->mp->m.peer_key, sizeof(peer));
+    sid = app->mp->m.sid;
+    printf("REMATCH-READY\n");
+    fflush(stdout);
+    for (i = 0; i < 600 && getenv("FLEET_COMPAT_GO") && access(getenv("FLEET_COMPAT_GO"), F_OK) != 0; i++) {
+        rt_wait(100);
+    }
+    if (!compat_step("the first key on Result is REMATCH",
+                     strcmp(text_of(kid(kid(result_foot(), 0), 0)), "REMATCH") == 0)) {
+        return 1;
+    }
+    tap_obj(kid(result_foot(), 0));
+    if (!compat_step("REMATCH invited the same identity under a new session",
+                     app->mp->m.phase == FLEET_MP_INVITING &&
+                     memcmp(app->mp->m.peer_key, peer, sizeof(peer)) == 0 &&
+                     app->mp->m.sid != sid && app->mp->m.sid != 0)) {
+        return 1;
+    }
+    saw_deploy = 0;
+    if (!compat_step("accepted there: a second battle, deployed and committed for us",
+                     rt_until_phase(FLEET_MP_BATTLE, 120, &saw_deploy) &&
+                     app->mp->m.phase == FLEET_MP_BATTLE && app->mp->m.committed && !saw_deploy)) {
+        return 1;
+    }
+    if (!compat_step("match 2 played to its end, their fleet verified", compat_play("MATCH2"))) {
+        return 1;
+    }
+    app_stop();
+    return 0;
+}
+
 int main(void)
 {
     lv_indev_t *finger;
@@ -3741,6 +3929,14 @@ int main(void)
     lv_obj_set_pos(g_content, 0, STATUS_H);
     pump(60);
     use_display(POS_ROTATION_0, PANEL_CORNER);
+
+    if (getenv("FLEET_APP_TEST_COMPAT")) {
+        /* One device of tests/fleet_compat_e2e.py, and nothing else. */
+        int rc = test_compat(getenv("FLEET_APP_TEST_COMPAT"));
+
+        printf("fleet_app_test, as a device: %s\n", rc ? "stuck" : "every step reached");
+        return rc;
+    }
 
     /* ---- 1. the rule on its own --------------------------------------- */
 

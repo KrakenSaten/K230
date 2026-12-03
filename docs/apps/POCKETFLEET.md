@@ -8,8 +8,9 @@ everything it says holds for both.
 
 Status: merged, landscape included (DS §28). **Fleet 2.0** - the start
 screen, Quick Play, the sonar-room look, sound and the shorter multiplayer
-journey - is described in the next section; DS §63 (PROPOSED) is its design
-record. The rules, the AI, the save formats and the multiplayer protocol are
+journey - is described in the next section; DS §63 (**ACCEPTED**
+2026-12-03, its motion timings provisionally until seen on a unit) is its
+design record. The rules, the AI, the save formats and the multiplayer protocol are
 what they were.
 
 ## Fleet 2.0
@@ -408,6 +409,7 @@ POCKETFLEET_SCREEN=battle pocketos-shell --open fleet --rotation landscape \
 | `tests/fleet_ai_test` | no-cheat replay, legality, termination, strategy, strength order |
 | `tests/fleet_save_test` | codec round trips, impossible saves, resume equivalence, the file |
 | `tests/fleet_theme_test` | the colour contract above: Fleet's inks, 27 pairs by three modes |
+| `tests/fleet_compat_e2e_test.sh` | not in `make test`: the Fleet 2.0 app against `fleet_lan_player` built from another tree (master), over two real peerds - invitation both ways, automatic deployment, whole matches, REMATCH. Run 2026-12-03 against master `f2343cd9`: 29 checks, no failure |
 | `make fleet-sound-test` | the sound client against the real effects service on ALSA null: started for a cue, a held cue sent when due, dropped at once while the audio is another's, the session and the lock let go when quiet, nothing started while muted, covered or off, recovery after a kill, no child left |
 | `tests/fleet_lint.sh` | the structural rules |
 | `tests/fleet_shell_test.sh` | persistence and pacing in the running shell, and every screen rendered in landscape |

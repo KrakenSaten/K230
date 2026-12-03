@@ -6060,17 +6060,21 @@ pause and the way out - keeps to the safe area. Back leaves it first.
 4. Resume: the folder of the track last played comes back before the
    folder last shown (`docs/apps/RETROAMP.md`, Remembered).
 
-## 63. Amendment AT — Fleet 2.0 [PROPOSED]
+## 63. Amendment AT — Fleet 2.0 [ACCEPTED]
 
-**Proposed 2026-12-03** with the Fleet 2.0 pull request
-(`claude/fleet-2-premium-redesign-cd59f9`). It adds to §28 (Fleet in
-landscape) and §46.4 (Fleet's held type), both of which stand: the two
-shapes, the cell rule, the board's geometry, aim-then-confirm, the four
-nudges and the no-scroll rule of §28.6 are exactly as accepted, and are
-still held by `tests/fleet_app_test.c` and `tests/fleet_lint.sh`. Nothing
-is renumbered. The app is described in `docs/apps/POCKETFLEET.md`, "Fleet
-2.0". The evidence is host evidence only (63.6); nothing here was checked
-on a unit, and the decisions of 63.7 are the product owner's.
+**Accepted by the product owner, 2026-12-03,** with PR 210: all five
+decisions of §63.7, as built. The motion timings of §63.4 are accepted
+**provisionally**, until they have been judged in practice on a unit; the
+other four are accepted outright. The acceptance was given on host evidence
+(§63.6); nothing here has been checked on a unit, and §63.6 lists what the
+hardware pass has to look at.
+
+It adds to §28 (Fleet in landscape) and §46.4 (Fleet's held type), both of
+which stand: the two shapes, the cell rule, the board's geometry,
+aim-then-confirm, the four nudges and the no-scroll rule of §28.6 are
+exactly as accepted, and are still held by `tests/fleet_app_test.c` and
+`tests/fleet_lint.sh`. Nothing is renumbered. The app is described in
+`docs/apps/POCKETFLEET.md`, "Fleet 2.0".
 
 **Why.** Fleet is the one game with working multiplayer and looked like the
 settings page it was built from: panels of text round a grid of squares, a
@@ -6141,8 +6145,9 @@ As §12: never blocking, and absent under reduced motion. One timer a board
 on show (66 ms), none on a board that is not. A shot is a 240 ms flight and
 a 620 ms impact; the opponent's reply is paced 900 ms after it; the last
 shot of a match is seen to land (1250 ms) before Result. Under reduced
-motion every one of these is an instant change of state. The timings are
-host values and are for the owner to judge on a unit (63.6).
+motion every one of these is an instant change of state. These are host
+values, accepted provisionally (63.7, 5): they stand as built until a unit
+has shown whether any of them wants changing.
 
 ### 63.5 Sound
 
@@ -6168,6 +6173,15 @@ On the host only:
   fleet-sound-test` against the real effects service on ALSA null. Counts
   are in the pull request.
 - Pictures of every screen in both orientations: `docs/design/shots/fleet2`.
+- Against an unchanged master peer, over two real `peerd` processes in
+  network namespaces (`tests/fleet_compat_e2e.py`, 2026-12-03, master
+  `f2343cd9`): the Fleet 2.0 app, pressing its own keys, invited master's
+  headless player, deployed and committed automatically, played a whole
+  match, pressed REMATCH and played a second; then was invited by master,
+  accepted and played a third. 29 checks, no failure: every match ended on
+  both sides with one win and one loss, both fleets verified, no violation,
+  no resync, the same number of plies (145, 109, 150). No defect was found
+  and nothing was changed for it.
 
 Not validated, and not to be read as passed:
 
@@ -6177,19 +6191,23 @@ Not validated, and not to be read as passed:
   picture, the service's start time on the unit (a cue is dropped if it
   takes longer than 0.7 s);
 - multiplayer between two units, over LoRa or the local network, with the
-  new flow (the protocol is unchanged and its own tests pass; the screens
-  round it are new);
+  new flow. The host check above is the local network's path with one side
+  a headless player; LoRa (meshcored, the airtime governor's real waits)
+  and two screens were not part of it;
 - Night and Outdoor beyond computed contrast; the cross build.
 
-### 63.7 For the owner to decide
+### 63.7 Decided by the owner (2026-12-03: all five accepted)
 
-1. Fleet with a look of its own, outside the theme (63.2) - as the card
-   table, the Terminal's palettes and RetroAmp have.
-2. The app opens on the start screen, and Command becomes CUSTOM GAME
-   (63.1).
-3. Automatic deployment as the multiplayer default, with the choice on the
-   lobby (63.1; `docs/apps/FLEET_MULTIPLAYER.md`, "Fleet 2.0").
-4. Sound on by default, through the effects service, released between
-   turns (63.5) - and ten more entries in a bank that Relay Nine and
+1. **Accepted.** Fleet has a look of its own, outside the theme (63.2) - as
+   the card table, the Terminal's palettes and RetroAmp have.
+2. **Accepted.** The app opens on the start screen, with QUICK PLAY, and
+   Command is CUSTOM GAME (63.1).
+3. **Accepted.** Automatic deployment is the multiplayer default, with the
+   choice on the lobby (63.1; `docs/apps/FLEET_MULTIPLAYER.md`, "Fleet
+   2.0").
+4. **Accepted.** All ten sound effects, on by default and under the
+   system's volume and mute, through the effects service and released
+   between turns (63.5) - ten more entries in the bank that Relay Nine and
    RotorTerror share.
-5. The timings of 63.4, once seen on a unit.
+5. **Accepted provisionally.** The animations and the timings of 63.4, as
+   built, pending practical evaluation on a unit.
