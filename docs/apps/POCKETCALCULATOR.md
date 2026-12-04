@@ -6,7 +6,10 @@ results. It computes and forgets - nothing is stored, nothing is sent
 anywhere, and there is no clock in it.
 
 Status: **Calculator 2.0** (DS §66, `docs/design/DS-66-CALCULATOR-2.md`,
-PROPOSED) - host and simulator validated, **not yet on a unit**. It adds
+ACCEPTED, final) - host and simulator validated; **installed on Unit A as
+part of the combined build 62eb9531, and the owner's practical evaluation
+accepted (2026-12-04)**, with the hardware checks under Hardware not recorded
+individually. It adds
 percent and a session history to the scope approved for v0.0.10, redraws the
 display and restyles the keypad. The engine's rules for the four operations,
 its precision, its formatting, its errors and the keyboard map are the ones
@@ -468,7 +471,7 @@ SHELL_BIN=~/work/pocketos-build/shell/pocketos-shell bash tests/calculator_shell
 
 ## Hardware
 
-**Calculator 2.0 has not run on a unit.** The calculator it replaces has:
+**Calculator 2.0 is on Unit A** (combined build 62eb9531, 2026-12-04; DS §66.9): the owner accepted the practical evaluation; the 2.0 checks below were not recorded one by one and are not claimed here. The calculator it replaces has:
 the two unit A records below are of that one, and what they established
 about the engine and the keypad's rectangles still stands, because neither
 changed. What they say about the display, the key styles and the `0` key
