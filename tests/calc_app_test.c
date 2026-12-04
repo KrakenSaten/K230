@@ -24,6 +24,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "app.h"
+#include "calc_app.h"
 #include "calc_view.h"
 #include "pocketui.h"
 
@@ -60,6 +61,12 @@
 #define KID_PAD 1
 #define DISPLAY_EXPRESSION 0
 #define DISPLAY_NUMBER 1
+#define DISPLAY_HINT 2
+/* The tape: Clear at its head, then twenty rows, each the expression over its
+ * result. */
+#define DISPLAY_TAPE 3
+#define TAPE_CLEAR 0
+#define TAPE_ROW0 1
 
 extern const struct pocketos_app app_calculator;
 
@@ -95,10 +102,12 @@ void pocketos_shell_set_status_hint(const char *text)
     shell_calls++;
 }
 void pocketos_shell_go_home(void) { shell_calls++; }
+static int g_reduced_motion;
+static int motion_asked;
 int pocketos_shell_reduced_motion(void)
 {
-    shell_calls++;
-    return 0;
+    motion_asked++;
+    return g_reduced_motion;
 }
 int64_t pocketos_shell_system_day(void)
 {
@@ -277,6 +286,31 @@ static lv_obj_t *display_panel(void) { return kid(frame(), KID_DISPLAY); }
 static lv_obj_t *keypad(void) { return kid(frame(), KID_PAD); }
 static lv_obj_t *expression_label(void) { return kid(display_panel(), DISPLAY_EXPRESSION); }
 static lv_obj_t *number_label(void) { return kid(display_panel(), DISPLAY_NUMBER); }
+static lv_obj_t *hint_label(void) { return kid(display_panel(), DISPLAY_HINT); }
+static lv_obj_t *tape(void) { return kid(display_panel(), DISPLAY_TAPE); }
+static lv_obj_t *tape_clear(void) { return kid(tape(), TAPE_CLEAR); }
+static lv_obj_t *tape_row(int i) { return kid(tape(), TAPE_ROW0 + i); }
+
+static int shown(lv_obj_t *obj)
+{
+    for (; obj && obj != app_body; obj = lv_obj_get_parent(obj)) {
+        if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+            return 0;
+        }
+    }
+    return obj != NULL;
+}
+
+/* How many rows of the tape are on show. */
+static int tape_rows(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < 20; i++) {
+        n += shown(tape_row(i));
+    }
+    return n;
+}
 
 static const char *text_of(lv_obj_t *label)
 {
@@ -320,7 +354,7 @@ static lv_obj_t *find_labelled(lv_obj_t *obj, const char *text)
 
 /* The key a finger would press for one character of a script: digits and
  * the point as themselves, + - * / = as the operator keys, c clear,
- * b backspace, n +/-. */
+ * b backspace, n +/-, % percent. */
 static lv_obj_t *key_for(char k)
 {
     char digit[2] = { k, 0 };
@@ -333,6 +367,7 @@ static lv_obj_t *key_for(char k)
     case 'c': label = "C"; break;
     case 'b': label = LV_SYMBOL_BACKSPACE; break;
     case 'n': label = PLUS_MINUS; break;
+    case '%': label = "%"; break;
     default: break;
     }
     return find_labelled(keypad(), label);
@@ -506,7 +541,7 @@ static void check_layout(const char *mode)
 
     lv_obj_update_layout(app_body);
     n = keypad_keys(keys, 32);
-    snprintf(what, sizeof(what), "%s: the keypad has 19 keys", mode);
+    snprintf(what, sizeof(what), "%s: the keypad has 20 keys", mode);
     check(what, n == CALC_PAD_KEYS);
     lv_obj_get_coords(app_body, &body);
     content = body;
@@ -756,7 +791,10 @@ int main(void)
     check_str("it opens on 0", number(), "0");
     check_str("with no expression", expression(), "");
     check("the display is the focused object", pos_input_focused() == display_panel());
-    check("the keypad has 19 keys", keypad_keys(keys, 32) == CALC_PAD_KEYS);
+    check("the keypad has 20 keys", keypad_keys(keys, 32) == CALC_PAD_KEYS && CALC_PAD_KEYS == 20);
+    check("the tape is empty and not shown", calc_app_history_count(app_priv) == 0 && !shown(tape()));
+    check("no error, so no hint", !shown(hint_label()));
+    check("0 is set in the large display numerals", calc_app_numerals(app_priv) == CALC_NUMERALS_LARGE);
     check("it has no tick: there is no clock to follow", app_calculator.tick == NULL);
     check_str("its id", app_calculator.id, "calculator");
     check_str("its name", app_calculator.name, "Calculator");
@@ -824,14 +862,28 @@ int main(void)
         check("= shows its pressed state too", lv_obj_has_state(equals, LV_STATE_PRESSED));
         finger_state = LV_INDEV_STATE_RELEASED;
         pump(60);
-        check("still nothing animating", lv_anim_count_running() == 0);
+        /* The one motion there is: a result arriving (DS 66.5). The number
+         * is the result the moment = lifts; only how it is lit is in flight. */
+        check("= gives the result at once", strcmp(number(), "77") == 0);
+        check("which is still coming up to full", lv_anim_count_running() == 1 &&
+                                                      lv_obj_get_style_opa(number_label(), 0) < LV_OPA_COVER);
+        pump(300);
+        check("and is there, with nothing left animating",
+              lv_anim_count_running() == 0 && lv_obj_get_style_opa(number_label(), 0) == LV_OPA_COVER &&
+                  lv_obj_get_style_opa(expression_label(), 0) == LV_OPA_COVER);
+        g_reduced_motion = 1;
+        tap_keys("c8=");
+        check("with reduced motion a result does not animate at all",
+              strcmp(number(), "8") == 0 && lv_anim_count_running() == 0 &&
+                  lv_obj_get_style_opa(number_label(), 0) == LV_OPA_COVER);
+        g_reduced_motion = 0;
     }
 
-    /* A tap on the display itself changes nothing and keeps the focus. */
+    /* A tap on the number itself changes nothing and keeps the focus. */
     tap_keys("c42");
-    tap_obj(display_panel());
-    check_str("tapping the display changes nothing", number(), "42");
-    check("and keeps the focus there", pos_input_focused() == display_panel());
+    tap_obj(number_label());
+    check_str("tapping the number changes nothing", number(), "42");
+    check("and keeps the focus on the display", pos_input_focused() == display_panel());
 
     /* ---- 3. keys through the stream ------------------------------------- */
 
@@ -883,7 +935,7 @@ int main(void)
     /* Keys the calculator does not know do nothing, and do not move focus. */
     type_keys("c12");
     push_key('a');
-    push_key('%');
+    push_key('&');
     push_key(' ');
     push_key('q');
     push_key(LV_KEY_UP);
@@ -1100,6 +1152,154 @@ int main(void)
     app_stop();
     use_display(POS_ROTATION_0, PANEL_CORNER);
 
+    /* ---- 7a. percent, tapped and typed ----------------------------------- */
+
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+    app_start();
+    tap_keys("200+15%");
+    check_str("the number being typed carries its %", number(), "15%");
+    check_str("and the expression waits for it", expression(), "200 +");
+    check("it is set in the display numerals, % and all", calc_app_numerals(app_priv) != CALC_NUMERALS_TEXT);
+    tap_keys("7");
+    check_str("a digit after % is not typed", number(), "15%");
+    tap_keys("=");
+    check_str("200 + 15 % is 230", number(), "230");
+    check_str("and the line above still says what was asked", expression(), "200 + 15% =");
+    tap_keys("c200-15%=");
+    check_str("200 - 15 % is 170", number(), "170");
+    tap_keys("c200*15%=");
+    check_str("200 x 15 % is 30", number(), "30");
+    tap_keys("c200/25%=");
+    check_str("200 / 25 % is 800", number(), "800");
+    tap_keys("c50%=");
+    check_str("50 % alone is 0.5", number(), "0.5");
+    type_keys("c80+12.5%\n");
+    check_str("typed, the same key: 80 + 12.5 % is 90", number(), "90");
+    check_str("with the same line above", expression(), "80 + 12.5% =");
+    tap_keys("c12%b");
+    check_str("backspace takes the % off", number(), "12");
+    tap_keys("3=");
+    check_str("and the number can be typed on", number(), "123");
+    app_stop();
+
+    /* ---- 7b. the tape: history, reuse and clear -------------------------- */
+
+    app_start();
+    tap_keys("6*7=");
+    check("a result is kept", calc_app_history_count(app_priv) == 1);
+    check("but not shown twice: the two lines still say it", tape_rows() == 0 && !shown(tape()));
+    tap_keys("5+5");
+    check("once the lines move on, it is on the tape", tape_rows() == 1 && shown(tape()));
+    check_str("with what was asked", text_of(kid(tape_row(0), 0)), "6 " TIMES " 7 =");
+    check_str("and what it came to", text_of(kid(tape_row(0), 1)), "42");
+    tap_keys("=");
+    tap_keys("8/0=");
+    check("an error is not a result: the tape keeps two", calc_app_history_count(app_priv) == 2 && tape_rows() == 2);
+    check("the error says how to leave it", shown(hint_label()));
+    check("in words, in the label's own type", calc_app_numerals(app_priv) == CALC_NUMERALS_TEXT &&
+                                                    strcmp(number(), CALC_TEXT_DIVIDE_BY_ZERO) == 0);
+    check("and in the error role's colour",
+          lv_color_eq(lv_obj_get_style_text_color(number_label(), 0), pos_theme_color(POS_COLOR_STATUS_ERROR)));
+    tap_keys("c");
+    check("C leaves the error, and the hint goes", !shown(hint_label()) && strcmp(number(), "0") == 0);
+    check("the number is the primary ink again",
+          lv_color_eq(lv_obj_get_style_text_color(number_label(), 0), pos_theme_color(POS_COLOR_TEXT_PRIMARY)));
+
+    /* Reuse: a row is a key, and its result comes back as the number being
+     * entered - wherever a typed number would go. */
+    {
+        lv_area_t a;
+
+        get_area(tape_row(0), &a);
+        check("a row of the tape is a finger's height and the display's width",
+              lv_area_get_height(&a) >= POCKETUI_TOUCH_MIN &&
+                  lv_area_get_width(&a) == lv_obj_get_content_width(display_panel()));
+        get_area(tape_clear(), &a);
+        check("and so is Clear", lv_area_get_height(&a) >= POCKETUI_TOUCH_MIN);
+    }
+    tap_obj(tape_row(0));
+    check_str("a tap on a row brings its result back", number(), "42");
+    check_str("as a number being entered, with nothing above it", expression(), "");
+    check("and the focus stays on the display", pos_input_focused() == display_panel());
+    tap_keys("+");
+    tap_obj(tape_row(1));
+    check_str("after an operator it is the next operand", number(), "10");
+    check_str("of the expression in hand", expression(), "42 +");
+    tap_keys("=");
+    check_str("42 + 10", number(), "52");
+    check_str("written as it was asked", expression(), "42 + 10 =");
+    tap_obj(tape_row(0));
+    tap_keys("7");
+    check_str("a digit replaces a number brought back", number(), "7");
+    tap_obj(tape_row(0));
+    type_keys("\b");
+    check_str("and backspace removes it whole", number(), "0");
+    tap_obj(tape_row(1));
+    tap_keys("%");
+    check_str("% on a number brought back converts it at once", number(), "0.1");
+
+    /* Bounded: twenty, and the oldest gives way. */
+    tap_keys("c");
+    for (i = 0; i < 25; i++) {
+        tap_keys("1+1=");
+    }
+    check("the tape holds twenty and no more", calc_app_history_count(app_priv) == 20);
+    tap_keys("c");
+    check("all twenty on show, and the oldest - 6 x 7 - gone",
+          tape_rows() == 20 && strcmp(text_of(kid(tape_row(0), 1)), "42") != 0);
+    check("the newest is the one in view, beside the number",
+          lv_obj_get_scroll_bottom(tape()) <= 0 && lv_obj_get_scroll_top(tape()) > 0);
+
+    /* Clear history: at the head of the tape. */
+    tap_keys("9*9=");
+    lv_obj_scroll_to_view(tape_clear(), LV_ANIM_OFF);
+    tap_obj(tape_clear());
+    check("Clear history forgets it all", calc_app_history_count(app_priv) == 0 && !shown(tape()));
+    check_str("and leaves the calculation in hand alone", number(), "81");
+    check_str("with its line", expression(), "9 " TIMES " 9 =");
+    check("and the focus where it was", pos_input_focused() == display_panel());
+    app_stop();
+
+    /* ---- 7c. the display numerals ---------------------------------------- */
+
+    app_start();
+    tap_keys("1234567");
+    check("seven digits are set large", calc_app_numerals(app_priv) == CALC_NUMERALS_LARGE);
+    check_str("the label holds the number as typed, ungrouped", number(), "1234567");
+    check("and draws none of it itself", lv_obj_get_style_text_opa(number_label(), 0) == LV_OPA_TRANSP);
+    tap_keys("89");
+    check("nine digits step down to the small numerals", calc_app_numerals(app_priv) == CALC_NUMERALS_SMALL);
+    tap_keys("012");
+    check("and twelve still fit them", calc_app_numerals(app_priv) == CALC_NUMERALS_SMALL);
+    tap_keys("c0.123456789012n");
+    check_str("the longest entry there is", number(), "-0.123456789012");
+    check("falls back to the label's own type", calc_app_numerals(app_priv) == CALC_NUMERALS_TEXT &&
+                                                    lv_obj_get_style_text_opa(number_label(), 0) == LV_OPA_COVER);
+    check("which fits its line, as it always did", label_fits(number_label()));
+    tap_keys("c123456789012*999999999999=");
+    check("a result with an exponent is the label's too", strchr(number(), 'e') != NULL &&
+                                                              calc_app_numerals(app_priv) == CALC_NUMERALS_TEXT &&
+                                                              label_fits(number_label()));
+    tap_keys("c0.5n");
+    check_str("a negative fraction", number(), "-0.5");
+    check("is set large, minus and point and all", calc_app_numerals(app_priv) == CALC_NUMERALS_LARGE);
+    {
+        lv_area_t n;
+        lv_area_t d;
+
+        get_area(number_label(), &n);
+        get_area(display_panel(), &d);
+        check("the number's line is 112 px, at the foot of the display, whatever is in it",
+              lv_area_get_height(&n) == 112 && d.y2 - n.y2 <= 6 && n.x1 == d.x1 && n.x2 == d.x2);
+    }
+    use_display(POS_ROTATION_270, PANEL_CORNER);
+    tap_keys("c123456789");
+    check("turned to landscape, the wider line sets nine digits large",
+          calc_app_numerals(app_priv) == CALC_NUMERALS_LARGE);
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+    check("and turned back they are small again", calc_app_numerals(app_priv) == CALC_NUMERALS_SMALL);
+    app_stop();
+
     /* ---- 8. opened and closed ------------------------------------------- */
 
     check("closing leaves nothing behind", lv_obj_get_child_count(g_content) == 0u);
@@ -1116,6 +1316,7 @@ int main(void)
     app_start();
     check_str("a fresh open remembers nothing", number(), "0");
     check_str("of any expression", expression(), "");
+    check("nor of any history", calc_app_history_count(app_priv) == 0);
     check("and takes the focus again", pos_input_focused() == display_panel());
     type_keys("6*7\n");
     check_str("and takes keys", number(), "42");
@@ -1126,6 +1327,7 @@ int main(void)
     check("no keyboard was asked for or dismissed", keyboard_requests == 0);
     check("no shell service was called: no clock, no radio, no status hint",
           shell_calls == 0);
+    check("but one: whether motion is reduced, asked when a result arrives", motion_asked > 0);
     check("nothing was written to the state directory", dir_is_empty(state_dir));
     check("nor the config directory", dir_is_empty(config_dir));
     check("nor the runtime directory", dir_is_empty(runtime_dir));

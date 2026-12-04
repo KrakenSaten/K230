@@ -29,7 +29,7 @@ check "the shell knows about Calculator" \
     "$(grep -q 'extern const struct pocketos_app app_calculator;' ui/shell/shell.c && echo 1 || echo 0)"
 check "it is on the launcher, after Calendar" \
     "$(grep -q '&app_calendar, &app_calculator' ui/shell/shell.c && echo 1 || echo 0)"
-for src in calc_app.c calc_engine.c calc_view.c; do
+for src in calc_app.c calc_engine.c calc_view.c calc_history.c; do
     check "the shell builds $src" \
         "$(grep -q "apps/calculator/$src" ui/shell/CMakeLists.txt && echo 1 || echo 0)"
 done
@@ -70,7 +70,8 @@ check "the launcher holds every app in its groups" \
     "$(grep -q 'launcher: 2 group(s), 27 app(s), portrait' "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
 check "the shell did not call it unknown" \
     "$(grep -q 'unknown app calculator' "$LOGD/out" "$LOGD/shell.log" 2>/dev/null && echo 0 || echo 1)"
-# A calculation is not kept, so opening and leaving must write nothing at all.
+# A calculation is not kept - nor is its history, which is memory only (DS
+# 66) - so opening and leaving must write nothing at all.
 check "opening Calculator writes nothing to the store" \
     "$([ -z "$(ls -A "$STATE" 2>/dev/null)" ] && echo 1 || echo 0)"
 rm -rf "$RUN" "$LOGD" "$CFG" "$STATE"
