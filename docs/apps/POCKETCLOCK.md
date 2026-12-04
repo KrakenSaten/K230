@@ -4,7 +4,14 @@ The time, an alarm, a stopwatch and a timer. A small system utility, not a
 calendar: it has no events, no recurrence rules beyond "daily" and
 "weekdays", and no notion of a date you can schedule something on.
 
-Status: **v0.0.8. Validated on unit A, 2026-09-11, in the release image
+Status: **Clock 2.0** (DS §67, `docs/design/DS-67-CLOCK-2.md`, PROPOSED):
+six drawn clock faces, a redesigned alarm list and alert, audible alarms and
+timer alerts through the existing effects service, a chronograph dial and a
+countdown ring - host and simulator validated, **not yet on a unit, and no
+sound has been heard from a speaker** (Hardware, below). The scheduling,
+storage, runtime and restart handoff below are unchanged.
+
+Before 2.0: **v0.0.8. Validated on unit A, 2026-09-11, in the release image
 (build `03851f5`).** The landscape layout (below) is on branch
 `feature/clock-landscape`: **validated on unit A, 2026-09-17, build
 `8aec2bc`**, and accepted with DS §26 (`docs/hardware/CLOCK_LANDSCAPE_GATE.md`).
@@ -16,19 +23,129 @@ The restart handoff (Storage, below) is on branch
 
 Four panes behind four tabs, on one screen.
 
-- **Clock.** The local time, large, with the date under it. When the board
-  does not know what time it is, this says so instead (below).
+- **Clock.** The local time on one of six drawn faces (Clock 2.0, below). A
+  tap on the face is the next one, a swipe goes either way, and the choice
+  is kept. When the board does not know what time it is, every face shows
+  the same dashes and no hand, and the explanation is under it (below).
 - **Alarm.** Up to eight alarms. Each has a time, a repeat (Once, Daily,
-  Weekdays) and an optional label. A tap on the row switches one on or off;
-  the trailing button deletes it, after a confirmation. They ring whether or
-  not this app is open - see below.
-- **Watch.** A stopwatch with laps, to hundredths of a second.
-- **Timer.** A countdown set in minutes and seconds, up to 99:59.
+  Weekdays) and an optional label. A tap on the row or its switch turns one
+  on or off; the pencil opens it to be changed or deleted - deleting after a
+  confirmation. Under the list: when the next one rings, and the sound alarms
+  play. They ring whether or not this app is open - see below.
+- **Watch.** A stopwatch with laps, to hundredths of a second, under a
+  chronograph dial.
+- **Timer.** A countdown set in minutes and seconds, up to 99:59, or by one
+  of six presets, inside a ring that runs down.
 
 When something goes off, the whole panel becomes the alert - over whatever
 was on screen, app or launcher - showing what is ringing, which alarm it
 was, and Stop, with Snooze beside it for an alarm. That alert belongs to the
 shell, not to this app.
+
+## Clock 2.0
+
+DS §67 is the normative version. In the active theme's tokens throughout:
+Standard, Night and Outdoor, every theme, and the text size, apply.
+
+### The faces
+
+Drawn natively and procedurally - lines, arcs, rectangles and the product's
+own type; no image, no canvas buffer - by one object each
+(`apps/clock/clock_draw.c`), from the arithmetic in `apps/clock/clock_face.c`
+on the shell's reading. A face is told what to show on each refresh and
+draws again only when that has changed: once a second, once a minute for the
+bedside face.
+
+| Face | What it is |
+| --- | --- |
+| **Minimal** | The time in the 96 px display numerals, a hairline under it that fills with the minute's seconds, the date |
+| **Precision** | An analog dial: sixty marks, the quarters heavier and numbered, a date window, hour and minute hands and a seconds hand in the accent that steps once a second |
+| **Chrono** | A chronograph: a numbered minute bezel, running seconds at nine, a 24-hour sub-dial at three, a date window, no seconds hand on the main dial |
+| **Retro** | Seven-segment digits with their unlit segments faintly drawn, small seconds, the week along the top with today lit |
+| **Instrument** | Three concentric gauges - seconds, minutes, hours - with the time in their middle |
+| **Bedside** | The largest digits the room allows, in the secondary ink, no seconds, and the next alarm under them |
+
+In landscape the three dials move left and the time, the date and the next
+alarm are written out beside them. Hands are where the reading puts them;
+nothing is counted in frames. Clock does not change sleep, the screen
+timeout or anything always-on: a face is shown while Clock is.
+
+### Alarms
+
+- **The list** is on the bare ground: each alarm's time in 40 px display
+  type, its repeat and label under it, a switch beside the word On or Off
+  (shape and word, not colour alone), and a pencil. A switched-off alarm's
+  time is muted.
+- **Next:** "Today 18:30 - in 8 h 30 min", "Mon 07:00 - in 71 h", "Snoozed -
+  in 4 min", worked out by the engine's own rules - and nothing at all while
+  the time is not set, because then no alarm can ring.
+  `tests/clock_face_test.c` steps the engine minute by minute from 34
+  starting moments and checks the alarm it rings, and when, is the one that
+  was said.
+- **Editing** an alarm is the add form, filled in, with Save and Delete.
+  `clock_alarm_update()` sets it anew by the same rule as adding one: a time
+  already gone by today means the next occurrence, a snooze is dropped, and
+  if it was ringing it stops. Delete still asks first.
+- **Sound**: a tap is the next of four sounds (Chime, Beacon, Wood, Pulse),
+  played once so it is heard. The choice is kept. Under it, what is true of
+  the sound right now (Sound, below).
+
+### The alert
+
+The shell's alert (`ui/shell/shell_alarm.c`) is redrawn: rings that pulse
+round a bell (still under reduced motion), "Alarm" or "Timer finished", the
+alarm's time or the timer's length in 96 px numerals, the label, a line
+saying whether it is sounding, and Stop and Snooze at 96 px (72 in
+landscape, where the rings give way). Its ownership, focus group, keyboard
+suppression and lifecycle are unchanged.
+
+### Sound
+
+The alert sounds through the existing effects service (`pos-audio-effects`,
+ADR-014): six original single notes appended to the shared bank (ids 37-42,
+ids 0-36 untouched), played in patterns (`apps/clock/clock_chime.c`) by a
+managed lifecycle (`apps/clock/clock_alert_sound.c`) that the shell owns:
+
+- **begin** when the alert shows, **end** on Stop, Snooze, or the alarm
+  being switched off; the session is released at once.
+- **Repeats until acknowledged**, one session for the whole ring (each
+  pattern's period is under the client's 2.5 s idle release).
+- **Muted** (system volume 0 or mute): nothing is started. Unmuted while
+  ringing: it starts.
+- **Volume** turned while ringing: a new session at the new volume.
+- **Audio in use** by someone else: silent, said on the alert, nothing
+  taken; asked again every 1.5 s, so it is heard soon after the audio comes
+  free. No preemption, no mute override.
+- **Service killed**: replaced, with its route recovery.
+- **No service on the build** (the simulator): the alert says "No sound here
+  - screen only" and holds nothing.
+- It is called **"Sounding" only once the service has answered READY**.
+- The platform's volume, peak ceiling and audio lock are the service's, as
+  for every other client. No new daemon.
+- With nothing ringing, nothing is held: no process, no descriptor, no lock,
+  no timer.
+
+Alarms ring with Clock closed (the shell owns them) and never with the device
+off. The board has no battery-backed clock: alarms cannot ring until the time
+is set, and the app says so.
+
+### Stopwatch and timer
+
+- **Stopwatch:** a dial whose hand turns once a minute, the minutes as a
+  small gauge in its middle, each lap marked on the rim, the running time
+  under it; laps as "Lap 3  +00:02.29  00:05.13", the quickest in the accent
+  and the slowest muted once there are three. The hand is the engine's
+  monotonic elapsed time, the same number as the digits.
+- **Timer:** a ring of what is left, running down to twelve, whole and in the
+  ok colour when it has ended; presets 1, 3, 5, 10, 15 and 30 minutes; Start,
+  Pause, **Resume** and Cancel.
+
+### Preferences
+
+The face and the sound are kept in `prefs.conf` beside `clock.conf`
+(`pocketclock-prefs 1`, `face <id>`, `sound <id>`): names, not numbers, a name
+not known is the default, written atomically and only on a change.
+`clock.conf` is exactly as before.
 
 ## Portrait and landscape
 
@@ -170,16 +287,20 @@ attention, and to classify it rather than assume it.
 | Whether that audio path works | Nobody knows. It has never been opened, no ALSA device has been confirmed on the running image, and this milestone did not try | UNRESOLVED |
 | MAX98357A amplifier | **Not on the main board**; it is on the nRF52840 base board. *Corrected 2026-09-13:* a second unit was opened and has that board, the amplifier and a built-in speaker (docs/hardware/AUDIO_HARDWARE_MAP_2026-09-13.md). Unit A is the same hardware (owner); the earlier "not connected" reading scanned the wrong I2C bus. PocketClock still makes no sound | DOCUMENTED (main board); PHYSICALLY CONFIRMED (second unit, identical per owner) |
 
-So the alert PocketClock ships is the screen, and the app says so on the
-Alarm pane and again on the ringing screen: *"This board has no buzzer and no
-vibration motor, so an alert appears on screen and makes no sound."* Driving
-the headphone jack for an alarm nobody has plugged headphones into would be
-inventing an alert, not providing one.
+Until Clock 2.0 the alert was the screen alone. It now also sounds, through
+the speaker path the audio service already drives for the games (the
+amplifier and speaker on the base board, DOCUMENTED and PHYSICALLY CONFIRMED
+above) - not by opening anything itself. **That a Clock alarm is audible on a
+unit is ASSUMED, not VERIFIED:** the host tests prove the lifecycle against
+the real service on ALSA's null device; no speaker has played these notes.
+The alert and the Alarm pane say what is true at the moment - "Sounding",
+"Muted - no sound", "Audio in use - no sound", "No sound here - screen only"
+- rather than promising a noise.
 
-`apps/clock/clock_alert.[ch]` is the seam. It declares which channels exist
-(`CLOCK_ALERT_VISUAL` and nothing else, today) and forwards begin and end to
-a backend. When the audio path is brought up, it becomes a backend registered
-there and nothing in the engine, the store or the views changes.
+`apps/clock/clock_alert.[ch]` is the seam. Its built-in backend is still the
+screen alone (what a test or a build without the shell gets); the shell
+registers one with sound, and nothing in the engine, the store or the
+scheduling changed.
 `tests/clock_lint.sh` fails the build if anything under `apps/clock/` opens an
 audio, GPIO or PWM device, and `tests/clock_engine_test.c` checks that the
 shipped backend claims no sound and no haptics.
@@ -356,7 +477,9 @@ ring 0 -1
 | `tests/clock_handoff_test.c` | 212 checks: the restart handoff’s rules and codec with both clocks injected — a running and a paused stopwatch and its full lap list, a running and a paused countdown, a countdown that ended during the restart coming back expired and ringing on the first step, a snooze and one that came due in the gap, a ringing alarm, "already rung today" surviving so an alarm neither rings twice nor is swallowed by the restart minute, a wall clock corrected forwards or unset across the restart behaving as it does with no restart at all, an idle clock writing nothing and clearing a stale handoff, forty-two kinds of file this reader refuses, states below the bottom of a range as well as above the top, a temporary left by an interrupted write being beside the point, a clock.conf written before any of this existed still loading, the two files staying in their two directories, and six hundred steps writing nothing |
 | `tests/clock_restart_test.c` | 98 checks across 8 real `execv` boundaries: each scenario sets state up in one process image and checks it in the next, which has never seen the first — a running stopwatch whose elapsed time counts the exec in and whose start instant has not moved, a paused one that has not moved at all, a running countdown against the same deadline, one that expired during the replacement, a snooze due at the instant it was due (with the alarms as the control, out of the settings file unchanged), an alarm still ringing, an idle clock that hands nothing on, and a damaged handoff that is refused and removed |
 | `tests/clock_app_test.c` | 778 checks: the app under a real LVGL pointer and the real touch keyboard, against a real store, hosted as the shell hosts it on the reference panel — tabs, adding an alarm by tapping the steppers and typing its label, toggling, switching an alarm back on after its time without it ringing, the delete confirmation, persistence across both closing the app and restarting the shell, the stopwatch, the timer, and the shell alert firing with the app shut, over the app, and for a countdown. Then the layout: portrait pinned to its previous places with square and 30 px corners; every screen (the face with and without a time, eight alarms with long labels, laps, a running countdown, the form with the keyboard down and up and a label refused, the confirmation) in portrait and landscape, rounded and square corners, Normal and Outdoor, each checked for its shape, every target at least 64 x 56 and on no other, every target scrollable wholly into view inside the body and the safe area, every label laid out whole, and the body never scrolled; a drag from the gap between two items; the width floor at 1075 and 1076 px and a wide body taller than it is wide; and the display turned under the open app with the stopwatch running, a countdown running, a half-made alarm with the keyboard up, a confirmation open and a list scrolled - nothing lost, nothing made twice, nothing written |
-| `tests/clock_lint.sh` | 47 checks: the layering above, one stepper, the atomic write, no keyboard of its own, no invented hardware, no calendar machinery, and the layout rules - shaped from the body and never the orientation, built once and only shaped after, one frame shaped again on a size change and unhooked on the way out, the corner clearance read from the display geometry, and the portrait-wide floor |
+| `tests/clock_face_test.c` (2.0) | 87 checks: hand angles and tips round the circle, seven-segment digits, gauges, the stopwatch hand, face ids, and the next alarm - weekdays, snoozes, switched off, no time set - held to the engine stepped minute by minute |
+| `make clock-sound-test` (2.0) | `clock_chime_test` 57 checks: the four sounds and the timer's, only Clock's notes, under the idle release, and which notes are due when - once each, never a burst after a delay. `clock_alert_sound_test` 73 checks against the real `pos-audio-effects` on ALSA null: nothing held until a ring, one service, notes turn after turn, Stop prompt and the lock free, idempotent begin and end, muted before and during, volume turned, another owner holding the audio and then letting go, the service killed mid-ring, a preview, six rounds leaving no child or descriptor, no service at all |
+| `tests/clock_lint.sh` | 58 checks (11 new in 2.0: the sound through the shared client only, released on end, called sounding only when ready, nothing while muted, the shell owning it at the effective volume, its timer only while needed, no clock read by a face or a sound, preferences never written by the refresh) and before them: the layering above, one stepper, the atomic write, no keyboard of its own, no invented hardware, no calendar machinery, and the layout rules - shaped from the body and never the orientation, built once and only shaped after, one frame shaped again on a size change and unhooked on the way out, the corner clearance read from the display geometry, and the portrait-wide floor |
 | `tests/clock_shell_test.sh` | 27 checks: the shell starts and steps the runtime, builds exactly one alert, no app builds another, PocketClock has no ringing screen left, and the status bar uses the validity rule instead of formatting the time itself; then two real shells in a row, the first handing its clock runtime on and the second taking it, with the handoff in the runtime directory and the alarms untouched in the state one — and a shell with nothing to hand on leaving neither a file nor a line in the log |
 
 **Nothing in the engine tests sleeps.** Both clocks are handed in as numbers,
@@ -366,6 +489,22 @@ milliseconds `clock_app_test.c` spends proving a running stopwatch moves,
 because that one reads the real monotonic clock.
 
 ## Hardware
+
+**Clock 2.0 has not run on a unit.** What only a unit can settle, none of it
+done:
+
+- **Whether an alarm is heard.** The notes through the base board's speaker,
+  at the platform's volume and ceiling; that they carry across a room; that
+  Stop silences them promptly; that a muted unit is silent; that a playing
+  RetroAmp or a recorder keeps the audio and the alert says so.
+- The alert sound with the screen asleep, and an alarm over the lock screen.
+- The six faces on the AMOLED panel in Normal, Night and Outdoor, the bedside
+  face in a dark room, and the redraw cost of a face once a second.
+- The face swipe and tap, the switches and pencils, and the 96 px alert keys
+  under a thumb.
+- `prefs.conf` surviving a reboot on the device.
+
+Before 2.0:
 
 **Validated on unit A, 2026-09-11**, from the flashed v0.0.8 release image,
 build `03851f5` (`docs/hardware/V0.0.8_RELEASE_SMOKE.md`, sections 2 and 3).
