@@ -4,11 +4,14 @@ The time, an alarm, a stopwatch and a timer. A small system utility, not a
 calendar: it has no events, no recurrence rules beyond "daily" and
 "weekdays", and no notion of a date you can schedule something on.
 
-Status: **Clock 2.0** (DS §67, `docs/design/DS-67-CLOCK-2.md`, PROPOSED):
+Status: **Clock 2.0** (DS §67, `docs/design/DS-67-CLOCK-2.md`, ACCEPTED, final):
 six drawn clock faces, a redesigned alarm list and alert, audible alarms and
 timer alerts through the existing effects service, a chronograph dial and a
-countdown ring - host and simulator validated, **not yet on a unit, and no
-sound has been heard from a speaker** (Hardware, below). The scheduling,
+countdown ring - host and simulator validated; **installed on Unit A as part
+of the combined build 62eb9531, and the owner's practical evaluation accepted
+(2026-12-04)**, with the hardware checks under Hardware not recorded
+individually. **Audible alarms are not verified:** no alarm or countdown was
+rung, and no note heard from the speaker, on the unit (DS §67.9). The scheduling,
 storage, runtime and restart handoff below are unchanged.
 
 Before 2.0: **v0.0.8. Validated on unit A, 2026-09-11, in the release image
@@ -490,7 +493,7 @@ because that one reads the real monotonic clock.
 
 ## Hardware
 
-**Clock 2.0 has not run on a unit.** What only a unit can settle, none of it
+**Clock 2.0 is on Unit A** (combined build 62eb9531, 2026-12-04; DS §67.9): the owner accepted the practical evaluation; the checks below were not recorded one by one and are not claimed here, and **whether an alarm is heard is unverified**. What only a unit can settle, none of it
 done:
 
 - **Whether an alarm is heard.** The notes through the base board's speaker,
