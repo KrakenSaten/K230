@@ -4,7 +4,10 @@ A month, and which day it is. A calendar, not a scheduler: it has no events,
 no reminders, no recurrence and nothing to sync, and it stores nothing at all.
 
 Status: **Calendar 2.0** (DS §65, `docs/design/DS-65-CALENDAR-2.md`,
-PROPOSED) - host and simulator validated, **not yet on a unit**. It replaces
+ACCEPTED, final) - host and simulator validated; **installed on Unit A as
+part of the combined build 62eb9531, and the owner's practical evaluation
+accepted (2026-12-04)**, with the hardware checks under Hardware not recorded
+individually. It replaces
 the look and the layout of the calendar shipped in v0.0.9 to v0.5.0; the date
 arithmetic, the rule about an unset clock and the scope are the ones that
 shipped, unchanged. What a unit still has to settle is under Hardware.

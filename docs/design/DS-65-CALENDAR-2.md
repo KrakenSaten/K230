@@ -1,7 +1,7 @@
-# DS §65. Amendment AV — Calendar 2.0 [ACCEPTED]
+# DS §65. Amendment AV — Calendar 2.0 [ACCEPTED — final]
 
 
-**Accepted 2026-12-04** by the product owner: every decision in this section. Visual quality, motion timing are accepted provisionally, pending evaluation on Unit A, where the combined build 62eb9531 (this PR with its two companions, on master d85e058f) is installed for that purpose. This file is folded into POCKETOS-DS-v0.1.md once the three PRs are merged.
+**Accepted 2026-12-04, and final the same day.** The product owner accepted every decision in this section, first with visual quality, motion timing provisional pending Unit A. The combined build 62eb9531 (this section's pull request with its two companions, on master d85e058f) was installed on Unit A, and the owner then accepted the practical evaluation of Calendar, Calculator and Clock, which makes the provisional points final. What that evaluation did and did not cover is 65.9.
 
 Section 65 of the Doors Design System (`POCKETOS-DS-v0.1.md`), kept in a
 file of its own. It is one of three amendments proposed together - Calendar
@@ -119,7 +119,7 @@ threshold on the real touch controller; the page turn's frame rate and cost;
 legibility of the muted days, the band and the mono-14 week numbers on the
 AMOLED panel in all three modes.
 
-## 65.7 For the owner to decide
+## 65.7 Decided by the owner (2026-12-04: all accepted)
 
 1. **Week numbers cost 6 px of cell width** (72 -> 66-67 px in portrait, in
    exchange for 92 px of height). Accept, or drop the gutter in portrait.
@@ -128,3 +128,22 @@ AMOLED panel in all three modes.
 3. **One animation in an app that had none**, with reduced motion honoured.
 4. **Amendments in files of their own** for this batch of three (above), to
    be folded into the main document after merge.
+
+## 65.9 Unit A (2026-12-04)
+
+Installed on Unit A as part of the combined build 62eb9531 (doors-shell
+9fd2cd11..., pos-audio-effects a461d264..., Doors 0.5.0 SDK sysroot), replacing
+889665cb, with a rollback in /root/rollback-utilities2 (not run). Unit B was not
+changed.
+
+- **Done by this project, recorded:** installation with checksums verified;
+  a startup smoke test in which Calendar, Calculator and Clock - and Radar,
+  Fleet, RetroAmp, WAVE, Terminal, RIFT and PacketShark - opened with no new
+  shell errors and no helper left running; the effects service starting;
+  captures of the three apps on the panel matching the simulator.
+- **Done by the owner:** a practical evaluation of Calendar, Calculator and
+  Clock on the unit, accepted. Its individual checks were not recorded item by
+  item, so none of the hardware checks listed in the app document is claimed
+  here as passed on its own.
+- **Not done:** the full `make test`; frame rate, CPU and redraw-cost
+  measurements; Unit B.
