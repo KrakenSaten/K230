@@ -65,7 +65,7 @@ static const struct mapping mapped[] = {
     { CALC_KEY_BACKSPACE, CALC_ACT_BACKSPACE, "Backspace" },
     { CALC_KEY_ESC, CALC_ACT_CLEAR, "Esc" }, { 'c', CALC_ACT_CLEAR, "c" },
     { 'C', CALC_ACT_CLEAR, "C" },           { 'n', CALC_ACT_NEGATE, "n" },
-    { 'N', CALC_ACT_NEGATE, "N" },
+    { 'N', CALC_ACT_NEGATE, "N" },           { '%', CALC_ACT_PERCENT, "%" },
 };
 #define MAPPED_COUNT (sizeof(mapped) / sizeof(mapped[0]))
 
@@ -90,7 +90,7 @@ static void test_key_map(void)
     int actions_reached[CALC_ACT_COUNT];
 
     memset(actions_reached, 0, sizeof(actions_reached));
-    check("26 keys are mapped", MAPPED_COUNT == 26);
+    check("27 keys are mapped", MAPPED_COUNT == 27);
     for (i = 0; i < MAPPED_COUNT; i++) {
         enum calc_action got = calc_view_action_for_key(mapped[i].key);
 
@@ -107,7 +107,7 @@ static void test_key_map(void)
     }
 
     /* Every other 7-bit key does nothing, which includes the letters, the
-     * space, %, the arrows, Tab (LV_KEY_NEXT) and Delete. */
+     * space, &, the arrows, Tab (LV_KEY_NEXT) and Delete. */
     for (k = 0; k < 0x80; k++) {
         if (!is_mapped(k) && calc_view_action_for_key(k) != CALC_ACT_NONE) {
             unmapped_hits++;
@@ -115,7 +115,8 @@ static void test_key_map(void)
         }
     }
     check("no unmapped 7-bit key does anything", unmapped_hits == 0);
-    check("% is not a key: there is no percent", calc_view_action_for_key('%') == CALC_ACT_NONE);
+    check("% is the percent key (Calculator 2.0)", calc_view_action_for_key('%') == CALC_ACT_PERCENT);
+    check("& is not a key", calc_view_action_for_key('&') == CALC_ACT_NONE);
     check("nor is a space", calc_view_action_for_key(' ') == CALC_ACT_NONE);
     check("nor carriage return", calc_view_action_for_key('\r') == CALC_ACT_NONE);
     check("LV_KEY_UP does nothing", calc_view_action_for_key(17) == CALC_ACT_NONE);
@@ -201,7 +202,9 @@ static void test_display(void)
     keys_show("5/0=", CALC_TEXT_DIVIDE_BY_ZERO, "5 " DIVIDE " 0 =");
     keys_show("5/0=\x1b", "0", "");
     keys_show("2+2=n", "-4", "");
-    keys_show("2 + 2 %=", "4", "2 + 2 =");
+    keys_show("2 + 2 &=", "4", "2 + 2 =");
+    /* % is a key since Calculator 2.0: 2 % of 2 more is 2.04. */
+    keys_show("2 + 2 %=", "2.04", "2 + 2% =");
     keys_show("hello", "0", "");
     keys_show("1a2b3", "123", "");
 
@@ -241,6 +244,71 @@ static void test_display(void)
     eq_str("subtract glyph is U+2212", calc_view_operator_glyph(CALC_OP_SUB), MINUS);
     eq_str("multiply glyph is U+00D7", calc_view_operator_glyph(CALC_OP_MUL), TIMES);
     eq_str("divide glyph is U+00F7", calc_view_operator_glyph(CALC_OP_DIV), DIVIDE);
+}
+
+/* ---- the number, glyph by glyph ---------------------------------------- */
+
+/* The number as the display numerals would set it, with a space where the
+ * thousands part: what calc_view_number_glyphs says, written out. "" when it
+ * says the text is not a plain number. */
+static const char *grouped(const char *text)
+{
+    static char buf[64];
+    struct calc_glyph g[CALC_GLYPHS_MAX];
+    int n = calc_view_number_glyphs(text, g);
+    size_t pos = 0;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        if (g[i].group_before) {
+            buf[pos++] = ' ';
+        }
+        buf[pos++] = g[i].ch;
+    }
+    buf[pos] = '\0';
+    return buf;
+}
+
+static void test_number_glyphs(void)
+{
+    struct calc_glyph g[CALC_GLYPHS_MAX];
+
+    eq_str("one digit", grouped("0"), "0");
+    eq_str("three digits are not parted", grouped("999"), "999");
+    eq_str("four are", grouped("1000"), "1 000");
+    eq_str("five", grouped("12345"), "12 345");
+    eq_str("six", grouped("123456"), "123 456");
+    eq_str("seven", grouped("1234567"), "1 234 567");
+    eq_str("twelve, the most that can be typed", grouped("123456789012"), "123 456 789 012");
+    eq_str("only the whole part is parted", grouped("1234567.8912"), "1 234 567.8912");
+    eq_str("a fraction is left whole", grouped("0.123456789012"), "0.123456789012");
+    eq_str("a point being typed", grouped("1234."), "1 234.");
+    eq_str("the minus is not a digit of the first group", grouped("-123"), "-123");
+    eq_str("nor of a parted number", grouped("-1234"), "-1 234");
+    eq_str("a negative fraction", grouped("-0.5"), "-0.5");
+    eq_str("a percent", grouped("15%"), "15%");
+    eq_str("a parted percent", grouped("12500%"), "12 500%");
+    eq_str("a negative one with a point", grouped("-1234.5%"), "-1 234.5%");
+
+    check("the kinds are told apart", calc_view_number_glyphs("-1.5%", g) == 5 && g[0].kind == CALC_GLYPH_MINUS &&
+                                          g[1].kind == CALC_GLYPH_DIGIT && g[2].kind == CALC_GLYPH_POINT &&
+                                          g[3].kind == CALC_GLYPH_DIGIT && g[4].kind == CALC_GLYPH_PERCENT);
+    check("sixteen characters fit", calc_view_number_glyphs("-0.123456789012%", g) == 16);
+
+    /* What the display numerals cannot set is left to the label. */
+    check("an exponent is not a plain number", calc_view_number_glyphs("1.5e15", g) == 0);
+    check("nor a negative one", calc_view_number_glyphs("-5e-20", g) == 0);
+    check("nor the words of an error", calc_view_number_glyphs(CALC_TEXT_DIVIDE_BY_ZERO, g) == 0);
+    check("nor nothing", calc_view_number_glyphs("", g) == 0);
+    check("nor a lone minus", calc_view_number_glyphs("-", g) == 0);
+    check("nor a lone point", calc_view_number_glyphs(".", g) == 0);
+    check("nor two points", calc_view_number_glyphs("1.2.3", g) == 0);
+    check("nor a minus inside", calc_view_number_glyphs("1-2", g) == 0);
+    check("nor a % that is not last", calc_view_number_glyphs("5%5", g) == 0);
+    check("nor two of them", calc_view_number_glyphs("5%%", g) == 0);
+    check("nor a space", calc_view_number_glyphs("1 000", g) == 0);
+    check("nor more than sixteen characters", calc_view_number_glyphs("12345678901234567", g) == 0);
+    check("nor NULL", calc_view_number_glyphs(NULL, g) == 0 && calc_view_number_glyphs("1", NULL) == 0);
 }
 
 /* ---- the keypad -------------------------------------------------------- */
@@ -285,14 +353,21 @@ static void test_keypad(void)
         snprintf(what, sizeof(what), "action %d is on the keypad exactly once", (int)i);
         check(what, seen[i] == 1);
     }
-    check("the keypad has 19 keys for 19 actions", CALC_PAD_KEYS == CALC_ACT_COUNT - 1);
+    check("the keypad has 20 keys for 20 actions", CALC_PAD_KEYS == CALC_ACT_COUNT - 1 && CALC_PAD_KEYS == 20);
 
     /* Where the important ones are. */
-    check("= is bottom right", calc_view_pad[18].action == CALC_ACT_EQUALS &&
-                                   calc_view_pad[18].row == 4 && calc_view_pad[18].col == 3);
-    check("0 is two columns wide, bottom left",
-          calc_view_pad[16].action == CALC_ACT_DIGIT_0 && calc_view_pad[16].row == 4 &&
-              calc_view_pad[16].col == 0 && calc_view_pad[16].span == 2);
+    check("= is bottom right", calc_view_pad[19].action == CALC_ACT_EQUALS &&
+                                   calc_view_pad[19].row == 4 && calc_view_pad[19].col == 3);
+    check("0 is in the bottom row under 2, one column like every key",
+          calc_view_pad[17].action == CALC_ACT_DIGIT_0 && calc_view_pad[17].row == 4 &&
+              calc_view_pad[17].col == 1 && calc_view_pad[17].span == 1);
+    check("+/- is bottom left, where 0's other half was",
+          calc_view_pad[16].action == CALC_ACT_NEGATE && calc_view_pad[16].row == 4 &&
+              calc_view_pad[16].col == 0 && calc_view_pad[16].span == 1);
+    check("% is in the top row with the other editing keys",
+          calc_view_pad[2].action == CALC_ACT_PERCENT && calc_view_pad[2].row == 0 &&
+              calc_view_pad[2].col == 2);
+    check("and is labelled as itself", strcmp(calc_view_key_label(CALC_ACT_PERCENT), "%") == 0);
     check("the operators run down the right-hand column",
           calc_view_pad[3].action == CALC_ACT_DIV && calc_view_pad[3].col == 3 &&
               calc_view_pad[7].action == CALC_ACT_MUL && calc_view_pad[7].col == 3 &&
@@ -446,6 +521,7 @@ int main(void)
 {
     test_key_map();
     test_display();
+    test_number_glyphs();
     test_keypad();
     test_fit_left();
 

@@ -1059,8 +1059,8 @@ tests/cal_view_test: tests/cal_view_test.o $(CAL_OBJS)
 # and is built by ui/shell (CMake). The engine test links the view too: what
 # it checks is the text a key sequence puts on the glass.
 CALC_DIR := apps/calculator
-CALC_OBJS := $(CALC_DIR)/calc_engine.o $(CALC_DIR)/calc_view.o
-CALC_TESTS := tests/calc_engine_test tests/calc_view_test
+CALC_OBJS := $(CALC_DIR)/calc_engine.o $(CALC_DIR)/calc_view.o $(CALC_DIR)/calc_history.o
+CALC_TESTS := tests/calc_engine_test tests/calc_view_test tests/calc_history_test
 
 $(CALC_DIR)/%.o: $(CALC_DIR)/%.c
 	$(CC) $(ALL_CFLAGS) -I$(CALC_DIR) -c -o $@ $<
@@ -1072,6 +1072,9 @@ tests/calc_engine_test: tests/calc_engine_test.o $(CALC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/calc_view_test: tests/calc_view_test.o $(CALC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+
+tests/calc_history_test: tests/calc_history_test.o $(CALC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 # PG 2048 (docs/apps/PG2048.md). The engine is pure C with no LVGL, no I/O,
@@ -2875,6 +2878,7 @@ test: all $(TEST_BINS)
 	./tests/cal_view_test
 	./tests/calc_engine_test
 	./tests/calc_view_test
+	./tests/calc_history_test
 	$(GAMES_TEST_RUN)
 	$(DESKBUDDY_TEST_RUN)
 	./tests/clock_runtime_test

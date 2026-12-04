@@ -212,6 +212,7 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/calendar/cal_view.c
     ${REPO_DIR}/apps/calculator/calc_app.c
     ${REPO_DIR}/apps/calculator/calc_engine.c
+    ${REPO_DIR}/apps/calculator/calc_history.c
     ${REPO_DIR}/apps/calculator/calc_view.c
     ${REPO_DIR}/apps/notes/notes_app.c
     ${REPO_DIR}/apps/notes/notes_store.c
@@ -1499,6 +1500,7 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         chrome.c
         ${REPO_DIR}/apps/calculator/calc_app.c
         ${REPO_DIR}/apps/calculator/calc_engine.c
+        ${REPO_DIR}/apps/calculator/calc_history.c
         ${REPO_DIR}/apps/calculator/calc_view.c
         ../pocketui/pos_app_icons.c
         ../pocketui/pocketui.c

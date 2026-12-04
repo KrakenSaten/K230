@@ -36,6 +36,7 @@
  *   Backspace      backspace
  *   Esc  c  C      clear
  *   n  N           +/- (negate)
+ *   %              percent
  *
  * Anything else is CALC_ACT_NONE, and the app ignores it without a sound. */
 enum calc_action calc_view_action_for_key(uint32_t key);
@@ -59,17 +60,48 @@ void calc_view_expression(const struct calc_engine *c, char *out, size_t out_len
  * other three, which the product fonts carry (tools/design/gen_fonts.sh). */
 const char *calc_view_operator_glyph(enum calc_op op);
 
+/* ---- the number, glyph by glyph ---------------------------------------- */
+
+/* What the display numerals can set: a plain number, as the main line shows
+ * one while it is typed or when it is a result without an exponent. Its
+ * digits, a minus in front, one point, one % at the end - and where the
+ * thousands part, so the app can leave a sliver there. Grouping is how the
+ * number is drawn, never what it is: the text the label holds, the
+ * expression and the history are ungrouped. */
+enum calc_glyph_kind {
+    CALC_GLYPH_DIGIT = 0,
+    CALC_GLYPH_MINUS,
+    CALC_GLYPH_POINT,
+    CALC_GLYPH_PERCENT
+};
+
+struct calc_glyph {
+    enum calc_glyph_kind kind;
+    char ch;           /* the character itself: a digit, or the sign it stands for */
+    bool group_before; /* a digit of the whole part with a multiple of three after it */
+};
+
+/* The longest number there is, one glyph a character. */
+#define CALC_GLYPHS_MAX CALC_NUMBER_CHARS
+
+/* Split text into out (room for CALC_GLYPHS_MAX). Returns how many, or 0
+ * when text is not a plain number: an exponent, the words of an error, the
+ * empty string, a second point, a minus or a % anywhere but its place. Only
+ * the whole part is grouped - "1234567.8912" is 1 234 567.8912 - and a
+ * number of three digits or fewer not at all. */
+int calc_view_number_glyphs(const char *text, struct calc_glyph out[CALC_GLYPHS_MAX]);
+
 /* ---- the keypad -------------------------------------------------------- */
 
 #define CALC_PAD_COLS 4
 #define CALC_PAD_ROWS 5
-#define CALC_PAD_KEYS 19
+#define CALC_PAD_KEYS 20
 
-/*   C   <x   +/-  /
+/*   C   <x   %    /
  *   7   8    9    x
  *   4   5    6    -
  *   1   2    3    +
- *   0 (two)  .    =
+ *   +/- 0    .    =
  *
  * Every action but CALC_ACT_NONE is on it exactly once, and = sits at the
  * bottom of the operator column (tests/calc_view_test.c). */
@@ -77,7 +109,7 @@ struct calc_pad_key {
     enum calc_action action;
     uint8_t row;
     uint8_t col;
-    uint8_t span; /* columns */
+    uint8_t span; /* columns: 1 for every key since 0 gave half its width to +/- */
 };
 extern const struct calc_pad_key calc_view_pad[CALC_PAD_KEYS];
 

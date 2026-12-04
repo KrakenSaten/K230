@@ -1154,6 +1154,10 @@ verified hardware operation and nothing in this amendment asks for it.
 
 ## 22. Amendment F — Calculator in landscape [ACCEPTED]
 
+> **Amended by §66 (Amendment AW, Calculator 2.0, ACCEPTED 2026-12-04),** kept
+> in `docs/design/DS-66-CALCULATOR-2.md`: this section stands; percent, the
+> session history, the drawn number and the key styles are added there.
+
 **ACCEPTED 2026-09-16** by the product owner, after the unit A gate
 (`docs/hardware/CALCULATOR_LANDSCAPE_GATE.md`: PASS). Proposed the same day.
 The acceptance rests on: the host validation (make test and every shell and

@@ -1,44 +1,67 @@
 # PocketCalculator
 
-A simple calculator: the four operations with ordinary precedence, a decimal
-point, +/−, backspace and clear. It computes and forgets - nothing is stored,
-nothing is sent anywhere, and there is no clock in it.
+A simple calculator: the four operations with ordinary precedence, percent,
+a decimal point, +/−, backspace and clear, with a tape of this session's
+results. It computes and forgets - nothing is stored, nothing is sent
+anywhere, and there is no clock in it.
 
-Status: **in Doors since v0.0.10 (from `feature/post-v0.0.9-foundations`).
-Host-tested, including taps under a real LVGL pointer device and keys through
-the real logical key stream; smoke-tested on unit A on 2026-09-13 (end of this
-page). Landscape layout from `feature/calculator-landscape` (DS §22,
-Amendment F, accepted): host-tested in both orientations; unit A gate PASS
-on 2026-09-16, remote and physical (`docs/hardware/CALCULATOR_LANDSCAPE_GATE.md`).**
+Status: **Calculator 2.0** (DS §66, `docs/design/DS-66-CALCULATOR-2.md`,
+ACCEPTED, final) - host and simulator validated; **installed on Unit A as
+part of the combined build 62eb9531, and the owner's practical evaluation
+accepted (2026-12-04)**, with the hardware checks under Hardware not recorded
+individually. It adds
+percent and a session history to the scope approved for v0.0.10, redraws the
+display and restyles the keypad. The engine's rules for the four operations,
+its precision, its formatting, its errors and the keyboard map are the ones
+that shipped (unit A smoke 2026-09-13, landscape gate 2026-09-16, end of this
+page), and their tests are unchanged and still pass.
 
 ## What it is
 
 One screen.
 
-- **A display panel** with two lines, right-aligned: the expression being
-  built above (`12 + 3 ×`), and the entry or the result below it, large.
-- **A keypad** of nineteen keys, four columns by five rows:
+- **A display** with the number at its foot, large: 96 px display numerals
+  with the thousands set a sliver apart (`1 234 567`), stepping down to 64 px
+  for a longer number and to the 48 px it always had for the longest, for an
+  exponent and for the words of an error. Grouping is how the number is
+  drawn, never what it is: the expression, the tape and every test read it
+  ungrouped.
+- **The expression** above it (`12 + 3 ×`, `200 + 15% =`).
+- **The tape** above that: the calculations of this opening of the app,
+  newest nearest the number. Each row is a key that brings its result back
+  (History, below).
+- **A keypad** of twenty keys, four columns by five rows:
 
   ```
-  C    ⌫    ±    ÷
+  C    ⌫    %    ÷
   7    8    9    ×
   4    5    6    −
   1    2    3    +
-  0 (two wide)  .    =
+  ±    0    .    =
   ```
 
-That is the whole application. It is fully usable by touch alone and by
-keyboard alone, and the two can be mixed within one calculation. In portrait
-the display is above the keypad; in landscape it is beside it (Layout, below).
+  `%` took ±'s place in the top row and ± took half of the old two-wide `0`,
+  so every key is one column wide and `=` is where it was.
+
+It is fully usable by touch alone and by keyboard alone, and the two can be
+mixed within one calculation. In portrait the display is above the keypad; in
+landscape it is beside it (Layout, below).
 
 ## What it deliberately is not
 
-Not scientific. There is **no percent** (omitted by the product owner), no
-memory keys, no parentheses, no square root or other functions, no history
-or tape, no copy and paste, no unit or currency conversion, no repeated-equals
-constant operation, and no settings. `tests/calculator_lint.sh` fails the
-build if a percent action, a store, a clock, file or network I/O, a keyboard,
-an animation or a timer appears under `apps/calculator/`.
+Not scientific. There are no memory keys, no parentheses, no square root or
+other functions, no unit or currency conversion, no graphing, no
+repeated-equals constant operation, and no settings. **There is no copy:**
+Doors has no platform clipboard to copy to, and the calculator does not
+invent one - a result is reused from the tape instead.
+`tests/calculator_lint.sh` fails the build if a scientific action, a store, a
+clock, file or network I/O, a keyboard, a clipboard, a timer or a second
+animation appears under `apps/calculator/`.
+
+Percent and the history were outside the scope approved for v0.0.10 ("no
+percent (omitted by the product owner) ... no history or tape"). Calculator
+2.0 brings in exactly those two, at the owner's request; DS §66 records the
+change.
 
 ## The rules
 
@@ -110,6 +133,41 @@ stated otherwise.
   because the expression above no longer produced the number below it. On a
   zero result it does nothing.
 
+### Percent
+
+`%` belongs to the number being typed, and means exactly this:
+
+| Where | Meaning | Examples |
+| --- | --- | --- |
+| alone, or after × or ÷ | the number over a hundred | `50 % = 0.5`, `200 × 15 % = 30`, `200 ÷ 25 % = 800` |
+| after + or − | that many hundredths **of everything to its left** | `200 + 15 % = 230`, `200 − 15 % = 170` |
+
+- "Everything to its left" is the expression before the pending + or −,
+  evaluated with the same precedence as `=`: `50 + 50 × 2 + 10 % = 165`,
+  because 10 % of 150 is 15. After × or ÷ the pending operator is that one,
+  whatever came earlier: `100 + 200 × 10 % = 120`.
+- Each percent takes its own left: `100 + 10 % + 10 % = 121`.
+- The typed number keeps its `%` on the expression line - `200 + 15% =` - so
+  the line still says what was asked. On the main line it is `15%`, the sign
+  in the accent.
+- After `%` the number is complete: digits, the point and a second `%` are
+  ignored. Backspace takes the `%` off and the number can be typed on. ±
+  still turns it (`-15%`).
+- `%` with nothing typed - a cleared calculator, or straight after an
+  operator - does nothing.
+- **On a result** there is no typed number to mark, so `%` is applied at
+  once: the result becomes its hundredth and the expression line is cleared,
+  as it is when ± changes a result. `6 × 7 = %` shows `0.42`. The same goes
+  for a number brought back from the tape, which is converted where it
+  stands (after + or −, to hundredths of everything to its left).
+- Out of an error `%` clears it like any other key, and is not applied.
+- **Exactly.** The hundred comes off as two more decimal places of the typed
+  digits, not as a division of a rounded double: `15 %` is 15/100 in one
+  correctly rounded step, and `15 %` of 200 is 3000/100, exactly 30.
+  `19.99 + 25 % = 24.9875`, `1.1 × 10 % = 0.11`, `7 % × 7 % = 0.0049`.
+- A percent that makes a divisor zero is the division by zero it always was:
+  `5 ÷ 0 % =`.
+
 ### Arithmetic and what is shown
 
 Numbers are IEEE 754 doubles. What reaches the display is decimal, by one
@@ -176,6 +234,32 @@ rule, in `calc_format_number()`:
   with half a number (`calc_view_fit_left`), and it is fitted again when a
   theme or mode change changes its font.
 
+## History
+
+The tape of a desk calculator, not a record of the user.
+
+- **What is kept:** each calculation that came to a number, as its
+  expression and its result. An error is not a result and is not kept.
+- **Bounded:** twenty. The twenty-first drops the oldest. A fixed ring inside
+  the app's own state; nothing is allocated for it.
+- **Session-local:** it lives for one opening of the app. Closing the app
+  forgets it with the calculation, as before; nothing is written anywhere,
+  and `calc_app_test` and `calculator_shell_test.sh` still check that not a
+  byte reaches the state, config or runtime directories.
+- **Shown** above the expression, newest nearest the number, scrolling when
+  there are more than fit. The calculation still on the two lines below is
+  not repeated on the tape; it appears there when the lines move on.
+- **Reuse:** a row is a key (64 px, the width of the display). A tap brings
+  its result back as the number being entered - at its full precision, not
+  the twelve digits it was shown with (`1 ÷ 3`, brought back and tripled, is
+  1) - wherever a typed number would go: as the next operand after an
+  operator, replacing whatever was being typed, or as a new calculation after
+  a result or an error. A number brought back is not typing: a digit or the
+  point replaces it, backspace removes it whole, ± and `%` act on it.
+- **Clear history** is the row at the head of the tape. It forgets the tape
+  and leaves the calculation in hand alone.
+- A row takes no focus, so typing after tapping one still arrives.
+
 ## Keyboard
 
 Through the one logical key stream (DS §17.4): every key the stream delivers
@@ -194,10 +278,11 @@ reaches. Nothing in the app asks which source a key came from.
 | Backspace (`LV_KEY_BACKSPACE`) | backspace |
 | Esc (`LV_KEY_ESC`), `c` or `C` | clear |
 | **`n` or `N`** | **+/− (negate)** |
+| `%` | percent |
 
 `n` was chosen for +/− because it names the operation (negate), sits on every
 layout, and is not an arithmetic character that could be typed meaning
-something else. Every other key is ignored silently - letters, the space, `%`,
+something else. Every other key is ignored silently - letters, the space, `&`,
 the arrows, Home/End, Delete, and the typographic `×`, `÷` and `−` themselves.
 Next and Prev (`LV_KEY_NEXT`, which the physical keyboard's Tab sends, and
 `LV_KEY_PREV`) leave the focus where it is, because the display is the only
@@ -219,14 +304,16 @@ repeat, which belongs to its driver, arrives as repeated keys and works.
 
 ## Architecture
 
-Three files, split so that everything that decides anything is pure and
-tested, and what is left is a screen.
+Four files and a header, split so that everything that decides anything is
+pure and tested, and what is left is a screen.
 
 | File | What it is |
 | --- | --- |
-| `apps/calculator/calc_engine.c/.h` | The state machine (entry, result, error), precedence evaluation, the cancellation rounding and `calc_format_number()`. No LVGL, no I/O, no clock. |
-| `apps/calculator/calc_view.c/.h` | Key code → action, the two display strings, the operator glyphs, the keypad table and its labels, and fitting a long line from the left. No LVGL. |
-| `apps/calculator/calc_app.c` | LVGL: the panel, the nineteen keys, the key sink. `.tick` is `NULL`; `destroy` frees the private state. |
+| `apps/calculator/calc_engine.c/.h` | The state machine (entry, result, error), precedence evaluation, percent, bringing a result back (`calc_recall`), the cancellation rounding and `calc_format_number()`. No LVGL, no I/O, no clock. |
+| `apps/calculator/calc_view.c/.h` | Key code → action, the two display strings, the operator glyphs, the number as glyphs with its thousands marked, the keypad table and its labels, and fitting a long line from the left. No LVGL. |
+| `apps/calculator/calc_history.c/.h` | The tape: a ring of twenty. No LVGL, no I/O, no allocation. |
+| `apps/calculator/calc_app.c` | LVGL: the display and its drawing, the tape, the twenty keys, the key sink. `.tick` is `NULL`. |
+| `apps/calculator/calc_app.h` | What a test may ask the screen: how the number was drawn, how much the tape holds. |
 
 The launcher entry is `app_calculator` (`id` `calculator`, name
 `Calculator`), registered in `ui/shell/shell.c` straight after Calendar. The
@@ -240,34 +327,41 @@ keyboard on the launcher would read as either.
 
 ## Look
 
-- **Role styles only** (`tests/style_lint.sh`). The display is a
-  `pocketui_card` panel. The expression line is `POS_STYLE_TEXT_SECONDARY`
-  (body type, so 20 px in Outdoor); the number is `POS_STYLE_HERO_48`.
-- **Keys.** Digits and the point are slabs (`POS_STYLE_SLAB`). The four
-  operators are slabs with the glyph in `POS_STYLE_ACCENT_TEXT`, like the back
-  chevron. C, ⌫ and ± edit rather than enter, and are secondary buttons
-  (`POS_STYLE_BUTTON_SECONDARY`, a hairline apart). **`=` is the primary
-  button** (`POS_STYLE_BUTTON_PRIMARY`), the one accent fill on the screen,
-  which DS §1 allows. Pressed is `POS_STYLE_SLAB_PRESSED` or
-  `POS_STYLE_BUTTON_PRIMARY_PRESSED`: the 2 px focus outline plus the fill
-  change of DS §9, applied instantly. The keypad lets that outline draw past
-  its own edge, so a pressed key in an outer column or the bottom row keeps
-  all four sides of it.
-- **Type on the keys.** DS §3 has no keycap size. Row-title (20 px) suits the
-  52 px touch-keyboard keys and would be lost on a 126 × 128 key, so the keys
-  use hero-40; ⌫ is `LV_SYMBOL_BACKSPACE` in the 32 px symbol role. The type
-  role is added to the key before the fill role, so the fill role's text
-  colour (`text_on_accent` on `=`) wins and the font stays.
+Calculator 2.0 (DS §66). The active theme's tokens only: every theme,
+Standard, Night and Outdoor, and the text size all apply
+(`tests/style_lint.sh`).
+
+- **The display has no frame.** The number sits on the theme's ground, flush
+  right over the keypad's edge, in the display numerals - the environment's
+  clock digits, which hold digits and the minus and nothing else. So a plain
+  number is set glyph by glyph: the point drawn as a dot, the thousands a
+  sliver apart, a `%` in the accent. Which glyph is what, and where the
+  groups part, is `calc_view_number_glyphs()`, pure and unit-tested; the app
+  only places them. The label keeps the text and its own hero-48, which draws
+  whatever the numerals cannot: a number too long for either size, an
+  exponent, the words of an error. The number's line is 112 px whatever is in
+  it, so nothing moves when the size steps. Display numerals do not follow
+  the text size (DS §46.4); the expression and the tape do.
+- **Errors** are said in words in the `status_error` colour, with "Any key
+  starts again" beneath and the expression that caused it above.
+- **Keys**, four kinds told apart by more than colour: a digit is a filled
+  slab; an operator a raised slab with its sign in the accent; an editing key
+  (C, ⌫, %, ±) an outline with no fill; and **`=` is the primary button**,
+  the one accent fill on the screen (DS §1). Keycaps have an 18 px radius.
+  Pressed is `POS_STYLE_SLAB_PRESSED` or `POS_STYLE_BUTTON_PRIMARY_PRESSED`,
+  applied the instant the finger lands. The keypad lets the pressed outline
+  draw past its own edge.
+- **Type on the keys.** hero-40, as before; ⌫ is `LV_SYMBOL_BACKSPACE` in the
+  32 px symbol role.
 - **Glyphs.** × (U+00D7), ÷ (U+00F7), − (U+2212), ± (U+00B1) and … (U+2026)
-  are real glyphs: the product fonts carry them (`tools/design/gen_fonts.sh`
-  converts Latin-1 and U+2013–U+2212). A negative number keeps the ASCII
-  hyphen-minus, which is visibly shorter than the subtraction sign, so
-  `5 − -3` reads unambiguously.
-- **Motion: none.** A key press is a role style while the finger is down and a
-  relabelled display when it lifts. There is nothing for the reduced-motion
-  setting to switch off (DS §12); the lint fails on `lv_anim` or a timer, and
-  `calc_app_test` checks that no animation is running during and after a
-  press.
+  are real glyphs in the product fonts. A negative number keeps the ASCII
+  hyphen-minus, visibly shorter than the subtraction sign, so `5 − -3` reads
+  unambiguously.
+- **Motion: one.** When `=` gives a result the two lines come up from 40 % to
+  full in 140 ms. The result is already the result when it starts; reduced
+  motion (DS §12) skips it; it is stopped before the app is freed. A key
+  press is not animated. `calc_app_test` checks the result is on the display
+  while the animation is in flight, and that none runs under reduced motion.
 
 ## Layout
 
@@ -298,21 +392,17 @@ The shell gives the app 528 × 1060 px (568 − 2 × 20; 1232 − 56 status bar 
 
 | Block | Arithmetic | Size |
 | --- | --- | --- |
-| keypad columns | 4 × 126 + 3 × 8 | 528 wide; `0` is 2 × 126 + 8 = 260 |
+| keypad columns | 4 × 126 + 3 × 8 | 528 wide; every key one column |
 | keypad rows | 5 × 128 + 4 × 8 | 672 tall, 10 px above the foot of the body |
 | corner clearance | 30 − 20 | 10 |
 | gap | | 20 |
-| display panel | 1060 − 10 − 672 − 20 | 358 tall |
-| panel content | 528 − 2 × 20 − 2 × hairline | 486 wide (484 Outdoor) |
-| expression line | body line height | 21 (26 Outdoor) |
-| gap | | 8 |
-| number | hero-48 line height | 60 |
+| display | 1106 − 672 − 20 | 414 tall, 528 wide (the body is 1106 tall since the status bar went, DS §36) |
+| number | fixed | 112, at the display's foot |
+| expression | one line of row-title | 26 at Small |
+| tape | what is left above | about 260: four rows of 64 on show, the rest scroll |
 
-Every key is 126 × 128 or larger, twice the 64 px minimum of DS §7 in height.
-Against v0.0.10 the only change is the 10 px clearance: the keypad and the
-two lines sit 10 px higher and the display is 10 px shorter; every key keeps
-its size. With `POCKETOS_SAFE_CORNERS=0,0,0,0` the screen below the status bar
-is pixel-identical to v0.0.10's.
+Every key is 126 × 128, twice the 64 px minimum of DS §7 in height. The
+keypad's rectangle is the one it always had.
 
 ### Landscape
 
@@ -321,23 +411,22 @@ The shell gives the app 1192 × 396 px (1232 − 2 × 20; 568 − 56 − 72 − 
 
 | Block | Arithmetic | Size |
 | --- | --- | --- |
-| corner clearance | 30 − 20 | 10 at the foot: 386 tall |
-| display panel | (1192 − 20) / 2 | 586 × 386, x 20..605 |
+| corner clearance | 30 − 20 | 10 at the foot: 442 tall |
+| display | (1192 − 20) / 2 | 586 × 442, x 20..605: number 112, expression, tape about 290 |
 | gutter | DS §7 | 20 |
-| keypad | (1192 − 20) / 2 | 586 × 386, x 626..1211 |
-| keypad columns | (586 − 3 × 8) / 4 | 140.5: 140 or 141, LVGL's grid places the remainder; `0` is two and a gap |
-| keypad rows | (386 − 4 × 8) / 5 | 70.8: 70 or 71 likewise |
+| keypad | (1192 − 20) / 2 | 586 × 442, x 626..1211 |
+| keypad columns | (586 − 3 × 8) / 4 | 140.5: 140 or 141 |
+| keypad rows | (442 − 4 × 8) / 5 | 82 |
 
-Same nineteen keys in the same places, same styles. Keys are about 140 × 70: above
-the 64 px minimum, wider than in portrait and a little over half as tall,
-because the landscape body is only 396 px high. The display is wider than in
-portrait (586 against 528), so every string that fits there fits here.
+Same twenty keys in the same places, same styles. Nine digits fit the large
+numerals in landscape; in portrait they step down to the small ones.
 
 ### Checked
 
 The longest number, 16 characters of hero-48 at 28.8 px a digit with −1 px
-tracking, is at most 445 px wide inside the portrait panel's 484 px; `Can't
-divide by 0` is about 352 px. Nothing scrolls, in Normal, Outdoor or Night,
+tracking, is at most 445 px wide inside the portrait display's 512 px; `Can't
+divide by 0` is about 352 px. In the display numerals seven digits fit the
+96 px size in portrait and twelve the 64 px size. Nothing scrolls, in Normal, Outdoor or Night,
 in either orientation. `calc_app_test` checks all of that on the laid-out
 objects in all three modes and both orientations, with the widest strings the
 main line can be given, plus every key and the display inside the safe area
@@ -352,26 +441,28 @@ the tenth tile and completes that fifth row.
 
 ## Storage
 
-**None.** A calculation is not worth keeping: opening the app lands on `0`
-every time. There is no store to corrupt and no migration to write.
+**None.** A calculation is not worth keeping, and its history is memory
+only: opening the app lands on `0` with an empty tape every time. There is no store to corrupt and no migration to write.
 `calc_app_test` points `POCKETOS_STATE_DIR`, `POCKETOS_CONFIG_DIR` and
 `POCKETOS_RUNTIME_DIR` at empty directories and checks they are still empty at
 the end; `calculator_shell_test.sh` does the same for the real shell. The app
-calls no shell service at all - no clock, no radio, no status hint, no
-keyboard - which `calc_app_test` checks by defining each `app.h` entry point as
-a counter.
+calls one shell service - whether motion is reduced, asked when a result
+arrives - and no other: no clock, no radio, no status hint, no keyboard,
+which `calc_app_test` checks by defining each `app.h` entry point as a
+counter.
 
 ## Tests
 
 | Test | What it covers |
 | --- | --- |
-| `tests/calc_engine_test` (288 checks) | Add, subtract, multiply, divide; precedence (`2+3×4`, `10−4÷2`, `2×3+4×5`, `8÷4÷2`, `7−2−1` and more); decimal input and the rejected second point; leading zeros; negative numbers with +/− and an operator first using 0; chaining after a result, including full-precision carry; operator replacement; clear; backspace down to `0` and never across an operator; division by zero, its expression line and every way out of it, and its precedence over overflow; the 12-digit cap and `999999999999 × 999999999999`; formatting (`0.1+0.2`, `1/3`, `2/3`, trailing zeros, no `-0`, plain/scientific boundaries, the sign costing a digit); cancellation to exact 0; overflow from products, from infinity and from a carried result, and underflow to an exact 0; the 32-operand bound and the longest expression; repeated `=` as a byte-for-byte no-op; a fuzz run of 400 000 keys from a fixed seed (a uniform mix, one weighted to huge products, one to tiny quotients) checking every main line is a well-formed number of at most 16 characters or one of the two messages, every operand is well-formed, no `nan`/`inf`/`-0` ever appears, and that divide-by-zero, overflow, scientific, negative and small results were all actually reached; and 200 000 random doubles through the formatter, each checked for form, class and that it reads back as the value it rounds |
-| `tests/calc_view_test` (197 checks) | Each of the 26 mapped keys to its action, and every one of the 19 actions reachable; every other 7-bit key, `%`, the arrows, Tab, Delete, `×` `÷` `−` as code points and out-of-range keys ignored; the two display strings through the key map, including Enter, Backspace and Esc by value; the messages; buffers too small cut rather than overrun; the operator glyphs; the keypad table (19 keys, every cell filled once, every action once, `=` bottom right, `0` two wide, operators in the right column) and the key labels matching the expression's glyphs; fitting from the left (fits untouched, cut at a space, a single long token, multi-byte glyphs never split, no room at all, empty and degenerate calls, the longest real expression) |
-| `tests/calculator_lint.sh` (55 checks) | No LVGL in the engine or view; no file I/O, console output, clock, network, IPC, environment, processes or threads anywhere in the app; no store; no keyboard created, included or asked for; exactly one focus-group object; keys received as `LV_EVENT_KEY` and mapped only by the view; no branching on key source; keypad keys not click-focusable; the view's key numbers asserted against LVGL's; no `%f`/`%g`, no `strtod`/`setlocale`; no percent or scientific functions and exactly 19 actions; no animation, no timer, no tick; `=` the only primary button; the layout never asks the orientation, is redone on a size change, reads the corners from the display geometry through PocketUI's shared layout guard `pocketui_layout_begin()` with no copy of the rule or of the guard of its own, and holds the wide layout to the touch minimum (DS §22); registered once, after Calendar, built by CMake with its include path, tests run by `make test` |
-| `calc_app_test` (456 checks) | The app under a real LVGL pointer device and the real key stream, hosted on the reference panel with its 30 px corners: it opens on `0` with the display focused; taps on the keypad by label give the right results and expression lines, `2 + 3 × 4 = 14` among them; focus stays on the display through every tap; the pressed state shows under a finger with no animation running; every mapped key pushed through `pos_input` does what the map says, unmapped keys change nothing, Next/Prev keep the focus; tapping and typing interleave into one calculation; overflow and a long expression are ellipsised and drawn whole. **In portrait and in landscape**, in Normal, Outdoor and Night: every key at least 64 × 64 (and at least 120 wide), wholly inside the body's content box and the safe area, not overlapping another, with its face inside it; the display in the body and the safe area and not overlapping the keypad; tall: display above, keypad at the safe foot; wide: display left, keypad right, a 20 px gutter, equal widths, both from the body's top to its safe foot; nothing scrolls; the widest main-line strings drawn whole, the long expression refitted. The exact rectangles: portrait 30 px corners, portrait square corners (the v0.0.9 layout to the pixel), landscape; a single rounded foot corner of 44 px on either side; the full behaviour set by touch in landscape (precedence, clear, decimal, negative, repeated `=`, division by zero, backspace, typed keys); the display turning under the open app both ways with the calculation kept and the expression refitted to each width; a wide body too short for 64 px rows keeping the tall layout and scrolling, `=` still tappable, then scrolled home when the room comes back; five open/close rounds in alternating orientations leave nothing behind and a fresh open remembers nothing; no keyboard was requested, no shell service called, nothing written |
-| `tests/calculator_shell_test.sh` (32 checks) | Runs `calc_app_test` and fails on any LVGL warning in its output, then the wiring: declared and registered after Calendar, a sixth launcher row, all three sources and the include path in CMake, the app test a host-only target, no keyboard, no store, no tick; then the real shell opens and closes `calculator` headless, writes its log, logs no fault in the log or the output, logs the app open and closed, and writes nothing to the state directory; then in portrait and in landscape the real shell draws Calculator with no fault and no warning but the simulator's missing radiod, on the right launcher grid, the `=` key filled where `calc_app_test` lays it out, and nothing but background in the rounded corner squares at the foot of the panel |
+| `tests/calc_engine_test` (444 checks) | Everything it held before, unchanged: the four operations; precedence; decimals; leading zeros; negatives; chaining after a result at full precision; operator replacement; clear; backspace; division by zero and every way out of it; the 12-digit cap; formatting (`0.1+0.2`, `1/3`, trailing zeros, no `-0`, plain/scientific boundaries); cancellation to exact 0; overflow and underflow; the 32-operand bound; repeated `=` a no-op; 200 000 random doubles through the formatter. **2.0 - percent:** alone, after each of the four operators, with precedence to its left, twice in a row, negative, of nothing, exact where binary floating point would not be (`19.99 + 25 %`, `1.1 × 10 %`, `7 % × 7 %`, the operand's double itself), while typing (ignored digits, backspace, ±), on a result, out of an error, and dividing by zero. **2.0 - recall:** onto a cleared calculator, after an operator, over a half-typed number, after a result and after an error; at full precision (`1 ÷ 3` tripled is 1); replaced by a digit, removed by backspace, turned by ±, converted by `%`; a result with an exponent; everything that is refused. **The fuzz run** (400 000 keys, fixed seed) now presses `%` and brings results back as it goes, and additionally checks that a typed percent is a well-formed number with one `%`, that no operand, result or recalled value is ever not finite, and that percents in an expression and recalled numbers were actually reached |
+| `tests/calc_view_test` (237 checks) | Each of the 27 mapped keys to its action (`%` now among them), every one of the 20 actions reachable; every other 7-bit key ignored; the two display strings through the key map; the messages; the operator glyphs; the keypad table (20 keys, every cell filled once, every action once, `=` bottom right, `0` under `2`, ± bottom left, `%` in the top row, operators down the right); **the number as glyphs** - grouping from 1 to 12 digits, only the whole part, the minus outside the first group, percents, and everything the display numerals refuse (exponents, error words, stray signs); fitting from the left |
+| `tests/calc_history_test` (39 checks) | The tape: order, the bound of twenty with the oldest dropped, three times round the ring, what is not kept (no result, not finite, too long), a long expression keeping its end behind an ellipsis without splitting a multi-byte operator, clear, and NULL callers |
+| `tests/calculator_lint.sh` (76 checks) | No LVGL in the engine, view or history; no file I/O, console output, clock, network, IPC, environment, processes or threads; no store; no keyboard; one focus-group object; keys mapped only by the view, and no character named in the app; no `%f`/`%g`, no `strtod`/`setlocale`; no scientific or conversion function and exactly 20 actions; percent scaled as a decimal and its base evaluated as `=` evaluates; the history a fixed ring that allocates nothing, lives in the app's state, keeps only results and gives them back through the engine; no clipboard; one animation, giving way to reduced motion, changing no number, started after the result is shown, stopped before the app is freed; no timer, no tick; `=` the only primary button; the layout rules of DS §22; registered once, built by CMake, tests run by `make test` |
+| `calc_app_test` (522 checks) | The app under a real LVGL pointer device and the real key stream, on the reference panel with its 30 px corners. Everything it held before - taps and typed keys, focus kept on the display, the pressed state, both orientations in Normal, Outdoor and Night, every key a finger's size in the safe area, the keypad's exact rectangles, the display turning under the open app, a short body scrolling, open/close rounds, nothing written. **2.0:** percent tapped and typed; the tape - kept, not shown twice, on show when the lines move on, an error not kept, rows a finger's height, a row bringing its result back in each of the three places, a digit and backspace on a recalled number, `%` on one, the bound of twenty with the newest in view, Clear history leaving the calculation in hand; the error's colour and hint; the numerals - large, small and the label's own type by length, by exponent and by orientation, the label holding the ungrouped text and drawing none of it when the numerals do, the 112 px line; the result arriving in flight and at rest, and absent under reduced motion; and that the one shell service asked is whether motion is reduced |
+| `tests/calculator_shell_test.sh` | Runs `calc_app_test` and fails on any LVGL warning in its output, then the wiring - all four sources in CMake among it - and the real shell opening Calculator in both orientations, the `=` key filled where `calc_app_test` lays it out, nothing in the corner squares, nothing written. Three of its checks compare the launcher's app count with a number that has been stale on master since the launcher grew (27 against 30) and fail there and here alike; they are not Calculator's and are left for whoever owns that count |
 
-The first three run in `make test`. The last two need a display and the
+The first four run in `make test`. The last two need a display and the
 CMake-built shell:
 
 ```sh
@@ -380,12 +471,26 @@ SHELL_BIN=~/work/pocketos-build/shell/pocketos-shell bash tests/calculator_shell
 
 ## Hardware
 
-**Not yet run on a board.** No physical test has been done. The tap path and
-the key path are not untested, though: `calc_app_test` drives both through
-real LVGL devices, so a board is the first test of the *panel*, not of
-tapping or typing at all.
+**Calculator 2.0 is on Unit A** (combined build 62eb9531, 2026-12-04; DS §66.9): the owner accepted the practical evaluation; the 2.0 checks below were not recorded one by one and are not claimed here. The calculator it replaces has:
+the two unit A records below are of that one, and what they established
+about the engine and the keypad's rectangles still stands, because neither
+changed. What they say about the display, the key styles and the `0` key
+does not carry over.
 
-What only hardware can settle:
+What only hardware can settle for 2.0, none of it done:
+
+- The 96 px numerals, the grouping sliver and the drawn point on the AMOLED
+  panel, at arm's length and in Outdoor sunlight.
+- A 64 px tape row under a thumb, and scrolling the tape without recalling a
+  row by accident.
+- `0` at half its old width, under `2`: whether a thumb that learned the
+  two-wide key still finds it, and ± beside it.
+- The outlined editing keys and the raised operators in Night and Outdoor.
+- The result arriving: 140 ms on the real panel, and its cost.
+- `%` on the physical keyboard (Shift+5 on its layout is the driver's
+  concern: whatever code point arrives is what the calculator sees).
+
+Still open from before:
 
 - Whether 126 × 128 keys with hero-40 faces are comfortable and accurate for a
   thumb, and whether the operator glyphs, which sit at x-height, read at arm's
