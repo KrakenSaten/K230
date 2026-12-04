@@ -1154,7 +1154,7 @@ verified hardware operation and nothing in this amendment asks for it.
 
 ## 22. Amendment F — Calculator in landscape [ACCEPTED]
 
-> **Amended by §66 (Amendment AW, Calculator 2.0, PROPOSED 2026-12-04),** kept
+> **Amended by §66 (Amendment AW, Calculator 2.0, ACCEPTED 2026-12-04),** kept
 > in `docs/design/DS-66-CALCULATOR-2.md`: this section stands; percent, the
 > session history, the drawn number and the key styles are added there.
 
