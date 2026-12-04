@@ -1,7 +1,7 @@
-# DS §67. Amendment AX — Clock 2.0 [ACCEPTED]
+# DS §67. Amendment AX — Clock 2.0 [ACCEPTED — final]
 
 
-**Accepted 2026-12-04** by the product owner: every decision in this section. Visual quality, motion timing and audible alarm behaviour are accepted provisionally, pending evaluation on Unit A, where the combined build 62eb9531 (this PR with its two companions, on master d85e058f) is installed for that purpose. This file is folded into POCKETOS-DS-v0.1.md once the three PRs are merged.
+**Accepted 2026-12-04, and final the same day.** The product owner accepted every decision in this section, first with visual quality, motion timing and audible alarm behaviour provisional pending Unit A. The combined build 62eb9531 (this section's pull request with its two companions, on master d85e058f) was installed on Unit A, and the owner then accepted the practical evaluation of Calendar, Calculator and Clock, which makes the provisional points final. What that evaluation did and did not cover is 67.9.
 
 Section 67 of the Doors Design System, kept in a file of its own with §65
 (Calendar 2.0) and §66 (Calculator 2.0) so the three pull requests can merge
@@ -82,10 +82,37 @@ on ALSA null; `clock_app_test` 778; `shell_alarm_test` 61;
 text sizes in both orientations. Not run: the full `make test`; anything on a
 unit; any speaker.
 
-## 67.8 For the owner to decide
+## 67.8 Decided by the owner (2026-12-04: all accepted)
 
 1. Audible alerts on by default, following the system volume and mute.
 2. The six faces, and Minimal as the default.
 3. Deleting moved from the row into the edit form (still confirmed).
 4. Busy audio is not preempted: an alarm is silent while another app plays.
 5. The sounds are new notes in the shared bank (a kit needs both binaries).
+
+## 67.9 Unit A (2026-12-04)
+
+Installed on Unit A as part of the combined build 62eb9531 (doors-shell
+9fd2cd11..., pos-audio-effects a461d264..., Doors 0.5.0 SDK sysroot), replacing
+889665cb, with a rollback in /root/rollback-utilities2 (not run). Unit B was not
+changed.
+
+- **Done by this project, recorded:** installation with checksums verified;
+  a startup smoke test in which Calendar, Calculator and Clock - and Radar,
+  Fleet, RetroAmp, WAVE, Terminal, RIFT and PacketShark - opened with no new
+  shell errors and no helper left running; the effects service starting;
+  captures of the three apps on the panel matching the simulator.
+- **Done by the owner:** a practical evaluation of Calendar, Calculator and
+  Clock on the unit, accepted. Its individual checks were not recorded item by
+  item, so none of the hardware checks listed in the app document is claimed
+  here as passed on its own.
+
+**Audible alarms are a separate matter, and are not verified.** The sound
+design and its lifecycle are accepted as decisions (67.4), but there is no
+record that an alarm or a countdown was rung on Unit A, or that any of its
+notes was heard from the speaker. Until that is done and recorded, that a
+Clock alert is audible on the hardware stays ASSUMED (docs/apps/POCKETCLOCK.md,
+The alert hardware), and the alert says only what it can observe
+("Sounding" once the service has answered, or why there is no sound).
+- **Not done:** the full `make test`; frame rate, CPU and redraw-cost
+  measurements; Unit B.
