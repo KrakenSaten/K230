@@ -14,8 +14,30 @@
  * in one pass when = is pressed. docs/apps/POCKETCALCULATOR.md is the rule
  * book; this header says where each rule lives.
  *
- * WHAT IS NOT HERE. No percent, no memory keys, no parentheses, no functions
- * and no history. A simple calculator, not a scientific one.
+ * PERCENT (Calculator 2.0, DS section 66). % belongs to the number being
+ * typed and means what it means on a pocket calculator - and exactly this:
+ *
+ *   alone, or after x or /     the number over a hundred:
+ *                              50 % = 0.5, 200 x 15 % = 30, 200 / 25 % = 800
+ *   after + or -               that many hundredths of everything to its left:
+ *                              200 + 15 % = 230, 200 - 15 % = 170, and
+ *                              50 + 50 x 2 + 10 % = 165 (10 % of 150)
+ *
+ * "Everything to its left" is the expression before the pending + or -,
+ * evaluated with the same precedence as =. The typed number keeps its % in
+ * the expression ("200 + 15% ="), so the line above still says what was
+ * asked. On a result, or on a number brought back from the history, there is
+ * no typed number to mark, so % is applied at once and the number shown is
+ * the converted one. After % the number is complete: digits and the point
+ * are ignored until an operator, =, backspace (which takes the % off) or C.
+ *
+ * RECALL. calc_recall() puts an earlier result back as the number being
+ * entered, at its full precision: where a typed number would go, replacing
+ * whatever was being typed, or as a new calculation after a result or an
+ * error. The history itself is not the engine's (calc_history.h).
+ *
+ * WHAT IS NOT HERE. No memory keys, no parentheses and no functions. A simple
+ * calculator, not a scientific one.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -77,6 +99,7 @@ enum calc_action {
     CALC_ACT_CLEAR,
     CALC_ACT_BACKSPACE,
     CALC_ACT_NEGATE,
+    CALC_ACT_PERCENT,
     CALC_ACT_COUNT
 };
 
@@ -111,6 +134,12 @@ struct calc_engine {
      * operator replaces the previous operator instead of committing it, and
      * = drops that trailing operator instead of using it. */
     char entry[CALC_NUMBER_MAX];
+    /* ENTRY: the entry is a number brought back by calc_recall(), not typed.
+     * It is shown as that result was (an exponent is possible) and is used
+     * at recalled_value, the result's full precision. A digit or the point
+     * replaces it; backspace removes it whole. */
+    bool recalled;
+    double recalled_value;
 
     /* RESULT: the value, at full double precision, and how it is shown. */
     double result;
@@ -125,8 +154,19 @@ void calc_init(struct calc_engine *c);
  * second =, backspace on a result) really did nothing. */
 bool calc_apply(struct calc_engine *c, enum calc_action action);
 
-/* The number on the main line: the entry ("0" while it is empty) or the
- * result. "" in the error state, whose words are the view's to choose. */
+/* Bring an earlier result back as the number being entered: value at full
+ * precision, text as it was shown (calc_format_number's output). Returns
+ * true when anything changed; false, and nothing changes, for a value that
+ * is not finite, a text that is empty or too long, or no room for another
+ * operand. */
+bool calc_recall(struct calc_engine *c, double value, const char *text);
+
+/* Whether the entry ends in % and so takes no more digits. */
+bool calc_entry_is_percent(const struct calc_engine *c);
+
+/* The number on the main line: the entry ("0" while it is empty; "15%" once
+ * % has been pressed on it) or the result. "" in the error state, whose
+ * words are the view's to choose. */
 const char *calc_number_text(const struct calc_engine *c);
 
 /* Whether the operator after operand i is shown. In ENTRY every operand has

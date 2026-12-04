@@ -87,6 +87,7 @@ BUILD_ID
 /tests/cal_view_test
 /tests/calc_engine_test
 /tests/calc_view_test
+/tests/calc_history_test
 /tests/kbd_tca8418_test
 /tests/hw_actions_test
 /tests/kbd_leds_test

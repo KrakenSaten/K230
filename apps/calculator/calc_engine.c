@@ -353,28 +353,47 @@ static bool entry_is_zero(const char *s)
 
 /* The entry as a number: its digits as one integer (thirteen at most, so
  * exact), scaled by an exact power of ten. */
-static double entry_value(const char *s)
+/* A typed entry as an integer, how many of its digits follow the point, and
+ * its sign: 12.5 is 125, 1, false. At most twelve digits, so the integer is
+ * exact. A trailing % is not part of the number. */
+static void entry_parts(const char *s, int64_t *mant, int *frac, bool *neg)
 {
-    int64_t mant = 0;
-    int frac = 0;
     bool point = false;
-    bool neg = false;
-    double v;
 
+    *mant = 0;
+    *frac = 0;
+    *neg = false;
     for (; *s; s++) {
         if (*s == '-') {
-            neg = true;
+            *neg = true;
         } else if (*s == '.') {
             point = true;
         } else if (is_digit(*s)) {
-            mant = mant * 10 + (*s - '0');
+            *mant = *mant * 10 + (*s - '0');
             if (point) {
-                frac++;
+                (*frac)++;
             }
         }
     }
+}
+
+static double entry_value(const char *s)
+{
+    int64_t mant;
+    int frac;
+    bool neg;
+    double v;
+
+    entry_parts(s, &mant, &frac, &neg);
     v = scale10((double)mant, -frac);
     return neg ? -v : v;
+}
+
+static bool entry_sealed(const char *s)
+{
+    size_t len = strlen(s);
+
+    return len > 0 && s[len - 1] == '%';
 }
 
 static void reset(struct calc_engine *c)
@@ -398,11 +417,53 @@ void calc_init(struct calc_engine *c)
 
 /* Move the entry into the expression as operand `count`. A trailing point is
  * dropped from how it is shown: "5." was always going to mean 5. */
+/* What "of everything to its left" is worth, for a percent after + or -:
+ * the expression before the pending operator, evaluated as = would. 0 when
+ * that expression has no value (it divides by zero, or overflows) - = will
+ * say so itself, whatever this operand is. */
+static bool percent_base(const struct calc_engine *c, double *base)
+{
+    if (c->count == 0) {
+        return false;
+    }
+    if (c->op[c->count - 1] != CALC_OP_ADD && c->op[c->count - 1] != CALC_OP_SUB) {
+        return false;
+    }
+    if (evaluate(c, c->count, base) != CALC_ERROR_NONE) {
+        *base = 0.0;
+    }
+    return true;
+}
+
+/* A typed entry ending in %, as the number it stands for. The hundred is
+ * taken off as two more decimal places of the typed digits, not as a
+ * division of a rounded double: 15 % is 15 / 100 in one correctly rounded
+ * step, and 15 % of 200 is 3000 / 100, exactly 30. */
+static double percent_value(const struct calc_engine *c, const char *entry)
+{
+    int64_t mant;
+    int frac;
+    bool neg;
+    double base;
+    double v;
+
+    entry_parts(entry, &mant, &frac, &neg);
+    if (percent_base(c, &base)) {
+        v = scale10(base * (double)mant, -(frac + 2));
+    } else {
+        v = scale10((double)mant, -(frac + 2));
+    }
+    return (neg ? -v : v) + 0.0;
+}
+
 static void commit_entry(struct calc_engine *c)
 {
     size_t len = strlen(c->entry);
 
-    c->value[c->count] = entry_value(c->entry);
+    c->value[c->count] = c->recalled ? c->recalled_value
+                         : entry_sealed(c->entry) ? percent_value(c, c->entry)
+                                                  : entry_value(c->entry);
+    c->recalled = false;
     if (len > 0 && c->entry[len - 1] == '.') {
         len--;
     }
@@ -430,6 +491,15 @@ static bool press_digit(struct calc_engine *c, char digit)
         reset(c); /* a digit after a result or an error starts again */
         changed = true;
     }
+    if (c->recalled) {
+        /* A number brought back is not typing: a digit replaces it. */
+        c->recalled = false;
+        c->entry[0] = '\0';
+        changed = true;
+    }
+    if (entry_sealed(c->entry)) {
+        return changed; /* 15% is a whole number: nothing is typed after it */
+    }
     len = strlen(c->entry);
     if (strcmp(c->entry, "0") == 0) {
         /* Leading zeros collapse: 0 then 0 is still 0, 0 then 5 is 5. */
@@ -455,6 +525,13 @@ static bool press_point(struct calc_engine *c)
     if (c->state != CALC_STATE_ENTRY) {
         reset(c);
         changed = true;
+    }
+    if (c->recalled) {
+        c->recalled = false;
+        c->entry[0] = '\0';
+    }
+    if (entry_sealed(c->entry)) {
+        return changed;
     }
     if (c->entry[0] == '\0') {
         memcpy(c->entry, "0.", 3);
@@ -484,6 +561,12 @@ static bool press_backspace(struct calc_engine *c)
     len = strlen(c->entry);
     if (len == 0) {
         return false; /* the operator before an empty entry stays */
+    }
+    if (c->recalled) {
+        /* Not typed, so not untyped a digit at a time: it goes whole. */
+        c->recalled = false;
+        c->entry[0] = '\0';
+        return true;
     }
     c->entry[--len] = '\0';
     digits = c->entry[0] == '-' ? c->entry + 1 : c->entry;
@@ -522,6 +605,15 @@ static bool press_negate(struct calc_engine *c)
         memcpy(c->result_text, text, sizeof(text));
         /* The expression above no longer produced the number below it. */
         c->count = 0;
+        return true;
+    }
+    if (c->recalled) {
+        if (c->recalled_value == 0.0 ||
+            calc_format_number(-c->recalled_value, text, sizeof(text)) != CALC_FORMAT_OK) {
+            return false;
+        }
+        c->recalled_value = -c->recalled_value;
+        memcpy(c->entry, text, sizeof(text));
         return true;
     }
     if (entry_is_zero(c->entry)) {
@@ -623,6 +715,93 @@ static bool press_equals(struct calc_engine *c)
     return true;
 }
 
+/* %: see calc_engine.h for the rule. */
+static bool press_percent(struct calc_engine *c)
+{
+    char text[CALC_NUMBER_MAX];
+    double base;
+    double v;
+    size_t len;
+
+    if (c->state == CALC_STATE_ERROR) {
+        reset(c);
+        return true;
+    }
+    if (c->state == CALC_STATE_RESULT) {
+        /* A result has no typed number to mark: it becomes its hundredth,
+         * and the expression above no longer produced what is below it. */
+        if (c->result == 0.0) {
+            return false;
+        }
+        v = c->result / 100.0;
+        if (calc_format_number(v, text, sizeof(text)) != CALC_FORMAT_OK) {
+            v = 0.0;
+            memcpy(text, "0", 2);
+        }
+        c->result = v;
+        memcpy(c->result_text, text, sizeof(text));
+        c->count = 0;
+        return true;
+    }
+    len = strlen(c->entry);
+    if (len == 0) {
+        return false; /* nothing typed: there is nothing to take a percent of */
+    }
+    if (c->recalled) {
+        /* Likewise a number brought back: converted at once. */
+        v = percent_base(c, &base) ? base * c->recalled_value / 100.0 : c->recalled_value / 100.0;
+        switch (calc_format_number(v, text, sizeof(text))) {
+        case CALC_FORMAT_OVERFLOW:
+            return false;
+        case CALC_FORMAT_ZERO:
+            v = 0.0;
+            break;
+        case CALC_FORMAT_OK:
+            break;
+        }
+        if (v == c->recalled_value && strcmp(text, c->entry) == 0) {
+            return false;
+        }
+        c->recalled_value = v + 0.0;
+        memcpy(c->entry, text, sizeof(text));
+        return true;
+    }
+    if (entry_sealed(c->entry)) {
+        return false; /* one % per number */
+    }
+    if (c->entry[len - 1] == '.') {
+        len--; /* "5." is 5: "5%" */
+    }
+    c->entry[len] = '%';
+    c->entry[len + 1] = '\0';
+    return true;
+}
+
+bool calc_recall(struct calc_engine *c, double value, const char *text)
+{
+    size_t len;
+
+    if (!c || !text || !isfinite(value)) {
+        return false;
+    }
+    len = strlen(text);
+    if (len == 0 || len > CALC_NUMBER_CHARS) {
+        return false;
+    }
+    if (c->state != CALC_STATE_ENTRY) {
+        reset(c); /* after a result or an error it starts a new calculation */
+    }
+    memcpy(c->entry, text, len + 1);
+    c->recalled = true;
+    c->recalled_value = value + 0.0;
+    return true;
+}
+
+bool calc_entry_is_percent(const struct calc_engine *c)
+{
+    return c && c->state == CALC_STATE_ENTRY && entry_sealed(c->entry);
+}
+
 bool calc_apply(struct calc_engine *c, enum calc_action action)
 {
     bool was_pristine;
@@ -662,6 +841,8 @@ bool calc_apply(struct calc_engine *c, enum calc_action action)
         return press_backspace(c);
     case CALC_ACT_NEGATE:
         return press_negate(c);
+    case CALC_ACT_PERCENT:
+        return press_percent(c);
     case CALC_ACT_NONE:
     case CALC_ACT_COUNT:
         break;

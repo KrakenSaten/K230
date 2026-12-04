@@ -45,6 +45,8 @@ enum calc_action calc_view_action_for_key(uint32_t key)
     case 'n':
     case 'N':
         return CALC_ACT_NEGATE;
+    case '%':
+        return CALC_ACT_PERCENT;
     default:
         return CALC_ACT_NONE;
     }
@@ -127,17 +129,71 @@ void calc_view_expression(const struct calc_engine *c, char *out, size_t out_len
 
 /* ---- the keypad -------------------------------------------------------- */
 
+int calc_view_number_glyphs(const char *text, struct calc_glyph out[CALC_GLYPHS_MAX])
+{
+    const char *p = text;
+    int n = 0;
+    int whole = 0;
+    int digits = 0;
+    int points = 0;
+    int first;
+    int i;
+
+    if (!text || !out) {
+        return 0;
+    }
+    if (*p == '-') {
+        out[n].kind = CALC_GLYPH_MINUS;
+        out[n].ch = '-';
+        out[n].group_before = false;
+        n++;
+        p++;
+    }
+    first = n;
+    for (; *p; p++) {
+        if (n >= CALC_GLYPHS_MAX) {
+            return 0;
+        }
+        out[n].ch = *p;
+        out[n].group_before = false;
+        if (*p >= '0' && *p <= '9') {
+            out[n].kind = CALC_GLYPH_DIGIT;
+            digits++;
+            if (points == 0) {
+                whole++;
+            }
+        } else if (*p == '.' && points == 0) {
+            out[n].kind = CALC_GLYPH_POINT;
+            points++;
+        } else if (*p == '%' && p[1] == '\0') {
+            out[n].kind = CALC_GLYPH_PERCENT;
+        } else {
+            return 0;
+        }
+        n++;
+    }
+    if (digits == 0 || whole == 0) {
+        return 0;
+    }
+    /* The whole part's digits are the first `whole` after the sign. A gap
+     * goes in front of every one that has a multiple of three behind it. */
+    for (i = 1; i < whole; i++) {
+        out[first + i].group_before = (whole - i) % 3 == 0;
+    }
+    return n;
+}
+
 const struct calc_pad_key calc_view_pad[CALC_PAD_KEYS] = {
     { CALC_ACT_CLEAR, 0, 0, 1 },   { CALC_ACT_BACKSPACE, 0, 1, 1 },
-    { CALC_ACT_NEGATE, 0, 2, 1 },  { CALC_ACT_DIV, 0, 3, 1 },
+    { CALC_ACT_PERCENT, 0, 2, 1 }, { CALC_ACT_DIV, 0, 3, 1 },
     { CALC_ACT_DIGIT_7, 1, 0, 1 }, { CALC_ACT_DIGIT_8, 1, 1, 1 },
     { CALC_ACT_DIGIT_9, 1, 2, 1 }, { CALC_ACT_MUL, 1, 3, 1 },
     { CALC_ACT_DIGIT_4, 2, 0, 1 }, { CALC_ACT_DIGIT_5, 2, 1, 1 },
     { CALC_ACT_DIGIT_6, 2, 2, 1 }, { CALC_ACT_SUB, 2, 3, 1 },
     { CALC_ACT_DIGIT_1, 3, 0, 1 }, { CALC_ACT_DIGIT_2, 3, 1, 1 },
     { CALC_ACT_DIGIT_3, 3, 2, 1 }, { CALC_ACT_ADD, 3, 3, 1 },
-    { CALC_ACT_DIGIT_0, 4, 0, 2 }, { CALC_ACT_POINT, 4, 2, 1 },
-    { CALC_ACT_EQUALS, 4, 3, 1 },
+    { CALC_ACT_NEGATE, 4, 0, 1 },  { CALC_ACT_DIGIT_0, 4, 1, 1 },
+    { CALC_ACT_POINT, 4, 2, 1 },   { CALC_ACT_EQUALS, 4, 3, 1 },
 };
 
 const char *calc_view_key_label(enum calc_action action)
@@ -165,6 +221,8 @@ const char *calc_view_key_label(enum calc_action action)
         return "C";
     case CALC_ACT_NEGATE:
         return GLYPH_PLUS_MINUS;
+    case CALC_ACT_PERCENT:
+        return "%";
     default:
         return NULL; /* backspace, and anything that is not a key */
     }
