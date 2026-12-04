@@ -48,6 +48,11 @@ static uint64_t now_ms(void)
     return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
 }
 
+static uint64_t retry_busy(const struct fx_client *s)
+{
+    return s->retry_busy_ms ? s->retry_busy_ms : RETRY_BUSY_MS;
+}
+
 static const char *helper(void)
 {
     const char *path = getenv("DOORS_AUDIO_EFFECTS_HELPER");
@@ -93,6 +98,11 @@ static pid_t spawn(int fd, const char *arg)
     }
     execl(path, path, arg, (char *)NULL);
     _exit(127);
+}
+
+int fx_client_available(void)
+{
+    return access(helper(), X_OK) == 0;
 }
 
 void fx_client_init(struct fx_client *s)
@@ -184,7 +194,7 @@ static void start_session(struct fx_client *s, int volume)
         return;
     }
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) {
-        s->retry_after = now_ms() + RETRY_BUSY_MS;
+        s->retry_after = now_ms() + retry_busy(s);
         s->queued = 0;
         return;
     }
@@ -198,7 +208,7 @@ static void start_session(struct fx_client *s, int volume)
     close(sv[1]);
     if (s->pid < 0) {
         close(sv[0]);
-        s->retry_after = now_ms() + RETRY_BUSY_MS;
+        s->retry_after = now_ms() + retry_busy(s);
         s->queued = 0;
         return;
     }
@@ -305,7 +315,7 @@ void fx_client_poll(struct fx_client *s, int volume, int in_front)
                 /* It went by itself: in use, or not there. Not asked again
                  * for a while, and what was waiting is not worth keeping. */
                 s->queued = 0;
-                s->retry_after = now + RETRY_BUSY_MS;
+                s->retry_after = now + retry_busy(s);
             }
             s->stopping = 0;
             if (WIFSIGNALED(status)) {
@@ -317,7 +327,7 @@ void fx_client_poll(struct fx_client *s, int volume, int in_front)
         } else if (!s->stopping && !s->ready && now - s->started > START_TIMEOUT_MS) {
             stop_session(s);
             s->queued = 0;
-            s->retry_after = now + RETRY_BUSY_MS;
+            s->retry_after = now + retry_busy(s);
         }
     }
     if (!s->enabled || volume <= 0 || !in_front) {

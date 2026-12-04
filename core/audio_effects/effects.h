@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
-#define AUDIO_EFFECT_KINDS 37
+#define AUDIO_EFFECT_KINDS 43
 #define AUDIO_EFFECT_ROTOR_GUN 10
 #define AUDIO_EFFECT_ROTOR_LAUNCH 11
 #define AUDIO_EFFECT_ROTOR_BOOM 12
@@ -38,6 +38,16 @@
 #define AUDIO_EFFECT_RADAR_RECORD 35
 #define AUDIO_EFFECT_RADAR_OVER 36
 #define AUDIO_EFFECT_RADAR_COUNT 10
+/* Clock's alerts (docs/apps/POCKETCLOCK.md, Sound): stable wire IDs,
+ * appended. Single notes; an alarm's sound is a pattern of them, repeated by
+ * the alert's owner until it is acknowledged (apps/clock/clock_chime.h). */
+#define AUDIO_EFFECT_ALERT_CHIME_LOW 37
+#define AUDIO_EFFECT_ALERT_CHIME_HIGH 38
+#define AUDIO_EFFECT_ALERT_BEEP 39
+#define AUDIO_EFFECT_ALERT_PULSE 40
+#define AUDIO_EFFECT_ALERT_WOOD_LOW 41
+#define AUDIO_EFFECT_ALERT_WOOD_HIGH 42
+#define AUDIO_EFFECT_ALERT_COUNT 6
 #define AUDIO_EFFECT_FRAMES 19200
 struct audio_effects { int16_t bank[AUDIO_EFFECT_KINDS][AUDIO_EFFECT_FRAMES]; unsigned length[AUDIO_EFFECT_KINDS]; struct {unsigned kind,at;bool active;} voice[4];unsigned dropped,played; };
 void audio_effects_init(struct audio_effects *m);

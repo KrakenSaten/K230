@@ -11,7 +11,9 @@ void audio_effects_init(struct audio_effects *m)
         /* Fleet (17-26): key, invitation, your turn, aim, gun, splash, hit, sunk, won, lost. */
         1680,19200,16800,1200,13440,19200,19200,19200,19200,19200,
         /* Radar (27-36): start, select, lock, hit, foul, lost, level, critical, record, over. */
-        15360,1440,5760,12480,13440,10560,14400,13440,19200,19200};
+        15360,1440,5760,12480,13440,10560,14400,13440,19200,19200,
+        /* Clock's alerts (37-42): chime low and high, beep, pulse, wood low and high. */
+        19200,19200,4320,13440,12000,12000};
     for(unsigned k=0;k<AUDIO_EFFECT_KINDS;k++){
         m->length[k]=duration[k];uint32_t seed=0x52454c41u+k*117;
         double lp=0;
@@ -64,6 +66,16 @@ void audio_effects_init(struct audio_effects *m)
             if(k==35){static const double n7[]={523.25,659.25,783.99,1046.50,1318.51};unsigned q=i/3840;double u=(i%3840)/48000.0;v=(SQ(n7[q])*.17+sin(t*6.283185307*n7[q]*2)*.05)*exp(-u*(q==4?7:18))*(env<.1?env*10:1);}
             if(k==36){static const double n8[]={392.00,329.63,261.63,196.00};unsigned q=i/4800;double u=(i%4800)/48000.0;v=SQ(n8[q])*.19*exp(-u*(q==3?6:13))*(env<.12?env/.12:1);}
 #undef SQ
+            /* Clock's alerts: single notes an alarm repeats in a pattern. A
+             * struck bar for the chime - a fundamental under two inharmonic
+             * partials that die sooner - a dry quartz beep, a soft swelling
+             * pulse, and a wooden bar with a short ring. Sized to be heard
+             * across a room at the platform's own ceiling, no louder than
+             * the games' cues: the mixer's limit is the same for all. */
+            if(k==37||k==38){double f=k==37?659.25:880.00;v=(sin(t*6.283185307*f)*.42*exp(-t*7)+sin(t*6.283185307*f*2.76)*.14*exp(-t*16)+sin(t*6.283185307*f*5.40)*.06*exp(-t*30))*(env<.12?env/.12:1);}
+            if(k==39)v=(sin(t*6.283185307*2093)*.34+sin(t*6.283185307*4186)*.07)*(t<.004?t/.004:1)*(env<.25?env*4:1);
+            if(k==40){double sw=sin(3.141592653589793*i/duration[k]);v=(sin(t*6.283185307*440)*.40+sin(t*6.283185307*880)*.12)*sw*sw;}
+            if(k==41||k==42){double f=k==41?523.25:783.99;v=(sin(t*6.283185307*f)*.44*exp(-t*13)+sin(t*6.283185307*f*4)*.10*exp(-t*42))*(env<.15?env/.15:1);}
             double attack=i<96?i/96.0:1;m->bank[k][i]=(int16_t)(v*attack*6500);
         }
     }

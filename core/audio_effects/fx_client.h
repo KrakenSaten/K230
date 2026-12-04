@@ -38,6 +38,12 @@ struct fx_client {
     uint64_t deadline;
     uint64_t last_use;                  /* when a cue was last asked for or sent */
     uint64_t retry_after;               /* no new start before this */
+    /* How long a busy or failed start is left alone before the next, in ms;
+     * 0 for the default, eight seconds, which suits a game's cues. An owner
+     * that keeps asking until it is answered - an alarm - sets it shorter,
+     * so it is heard soon after whoever had the audio lets it go. Set after
+     * fx_client_init(). */
+    unsigned retry_busy_ms;
     struct {
         uint8_t effect;                 /* the bank's id */
         uint64_t due;                   /* not before */
@@ -51,6 +57,9 @@ struct fx_client {
     const char *status;
 };
 
+/* Whether there is an effects service to start on this build at all. It says
+ * nothing about whether the audio is free: that is only known by asking. */
+int fx_client_available(void);
 void fx_client_init(struct fx_client *s);
 void fx_client_set_enabled(struct fx_client *s, int on);
 /* Ask for an effect now, or delay_ms from now. Returns at once in every case. */

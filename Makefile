@@ -3390,6 +3390,17 @@ fx-client-test: audio-effects
 	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Icore/audio_effects tests/fx_client_test.c core/audio_effects/fx_client.c -o out/audio-effects/fx-client-test
 	out/audio-effects/fx-client-test $(CURDIR)/tools/audio-effects/pos-audio-effects
 
+# Clock's alert sound (apps/clock/clock_alert_sound.c): the patterns as
+# arithmetic, then the managed lifecycle - ring, keep ringing, stop, mute,
+# busy, killed, absent - against the real service on ALSA null.
+.PHONY: clock-sound-test
+clock-sound-test: audio-effects
+	mkdir -p out/clock
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/clock -Icore/audio_effects tests/clock_chime_test.c apps/clock/clock_chime.c -o out/clock/chime-test
+	out/clock/chime-test
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/clock -Icore/audio_effects tests/clock_alert_sound_test.c apps/clock/clock_alert_sound.c apps/clock/clock_chime.c core/audio_effects/fx_client.c -o out/clock/alert-sound-test
+	out/clock/alert-sound-test $(CURDIR)/tools/audio-effects/pos-audio-effects
+
 .PHONY: relay-nine-test relay-nine-san-test
 relay-nine-test: audio-effects
 	mkdir -p out/relay-nine
