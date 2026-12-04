@@ -7,14 +7,18 @@
  * an empty cell is not a target. It exists so that a board is the first
  * HARDWARE test of the tap path and not the first test of it at all.
  *
- * It also proves the layout (DS section 21.3 and Calendar's own amendment):
- * the app hosted the way the shell hosts it - a header and a padded body -
- * on the reference panel with its 30 px rounded corners and with square ones,
- * in portrait and landscape, in Normal and Outdoor type; portrait placed
- * exactly where v0.0.10 placed it; every target a finger's size, inside the
- * body and the safe area and on no other target; every month on screen whole;
- * and the display turned under the open app without losing the month, the
- * selection or today, and without a second copy of anything.
+ * It also proves the layout (DS section 21.3 and Calendar 2.0's own, section
+ * 65): the app hosted the way the shell hosts it - a header and a padded
+ * body - on the reference panel with its 30 px rounded corners and with
+ * square ones, in portrait and landscape, in Normal and Outdoor type; every
+ * target a finger's size, inside the body and the safe area and on no other
+ * target; every month on screen whole; and the display turned under the open
+ * app without losing the month, the selection or today, and without a second
+ * copy of anything.
+ *
+ * Calendar 2.0 draws today's disc and the selection's ring itself rather
+ * than keeping an object for each, so what a cell is marked with is asked of
+ * the app (cal_app.h) - which answers from the record its drawing reads.
  *
  * The shell is not here, so this file plays it - and the one entry point the
  * app uses, pocketos_shell_system_day(), is implemented below over a variable
@@ -30,6 +34,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "app.h"
+#include "cal_app.h"
 #include "cal_view.h"
 #include "pocketui.h"
 
@@ -56,14 +61,22 @@
 #define CORNER_REACH 10
 
 /* What the layout promises, written down here rather than read from the app:
- * the portrait body's width (DS 7), the 20 px gutter, and in the wide shape
- * cells at least as tall as DS 7's paired buttons under 24 px headings, 4 px
- * apart both ways. */
-#define COLUMN_W 528
-#define WIDE_MIN_W (2 * COLUMN_W + POCKETUI_PAD)
+ * weeks 4 px apart both ways behind a 32 px week gutter; tall, weeks of 92 px
+ * under 36 px headings, and with room to spare the panel taking it so Today
+ * is at the foot; wide, a side column of 480 px beside a month that keeps
+ * seven 64 px columns and weeks at least as tall as DS 7's paired buttons
+ * under 24 px headings. */
+#define SIDE_W 480
+#define GUTTER_W 32
+#define TALL_CELL_H 92
+#define TALL_HEADINGS_H 36
+#define WIDE_MONTH_MIN_W (GUTTER_W + 4 + CAL_COLS * POCKETUI_TOUCH_MIN + (CAL_COLS - 1) * 4)
+#define WIDE_MIN_W (SIDE_W + POCKETUI_PAD + WIDE_MONTH_MIN_W)
 #define WIDE_CELL_MIN_H 56
 #define WIDE_HEADINGS_H 24
 #define WIDE_MIN_H (WIDE_HEADINGS_H + CAL_ROWS * (4 + WIDE_CELL_MIN_H))
+#define TALL_MONTH_H (TALL_HEADINGS_H + CAL_ROWS * (4 + TALL_CELL_H))
+#define TALL_ROOMY_H (64 + TALL_MONTH_H + 200 + 64 + 3 * POCKETUI_PAD)
 
 /* The dates this test drives the app with. September 2026 starts on a
  * Tuesday, so cell 0 is a leading blank and the 12th lands in cell 12 -
@@ -83,11 +96,21 @@
 #define KID_GRID 1
 #define KID_PANEL 2
 #define KID_TODAY 3
+#define KID_PICKER 4
 #define NAV_PREV 0
-#define NAV_MONTH 1
+#define NAV_MONTH 1 /* the title key: the month's label and the year's */
 #define NAV_NEXT 2
 #define CELL_LABEL 0
-#define CELL_DOT 1
+/* The panel: the notice, then the selected day in large - its numeral and a
+ * column of weekday, month, week, the year meter and how far from today. */
+#define PANEL_NOTICE 0
+#define PANEL_HERO 1
+#define HERO_DAY 0
+#define HERO_COLUMN 1
+#define HERO_WEEKDAY 0
+#define HERO_MONTH 1
+#define HERO_WEEK 2
+#define HERO_RELATIVE 4
 
 extern const struct pocketos_app app_calendar;
 
@@ -125,7 +148,8 @@ int64_t pocketos_shell_system_day(void)
 
 void pocketos_shell_set_status_hint(const char *text) { (void)text; }
 void pocketos_shell_go_home(void) { }
-int pocketos_shell_reduced_motion(void) { return 0; }
+static int g_reduced_motion;
+int pocketos_shell_reduced_motion(void) { return g_reduced_motion; }
 const char *pocketos_shell_radio_state(void) { return NULL; }
 
 void pocketos_shell_keyboard_show(enum pocketos_kb_return ret,
@@ -186,7 +210,30 @@ static void tap_obj(lv_obj_t *obj)
     finger_state = LV_INDEV_STATE_PRESSED;
     pump(60);
     finger_state = LV_INDEV_STATE_RELEASED;
-    pump(60);
+    /* Long enough for a page turn (160 ms) to have come to rest, so what is
+     * measured next is the page and not its arrival. */
+    pump(260);
+}
+
+/* A finger drawn across obj: down in its middle, dx to the side in steps,
+ * and up. */
+static void swipe_obj(lv_obj_t *obj, int32_t dx)
+{
+    lv_area_t a;
+    int i;
+
+    lv_obj_update_layout(obj);
+    lv_obj_get_coords(obj, &a);
+    finger_point.x = a.x1 + lv_area_get_width(&a) / 2;
+    finger_point.y = a.y1 + lv_area_get_height(&a) / 2;
+    finger_state = LV_INDEV_STATE_PRESSED;
+    pump(40);
+    for (i = 0; i < 10; i++) {
+        finger_point.x += dx / 10;
+        pump(40);
+    }
+    finger_state = LV_INDEV_STATE_RELEASED;
+    pump(260);
 }
 
 /* ---- finding things in the app's tree ---------------------------------- */
@@ -213,16 +260,26 @@ static lv_obj_t *cell_at(int i)
     return kid(week_of(i / CAL_COLS), i % CAL_COLS);
 }
 static lv_obj_t *cell_label(int i) { return kid(cell_at(i), CELL_LABEL); }
-static lv_obj_t *cell_dot(int i) { return kid(cell_at(i), CELL_DOT); }
 static lv_obj_t *panel_of(void) { return kid(frame_of(), KID_PANEL); }
 static lv_obj_t *today_button(void) { return kid(frame_of(), KID_TODAY); }
+static lv_obj_t *picker_of(void) { return kid(frame_of(), KID_PICKER); }
+static lv_obj_t *hero_of(void) { return kid(panel_of(), PANEL_HERO); }
+static lv_obj_t *hero_line(int which) { return kid(kid(hero_of(), HERO_COLUMN), which); }
 
 static const char *text_of(lv_obj_t *label)
 {
     return label ? lv_label_get_text(label) : "(missing)";
 }
 
-static const char *month_text(void) { return text_of(nav_of(NAV_MONTH)); }
+/* The month on screen in words: the title key's two labels, "September" and
+ * "2026", read as the one phrase they are drawn as. */
+static const char *month_text(void)
+{
+    static char buf[48];
+
+    snprintf(buf, sizeof(buf), "%s %s", text_of(kid(nav_of(NAV_MONTH), 0)), text_of(kid(nav_of(NAV_MONTH), 1)));
+    return buf;
+}
 
 /* Depth-first search for a visible label with this text. A hidden subtree is
  * still in the tree and a finger cannot reach it, so neither may this - which
@@ -257,39 +314,61 @@ static int shows(const char *text)
     return find_visible(app_body, text) != NULL;
 }
 
-/* The panel holds the notice and the selected date; whichever is showing is
- * the one to read. The date is the last child. */
-static lv_obj_t *selected_label(void)
-{
-    lv_obj_t *panel = panel_of();
-
-    return kid(panel, (int)lv_obj_get_child_count(panel) - 1);
-}
-
+/* The selected day as the panel says it, read back as one phrase: the
+ * weekday, the numeral, the month and year - and " - Today" when the panel
+ * says the day is today. "" when no day is shown. */
 static const char *selected_text(void)
 {
-    lv_obj_t *label = selected_label();
+    static char buf[96];
+    lv_obj_t *hero = hero_of();
+    lv_obj_t *rel = hero_line(HERO_RELATIVE);
 
-    if (!label || lv_obj_has_flag(label, LV_OBJ_FLAG_HIDDEN)) {
+    if (!hero || lv_obj_has_flag(hero, LV_OBJ_FLAG_HIDDEN)) {
         return "";
     }
-    return text_of(label);
+    snprintf(buf, sizeof(buf), "%s %s %s%s", text_of(hero_line(HERO_WEEKDAY)), text_of(kid(hero, HERO_DAY)),
+             text_of(hero_line(HERO_MONTH)),
+             rel && !lv_obj_has_flag(rel, LV_OBJ_FLAG_HIDDEN) && strcmp(text_of(rel), "Today") == 0 ? " - Today"
+                                                                                                    : "");
+    return buf;
 }
 
-/* How many cells carry the today dot, and which one. The dot is the app's
- * non-colour half of the today mark, so counting it is exactly the question
- * "does the screen claim a today". */
+static const char *relative_text(void)
+{
+    lv_obj_t *rel = hero_line(HERO_RELATIVE);
+
+    return rel && !lv_obj_has_flag(rel, LV_OBJ_FLAG_HIDDEN) ? text_of(rel) : "";
+}
+
+/* How many cells carry today's disc, and which one. Counting it is exactly
+ * the question "does the screen claim a today". */
 static int dots_shown(int *cell)
 {
     int i, n = 0;
 
     for (i = 0; i < CAL_CELLS; i++) {
-        if (!lv_obj_has_flag(cell_dot(i), LV_OBJ_FLAG_HIDDEN)) {
+        if (cal_app_cell_marks(app_priv, i) & CAL_MARK_TODAY) {
             n++;
             if (cell) {
                 *cell = i;
             }
         }
+    }
+    return n;
+}
+
+static int marked(int i, unsigned mark)
+{
+    return (cal_app_cell_marks(app_priv, i) & mark) != 0;
+}
+
+/* How many of the 42 cells are days of the month on screen. */
+static int month_cells(void)
+{
+    int i, n = 0;
+
+    for (i = 0; i < CAL_CELLS; i++) {
+        n += !marked(i, CAL_MARK_OUTSIDE);
     }
     return n;
 }
@@ -459,8 +538,9 @@ static int32_t foot_inset(void)
 }
 
 /* The wide shape's rule, read off the body: wider than tall once the foot
- * has cleared the corners, room for two portrait-wide halves and the gutter,
- * and room for six weeks of cells at least as tall as a paired button. */
+ * has cleared the corners, room for the side column, the gutter and a month
+ * of seven 64 px columns, and room for six weeks of cells at least as tall
+ * as a paired button. */
 static int expect_wide(void)
 {
     lv_area_t b;
@@ -473,7 +553,7 @@ static int expect_wide(void)
     return w > h && w >= WIDE_MIN_W && h >= WIDE_MIN_H;
 }
 
-/* The shape on the glass: the panel beside the month rather than under it. */
+/* The shape on the glass: the month beside the panel rather than over it. */
 static int laid_wide(void)
 {
     lv_area_t m;
@@ -481,7 +561,16 @@ static int laid_wide(void)
 
     area_of(grid_block(), &m);
     area_of(panel_of(), &p);
-    return p.x1 > m.x2;
+    return m.x1 > p.x2;
+}
+
+/* Whether the tall shape has the room to keep Today at the foot. */
+static int expect_roomy(void)
+{
+    lv_area_t b;
+
+    body_box(&b);
+    return lv_area_get_height(&b) - foot_inset() >= TALL_ROOMY_H;
 }
 
 /* The top and the height of what a label draws of its text: the glyphs'
@@ -597,13 +686,14 @@ static int laid_out_whole(lv_obj_t *obj)
  * - the shape is the one the body's size calls for, and the body itself
  *   never scrolls (the app is exactly its content box);
  * - the frame clears the corners at its foot and nowhere else;
- * - every target a finger's size - the arrows and Today 64 x 64, a day 72 px
- *   square when tall and at least 64 wide by 56 tall when wide - on no other
- *   target, and wholly on show inside the body and the safe area;
+ * - every target a finger's size - the arrows, the title and Today 64 px or
+ *   more each way, a day at least 64 wide and 92 tall when tall and at least
+ *   56 tall when wide - on no other target, and wholly on show inside the
+ *   body and the safe area;
  * - every label drawn whole and no two neighbours on top of each other;
  * - the panel saying all it says without scrolling;
- * - the month a true grid: seven columns under their headings, six weeks of
- *   one height, and today's dot and number both in their cell, apart;
+ * - the month a true grid: seven columns under their headings behind the
+ *   week gutter, six weeks of one height, every one of the 42 cells a date;
  * - and the pieces where the shape puts them. */
 static void check_screen(const char *name)
 {
@@ -618,6 +708,7 @@ static void check_screen(const char *name)
     lv_area_t last;
     int32_t inset = foot_inset();
     bool wide = expect_wide();
+    bool roomy = expect_roomy();
     int n;
     int i;
     int j;
@@ -640,7 +731,7 @@ static void check_screen(const char *name)
     snprintf(what, sizeof(what), "[%s] and the body is not scrolled", name);
     check(what, lv_obj_get_scroll_y(app_body) == 0);
     snprintf(what, sizeof(what), "[%s] the shape is the one the body calls for (%s)", name, wide ? "wide" : "tall");
-    check(what, laid_wide() == wide);
+    check(what, laid_wide() == wide && cal_app_wide(app_priv) == wide);
     snprintf(what, sizeof(what), "[%s] the frame's foot gives way to the corners (%d px), and only its foot", name,
              (int)inset);
     check(what, lv_obj_get_style_pad_bottom(frame_of(), 0) == inset && lv_obj_get_style_pad_top(frame_of(), 0) == 0 &&
@@ -658,11 +749,13 @@ static void check_screen(const char *name)
         check(what, lv_obj_has_flag(frame_of(), LV_OBJ_FLAG_SCROLLABLE) &&
                         !lv_obj_has_flag(panel_of(), LV_OBJ_FLAG_SCROLLABLE));
     }
+    snprintf(what, sizeof(what), "[%s] the picker is put away", name);
+    check(what, lv_obj_has_flag(picker_of(), LV_OBJ_FLAG_HIDDEN));
 
     n = collect_targets(frame_of(), t, 0, 64);
-    snprintf(what, sizeof(what), "[%s] every target there is: two arrows, the month's days and Today when it acts",
+    snprintf(what, sizeof(what), "[%s] every target there is: two arrows, the title, 42 days and Today when it acts",
              name);
-    check(what, n == 2 + clickable_cells() + clickable(today_button()));
+    check(what, n == 3 + CAL_CELLS + clickable(today_button()) && clickable_cells() == CAL_CELLS);
     lv_obj_get_content_coords(frame_of(), &fr);
     for (i = 0; i < n; i++) {
         lv_area_t a;
@@ -673,7 +766,7 @@ static void check_screen(const char *name)
         area_of(t[i], &a);
         w = lv_area_get_width(&a);
         h = lv_area_get_height(&a);
-        if (is_cell ? (wide ? (w < POCKETUI_TOUCH_MIN || h < WIDE_CELL_MIN_H) : (w != 72 || h != 72))
+        if (is_cell ? (w < POCKETUI_TOUCH_MIN || (wide ? h < WIDE_CELL_MIN_H : h != TALL_CELL_H))
                     : (w < POCKETUI_TOUCH_MIN || h < POCKETUI_TOUCH_MIN)) {
             printf("     target %dx%d at %d,%d is not a finger's size\n", (int)w, (int)h, (int)a.x1, (int)a.y1);
             small++;
@@ -704,22 +797,24 @@ static void check_screen(const char *name)
     snprintf(what, sizeof(what), "[%s] the panel says all it says without scrolling", name);
     check(what, lv_obj_get_scroll_y(panel_of()) == 0 && lv_obj_get_scroll_bottom(panel_of()) <= 0);
     snprintf(what, sizeof(what), "[%s] the month's name is one line", name);
-    check(what, lv_obj_get_height(nav_of(NAV_MONTH)) ==
-                    lv_font_get_line_height(lv_obj_get_style_text_font(nav_of(NAV_MONTH), LV_PART_MAIN)));
+    check(what, lv_obj_get_height(kid(nav_of(NAV_MONTH), 0)) ==
+                    lv_font_get_line_height(lv_obj_get_style_text_font(kid(nav_of(NAV_MONTH), 0), LV_PART_MAIN)));
 
     /* The month as a grid. */
+    area_of(grid_block(), &month);
     for (i = 0; i < CAL_CELLS; i++) {
         lv_area_t c;
         lv_area_t col;
         lv_area_t row;
+        const char *num = text_of(cell_label(i));
 
         area_of(cell_at(i), &c);
         area_of(kid(headings(), i % CAL_COLS), &col);
         area_of(cell_at(i - i % CAL_COLS), &row);
-        if (c.x1 != col.x1 || c.x2 != col.x2) {
+        if (c.x1 != col.x1 || c.x2 != col.x2 || c.x1 < month.x1 + GUTTER_W + 4) {
             cols_bad++;
         }
-        if (c.y1 != row.y1 || c.y2 != row.y2) {
+        if (c.y1 != row.y1 || c.y2 != row.y2 || num[0] < '1' || num[0] > '9') {
             rows_bad++;
         }
         min_h = LV_MIN(min_h, lv_area_get_height(&c));
@@ -727,9 +822,9 @@ static void check_screen(const char *name)
         min_w = LV_MIN(min_w, lv_area_get_width(&c));
         max_w = LV_MAX(max_w, lv_area_get_width(&c));
     }
-    snprintf(what, sizeof(what), "[%s] seven columns, each under its heading", name);
+    snprintf(what, sizeof(what), "[%s] seven columns, each under its heading, clear of the week gutter", name);
     check(what, cols_bad == 0);
-    snprintf(what, sizeof(what), "[%s] six weeks, each in one row", name);
+    snprintf(what, sizeof(what), "[%s] six weeks, each in one row, every cell a date", name);
     check(what, rows_bad == 0);
     snprintf(what, sizeof(what), "[%s] every cell the same size, to the pixel LVGL shares out (%d-%d x %d-%d)", name,
              (int)min_w, (int)max_w, (int)min_h, (int)max_h);
@@ -740,56 +835,59 @@ static void check_screen(const char *name)
 
         area_of(week_of(i - 1), &up);
         area_of(week_of(i), &down);
-        if (down.y1 - up.y2 - 1 != (wide ? 4 : 8)) {
+        if (down.y1 - up.y2 - 1 != 4) {
             rows_bad++;
         }
     }
-    snprintf(what, sizeof(what), "[%s] the weeks are %d px apart", name, wide ? 4 : 8);
+    snprintf(what, sizeof(what), "[%s] the weeks are 4 px apart", name);
     check(what, rows_bad == 0);
-    snprintf(what, sizeof(what), "[%s] the headings are %d px tall", name, wide ? WIDE_HEADINGS_H : 32);
-    check(what, lv_obj_get_height(headings()) == (wide ? WIDE_HEADINGS_H : 32));
+    snprintf(what, sizeof(what), "[%s] the headings are %d px tall", name, wide ? WIDE_HEADINGS_H : TALL_HEADINGS_H);
+    check(what, lv_obj_get_height(headings()) == (wide ? WIDE_HEADINGS_H : TALL_HEADINGS_H));
 
     if (dots_shown(&dot_cell) == 1) {
         lv_area_t c;
         int32_t num_top;
         int32_t num_bottom;
-        int32_t dot_top;
-        int32_t dot_bottom;
 
         area_of(cell_at(dot_cell), &c);
         ink_of(cell_label(dot_cell), &num_top, &num_bottom);
-        ink_of(cell_dot(dot_cell), &dot_top, &dot_bottom);
-        snprintf(what, sizeof(what), "[%s] today's number and dot are drawn inside the cell, the dot below (%d..%d, %d..%d in %d..%d)",
-                 name, (int)num_top, (int)num_bottom, (int)dot_top, (int)dot_bottom, (int)c.y1, (int)c.y2);
-        check(what, num_top >= c.y1 && dot_bottom <= c.y2 && dot_top > num_bottom + 1);
+        snprintf(what, sizeof(what), "[%s] today's number is drawn inside its cell, in the middle of the disc (%d..%d in %d..%d)",
+                 name, (int)num_top, (int)num_bottom, (int)c.y1, (int)c.y2);
+        check(what, num_top >= c.y1 + 12 && num_bottom <= c.y2 - 12);
     }
 
     area_of(nav_row(), &nav);
-    area_of(grid_block(), &month);
     area_of(panel_of(), &panel);
     area_of(today_button(), &today);
     area_of(week_of(CAL_ROWS - 1), &last);
     if (wide) {
-        int32_t half = (lv_area_get_width(&body) - POCKETUI_PAD) / 2;
-
-        snprintf(what, sizeof(what), "[%s] the month takes the first half, from the top to the foot less the corners",
-                 name);
-        check(what, month.x1 == body.x1 && lv_area_get_width(&month) == half && month.y1 == body.y1 &&
-                        month.y2 == body.y2 - inset && last.y2 == month.y2);
-        snprintf(what, sizeof(what), "[%s] and the second half, past the gutter, the rest", name);
-        check(what, nav.x1 == month.x2 + POCKETUI_PAD + 1 && nav.x2 == body.x2 && panel.x1 == nav.x1 &&
-                        panel.x2 == nav.x2 && today.x1 == nav.x1 && today.x2 == nav.x2 &&
-                        lv_area_get_width(&nav) >= COLUMN_W);
-        snprintf(what, sizeof(what), "[%s] the arrows at its top, Today at its foot, the panel between", name);
+        snprintf(what, sizeof(what), "[%s] the side column is %d px, from the top to the foot less the corners", name,
+                 SIDE_W);
+        check(what, nav.x1 == body.x1 && lv_area_get_width(&nav) == SIDE_W && panel.x1 == nav.x1 &&
+                        panel.x2 == nav.x2 && today.x1 == nav.x1 && today.x2 == nav.x2);
+        snprintf(what, sizeof(what), "[%s] the month takes the rest, past the gutter, at full height", name);
+        check(what, month.x1 == nav.x2 + POCKETUI_PAD + 1 && month.x2 == body.x2 && month.y1 == body.y1 &&
+                        month.y2 == body.y2 - inset && last.y2 == month.y2 &&
+                        lv_area_get_width(&month) >= WIDE_MONTH_MIN_W);
+        snprintf(what, sizeof(what), "[%s] the title at the column's top, Today at its foot, the panel between", name);
         check(what, nav.y1 == body.y1 && lv_area_get_height(&nav) == 64 && today.y2 == body.y2 - inset &&
                         lv_area_get_height(&today) == 64 && panel.y1 == nav.y2 + POCKETUI_PAD + 1 &&
                         panel.y2 == today.y1 - POCKETUI_PAD - 1);
     } else {
         snprintf(what, sizeof(what), "[%s] one under the other across the body, 20 px apart, from its top", name);
         check(what, nav.y1 == body.y1 && month.y1 == nav.y2 + POCKETUI_PAD + 1 &&
-                        panel.y1 == month.y2 + POCKETUI_PAD + 1 && today.y1 == panel.y2 + POCKETUI_PAD + 1 &&
-                        nav.x1 == body.x1 && nav.x2 == body.x2 && month.x1 == body.x1 && month.x2 == body.x2 &&
-                        panel.x1 == body.x1 && panel.x2 == body.x2 && today.x1 == body.x1 && today.x2 == body.x2);
+                        panel.y1 == month.y2 + POCKETUI_PAD + 1 && nav.x1 == body.x1 && nav.x2 == body.x2 &&
+                        month.x1 == body.x1 && month.x2 == body.x2 && panel.x1 == body.x1 && panel.x2 == body.x2 &&
+                        today.x1 == body.x1 && today.x2 == body.x2 &&
+                        lv_area_get_height(&month) == TALL_MONTH_H);
+        if (roomy) {
+            snprintf(what, sizeof(what), "[%s] with room to spare the panel takes it, and Today is at the foot", name);
+            check(what, today.y2 == body.y2 - inset && panel.y2 == today.y1 - POCKETUI_PAD - 1 &&
+                            lv_area_get_height(&today) == 64);
+        } else {
+            snprintf(what, sizeof(what), "[%s] without it Today follows the panel", name);
+            check(what, today.y1 == panel.y2 + POCKETUI_PAD + 1);
+        }
     }
 }
 
@@ -825,7 +923,7 @@ static void check_orientation(const char *name, enum pos_rotation rotation, int3
     check_screen(what);
     check_str("which starts in the first cell", text_of(cell_label(0)), "1");
     check_str("and ends on the 28th, in the fourth week", text_of(cell_label(27)), "28");
-    check("the leading and trailing blanks are no targets", clickable_cells() == 28);
+    check("its 28 days are the month, and the two weeks after are March's, muted", month_cells() == 28);
     app_stop();
 
     g_system_day = DAY_2026_09_30;
@@ -867,6 +965,8 @@ static int snapshot(lv_obj_t *obj, lv_area_t *out, int n, int max)
 int main(void)
 {
     lv_indev_t *finger;
+    lv_area_t before_cell;
+    lv_area_t after_cell;
     int i;
     int dot_cell = -1;
 
@@ -910,20 +1010,31 @@ int main(void)
         }
         check("every row is seven cells", wrong == 0);
     }
-    /* September 2026 starts on a Tuesday: cell 0 is blank and the days run
-     * from cell 1. This is the whole Monday-first claim, on screen. */
-    check_str("the leading cell is empty", text_of(cell_label(0)), "");
+    /* September 2026 starts on a Tuesday: cell 0 is August's last day and
+     * September runs from cell 1. This is the whole Monday-first claim, on
+     * screen. */
+    check_str("the leading cell is the last of August", text_of(cell_label(0)), "31");
+    check("and is drawn as another month's", marked(0, CAL_MARK_OUTSIDE));
     check_str("the first falls in the Tuesday column", text_of(cell_label(SEPT_LEAD)), "1");
+    check("and is the month's own", !marked(SEPT_LEAD, CAL_MARK_OUTSIDE));
     check_str("and the last day is where the month ends",
               text_of(cell_label(SEPT_LEAD + SEPT_DAYS - 1)), "30");
-    check_str("the cell after it is empty",
-              text_of(cell_label(SEPT_LEAD + SEPT_DAYS)), "");
-    check_str("the last cell of the grid is empty", text_of(cell_label(CAL_CELLS - 1)), "");
+    check_str("the cell after it is the first of October",
+              text_of(cell_label(SEPT_LEAD + SEPT_DAYS)), "1");
+    check("drawn as another month's", marked(SEPT_LEAD + SEPT_DAYS, CAL_MARK_OUTSIDE));
+    check_str("the last cell of the grid is the 11th of October", text_of(cell_label(CAL_CELLS - 1)), "11");
+    check("thirty cells are September", month_cells() == SEPT_DAYS);
+    check("Saturday and Sunday are the weekend, and only they",
+          marked(5, CAL_MARK_WEEKEND) && marked(6, CAL_MARK_WEEKEND) && !marked(4, CAL_MARK_WEEKEND) &&
+              !marked(7, CAL_MARK_WEEKEND));
     check("exactly one cell is marked today", dots_shown(&dot_cell) == 1);
     check("and it is the twelfth's cell", dot_cell == 12);
     check_str("the day it marks", text_of(cell_label(12)), "12");
     check_str("the date is written out", selected_text(),
               "Saturday 12 September 2026 - Today");
+    check("and ringed as the selected day", marked(12, CAL_MARK_SELECTED));
+    check_str("with its week and its day of the year", text_of(hero_line(HERO_WEEK)), "Week 37 - Day 255");
+    check_str("and how far off it is", relative_text(), "Today");
     check("no notice is up", !shows("Date not set"));
     check("Today can be pressed", clickable(today_button()));
 
@@ -959,26 +1070,33 @@ int main(void)
     check_str("a tap on a day selects it", selected_text(), "Sunday 20 September 2026");
     check("and today is still marked, on its own cell", dots_shown(&dot_cell) == 1);
     check("which is not the one just tapped", dot_cell == 12);
+    check("the ring is on the tapped day and nowhere else",
+          marked(SEPT_LEAD + 19, CAL_MARK_SELECTED) && !marked(12, CAL_MARK_SELECTED));
+    check_str("eight days from today", relative_text(), "In 8 days");
     tap_obj(cell_at(SEPT_LEAD)); /* the 1st */
     check_str("a tap on the first selects it", selected_text(),
               "Tuesday 1 September 2026");
     tap_obj(cell_at(SEPT_LEAD + SEPT_DAYS - 1)); /* the 30th */
     check_str("and a tap on the last", selected_text(), "Wednesday 30 September 2026");
 
-    /* ---- 4. the cells that are not days -------------------------------- */
+    /* ---- 4. the neighbouring months' days ------------------------------ */
 
-    check("a leading blank takes no taps", !clickable(cell_at(0)));
+    /* Every cell is a date. A tap on one of another month goes to it: that
+     * month comes on screen with the day selected. */
+    check("a leading cell takes taps", clickable(cell_at(0)));
     tap_obj(cell_at(0));
-    check_str("so tapping one selects nothing", selected_text(),
-              "Wednesday 30 September 2026");
-    check("a trailing blank takes no taps either",
-          !clickable(cell_at(SEPT_LEAD + SEPT_DAYS)));
+    check_str("the last of August, tapped from September", selected_text(), "Monday 31 August 2026");
+    check_str("brings August on screen", month_text(), "August 2026");
+    check_str("twelve days before today", relative_text(), "12 days ago");
+    tap_obj(nav_of(NAV_NEXT));
+    check("a trailing cell takes taps too", clickable(cell_at(SEPT_LEAD + SEPT_DAYS)));
     tap_obj(cell_at(SEPT_LEAD + SEPT_DAYS));
-    check_str("and nor does that", selected_text(), "Wednesday 30 September 2026");
-    tap_obj(cell_at(CAL_CELLS - 1));
-    check_str("nor the last cell of the grid", selected_text(),
-              "Wednesday 30 September 2026");
-    check("exactly the month's days are targets", clickable_cells() == SEPT_DAYS);
+    check_str("the first of October, tapped from September", selected_text(), "Thursday 1 October 2026");
+    check_str("brings October on screen", month_text(), "October 2026");
+    tap_obj(nav_of(NAV_PREV));
+    tap_obj(cell_at(SEPT_LEAD + SEPT_DAYS - 1));
+    check_str("back in September, on its last day", selected_text(), "Wednesday 30 September 2026");
+    check("every one of the 42 cells is a target", clickable_cells() == CAL_CELLS);
 
     /* ---- 5. a finger on Today ------------------------------------------ */
 
@@ -991,22 +1109,133 @@ int main(void)
     check("on the right cell", dot_cell == 12);
     check_str("and selects it", selected_text(), "Saturday 12 September 2026 - Today");
 
-    /* ---- 6. the blank cells survive a month change --------------------- */
+    /* ---- 6. the neighbours move with the month ------------------------- */
 
     /* October 2026 starts on a Thursday, so the leading run is longer than
-     * September's. A cell that was a day and is now blank has to stop being
-     * a target, and the days have to move to their new columns. */
+     * September's. A cell that was September's own is now a muted neighbour,
+     * and the days have moved to their new columns. */
     tap_obj(nav_of(NAV_NEXT));
     check_str("October is on screen", month_text(), "October 2026");
     check_str("its first is in the Thursday column", text_of(cell_label(3)), "1");
-    check_str("and the cells before it are empty", text_of(cell_label(2)), "");
-    check("which no longer take taps", !clickable(cell_at(2)));
-    tap_obj(cell_at(2));
-    check_str("so the selection is untouched", selected_text(),
+    check_str("and the cell before it is the last of September", text_of(cell_label(2)), "30");
+    check("muted", marked(2, CAL_MARK_OUTSIDE) && !marked(3, CAL_MARK_OUTSIDE));
+    check_str("browsing has not touched the selection", selected_text(),
               "Saturday 12 September 2026 - Today");
     tap_obj(cell_at(3));
-    check_str("while the first of October does select", selected_text(),
+    check_str("the first of October selects", selected_text(),
               "Thursday 1 October 2026");
+    app_stop();
+
+    /* ---- 6a. the month and year picker --------------------------------- */
+
+    app_start();
+    check("the picker is put away", lv_obj_has_flag(picker_of(), LV_OBJ_FLAG_HIDDEN) && !shows("Close"));
+    tap_obj(nav_of(NAV_MONTH));
+    check("a tap on the month's name opens it", !lv_obj_has_flag(picker_of(), LV_OBJ_FLAG_HIDDEN) && shows("Close"));
+    check("on the year on screen", shows("2026") && shows("January") && shows("December"));
+    {
+        static lv_obj_t *t[64];
+        int n = collect_targets(picker_of(), t, 0, 64);
+        int small = 0;
+
+        for (i = 0; i < n; i++) {
+            small += lv_obj_get_width(t[i]) < POCKETUI_TOUCH_MIN || lv_obj_get_height(t[i]) < POCKETUI_TOUCH_MIN;
+        }
+        check("two year arrows, twelve months and Close, each a finger's size", n == 15 && small == 0);
+    }
+    tap_obj(kid(kid(picker_of(), 0), 2));
+    check("the year steps forward", find_visible(picker_of(), "2027") != NULL);
+    check_str("without moving the month behind it", month_text(), "September 2026");
+    tap_obj(lv_obj_get_parent(find_visible(picker_of(), "March")));
+    check_str("a month, tapped, is gone to", month_text(), "March 2027");
+    check("and the picker closes", lv_obj_has_flag(picker_of(), LV_OBJ_FLAG_HIDDEN));
+    check_str("the selection stays where it was", selected_text(), "Saturday 12 September 2026 - Today");
+    check("and nothing in March claims to be today", dots_shown(NULL) == 0);
+    tap_obj(nav_of(NAV_MONTH));
+    tap_obj(kid(kid(picker_of(), 0), 0));
+    tap_obj(kid(kid(picker_of(), 0), 0));
+    check("the year steps back", find_visible(picker_of(), "2025") != NULL);
+    tap_obj(lv_obj_get_parent(find_visible(picker_of(), "Close")));
+    check("Close puts it away", lv_obj_has_flag(picker_of(), LV_OBJ_FLAG_HIDDEN));
+    check_str("and changes nothing", month_text(), "March 2027");
+    tap_obj(today_button());
+    check_str("Today is the way back from anywhere", month_text(), "September 2026");
+
+    /* ---- 6b. a finger drawn across the month --------------------------- */
+
+    swipe_obj(cell_at(SEPT_LEAD + 16), -220);
+    check_str("drawn to the left: the next month", month_text(), "October 2026");
+    check_str("and the day it began on is not selected", selected_text(), "Saturday 12 September 2026 - Today");
+    swipe_obj(cell_at(17), 220);
+    swipe_obj(cell_at(17), 220);
+    check_str("drawn to the right, twice: back past where it was", month_text(), "August 2026");
+    check_str("the selection still untouched", selected_text(), "Saturday 12 September 2026 - Today");
+    tap_obj(cell_at(5 + 20));
+    check_str("and a tap after a swipe is still a tap", selected_text(), "Friday 21 August 2026");
+    tap_obj(today_button());
+
+    /* ---- 6c. Today: at rest on today, the way back from elsewhere ------ */
+
+    {
+        lv_color_t accent = pos_theme_color(POS_COLOR_ACCENT_PRIMARY);
+
+        check("on today the Today key is at rest: not the filled one",
+              !lv_color_eq(lv_obj_get_style_bg_color(today_button(), 0), accent) && clickable(today_button()));
+        tap_obj(nav_of(NAV_NEXT));
+        check("a month away it is the filled key",
+              lv_color_eq(lv_obj_get_style_bg_color(today_button(), 0), accent));
+        tap_obj(today_button());
+        tap_obj(cell_at(SEPT_LEAD + 2));
+        check("and so it is with another day picked",
+              lv_color_eq(lv_obj_get_style_bg_color(today_button(), 0), accent));
+        tap_obj(today_button());
+        check("back on today, at rest again",
+              !lv_color_eq(lv_obj_get_style_bg_color(today_button(), 0), accent));
+    }
+
+    /* ---- 6d. the page turn, and reduced motion ------------------------- */
+
+    {
+        lv_area_t a;
+
+        area_of(nav_of(NAV_NEXT), &a);
+        finger_point.x = (a.x1 + a.x2) / 2;
+        finger_point.y = (a.y1 + a.y2) / 2;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(60);
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(60);
+        check_str("the month is the new one the moment it turns", month_text(), "October 2026");
+        check("while the page is still arriving", lv_obj_get_style_translate_x(grid_block(), 0) != 0);
+        pump(300);
+        check("and then it is at rest, fully drawn",
+              lv_obj_get_style_translate_x(grid_block(), 0) == 0 &&
+                  lv_obj_get_style_opa(grid_block(), 0) == LV_OPA_COVER);
+
+        g_reduced_motion = 1;
+        area_of(nav_of(NAV_PREV), &a);
+        finger_point.x = (a.x1 + a.x2) / 2;
+        finger_point.y = (a.y1 + a.y2) / 2;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(60);
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(40);
+        check_str("with reduced motion the month changes", month_text(), "September 2026");
+        check("at once, with nothing moving",
+              lv_obj_get_style_translate_x(grid_block(), 0) == 0 &&
+                  lv_obj_get_style_opa(grid_block(), 0) == LV_OPA_COVER);
+        g_reduced_motion = 0;
+        pump(200);
+    }
+
+    /* ---- 6e. a display mode changed under the open app ----------------- */
+
+    use_mode("night");
+    check("today's numeral is redrawn in the new mode's ink",
+          lv_color_eq(lv_obj_get_style_text_color(cell_label(12), 0), pos_theme_color(POS_COLOR_TEXT_ON_ACCENT)));
+    check("and a neighbouring month's in its muted one",
+          lv_color_eq(lv_obj_get_style_text_color(cell_label(0), 0), pos_theme_color(POS_COLOR_TEXT_MUTED)));
+    use_mode("normal");
     app_stop();
 
     /* ---- 7. a board that does not know the date ------------------------ */
@@ -1131,12 +1360,11 @@ int main(void)
     app_stop();
     check("and closes clean", lv_obj_get_child_count(g_content) == 0u);
 
-    /* ---- 12. portrait is where v0.0.10 put it -------------------------- */
+    /* ---- 12. portrait, to the pixel ------------------------------------ */
 
-    /* The v0.0.10 places, in Normal and Outdoor type, with square corners and
-     * with the unit's: the corners reach 10 px above the body's foot, and
-     * nothing in portrait comes near it. Measured on v0.0.10 in the
-     * simulator. */
+    /* Calendar 2.0's portrait places on the reference panel, in Normal and
+     * Outdoor type, with square corners and with the unit's: the frame's foot
+     * gives way to the corners, and Today sits on it. */
     {
         const int32_t corners[2] = { 0, PANEL_CORNER };
         int c;
@@ -1147,34 +1375,40 @@ int main(void)
             for (c = 0; c < 2; c++) {
                 char what[160];
                 int wrong = 0;
+                int32_t top = STATUS_H + POCKETUI_HEADER_H + POCKETUI_BODY_PAD_TOP;
+                int32_t foot = PANEL_H - POCKETUI_PAD - (corners[c] ? CORNER_REACH : 0) - 1;
+                int32_t grid_top = top + 64 + POCKETUI_PAD;
 
                 use_display(POS_ROTATION_0, corners[c]);
                 g_system_day = DAY_2026_09_12;
                 app_start();
                 snprintf(what, sizeof(what), "portrait, %s, corners %d: the month row", m ? "Outdoor" : "Normal",
                          (int)corners[c]);
-                check(what, rect_is(nav_row(), 20, 547, V010_ROW(152), V010_ROW(215)) &&
-                                rect_is(nav_of(NAV_PREV), 20, 91, V010_ROW(152), V010_ROW(215)) &&
-                                rect_is(nav_of(NAV_NEXT), 476, 547, V010_ROW(152), V010_ROW(215)));
+                check(what, rect_is(nav_row(), 20, 547, top, top + 63) &&
+                                rect_is(nav_of(NAV_PREV), 412, 475, top, top + 63) &&
+                                rect_is(nav_of(NAV_NEXT), 484, 547, top, top + 63) &&
+                                rect_is(nav_of(NAV_MONTH), 20, 403, top, top + 63));
                 snprintf(what, sizeof(what), "portrait, %s, corners %d: the grid", m ? "Outdoor" : "Normal",
                          (int)corners[c]);
-                check(what, rect_is(grid_block(), 20, 547, V010_ROW(236), V010_ROW(747)) &&
-                                rect_is(headings(), 20, 547, V010_ROW(236), V010_ROW(267)));
+                check(what, rect_is(grid_block(), 20, 547, grid_top, grid_top + TALL_MONTH_H - 1) &&
+                                rect_is(headings(), 56, 547, grid_top, grid_top + TALL_HEADINGS_H - 1));
                 for (i = 0; i < CAL_CELLS; i++) {
-                    int32_t x = 20 + 76 * (i % CAL_COLS);
-                    int32_t y = V010_ROW(276) + 80 * (i / CAL_COLS);
+                    lv_area_t a;
+                    int32_t y = grid_top + TALL_HEADINGS_H + 4 + (TALL_CELL_H + 4) * (i / CAL_COLS);
 
-                    wrong += !rect_is(cell_at(i), x, x + 71, y, y + 71);
+                    area_of(cell_at(i), &a);
+                    wrong += a.y1 != y || a.y2 != y + TALL_CELL_H - 1 || lv_area_get_width(&a) < 66 ||
+                             lv_area_get_width(&a) > 67;
                 }
-                snprintf(what, sizeof(what), "portrait, %s, corners %d: every cell", m ? "Outdoor" : "Normal",
-                         (int)corners[c]);
-                check(what, wrong == 0);
+                area_of(cell_at(0), &before_cell);
+                area_of(cell_at(CAL_COLS - 1), &after_cell);
+                snprintf(what, sizeof(what), "portrait, %s, corners %d: every cell 66 or 67 by 92, from the gutter to the edge",
+                         m ? "Outdoor" : "Normal", (int)corners[c]);
+                check(what, wrong == 0 && before_cell.x1 == 56 && after_cell.x2 == 547);
                 snprintf(what, sizeof(what), "portrait, %s, corners %d: the panel and Today", m ? "Outdoor" : "Normal",
                          (int)corners[c]);
-                check(what, m ? rect_is(panel_of(), 20, 547, V010_ROW(768), V010_ROW(837)) &&
-                                    rect_is(today_button(), 20, 547, V010_ROW(858), V010_ROW(921))
-                              : rect_is(panel_of(), 20, 547, V010_ROW(768), V010_ROW(835)) &&
-                                    rect_is(today_button(), 20, 547, V010_ROW(856), V010_ROW(919)));
+                check(what, rect_is(panel_of(), 20, 547, grid_top + TALL_MONTH_H + POCKETUI_PAD, foot - 64 - POCKETUI_PAD) &&
+                                rect_is(today_button(), 20, 547, foot - 63, foot));
                 snprintf(what, sizeof(what), "portrait, %s, corners %d: the frame never scrolls", m ? "Outdoor" : "Normal",
                          (int)corners[c]);
                 check(what, lv_obj_get_scroll_bottom(frame_of()) <= 0 && !lv_obj_has_flag(panel_of(), LV_OBJ_FLAG_SCROLLABLE));
@@ -1195,20 +1429,22 @@ int main(void)
     check_orientation("portrait, Outdoor, square corners", POS_ROTATION_0, 0, "outdoor");
     check_orientation("landscape, Outdoor, square corners", POS_ROTATION_270, 0, "outdoor");
 
-    /* The landscape numbers the amendment gives, on the unit's panel. */
+    /* The landscape numbers the amendment gives, on the unit's panel: the
+     * side column of 480 from the body's left, the month in the 692 px past
+     * the gutter, its cells 90 wide or more and 56 tall or more. */
     use_display(POS_ROTATION_270, PANEL_CORNER);
     g_system_day = DAY_2026_09_12;
     app_start();
-    /* From row 96: the header and padding straight from the top edge (DS
-     * section 36; row 128 under the 32 px COMPACT bar of section 30), so the
-     * month is 56 px taller than the 386 the amendment was written for, and
-     * the panel between the arrows and Today takes the same 56. */
-    check("landscape: the month is 586 x 442, its cells 80 wide and at least 56 tall",
-          rect_is(grid_block(), 20, 605, V010_LROW(128), 537) && lv_obj_get_height(cell_at(0)) >= WIDE_CELL_MIN_H &&
-              lv_obj_get_width(cell_at(0)) >= 80);
-    check("landscape: the arrows, the panel and Today in the second half",
-          rect_is(nav_row(), 626, 1211, V010_LROW(128), V010_LROW(191)) &&
-              rect_is(panel_of(), 626, 1211, V010_LROW(212), 453) && rect_is(today_button(), 626, 1211, 474, 537));
+    {
+        int32_t top = STATUS_H + POCKETUI_HEADER_H + POCKETUI_BODY_PAD_TOP;
+
+        check("landscape: the month is 692 px wide at full height, its cells 90 wide and at least 56 tall",
+              rect_is(grid_block(), 520, 1211, top, 537) && lv_obj_get_height(cell_at(0)) >= WIDE_CELL_MIN_H &&
+                  lv_obj_get_width(cell_at(0)) >= 90);
+        check("landscape: the title and arrows, the panel and Today in the side column",
+              rect_is(nav_row(), 20, 499, top, top + 63) && rect_is(panel_of(), 20, 499, top + 84, 453) &&
+                  rect_is(today_button(), 20, 499, 474, 537));
+    }
     app_stop();
 
     /* ---- 14. the display turned under the open app --------------------- */
@@ -1241,7 +1477,7 @@ int main(void)
             check_str("the month on screen is kept", month_text(), kept_month);
             check_str("and the selection", selected_text(), kept_selected);
             check("and today is still nowhere in October", dots_shown(NULL) == 0);
-            check("the same days are targets", clickable_cells() == 31);
+            check("the same days are October's", month_cells() == 31);
             check("and not one object more or less", count_objects(app_body) == objects);
             check_screen("turned to landscape, October");
             use_display(POS_ROTATION_0, PANEL_CORNER);
@@ -1260,8 +1496,15 @@ int main(void)
         tap_obj(cell_at(SEPT_LEAD + 24));
         check_str("a day, pressed in landscape", selected_text(), "Friday 25 September 2026");
         tap_obj(cell_at(0));
-        check_str("a blank, pressed in landscape, selects nothing", selected_text(), "Friday 25 September 2026");
-        tap_obj(nav_of(NAV_NEXT));
+        check_str("a neighbouring month's day, pressed in landscape, goes to it", selected_text(),
+                  "Monday 31 August 2026");
+        check_str("with its month", month_text(), "August 2026");
+        tap_obj(nav_of(NAV_MONTH));
+        check("the picker opens in landscape", shows("Close"));
+        tap_obj(lv_obj_get_parent(find_visible(picker_of(), "September")));
+        check_str("and goes where it is told", month_text(), "September 2026");
+        swipe_obj(cell_at(17), -220);
+        check_str("a swipe, in landscape", month_text(), "October 2026");
         tap_obj(nav_of(NAV_NEXT));
         check_str("next, pressed in landscape", month_text(), "November 2026");
         check_screen("landscape, November 2026: six weeks");
@@ -1305,11 +1548,12 @@ int main(void)
         char what[160];
 
         g_system_day = DAY_2026_09_12;
-        /* A landscape body two portrait bodies and the gutter wide is wide;
-         * a pixel narrower is not. */
+        /* A landscape body with room for the side column, the gutter and
+         * seven 64 px columns is wide; a pixel narrower is not. */
         use_panel_sized(PANEL_W, 40 + WIDE_MIN_W, POS_ROTATION_270, PANEL_CORNER);
         app_start();
-        check("a body exactly two halves and the gutter wide is wide", expect_wide() && laid_wide());
+        check("a body exactly the side column, the gutter and the narrowest month wide is wide",
+              expect_wide() && laid_wide());
         check_screen("landscape at the width floor");
         app_stop();
         use_panel_sized(PANEL_W, 40 + WIDE_MIN_W - 1, POS_ROTATION_270, PANEL_CORNER);
