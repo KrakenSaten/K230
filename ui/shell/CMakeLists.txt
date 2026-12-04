@@ -205,6 +205,10 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/clock/clock_store.c
     ${REPO_DIR}/apps/clock/clock_time.c
     ${REPO_DIR}/apps/clock/clock_alert.c
+    ${REPO_DIR}/apps/clock/clock_alert_sound.c
+    ${REPO_DIR}/apps/clock/clock_chime.c
+    ${REPO_DIR}/apps/clock/clock_draw.c
+    ${REPO_DIR}/apps/clock/clock_face.c
     ${REPO_DIR}/apps/clock/clock_runtime.c
     shell_alarm.c
     ${REPO_DIR}/apps/calendar/cal_app.c
@@ -1372,6 +1376,11 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/clock/clock_store.c
         ${REPO_DIR}/apps/clock/clock_time.c
         ${REPO_DIR}/apps/clock/clock_alert.c
+        ${REPO_DIR}/apps/clock/clock_alert_sound.c
+        ${REPO_DIR}/apps/clock/clock_chime.c
+        ${REPO_DIR}/apps/clock/clock_draw.c
+        ${REPO_DIR}/apps/clock/clock_face.c
+        ${REPO_DIR}/core/audio_effects/fx_client.c
         ${REPO_DIR}/apps/clock/clock_runtime.c
         ../pocketui/pos_app_icons.c
         shell_alarm.c
@@ -1990,6 +1999,11 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/clock/clock_store.c
         ${REPO_DIR}/apps/clock/clock_time.c
         ${REPO_DIR}/apps/clock/clock_alert.c
+        ${REPO_DIR}/apps/clock/clock_alert_sound.c
+        ${REPO_DIR}/apps/clock/clock_chime.c
+        ${REPO_DIR}/apps/clock/clock_draw.c
+        ${REPO_DIR}/apps/clock/clock_face.c
+        ${REPO_DIR}/core/audio_effects/fx_client.c
         ${REPO_DIR}/apps/clock/clock_runtime.c
         ../pocketui/pocketui.c
         ../pocketui/pos_display.c

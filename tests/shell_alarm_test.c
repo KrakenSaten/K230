@@ -88,6 +88,8 @@ void pocketos_shell_set_status_hint(const char *text)
 
 void pocketos_shell_go_home(void) { }
 int pocketos_shell_reduced_motion(void) { return 0; }
+/* The alert sounds at the system volume; muted here, so nothing is started. */
+int pocketos_shell_volume_effective(void) { return 0; }
 const char *pocketos_shell_radio_state(void) { return NULL; }
 
 void pocketos_shell_keyboard_show(enum pocketos_kb_return ret,

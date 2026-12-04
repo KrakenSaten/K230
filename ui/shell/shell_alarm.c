@@ -8,6 +8,8 @@
 
 #include "app.h"
 #include "clock_alert.h"
+#include "clock_alert_sound.h"
+#include "clock_draw.h"
 #include "clock_engine.h"
 #include "clock_runtime.h"
 #include "clock_time.h"
@@ -24,6 +26,121 @@ static lv_obj_t *detail;
 static lv_obj_t *snooze_btn;
 static lv_obj_t *stop_btn;
 static lv_obj_t *button_row;
+static lv_obj_t *pulse;      /* the rings round the bell */
+static lv_obj_t *big_time;   /* the alarm's time, or the timer's length, large */
+static lv_obj_t *sound_line; /* what is true of the sound, now */
+
+/* ---- the alert's sound ---------------------------------------------------- *
+ *
+ * The shell owns the alert, so the shell owns its sound: it rings with Clock
+ * closed, and Stop and Snooze - which are here - end it. What plays, and
+ * every rule about when it may, is clock_alert_sound.c's (it opens no device
+ * and takes the audio from nobody); this is only its clock and its volume:
+ * one timer, alive while there is an alert on screen or a sound in hand and
+ * at no other time, that polls it twenty times a second with the system's
+ * effective volume and keeps the sheet's picture and words up to date.
+ *
+ * The time it hands over is LVGL's tick, summed: monotonic, and it only has
+ * to measure the length of a ring. */
+#define ALERT_POLL_MS 50
+/* Stop and Snooze: half as tall again as the touch minimum. */
+#define ALERT_KEY_H 96
+#define ALERT_KEY_H_SHORT 72
+#define PULSE_TURN_MS 1800
+
+static lv_timer_t *alert_timer;
+static int64_t alert_clock;
+static uint32_t alert_tick;
+static int64_t alert_shown_at;
+
+static int64_t alert_now(void)
+{
+    uint32_t t = lv_tick_get();
+
+    alert_clock += (uint32_t)(t - alert_tick);
+    alert_tick = t;
+    return alert_clock;
+}
+
+static void set_text(lv_obj_t *label, const char *text);
+
+static void on_alert_timer(lv_timer_t *timer)
+{
+    int64_t now = alert_now();
+    int volume = pocketos_shell_volume_effective();
+    bool up = sheet && !lv_obj_has_flag(sheet, LV_OBJ_FLAG_HIDDEN);
+
+    (void)timer;
+    clock_alert_sound_poll(now, volume);
+    if (up) {
+        /* The rings turn while it rings; with reduced motion they are a
+         * still picture (DS 12). Nothing is timed by them. */
+        clock_draw_pulse_set(pulse, pocketos_shell_reduced_motion()
+                                        ? 500
+                                        : (int)((now - alert_shown_at) % PULSE_TURN_MS * 1000 / PULSE_TURN_MS));
+        set_text(sound_line, clock_alert_sound_text(clock_alert_sound_state(volume)));
+    }
+    if (!up && !clock_alert_sound_busy()) {
+        /* Nothing on screen and nothing held: no process, no descriptor, no
+         * lock - and no timer. */
+        lv_timer_delete(alert_timer);
+        alert_timer = NULL;
+    }
+}
+
+static void alert_watch(void)
+{
+    if (!alert_timer) {
+        alert_tick = lv_tick_get();
+        alert_timer = lv_timer_create(on_alert_timer, ALERT_POLL_MS, NULL);
+    }
+}
+
+static void sound_begin(enum clock_alert_kind kind)
+{
+    alert_watch();
+    clock_alert_sound_begin(kind, clock_runtime_prefs()->sound, alert_now());
+}
+
+static void sound_end(void)
+{
+    /* Told to stop now. The timer goes on for the moment it takes the
+     * service to be gone, and then stops itself. */
+    clock_alert_sound_end();
+}
+
+static void sound_preview(unsigned sound)
+{
+    alert_watch();
+    clock_alert_sound_preview(sound, alert_now());
+}
+
+static const char *sound_status(void)
+{
+    int volume = pocketos_shell_volume_effective();
+    enum clock_sound_state state = clock_alert_sound_state(volume);
+
+    if (state == CLOCK_SOUND_IDLE) {
+        /* Nothing ringing: say only what is known against a ring sounding. */
+        state = clock_alert_sound_outlook(volume);
+    }
+    return clock_alert_sound_text(state);
+}
+
+/* The backend the shell registers (clock_alert.h): the screen, and sound
+ * when the audio allows. What it says of itself is what can be promised -
+ * that it tries - and status says, at any moment, how that is going. */
+static const struct clock_alert_backend sound_backend = {
+    .name = "screen+sound",
+    .channels = CLOCK_ALERT_VISUAL | CLOCK_ALERT_SOUND,
+    .why = "An alert takes over the screen. It also sounds through the speaker "
+           "when the volume is up and nothing else is using the audio. There is "
+           "no vibration.",
+    .begin = sound_begin,
+    .end = sound_end,
+    .preview = sound_preview,
+    .status = sound_status,
+};
 
 /* The alert's own focus group (DS §18.8). The actions live here and never in
  * the one app group: this sheet exists for the whole life of the shell, and a
@@ -85,15 +202,33 @@ void shell_alarm_create(lv_obj_t *parent)
     lv_obj_add_flag(sheet, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_flag(sheet, LV_OBJ_FLAG_HIDDEN);
 
+    /* The sound backend, before anything can ring: from here an alert is
+     * the screen and - when the audio allows - a sound (clock_alert.h). */
+    clock_alert_set_backend(&sound_backend);
+
     panel = pocketui_card(sheet);
     lv_obj_set_height(panel, LV_PCT(100));
-    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_START);
+    /* Clock 2.0 (DS 67): the ringing screen is a picture of ringing - the
+     * bell's rings, what rang in display numerals, two keys a hand finds
+     * half awake - centred on the bare ground, with no frame. */
+    lv_obj_set_style_border_width(panel, 0, 0);
+    lv_obj_set_flex_align(panel, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+
+    pulse = clock_draw_pulse_create(panel);
+    lv_obj_set_size(pulse, 200, 200);
 
     title = pocketui_label(panel, "Alarm", POS_STYLE_HERO_40);
-    lv_obj_set_style_pad_bottom(title, 12, 0);
+    lv_obj_set_style_pad_top(title, 8, 0);
+    big_time = pocketui_label(panel, "", POS_STYLE_ENV_CLOCK_LARGE);
+    pos_obj_paint(big_time, POS_PAINT_TEXT, POS_COLOR_TEXT_PRIMARY, 0, 0);
     detail = pocketui_label(panel, "", POS_STYLE_ROW_TITLE);
-    lv_obj_set_style_pad_bottom(detail, 24, 0);
+    lv_obj_set_style_pad_bottom(detail, 16, 0);
+    /* Whether it is making a sound, said while it rings and as it changes:
+     * "Sounding" only once the service has answered (clock_alert_sound.h). */
+    sound_line = pocketui_label(panel, "", POS_STYLE_CAPTION);
+    pos_style_add(sound_line, POS_STYLE_ACCENT_TEXT, 0);
+    lv_obj_set_style_pad_bottom(sound_line, 8, 0);
 
     /* What an alert can actually do on this board, in the owner's words
      * rather than a silence they have to work out for themselves
@@ -101,6 +236,7 @@ void shell_alarm_create(lv_obj_t *parent)
     why = pocketui_label(panel, clock_alert_why(), POS_STYLE_CAPTION);
     lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(why, LV_PCT(100));
+    lv_obj_set_style_text_align(why, LV_TEXT_ALIGN_CENTER, 0);
     /* The gap before the buttons goes on the caption above them: a pad on a
      * fixed-height row squeezes its buttons instead of moving it down. */
     lv_obj_set_style_pad_bottom(why, 24, 0);
@@ -109,7 +245,7 @@ void shell_alarm_create(lv_obj_t *parent)
     button_row = row;
     lv_obj_remove_style_all(row);
     lv_obj_set_width(row, LV_PCT(100));
-    lv_obj_set_height(row, POCKETUI_TOUCH_MIN);
+    lv_obj_set_height(row, ALERT_KEY_H);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(row, 8, 0);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
@@ -118,7 +254,7 @@ void shell_alarm_create(lv_obj_t *parent)
      * not a destructive choice to be talked out of, it is the thing the
      * owner reached for the device to do. */
     snooze_btn = pocketui_button(row, "Snooze 9 min", on_snooze, NULL);
-    lv_obj_set_height(snooze_btn, POCKETUI_TOUCH_MIN);
+    lv_obj_set_height(snooze_btn, LV_PCT(100));
     lv_obj_set_flex_grow(snooze_btn, 1);
     lv_obj_clear_flag(snooze_btn, LV_OBJ_FLAG_CLICK_FOCUSABLE);
     lv_obj_remove_style(snooze_btn, pos_style(POS_STYLE_BUTTON_PRIMARY), 0);
@@ -128,7 +264,7 @@ void shell_alarm_create(lv_obj_t *parent)
 
     stop = pocketui_button(row, "Stop", on_stop, NULL);
     stop_btn = stop;
-    lv_obj_set_height(stop, POCKETUI_TOUCH_MIN);
+    lv_obj_set_height(stop, LV_PCT(100));
     lv_obj_set_flex_grow(stop, 2); /* twice the width of Snooze */
     lv_obj_clear_flag(stop, LV_OBJ_FLAG_CLICK_FOCUSABLE);
 
@@ -215,6 +351,21 @@ void shell_alarm_sync(void)
         }
     }
     set_text(detail, line);
+    /* What rang, large: an alarm's time, a timer's length. The line under it
+     * keeps the label. */
+    if (e->ringing == CLOCK_RING_ALARM) {
+        const struct clock_alarm *al = clock_alarm_at(e, e->ringing_alarm);
+        char hm[8] = "";
+
+        if (al) {
+            clock_format_hm(al->hour, al->minute, hm, sizeof(hm));
+        }
+        set_text(big_time, hm);
+        set_text(detail, al && al->label[0] ? al->label : "");
+    } else {
+        set_text(big_time, line);
+        set_text(detail, "");
+    }
 
     if (lv_obj_has_flag(sheet, LV_OBJ_FLAG_HIDDEN)) {
         /* A sheet over a field takes the keyboard away, the way a dialog
@@ -242,7 +393,24 @@ void shell_alarm_sync(void)
             }
             pocketos_shell_keyboard_set_suppressed(1);
         }
+        /* Short - a landscape panel - and the rings give way to the keys:
+         * what rang and how to stop it come first. */
+        {
+            bool compact = pocketui_display_geometry()->height < pocketui_display_geometry()->width;
+
+            if (compact) {
+                lv_obj_add_flag(pulse, LV_OBJ_FLAG_HIDDEN);
+            } else {
+                lv_obj_clear_flag(pulse, LV_OBJ_FLAG_HIDDEN);
+            }
+            lv_obj_set_height(button_row, compact ? ALERT_KEY_H_SHORT : ALERT_KEY_H);
+        }
         lv_obj_clear_flag(sheet, LV_OBJ_FLAG_HIDDEN);
         lv_obj_move_foreground(sheet);
+        /* The rings start from here; the timer that turns them is the one
+         * that polls the sound, started by whichever came first. */
+        alert_watch();
+        alert_shown_at = alert_now();
+        set_text(sound_line, clock_alert_sound_text(clock_alert_sound_state(pocketos_shell_volume_effective())));
     }
 }

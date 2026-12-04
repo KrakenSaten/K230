@@ -11,7 +11,7 @@ PURE="apps/clock/clock_engine.c apps/clock/clock_engine.h \
       apps/clock/clock_alert.c apps/clock/clock_alert.h \
       apps/clock/clock_store.c apps/clock/clock_store.h \
       apps/clock/clock_time.c apps/clock/clock_time.h \
-      apps/clock/clock_runtime.c apps/clock/clock_runtime.h"
+      apps/clock/clock_runtime.c apps/clock/clock_runtime.h       apps/clock/clock_face.c apps/clock/clock_face.h       apps/clock/clock_chime.c apps/clock/clock_chime.h       apps/clock/clock_alert_sound.c apps/clock/clock_alert_sound.h"
 
 hits=$(grep -lE 'lvgl|lv_obj|lv_label|lv_timer' $PURE 2>/dev/null)
 check "everything but the app is free of LVGL" \
@@ -134,6 +134,32 @@ check "the alert channel is declared rather than assumed" \
     "$(grep -q 'clock_alert_channels' apps/clock/clock_alert.c && echo 1 || echo 0)"
 check "and the app tells the owner what it can do" \
     "$(grep -q 'clock_alert_why' apps/clock/clock_app.c && echo 1 || echo 0)"
+
+# Clock 2.0 (DS 67): the alert's sound. It goes through the one effects
+# service and its shared client, never a device of its own; it is begun and
+# ended by the alert's owner, the shell; Stop and Snooze end it; it reads no
+# clock; the faces and instruments draw from a reading they are handed.
+check "the sound goes through the shared effects client and nothing else"     "$(grep -q '#include "audio_effects/fx_client.h"' apps/clock/clock_alert_sound.c &&
+       [ -z "$(code | grep -nE 'pocketaudio_open|pocketaudio\.h')" ] && echo 1 || echo 0)"
+check "ending it releases the session at once"     "$(sed -n '/^void clock_alert_sound_end/,/^}/p' apps/clock/clock_alert_sound.c |
+       grep -q 'fx_client_release(&s.fx);' && echo 1 || echo 0)"
+check "it is only called sounding once the service is ready"     "$(sed -n '/^enum clock_sound_state clock_alert_sound_state/,/^}/p' apps/clock/clock_alert_sound.c |
+       grep -q 's.fx.pid > 0 && s.fx.ready && !s.fx.stopping' && echo 1 || echo 0)"
+check "nothing is started while muted"     "$(sed -n '/^void clock_alert_sound_poll/,/^}/p' apps/clock/clock_alert_sound.c |
+       grep -q 'if (volume > 0) {' && echo 1 || echo 0)"
+check "the shell registers the sound backend, and owns its lifecycle"     "$(grep -q 'clock_alert_set_backend(&sound_backend);' ui/shell/shell_alarm.c &&
+       grep -q '.begin = sound_begin,' ui/shell/shell_alarm.c && grep -q '.end = sound_end,' ui/shell/shell_alarm.c &&
+       echo 1 || echo 0)"
+check "the sound is polled at the system's effective volume"     "$(grep -q 'clock_alert_sound_poll(now, volume);' ui/shell/shell_alarm.c &&
+       grep -q 'int volume = pocketos_shell_volume_effective();' ui/shell/shell_alarm.c && echo 1 || echo 0)"
+check "and its timer lives only while there is an alert or a sound in hand"     "$(grep -q 'if (!up && !clock_alert_sound_busy()) {' ui/shell/shell_alarm.c && echo 1 || echo 0)"
+check "the app never begins or ends an alert itself"     "$(grep -vE '^[[:space:]]*(/\*|\*|//)' apps/clock/clock_app.c |
+       grep -qE 'clock_alert_(begin|end)|clock_alert_sound_(begin|end|poll)' && echo 0 || echo 1)"
+hits=$(grep -nE 'clock_gettime|time\(|lv_tick_get' apps/clock/clock_draw.c apps/clock/clock_face.c     apps/clock/clock_chime.c apps/clock/clock_alert_sound.c 2>/dev/null)
+check "no face, instrument or sound reads a clock" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -3
+check "the preferences are written on a change, never from the refresh timer"     "$(printf '%s' "$(sed -n '/^static void on_refresh/,/^}/p' apps/clock/clock_app.c)" |
+       grep -qE 'clock_runtime_set_(face|sound)|clock_prefs_save' && echo 0 || echo 1)"
 
 # Scope: this is a clock, not a calendar. None of these belong in it.
 for banned in ntp timezone recurrence rrule cron ical; do

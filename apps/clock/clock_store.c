@@ -6,6 +6,9 @@
  */
 #include "clock_store.h"
 
+#include "clock_chime.h"
+#include "clock_face.h"
+
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,6 +263,87 @@ int clock_store_save(const struct clock_engine *e)
     /* rename() is atomic on the same filesystem: a reader sees the previous
      * alarms or these, never a half-written set. An interrupted save leaves
      * only the temporary, which the next save overwrites. */
+    if (rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+/* ---- preferences -------------------------------------------------------- */
+
+int clock_prefs_path(char *out, size_t out_len)
+{
+    int n = snprintf(out, out_len, "%s/%s", clock_store_dir(), CLOCK_PREFS_FILE);
+
+    return (n < 0 || (size_t)n >= out_len) ? -1 : 0;
+}
+
+int clock_prefs_load(struct clock_prefs *p)
+{
+    char path[STORE_PATH_MAX];
+    char line[64];
+    FILE *f;
+    int lines = 0;
+
+    if (!p) {
+        return -1;
+    }
+    p->face = CLOCK_FACE_DEFAULT;
+    p->sound = CLOCK_SOUND_DEFAULT;
+    if (clock_prefs_path(path, sizeof(path)) != 0) {
+        return -1;
+    }
+    f = fopen(path, "rb");
+    if (!f) {
+        return 1;
+    }
+    if (!fgets(line, sizeof(line), f) || strncmp(line, CLOCK_PREFS_MAGIC, strlen(CLOCK_PREFS_MAGIC)) != 0 ||
+        (line[strlen(CLOCK_PREFS_MAGIC)] != '\n' && line[strlen(CLOCK_PREFS_MAGIC)] != '\0')) {
+        fclose(f);
+        return -1;
+    }
+    /* A few lines and no more: a file far longer than this is not ours. */
+    while (lines++ < 16 && fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r' || line[len - 1] == ' ')) {
+            line[--len] = '\0';
+        }
+        if (strncmp(line, "face ", 5) == 0) {
+            p->face = (uint8_t)clock_face_from_id(line + 5);
+        } else if (strncmp(line, "sound ", 6) == 0) {
+            p->sound = (uint8_t)clock_chime_from_id(line + 6);
+        }
+    }
+    fclose(f);
+    return 0;
+}
+
+int clock_prefs_save(const struct clock_prefs *p)
+{
+    char path[STORE_PATH_MAX];
+    char tmp[STORE_PATH_MAX + 8];
+    FILE *f;
+
+    if (!p || clock_prefs_path(path, sizeof(path)) != 0) {
+        return -1;
+    }
+    if ((size_t)snprintf(tmp, sizeof(tmp), "%s.tmp", path) >= sizeof(tmp)) {
+        return -1;
+    }
+    make_dirs(clock_store_dir());
+    f = fopen(tmp, "wb");
+    if (!f) {
+        return -1;
+    }
+    fprintf(f, "%s\nface %s\nsound %s\n", CLOCK_PREFS_MAGIC, clock_face_id(p->face), clock_chime_id(p->sound));
+    if (ferror(f) || fflush(f) != 0 || fsync(fileno(f)) != 0) {
+        fclose(f);
+        unlink(tmp);
+        return -1;
+    }
+    fclose(f);
     if (rename(tmp, path) != 0) {
         unlink(tmp);
         return -1;

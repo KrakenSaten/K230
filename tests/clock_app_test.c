@@ -108,6 +108,8 @@ void pocketos_shell_set_status_hint(const char *text)
 
 void pocketos_shell_go_home(void) { }
 int pocketos_shell_reduced_motion(void) { return 0; }
+/* The alert sounds at the system volume; muted here, so nothing is started. */
+int pocketos_shell_volume_effective(void) { return 0; }
 const char *pocketos_shell_radio_state(void) { return NULL; }
 
 void pocketos_shell_keyboard_show(enum pocketos_kb_return ret,
@@ -369,7 +371,10 @@ static lv_obj_t *timer_setter(void)
     return kid(column_of(PANE_TIMER, 1), 0);
 }
 
-/* The trash button on the alarm row showing this time. */
+
+/* Clock 2.0 (DS 67): deleting an alarm is in its form. The pencil on the row
+ * showing this time is tapped, which opens the form; what is returned is the
+ * form's Delete, which a finger presses next to reach the confirmation. */
 static lv_obj_t *alarm_row_delete(const char *hm)
 {
     lv_obj_t *hit = find_labelled(app_body, hm);
@@ -377,7 +382,13 @@ static lv_obj_t *alarm_row_delete(const char *hm)
     if (!hit) {
         return NULL;
     }
-    return lv_obj_get_child(lv_obj_get_parent(hit), 2);
+    {
+        lv_obj_t *pencil = lv_obj_get_child(lv_obj_get_parent(hit), 2);
+
+        lv_obj_scroll_to_view_recursive(pencil, LV_ANIM_OFF);
+        tap_obj(pencil);
+    }
+    return find_labelled(app_body, "Delete");
 }
 
 /* ---- the app, hosted the way the shell hosts it ------------------------ */
@@ -642,7 +653,10 @@ static int laid_out_whole(lv_obj_t *obj)
             lv_obj_t *a = lv_obj_get_child(obj, i);
             lv_area_t aa;
 
-            if (lv_obj_has_flag(a, LV_OBJ_FLAG_HIDDEN)) {
+            /* Clock 2.0's drawn instruments - the face, the timer's ring and
+             * the face's name - lie over their cards on purpose, outside the
+             * flow (LV_OBJ_FLAG_IGNORE_LAYOUT): they are not neighbours. */
+            if (lv_obj_has_flag(a, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(a, LV_OBJ_FLAG_IGNORE_LAYOUT)) {
                 continue;
             }
             area_of(a, &aa);
@@ -650,7 +664,7 @@ static int laid_out_whole(lv_obj_t *obj)
                 lv_obj_t *b = lv_obj_get_child(obj, j);
                 lv_area_t bb;
 
-                if (lv_obj_has_flag(b, LV_OBJ_FLAG_HIDDEN)) {
+                if (lv_obj_has_flag(b, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(b, LV_OBJ_FLAG_IGNORE_LAYOUT)) {
                     continue;
                 }
                 area_of(b, &bb);
@@ -1053,7 +1067,9 @@ static void check_main(const char *name)
         check(what, h.x1 == c0.x1 && h.x2 == c0.x2 && h.y1 == c0.y1 && h.y2 == c0.y2);
     } else {
         snprintf(what, sizeof(what), "[%s] the running time is as tall as it needs", name);
-        check(what, h.x1 == b.x1 && h.x2 == b.x2 && lv_area_get_height(&h) < 200);
+        /* Clock 2.0 (DS 67): the dial over the digits, so as tall as those
+         * two need and no taller. */
+        check(what, h.x1 == b.x1 && h.x2 == b.x2 && lv_area_get_height(&h) < 520);
     }
     snprintf(what, sizeof(what), "[%s] Watch, five laps", name);
     check_screen(what, main_screen);
@@ -1066,7 +1082,7 @@ static void check_main(const char *name)
     area_of(hero_card(pane_of(PANE_TIMER)), &h);
     snprintf(what, sizeof(what), "[%s] the countdown %s", name, wide ? "fills its column" : "is as tall as it needs");
     check(what, wide ? (h.x1 == c0.x1 && h.x2 == c0.x2 && h.y1 == c0.y1 && h.y2 == c0.y2)
-                     : (h.x1 == b.x1 && h.x2 == b.x2 && lv_area_get_height(&h) < 200));
+                     : (h.x1 == b.x1 && h.x2 == b.x2 && lv_area_get_height(&h) < 500)); /* the ring's square */
     snprintf(what, sizeof(what), "[%s] Timer, set", name);
     check_screen(what, main_screen);
     tap_obj(find_labelled(app_body, "Start"));
@@ -1477,7 +1493,7 @@ int main(void)
           strcmp(before, "00:00.00") != 0);
 
     tap_obj(find_labelled(app_body, "Lap"));
-    check("a lap is listed", label_present(app_body, "1"));
+    check("a lap is listed, by its number", label_present(app_body, "Lap 1"));
     tap_obj(find_labelled(app_body, "Pause"));
     check("pausing offers Start again", label_present(app_body, "Start"));
     check("and Reset", label_present(app_body, "Reset"));
@@ -1529,7 +1545,7 @@ int main(void)
           disk.timer.remaining_ms == disk.timer.duration_ms);
 
     tap_obj(find_labelled(app_body, "Pause"));
-    check("pausing offers Start again", label_present(app_body, "Start"));
+    check("pausing offers Resume (Clock 2.0)", label_present(app_body, "Resume"));
     tap_obj(find_labelled(app_body, "Cancel"));
     check("cancelling brings the setter back",
           timer_setter() && !has_flag(timer_setter(), LV_OBJ_FLAG_HIDDEN));
@@ -1565,8 +1581,10 @@ int main(void)
         check("the alarm rings with PocketClock closed", shell_alarm_visible());
         check("and says what it is",
               find_text_anywhere(lv_screen_active(), "Alarm") != NULL);
+        /* Clock 2.0 (DS 67): its time large, its label under it. */
         check("and which alarm it was",
-              find_text_anywhere(lv_screen_active(), "07:30  Wake up") != NULL);
+              find_text_anywhere(lv_screen_active(), "07:30") != NULL &&
+                  find_text_anywhere(lv_screen_active(), "Wake up") != NULL);
         check("with Stop on it", on_screen("Stop") != NULL);
         check("and a snooze", on_screen("Snooze 9 min") != NULL);
         check("and what an alert can do on this board",
@@ -1742,8 +1760,10 @@ int main(void)
             app_start();
             check_rect("portrait: the tabs", kid(screen_of(SCREEN_MAIN), 0), 20, V010_ROW(152), 547, V010_ROW(215));
             tap_obj(find_labelled(app_body, "Alarm"));
-            check_rect("portrait: the alarm list", column_of(PANE_ALARM, 0), 20, V010_ROW(236), 547, V010_ROW(685));
-            check_rect("portrait: Add alarm under it", find_labelled(app_body, "Add alarm"), 20, V010_ROW(706), 547, V010_ROW(769));
+            /* Clock 2.0 (DS 67): seven rows of 88 px, and the next alarm's
+             * line between the list and Add alarm. */
+            check_rect("portrait: the alarm list", column_of(PANE_ALARM, 0), 20, V010_ROW(236), 547, V010_ROW(851));
+            check_rect("portrait: Add alarm under it", find_labelled(app_body, "Add alarm"), 20, V010_ROW(918), 547, V010_ROW(981));
             tap_obj(find_labelled(app_body, "Add alarm"));
             check_rect("portrait: the new alarm's time", kid(form_when(), 0), 20, V010_ROW(152), 547, V010_ROW(261));
             check_rect("portrait: Hour", kid(form_controls(), 0), 20, V010_ROW(282), 547, V010_ROW(345));
