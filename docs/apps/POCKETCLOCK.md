@@ -4,7 +4,7 @@ The time, an alarm, a stopwatch and a timer. A small system utility, not a
 calendar: it has no events, no recurrence rules beyond "daily" and
 "weekdays", and no notion of a date you can schedule something on.
 
-Status: **Clock 2.0** (DS §67, `docs/design/DS-67-CLOCK-2.md`, ACCEPTED, final):
+Status: **Clock 2.0** (DS §67, ACCEPTED, final):
 six drawn clock faces, a redesigned alarm list and alert, audible alarms and
 timer alerts through the existing effects service, a chronograph dial and a
 countdown ring - host and simulator validated; **installed on Unit A as part

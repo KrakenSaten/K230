@@ -3,7 +3,7 @@
 A month, and which day it is. A calendar, not a scheduler: it has no events,
 no reminders, no recurrence and nothing to sync, and it stores nothing at all.
 
-Status: **Calendar 2.0** (DS §65, `docs/design/DS-65-CALENDAR-2.md`,
+Status: **Calendar 2.0** (DS §65,
 ACCEPTED, final) - host and simulator validated; **installed on Unit A as
 part of the combined build 62eb9531, and the owner's practical evaluation
 accepted (2026-12-04)**, with the hardware checks under Hardware not recorded

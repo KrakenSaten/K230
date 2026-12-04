@@ -5,7 +5,7 @@ a decimal point, +/−, backspace and clear, with a tape of this session's
 results. It computes and forgets - nothing is stored, nothing is sent
 anywhere, and there is no clock in it.
 
-Status: **Calculator 2.0** (DS §66, `docs/design/DS-66-CALCULATOR-2.md`,
+Status: **Calculator 2.0** (DS §66,
 ACCEPTED, final) - host and simulator validated; **installed on Unit A as
 part of the combined build 62eb9531, and the owner's practical evaluation
 accepted (2026-12-04)**, with the hardware checks under Hardware not recorded
