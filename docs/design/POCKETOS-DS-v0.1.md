@@ -1737,7 +1737,7 @@ this amendment changes nothing about it.
 
 ## 27. Amendment K — Calendar in landscape [ACCEPTED]
 
-> **Amended by §65 (Amendment AV, Calendar 2.0, PROPOSED 2026-12-04),** kept
+> **Amended by §65 (Amendment AV, Calendar 2.0, ACCEPTED 2026-12-04),** kept
 > in `docs/design/DS-65-CALENDAR-2.md`: this section's rules stand, its
 > measures (27.2) are superseded there.
 

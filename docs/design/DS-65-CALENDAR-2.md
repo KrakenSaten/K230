@@ -1,4 +1,7 @@
-# DS §65. Amendment AV — Calendar 2.0 [PROPOSED]
+# DS §65. Amendment AV — Calendar 2.0 [ACCEPTED]
+
+
+**Accepted 2026-12-04** by the product owner: every decision in this section. Visual quality, motion timing are accepted provisionally, pending evaluation on Unit A, where the combined build 62eb9531 (this PR with its two companions, on master d85e058f) is installed for that purpose. This file is folded into POCKETOS-DS-v0.1.md once the three PRs are merged.
 
 Section 65 of the Doors Design System (`POCKETOS-DS-v0.1.md`), kept in a
 file of its own. It is one of three amendments proposed together - Calendar
