@@ -48,6 +48,22 @@ check "has no store" \
 check "and no tick, because it follows no clock" \
     "$(grep -q '\.tick = NULL,' apps/calculator/calc_app.c && echo 1 || echo 0)"
 
+# How many apps the launcher holds: the registry's fixed list in shell.c and
+# the two optional apps the default simulator build carries (Zabbix and
+# PacketShark, OPTIONAL_APPS). Still an exact count: an app added or lost
+# changes the log line and fails the checks below, and the registry check here
+# says which half moved. (It said 27 until the launcher grew; DS 47.)
+REGISTRY_APPS=$(python3 - <<'PY'
+import re
+src = open("ui/shell/shell.c", encoding="utf-8").read()
+reg = re.search(r"static const struct pocketos_app \*const apps\[\] = \{(.*?)\};", src, re.S).group(1)
+print(len(re.findall(r"&app_\w+", reg)))
+PY
+)
+LAUNCHER_APPS=$((REGISTRY_APPS + 2))
+check "the registry's fixed list is the 28 apps this test was written against ($REGISTRY_APPS)" \
+    "$([ "$REGISTRY_APPS" = "28" ] && echo 1 || echo 0)"
+
 # The real shell: open it, run it, close it.
 RUN=$(mktemp -d); LOGD=$(mktemp -d); CFG=$(mktemp -d); STATE=$(mktemp -d)
 SDL_VIDEODRIVER=dummy POCKETOS_RUNTIME_DIR="$RUN" POCKETOS_LOG_DIR="$LOGD" \
@@ -67,7 +83,7 @@ check "and closed" \
 # The DOORS launcher groups the apps (DS §31, tests/home_layout_test.c); this
 # reads what the portrait launcher was built with.
 check "the launcher holds every app in its groups" \
-    "$(grep -q 'launcher: 2 group(s), 27 app(s), portrait' "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
+    "$(grep -q "launcher: 2 group(s), $LAUNCHER_APPS app(s), portrait" "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
 check "the shell did not call it unknown" \
     "$(grep -q 'unknown app calculator' "$LOGD/out" "$LOGD/shell.log" 2>/dev/null && echo 0 || echo 1)"
 # A calculation is not kept - nor is its history, which is memory only (DS
@@ -126,11 +142,11 @@ for o in portrait landscape; do
     [ -n "$hits" ] && echo "$hits" | head -3
     if [ $o = portrait ]; then
         check "$o: on the portrait launcher" \
-            "$(grep -q 'launcher: 2 group(s), 27 app(s), portrait' "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
+            "$(grep -q "launcher: 2 group(s), $LAUNCHER_APPS app(s), portrait" "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
         set -- $(look "$LOGD/calc.png" default normal 422 1074 547 1201)
     else
         check "$o: on the landscape launcher" \
-            "$(grep -q 'launcher: 2 group(s), 27 app(s), landscape' "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
+            "$(grep -q "launcher: 2 group(s), $LAUNCHER_APPS app(s), landscape" "$LOGD/shell.log" 2>/dev/null && echo 1 || echo 0)"
         # The keypad reaches the foot: 442 px tall since the bar went (DS
         # section 36; 410 under the 32 px COMPACT bar of section 30, 386
         # under the 56 px one). The probe sits inside its bottom row's lower
