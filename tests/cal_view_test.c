@@ -414,6 +414,205 @@ int main(void)
         eq_str("and no date", buf, "");
     }
 
+    /* ---- Calendar 2.0: every cell a date ------------------------------- */
+    {
+        struct cal_view v;
+        struct cal_day days[CAL_CELLS];
+        struct cal_cell cells[CAL_CELLS];
+        int i, inside = 0, today = 0, selected = 0, disagree = 0, order = 0;
+
+        cal_view_init(&v, DAY_2026_09_12);
+        cal_view_days(&v, days);
+        cal_view_grid(&v, cells);
+        for (i = 0; i < CAL_CELLS; i++) {
+            inside += days[i].outside == 0;
+            today += days[i].is_today;
+            selected += days[i].is_selected;
+            /* The two grids are the same places: where the old one has a
+             * day, the new one has that day of this month. */
+            if (cells[i].day != 0 &&
+                (days[i].outside != 0 || days[i].date.day != cells[i].day || days[i].date.month != 9)) {
+                disagree++;
+            }
+            if (cells[i].day == 0 && days[i].outside == 0) {
+                disagree++;
+            }
+            if (i > 0 && cal_days_between(&days[i - 1].date, &days[i].date) != 1) {
+                order++;
+            }
+            if (days[i].is_weekend != (i % CAL_COLS >= 5) || cal_weekday(&days[i].date) != i % CAL_COLS) {
+                order++;
+            }
+        }
+        eq_int("September's thirty days are the month's own", inside, 30);
+        eq_int("the two grids agree about every one", disagree, 0);
+        eq_int("42 days in a row, each in its weekday's column", order, 0);
+        eq_int("one of them is today", today, 1);
+        eq_int("and one is selected", selected, 1);
+        check("the cell before the first is 31 August",
+              days[0].outside == -1 && days[0].date.month == 8 && days[0].date.day == 31);
+        check("the cell after the last is 1 October",
+              days[31].outside == 1 && days[31].date.month == 10 && days[31].date.day == 1);
+        check("and the grid ends on 11 October", days[41].date.month == 10 && days[41].date.day == 11);
+
+        /* Today in a neighbouring month's cell is still today, and is still
+         * one cell: 30 November, seen from December. */
+        cal_view_init(&v, 20261130LL);
+        cal_view_next_month(&v);
+        cal_view_days(&v, days);
+        today = 0;
+        for (i = 0; i < CAL_CELLS; i++) {
+            today += days[i].is_today;
+        }
+        check("today in the month before is marked in its muted cell",
+              today == 1 && days[0].is_today && days[0].outside == -1 && days[0].date.day == 30);
+
+        /* January reaches back into the year before, December on into the
+         * next. */
+        cal_view_init(&v, 20270115LL);
+        cal_view_days(&v, days);
+        check("January 2027 opens with the last days of 2026",
+              days[0].date.year == 2026 && days[0].date.month == 12 && days[0].date.day == 28 &&
+                  days[0].outside == -1);
+        cal_view_init(&v, 20261215LL);
+        cal_view_days(&v, days);
+        check("December 2026 closes with the first days of 2027",
+              days[41].date.year == 2027 && days[41].date.month == 1 && days[41].date.day == 10 &&
+                  days[41].outside == 1);
+
+        /* No date, no today - in this month or its neighbours. */
+        cal_view_init(&v, -1);
+        cal_view_days(&v, days);
+        today = 0;
+        for (i = 0; i < CAL_CELLS; i++) {
+            today += days[i].is_today;
+        }
+        eq_int("with no date not one of the 42 is today", today, 0);
+        cal_view_days(NULL, days);
+        check("a NULL view fills nothing in", days[0].date.year == 0);
+        cal_view_days(&v, NULL);
+    }
+
+    /* ---- Calendar 2.0: the week of each row ---------------------------- */
+    {
+        struct cal_view v;
+
+        cal_view_init(&v, DAY_2026_09_12);
+        eq_int("September 2026 starts in week 36", cal_view_row_week(&v, 0), 36);
+        eq_int("its second row is week 37", cal_view_row_week(&v, 1), 37);
+        eq_int("its sixth is week 41", cal_view_row_week(&v, 5), 41);
+        eq_int("there is no seventh row", cal_view_row_week(&v, 6), 0);
+        eq_int("nor one before the first", cal_view_row_week(&v, -1), 0);
+        cal_view_init(&v, DAY_2026_12_31);
+        eq_int("December 2026 starts in week 49", cal_view_row_week(&v, 0), 49);
+        eq_int("reaches week 53", cal_view_row_week(&v, 4), 53);
+        eq_int("and its last row is week 1 of 2027", cal_view_row_week(&v, 5), 1);
+        cal_view_init(&v, 20270101LL);
+        eq_int("January 2027 starts in week 53 of 2026", cal_view_row_week(&v, 0), 53);
+        eq_int("and goes on to week 1", cal_view_row_week(&v, 1), 1);
+        eq_int("a NULL view has no weeks", cal_view_row_week(NULL, 0), 0);
+    }
+
+    /* ---- Calendar 2.0: going to a date, and to a month ----------------- */
+    {
+        struct cal_view v;
+        struct cal_date oct1 = { 2026, 10, 1 };
+        struct cal_date bad = { 2026, 2, 30 };
+        struct cal_date far = { CAL_YEAR_MAX + 1, 1, 1 };
+        char buf[CAL_SELECTED_TEXT_MAX];
+
+        cal_view_init(&v, DAY_2026_09_12);
+        cal_view_select_date(&v, &oct1);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("a neighbouring month's day brings its month", buf, "October 2026");
+        cal_view_selected_text(&v, buf, sizeof(buf));
+        eq_str("and is the selected day", buf, "Thursday 1 October 2026");
+        cal_view_select_date(&v, &bad);
+        cal_view_select_date(&v, &far);
+        cal_view_select_date(&v, NULL);
+        cal_view_selected_text(&v, buf, sizeof(buf));
+        eq_str("a date that is not one, or out of range, selects nothing", buf, "Thursday 1 October 2026");
+
+        cal_view_goto(&v, 2031, 2);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("the picker goes to a month", buf, "February 2031");
+        cal_view_selected_text(&v, buf, sizeof(buf));
+        eq_str("and leaves the selection alone", buf, "Thursday 1 October 2026");
+        check("today is still known", cal_view_date_set(&v));
+        cal_view_goto(&v, 2031, 13);
+        cal_view_goto(&v, 2031, 0);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("a month that is not one is ignored", buf, "February 2031");
+        cal_view_goto(&v, 1700, 6);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("a year before the range is held at its start", buf, "June 1900");
+        cal_view_goto(&v, 9999, 6);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("and one after it at its end", buf, "June 2199");
+
+        /* The ends of the range: browsing stops there rather than running
+         * on into years the picker cannot reach. */
+        cal_view_goto(&v, CAL_YEAR_MIN, 1);
+        check("there is nowhere back from the first month", !cal_view_can_step(&v, -1) && cal_view_can_step(&v, 1));
+        cal_view_prev_month(&v);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("so previous stays", buf, "January 1900");
+        cal_view_goto(&v, CAL_YEAR_MAX, 12);
+        check("nor on from the last", cal_view_can_step(&v, -1) && !cal_view_can_step(&v, 1));
+        cal_view_next_month(&v);
+        cal_view_month_text(&v, buf, sizeof(buf));
+        eq_str("so next stays", buf, "December 2199");
+        check("a NULL view steps nowhere", !cal_view_can_step(NULL, 1));
+        cal_view_goto(NULL, 2026, 1);
+    }
+
+    /* ---- Calendar 2.0: what is said about the selected day ------------- */
+    {
+        struct cal_view v;
+        char buf[CAL_SMALL_TEXT_MAX];
+
+        cal_view_init(&v, DAY_2026_09_12);
+        cal_view_week_text(&v, buf, sizeof(buf));
+        eq_str("its week and its day of the year", buf, "Week 37 - Day 255");
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("today is Today", buf, "Today");
+        cal_view_select(&v, 13);
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("the day after is Tomorrow", buf, "Tomorrow");
+        cal_view_select(&v, 11);
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("the day before is Yesterday", buf, "Yesterday");
+        cal_view_select(&v, 20);
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("further on is counted", buf, "In 8 days");
+        cal_view_select(&v, 1);
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("and further back", buf, "11 days ago");
+        cal_view_goto(&v, 2027, 9);
+        cal_view_select(&v, 12);
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("a year on is 365 days", buf, "In 365 days");
+        cal_view_week_text(&v, buf, sizeof(buf));
+        eq_str("the week follows the selection", buf, "Week 36 - Day 255");
+
+        /* With no date there is no today to measure from: the week is still
+         * a fact about the day, how far off it is is not. */
+        cal_view_set_system_day(&v, -1);
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("with no date nothing is said about how far", buf, "");
+        cal_view_week_text(&v, buf, sizeof(buf));
+        eq_str("but the week still is", buf, "Week 36 - Day 255");
+        cal_view_init(&v, -1);
+        cal_view_week_text(&v, buf, sizeof(buf));
+        eq_str("nothing selected, no week", buf, "");
+        cal_view_relative_text(&v, buf, sizeof(buf));
+        eq_str("and no distance", buf, "");
+        cal_view_week_text(NULL, buf, sizeof(buf));
+        eq_str("a NULL view says nothing", buf, "");
+        cal_view_relative_text(NULL, buf, sizeof(buf));
+        eq_str("twice", buf, "");
+    }
+
     printf("cal_view_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

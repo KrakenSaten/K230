@@ -73,14 +73,14 @@ bool cal_view_set_system_day(struct cal_view *v, int64_t system_day)
 
 void cal_view_prev_month(struct cal_view *v)
 {
-    if (v) {
+    if (v && cal_view_can_step(v, -1)) {
         cal_month_add(&v->view_year, &v->view_month, -1);
     }
 }
 
 void cal_view_next_month(struct cal_view *v)
 {
-    if (v) {
+    if (v && cal_view_can_step(v, 1)) {
         cal_month_add(&v->view_year, &v->view_month, 1);
     }
 }
@@ -175,4 +175,134 @@ void cal_view_selected_text(const struct cal_view *v, char *out, size_t out_len)
 bool cal_view_date_set(const struct cal_view *v)
 {
     return v && v->have_today;
+}
+
+/* ---- Calendar 2.0 -------------------------------------------------------- */
+
+bool cal_view_can_step(const struct cal_view *v, int delta)
+{
+    int year;
+    int month;
+
+    if (!v) {
+        return false;
+    }
+    year = v->view_year;
+    month = v->view_month;
+    cal_month_add(&year, &month, delta);
+    return year >= CAL_YEAR_MIN && year <= CAL_YEAR_MAX;
+}
+
+/* The Monday the grid starts on: the first of the month, back by however
+ * many days its weekday is past Monday. */
+static bool grid_origin(const struct cal_view *v, struct cal_date *out)
+{
+    struct cal_date first;
+
+    first.year = v->view_year;
+    first.month = v->view_month;
+    first.day = 1;
+    return cal_date_add_days(&first, -cal_weekday(&first), out);
+}
+
+void cal_view_days(const struct cal_view *v, struct cal_day out[CAL_CELLS])
+{
+    struct cal_date origin;
+    int i;
+
+    if (!out) {
+        return;
+    }
+    memset(out, 0, sizeof(struct cal_day) * CAL_CELLS);
+    if (!v || !grid_origin(v, &origin)) {
+        return;
+    }
+    for (i = 0; i < CAL_CELLS; i++) {
+        struct cal_day *c = &out[i];
+
+        cal_date_add_days(&origin, i, &c->date);
+        if (c->date.year != v->view_year || c->date.month != v->view_month) {
+            c->outside = (int8_t)((c->date.year < v->view_year ||
+                                   (c->date.year == v->view_year && c->date.month < v->view_month))
+                                      ? -1
+                                      : 1);
+        }
+        c->is_weekend = i % CAL_COLS >= 5;
+        /* have_today first, on every cell, as in cal_view_grid: no cell of
+         * any month is today while the date is not set. */
+        c->is_today = v->have_today && cal_date_equal(&v->today, &c->date);
+        c->is_selected = v->have_selection && cal_date_equal(&v->selected, &c->date);
+    }
+}
+
+int cal_view_row_week(const struct cal_view *v, int row)
+{
+    struct cal_date origin;
+    struct cal_date monday;
+
+    if (!v || row < 0 || row >= CAL_ROWS || !grid_origin(v, &origin)) {
+        return 0;
+    }
+    cal_date_add_days(&origin, row * CAL_COLS, &monday);
+    return cal_iso_week(&monday, NULL);
+}
+
+void cal_view_select_date(struct cal_view *v, const struct cal_date *d)
+{
+    if (!v || !cal_date_valid(d) || d->year < CAL_YEAR_MIN || d->year > CAL_YEAR_MAX) {
+        return;
+    }
+    go_to(v, d);
+}
+
+void cal_view_goto(struct cal_view *v, int year, int month)
+{
+    if (!v || month < 1 || month > 12) {
+        return;
+    }
+    if (year < CAL_YEAR_MIN) {
+        year = CAL_YEAR_MIN;
+    }
+    if (year > CAL_YEAR_MAX) {
+        year = CAL_YEAR_MAX;
+    }
+    v->view_year = year;
+    v->view_month = month;
+}
+
+void cal_view_week_text(const struct cal_view *v, char *out, size_t out_len)
+{
+    if (!out || out_len == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (!v || !v->have_selection) {
+        return;
+    }
+    snprintf(out, out_len, "Week %d - Day %d", cal_iso_week(&v->selected, NULL), cal_day_of_year(&v->selected));
+}
+
+void cal_view_relative_text(const struct cal_view *v, char *out, size_t out_len)
+{
+    int64_t n;
+
+    if (!out || out_len == 0) {
+        return;
+    }
+    out[0] = '\0';
+    if (!v || !v->have_selection || !v->have_today) {
+        return;
+    }
+    n = cal_days_between(&v->today, &v->selected);
+    if (n == 0) {
+        snprintf(out, out_len, "Today");
+    } else if (n == 1) {
+        snprintf(out, out_len, "Tomorrow");
+    } else if (n == -1) {
+        snprintf(out, out_len, "Yesterday");
+    } else if (n > 0) {
+        snprintf(out, out_len, "In %lld days", (long long)n);
+    } else {
+        snprintf(out, out_len, "%lld days ago", (long long)-n);
+    }
 }

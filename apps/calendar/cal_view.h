@@ -100,4 +100,49 @@ void cal_view_selected_text(const struct cal_view *v, char *out, size_t out_len)
  * and disables Today. */
 bool cal_view_date_set(const struct cal_view *v);
 
+/* ---- Calendar 2.0 (DS section 65) ---------------------------------------- */
+
+/* One cell of the month as Calendar 2.0 draws it: every one of the 42 cells
+ * is a real date. The days before the first and after the last are the
+ * neighbouring months' own, drawn muted, and a tap on one goes to it. */
+struct cal_day {
+    struct cal_date date;
+    int8_t outside;   /* -1 the month before, 0 this month, +1 the month after */
+    bool is_weekend;  /* Saturday or Sunday */
+    bool is_today;    /* never true while the system date is not set */
+    bool is_selected;
+};
+
+/* The 42 dates on screen, Monday-first. Cell i of this and cell i of
+ * cal_view_grid are the same place; where that one says 0, this one names the
+ * neighbouring month's day. */
+void cal_view_days(const struct cal_view *v, struct cal_day out[CAL_CELLS]);
+
+/* The ISO 8601 week of a row of the month on screen (0-5), which is its
+ * Monday's week: 1-53, or 0 for a row outside 0-5. */
+int cal_view_row_week(const struct cal_view *v, int row);
+
+/* Select a date and bring its month on screen: what a tap on a muted day of
+ * a neighbouring month does. Ignores a date that is not one, or whose year
+ * is outside CAL_YEAR_MIN..CAL_YEAR_MAX. */
+void cal_view_select_date(struct cal_view *v, const struct cal_date *d);
+
+/* Jump to a month, as the month and year picker does. The selection stays
+ * where it is. The year is held inside CAL_YEAR_MIN..CAL_YEAR_MAX and a month
+ * outside 1-12 is ignored. */
+void cal_view_goto(struct cal_view *v, int year, int month);
+
+/* Whether a step back or forward has anywhere to go: false at the first
+ * month of CAL_YEAR_MIN and the last of CAL_YEAR_MAX. */
+bool cal_view_can_step(const struct cal_view *v, int delta);
+
+/* "Week 37 - Day 255" for the selected day; "" when nothing is selected. */
+void cal_view_week_text(const struct cal_view *v, char *out, size_t out_len);
+
+/* How far the selected day is from today: "Today", "Tomorrow", "Yesterday",
+ * "In 12 days", "12 days ago". "" when nothing is selected - and when the
+ * system date is not set, because then there is no today to measure from. */
+void cal_view_relative_text(const struct cal_view *v, char *out, size_t out_len);
+#define CAL_SMALL_TEXT_MAX 32
+
 #endif

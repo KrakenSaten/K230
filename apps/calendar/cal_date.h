@@ -109,4 +109,33 @@ void cal_format_date(const struct cal_date *d, char *out, size_t out_len);
 /* "September 2026". Writes "" for a month outside 1-12. */
 void cal_format_month(int year, int month, char *out, size_t out_len);
 
+/* ---- Calendar 2.0 (DS section 65) ---------------------------------------- */
+
+/* The years the month and year picker steps through, and the limit every way
+ * of browsing stops at. Wide enough for any date a person looks up by hand;
+ * the arithmetic itself holds far beyond both ends. */
+#define CAL_YEAR_MIN 1900
+#define CAL_YEAR_MAX 2199
+
+/* Days between two valid dates, b - a: positive when b is later. 0 when
+ * either is not a date. */
+int64_t cal_days_between(const struct cal_date *a, const struct cal_date *b);
+
+/* The date delta days from d, in either direction. Returns false, and leaves
+ * out alone, when d is not a date. */
+bool cal_date_add_days(const struct cal_date *d, int delta, struct cal_date *out);
+
+/* The ISO 8601 week a date lies in, 1-53: weeks start on Monday and week 1
+ * is the one holding the year's first Thursday. The week's year is not
+ * always the date's - 1 January 2027 is in week 53 of 2026, 30 December
+ * 2024 in week 1 of 2025 - so it is handed back too when iso_year is not
+ * NULL. 0 for a date that is not valid. */
+int cal_iso_week(const struct cal_date *d, int *iso_year);
+
+/* 1 for 1 January .. 365, or 366 in a leap year. 0 for no date. */
+int cal_day_of_year(const struct cal_date *d);
+
+/* Saturday or Sunday. */
+bool cal_is_weekend(const struct cal_date *d);
+
 #endif
