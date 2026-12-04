@@ -6,7 +6,7 @@
  */
 #include "clock_chime.h"
 
-#include "effects.h"
+#include "audio_effects/effects.h"
 
 #include <stdio.h>
 #include <string.h>

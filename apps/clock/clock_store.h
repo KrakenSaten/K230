@@ -48,6 +48,8 @@
 
 #include "clock_engine.h"
 
+#include <stdint.h>
+
 #include <stddef.h>
 
 /* $POCKETOS_STATE_DIR/clock, default below. */
@@ -138,5 +140,36 @@ int clock_handoff_save(const struct clock_engine *e, const struct clock_now *now
  * and a handoff that could not be read is not left to be refused again at
  * every start for the rest of the boot. */
 int clock_handoff_load(struct clock_engine *e, const struct clock_now *now);
+
+/* ---- preferences (Clock 2.0) -------------------------------------------- *
+ *
+ * Which clock face is shown and which sound an alarm plays. A file of its
+ * own beside the settings file, so the alarms' file is exactly what it was:
+ * a build without this reads and writes clock.conf as before, and a build
+ * with it never has to change that format to remember a taste.
+ *
+ *     pocketclock-prefs 1
+ *     face precision
+ *     sound chime
+ *
+ * Names, not numbers, so a list reordered or lengthened later still reads an
+ * old file right, and a name it does not know is the default rather than
+ * somebody else's choice. Written the way the settings are (temporary,
+ * fsync, rename) and only when the owner changes one. */
+#define CLOCK_PREFS_FILE "prefs.conf"
+#define CLOCK_PREFS_MAGIC "pocketclock-prefs 1"
+
+struct clock_prefs {
+    uint8_t face;  /* clock_face.h: 0 to CLOCK_FACE_COUNT - 1 */
+    uint8_t sound; /* clock_chime.h: 0 to CLOCK_SOUND_COUNT - 1 */
+};
+
+int clock_prefs_path(char *out, size_t out_len);
+/* Always leaves p valid: the defaults when there is no file, when it is not
+ * ours, or for any line that says something unknown. Returns 0 when a file
+ * of ours was read, 1 when there was none, -1 when one was there and was
+ * not ours. */
+int clock_prefs_load(struct clock_prefs *p);
+int clock_prefs_save(const struct clock_prefs *p);
 
 #endif

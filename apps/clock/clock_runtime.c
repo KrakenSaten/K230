@@ -11,6 +11,12 @@
 
 #include <stddef.h>
 #include <string.h>
+#include "clock_chime.h"
+#include "clock_face.h"
+
+/* The preferences, and whether they have been read this run. */
+static struct clock_prefs prefs;
+static int prefs_read;
 
 static struct clock_engine engine;
 static struct clock_now now;
@@ -64,8 +70,46 @@ int clock_runtime_handoff_result(void)
     return handoff_result;
 }
 
+const struct clock_prefs *clock_runtime_prefs(void)
+{
+    if (!prefs_read) {
+        /* Whoever asks first reads them: the shell at start, or a test that
+         * never started the runtime at all. */
+        clock_prefs_load(&prefs);
+        prefs_read = 1;
+    }
+    return &prefs;
+}
+
+int clock_runtime_set_face(unsigned face)
+{
+    clock_runtime_prefs();
+    if (face >= CLOCK_FACE_COUNT) {
+        return -1;
+    }
+    if (prefs.face == face) {
+        return 0;
+    }
+    prefs.face = (uint8_t)face;
+    return clock_prefs_save(&prefs);
+}
+
+int clock_runtime_set_sound(unsigned sound)
+{
+    clock_runtime_prefs();
+    if (sound >= CLOCK_SOUND_COUNT) {
+        return -1;
+    }
+    if (prefs.sound == sound) {
+        return 0;
+    }
+    prefs.sound = (uint8_t)sound;
+    return clock_prefs_save(&prefs);
+}
+
 void clock_runtime_deinit(void)
 {
+    prefs_read = 0;
     clock_engine_init(&engine);
     memset(&now, 0, sizeof(now));
     ring_change_cb = NULL;

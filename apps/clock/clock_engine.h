@@ -170,6 +170,15 @@ int clock_alarm_add(struct clock_engine *e, int hour, int minute,
                     const struct clock_now *now);
 /* Removes and closes the gap, so later indices move down by one. A snooze
  * the alarm had goes with it. */
+/* Change an alarm where it stands (Clock 2.0). The same rules as adding
+ * one, because an edited alarm is an alarm set anew: a time that has already
+ * gone by today means the next occurrence, it has not fired, and any snooze
+ * it had is dropped. If it was the one ringing, it stops. Whether it is
+ * switched on is not changed. Returns false, and changes nothing, for an
+ * index, a time or a repeat that is not one. */
+bool clock_alarm_update(struct clock_engine *e, int index, int hour, int minute,
+                        enum clock_repeat repeat, const char *label,
+                        const struct clock_now *now);
 bool clock_alarm_remove(struct clock_engine *e, int index);
 /* Switch an alarm on or off. Off stops it ringing and cancels its snooze,
  * and no other alarm's.

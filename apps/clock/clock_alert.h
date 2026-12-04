@@ -26,12 +26,21 @@
  *   - Whether the audio path works at all: UNRESOLVED. It has not been
  *     tried, and this milestone did not try it.
  *
- * So the alert this milestone ships is the screen, and the app says so in
- * plain words rather than letting the owner assume an alarm will make a
- * noise. The abstraction below is the seam: when the audio path is brought
- * up - or a base board with a buzzer turns out to exist - it becomes a
- * backend registered here, and nothing in the engine, the store or the views
- * changes.
+ * So the alert the first milestone shipped was the screen, and the app said
+ * so in plain words rather than letting the owner assume an alarm would make
+ * a noise. The abstraction below is the seam it left for the day the audio
+ * path was brought up.
+ *
+ * CLOCK 2.0. That day came: Doors has an audio service with one owner of the
+ * hardware (ADR-004, ADR-014), and the shell now registers a backend here
+ * that adds SOUND to the screen (ui/shell/shell_alarm.c over
+ * clock_alert_sound.c). The built-in backend in clock_alert.c is still the
+ * screen alone and is what anything gets that registers nothing - a test, or
+ * a build with no shell. Nothing in the engine, the store or the scheduling
+ * changed, which is what the seam was for. What the sound backend can
+ * promise is narrower than "an alarm makes a noise" - the audio may be
+ * muted, in use, or absent - so a backend also says, at any moment, what is
+ * actually true (status).
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -62,11 +71,23 @@ struct clock_alert_backend {
     const char *why;
     void (*begin)(enum clock_alert_kind kind); /* may be NULL */
     void (*end)(void);                         /* may be NULL */
+    /* Clock 2.0. Let the owner hear alarm sound `sound` once. NULL when the
+     * backend has no sound to give. */
+    void (*preview)(unsigned sound);
+    /* One short line saying what is true of the alert's sound right now:
+     * "Sounding", "Muted - no sound", "Audio in use - no sound". "" or NULL
+     * when there is nothing to say. Never a promise. */
+    const char *(*status)(void);
 };
 
 /* Install a backend. NULL restores the built-in screen-only one. The pointer
  * is kept, so it must outlive the app - a static is the intended shape. */
 void clock_alert_set_backend(const struct clock_alert_backend *backend);
+
+/* Hear a sound once; whether the backend could even try. */
+bool clock_alert_preview(unsigned sound);
+/* What is true right now, or "". */
+const char *clock_alert_status(void);
 
 unsigned clock_alert_channels(void);
 const char *clock_alert_why(void);

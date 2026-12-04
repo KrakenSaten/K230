@@ -116,6 +116,38 @@ bool clock_alarm_remove(struct clock_engine *e, int index)
     return true;
 }
 
+bool clock_alarm_update(struct clock_engine *e, int index, int hour, int minute,
+                        enum clock_repeat repeat, const char *label,
+                        const struct clock_now *now)
+{
+    struct clock_alarm *a;
+
+    if (!e || index < 0 || index >= e->alarm_count || hour < 0 || hour > 23 || minute < 0 ||
+        minute > 59 || (int)repeat < 0 || (int)repeat >= CLOCK_REPEAT_COUNT) {
+        return false;
+    }
+    a = &e->alarms[index];
+    a->hour = (uint8_t)hour;
+    a->minute = (uint8_t)minute;
+    a->repeat = (uint8_t)repeat;
+    memset(a->label, 0, sizeof(a->label));
+    if (label) {
+        snprintf(a->label, sizeof(a->label), "%s", label);
+    }
+    /* Set anew: the rule clock_alarm_add() has. */
+    a->fired_day = CLOCK_DAY_NEVER;
+    if (now && now->wall.valid &&
+        minutes_of(hour, minute) <= minutes_of(now->wall.hour, now->wall.minute)) {
+        a->fired_day = now->wall.day;
+    }
+    a->snooze_until = 0;
+    if (e->ringing == CLOCK_RING_ALARM && e->ringing_alarm == index) {
+        e->ringing = CLOCK_RING_NONE;
+        e->ringing_alarm = -1;
+    }
+    return true;
+}
+
 bool clock_alarm_set_enabled(struct clock_engine *e, int index, bool enabled,
                              const struct clock_now *now)
 {

@@ -18,6 +18,8 @@ static const struct clock_alert_backend screen_only = {
            "appears on screen and makes no sound.",
     .begin = NULL,
     .end = NULL,
+    .preview = NULL,
+    .status = NULL,
 };
 
 static const struct clock_alert_backend *current = &screen_only;
@@ -47,6 +49,22 @@ const char *clock_alert_why(void)
 const char *clock_alert_backend_name(void)
 {
     return current->name ? current->name : "";
+}
+
+bool clock_alert_preview(unsigned sound)
+{
+    if (!current->preview) {
+        return false;
+    }
+    current->preview(sound);
+    return true;
+}
+
+const char *clock_alert_status(void)
+{
+    const char *text = current->status ? current->status() : NULL;
+
+    return text ? text : "";
 }
 
 void clock_alert_begin(enum clock_alert_kind kind)

@@ -7,7 +7,7 @@
 #include "clock_alert_sound.h"
 
 #include "clock_chime.h"
-#include "fx_client.h"
+#include "audio_effects/fx_client.h"
 
 #include <string.h>
 

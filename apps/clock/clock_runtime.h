@@ -37,6 +37,7 @@
 #define POCKETCLOCK_RUNTIME_H
 
 #include "clock_engine.h"
+#include "clock_store.h"
 
 /* Create the engine, load the stored alarms, and take the restart handoff if
  * the shell before this one left one. Returns what clock_store_load()
@@ -99,5 +100,14 @@ int clock_runtime_handoff_save(void);
 void clock_runtime_stop_ringing(void);
 /* Snooze a ringing alarm. Does nothing unless an alarm is ringing. */
 void clock_runtime_snooze(void);
+
+/* The owner's preferences (clock_store.h): read once when the runtime
+ * starts, kept here so the app and the shell's alert agree, and written only
+ * when one is changed. A value past the end of its list is refused. Each
+ * returns 0, or -1 when the change could not be stored - it still holds for
+ * this run. */
+const struct clock_prefs *clock_runtime_prefs(void);
+int clock_runtime_set_face(unsigned face);
+int clock_runtime_set_sound(unsigned sound);
 
 #endif

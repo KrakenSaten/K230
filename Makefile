@@ -988,13 +988,20 @@ CLOCK_OBJS := $(CLOCK_DIR)/clock_engine.o $(CLOCK_DIR)/clock_alert.o \
               $(CLOCK_DIR)/clock_runtime.o
 CLOCK_TESTS := tests/clock_engine_test tests/clock_time_test tests/clock_store_test \
                tests/clock_runtime_test tests/clock_handoff_test \
-               tests/clock_restart_test
+               tests/clock_restart_test tests/clock_face_test
 
 $(CLOCK_DIR)/%.o: $(CLOCK_DIR)/%.c
-	$(CC) $(ALL_CFLAGS) -I$(CLOCK_DIR) -c -o $@ $<
+	$(CC) $(ALL_CFLAGS) -I$(CLOCK_DIR) -Icore -c -o $@ $<
 
 tests/clock_%_test.o: tests/clock_%_test.c
-	$(CC) $(ALL_CFLAGS) -I$(CLOCK_DIR) -c -o $@ $<
+	$(CC) $(ALL_CFLAGS) -I$(CLOCK_DIR) -Icore -c -o $@ $<
+
+# Clock 2.0: the faces' arithmetic and the alert sounds' patterns are pure
+# too, and the store names both in its preferences file.
+CLOCK_PURE2 := $(CLOCK_DIR)/clock_face.o $(CLOCK_DIR)/clock_chime.o
+
+tests/clock_face_test: tests/clock_face_test.o $(CLOCK_DIR)/clock_face.o $(CLOCK_DIR)/clock_engine.o $(CLOCK_DIR)/clock_alert.o
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 tests/clock_engine_test: tests/clock_engine_test.o $(CLOCK_DIR)/clock_engine.o $(CLOCK_DIR)/clock_alert.o
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
@@ -1002,25 +1009,25 @@ tests/clock_engine_test: tests/clock_engine_test.o $(CLOCK_DIR)/clock_engine.o $
 tests/clock_time_test: tests/clock_time_test.o $(CLOCK_DIR)/clock_time.o $(CLOCK_DIR)/clock_engine.o
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
-tests/clock_store_test: tests/clock_store_test.o $(CLOCK_DIR)/clock_store.o $(CLOCK_DIR)/clock_engine.o
+tests/clock_store_test: tests/clock_store_test.o $(CLOCK_DIR)/clock_store.o $(CLOCK_DIR)/clock_engine.o $(CLOCK_PURE2)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 # The runtime the shell owns: one engine, loaded, stepped and saved. Its
 # clock is injectable, so an alarm can be reached without waiting for it.
-tests/clock_runtime_test: tests/clock_runtime_test.o $(CLOCK_OBJS)
+tests/clock_runtime_test: tests/clock_runtime_test.o $(CLOCK_OBJS) $(CLOCK_PURE2)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 # The restart handoff: the codec and the rules, with both clocks injected, so
 # a countdown can end in the middle of a restart without one passing.
 tests/clock_handoff_test: tests/clock_handoff_test.o $(CLOCK_DIR)/clock_store.o \
-                          $(CLOCK_DIR)/clock_engine.o
+                          $(CLOCK_DIR)/clock_engine.o $(CLOCK_PURE2)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 # And the seam itself. This one execs itself, so the second half of every
 # check below runs in a process image that has never seen the first: the same
 # thing restart_in_place() does to the shell, and the only way to prove that
 # what survives it is the file and not a static somebody forgot about.
-tests/clock_restart_test: tests/clock_restart_test.o $(CLOCK_OBJS)
+tests/clock_restart_test: tests/clock_restart_test.o $(CLOCK_OBJS) $(CLOCK_PURE2)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 # PocketCalendar: the date arithmetic and the view model. Both are LVGL-free,
@@ -2878,6 +2885,7 @@ test: all $(TEST_BINS)
 	$(GAMES_TEST_RUN)
 	$(DESKBUDDY_TEST_RUN)
 	./tests/clock_runtime_test
+	TZ=UTC ./tests/clock_face_test
 	./tests/clock_handoff_test
 	./tests/clock_restart_test
 	./tests/kbd_tca8418_test
@@ -3396,9 +3404,9 @@ fx-client-test: audio-effects
 .PHONY: clock-sound-test
 clock-sound-test: audio-effects
 	mkdir -p out/clock
-	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/clock -Icore/audio_effects tests/clock_chime_test.c apps/clock/clock_chime.c -o out/clock/chime-test
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/clock -Icore tests/clock_chime_test.c apps/clock/clock_chime.c -o out/clock/chime-test
 	out/clock/chime-test
-	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/clock -Icore/audio_effects tests/clock_alert_sound_test.c apps/clock/clock_alert_sound.c apps/clock/clock_chime.c core/audio_effects/fx_client.c -o out/clock/alert-sound-test
+	$(CC) -std=c11 -O2 -g -Wall -Wextra -Werror -Iapps/clock -Icore tests/clock_alert_sound_test.c apps/clock/clock_alert_sound.c apps/clock/clock_chime.c core/audio_effects/fx_client.c -o out/clock/alert-sound-test
 	out/clock/alert-sound-test $(CURDIR)/tools/audio-effects/pos-audio-effects
 
 .PHONY: relay-nine-test relay-nine-san-test
