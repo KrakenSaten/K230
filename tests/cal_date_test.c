@@ -479,6 +479,142 @@ int main(void)
         eq_str("a month outside the range writes nothing", buf, "");
     }
 
+    /* ---- Calendar 2.0: ISO 8601 weeks -------------------------------- */
+    {
+        /* The cases the standard is known for: a year's last days in week 1
+         * of the next, its first days in week 52 or 53 of the last, and the
+         * years that have a week 53 at all. */
+        static const struct {
+            int y, m, d, week, week_year;
+        } cases[] = {
+            { 2026, 9, 12, 37, 2026 },  /* an ordinary Saturday */
+            { 2026, 1, 1, 1, 2026 },    /* a year that starts on a Thursday */
+            { 2025, 12, 29, 1, 2026 },  /* so its week 1 starts in December */
+            { 2025, 12, 28, 52, 2025 }, /* and the Sunday before is the old year's */
+            { 2026, 12, 31, 53, 2026 }, /* which gives 2026 a week 53 */
+            { 2027, 1, 1, 53, 2026 },   /* reaching into January */
+            { 2027, 1, 3, 53, 2026 },
+            { 2027, 1, 4, 1, 2027 },
+            { 2024, 12, 30, 1, 2025 },  /* a Monday that belongs to next year */
+            { 2024, 12, 29, 52, 2024 },
+            { 2021, 1, 3, 53, 2020 },   /* 2020: a leap year starting on a Wednesday */
+            { 2020, 12, 31, 53, 2020 },
+            { 2021, 1, 4, 1, 2021 },
+            { 2023, 1, 1, 52, 2022 },   /* a year that starts on a Sunday */
+            { 2023, 1, 2, 1, 2023 },
+            { 2018, 12, 31, 1, 2019 },
+            { 2016, 1, 3, 53, 2015 },
+            { 2000, 1, 1, 52, 1999 },
+            { 2000, 2, 29, 9, 2000 },   /* a leap day */
+            { 2024, 2, 29, 9, 2024 },
+            { 1999, 12, 31, 52, 1999 },
+            { 1900, 1, 1, 1, 1900 },    /* a Monday */
+            { 2199, 12, 31, 1, 2200 },  /* the far end of the picker's range */
+        };
+        size_t i;
+
+        for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            struct cal_date d = { cases[i].y, cases[i].m, cases[i].d };
+            char what[80];
+            int wy = 0;
+
+            snprintf(what, sizeof(what), "ISO week of %d-%02d-%02d", d.year, d.month, d.day);
+            eq_int(what, cal_iso_week(&d, &wy), cases[i].week);
+            snprintf(what, sizeof(what), "and its week-year, %d-%02d-%02d", d.year, d.month, d.day);
+            eq_int(what, wy, cases[i].week_year);
+        }
+        {
+            struct cal_date bad = { 2026, 2, 30 };
+            struct cal_date ok = { 2026, 9, 12 };
+
+            eq_int("no week for a date that is not one", cal_iso_week(&bad, NULL), 0);
+            eq_int("NULL has no week", cal_iso_week(NULL, NULL), 0);
+            eq_int("the week-year is optional", cal_iso_week(&ok, NULL), 37);
+        }
+        /* Over fifty years, day by day: the week changes on Mondays and only
+         * on Mondays, counts up by one or returns to 1, never passes 53, and
+         * a year has 52 or 53 of them. */
+        {
+            struct cal_date d = { 1990, 1, 1 }; /* a Monday, week 1 */
+            int prev = cal_iso_week(&d, NULL);
+            int wrong = 0;
+            int n;
+
+            for (n = 1; n < 366 * 50; n++) {
+                struct cal_date next;
+                int w;
+
+                cal_date_add_days(&d, 1, &next);
+                w = cal_iso_week(&next, NULL);
+                if (cal_weekday(&next) == 0) {
+                    if (!(w == prev + 1 || (w == 1 && (prev == 52 || prev == 53)))) {
+                        wrong++;
+                    }
+                } else if (w != prev) {
+                    wrong++;
+                }
+                if (w < 1 || w > 53) {
+                    wrong++;
+                }
+                prev = w;
+                d = next;
+            }
+            eq_int("fifty years of weeks: they turn on Mondays, in order", wrong, 0);
+        }
+    }
+
+    /* ---- Calendar 2.0: counting days --------------------------------- */
+    {
+        struct cal_date a = { 2026, 9, 12 };
+        struct cal_date b = { 2026, 9, 20 };
+        struct cal_date leap = { 2024, 12, 31 };
+        struct cal_date common = { 2026, 12, 31 };
+        struct cal_date first = { 2026, 1, 1 };
+        struct cal_date mar1 = { 2024, 3, 1 };
+        struct cal_date bad = { 2026, 13, 1 };
+        struct cal_date out = { 0, 0, 0 };
+
+        check("eight days on", cal_days_between(&a, &b) == 8);
+        check("eight days back", cal_days_between(&b, &a) == -8);
+        check("a day is no days from itself", cal_days_between(&a, &a) == 0);
+        check("across a leap year: 366 days", cal_days_between(&(struct cal_date){ 2024, 1, 1 },
+                                                               &(struct cal_date){ 2025, 1, 1 }) == 366);
+        check("no distance to a date that is not one", cal_days_between(&a, &bad) == 0);
+        eq_int("1 January is day 1", cal_day_of_year(&first), 1);
+        eq_int("12 September 2026 is day 255", cal_day_of_year(&a), 255);
+        eq_int("a common year ends on day 365", cal_day_of_year(&common), 365);
+        eq_int("a leap year on day 366", cal_day_of_year(&leap), 366);
+        eq_int("1 March of a leap year is day 61", cal_day_of_year(&mar1), 61);
+        eq_int("no day of the year for no date", cal_day_of_year(&bad), 0);
+
+        check("a day back from 1 March 2024 is the leap day",
+              cal_date_add_days(&mar1, -1, &out) && out.year == 2024 && out.month == 2 && out.day == 29);
+        check("a day on from 31 December is 1 January",
+              cal_date_add_days(&common, 1, &out) && out.year == 2027 && out.month == 1 && out.day == 1);
+        check("a day back from 1 January is 31 December",
+              cal_date_add_days(&first, -1, &out) && out.year == 2025 && out.month == 12 && out.day == 31);
+        out.year = 7;
+        check("nothing is added to a date that is not one", !cal_date_add_days(&bad, 1, &out) && out.year == 7);
+        check("Saturday is the weekend", cal_is_weekend(&a));
+        check("Sunday too", cal_is_weekend(&b));
+        check("Friday is not", !cal_is_weekend(&(struct cal_date){ 2026, 9, 11 }));
+        check("nor is no date", !cal_is_weekend(&bad));
+        /* Adding days and counting them agree, both ways, over a long run. */
+        {
+            int wrong = 0;
+            int n;
+
+            for (n = -800; n <= 800; n += 37) {
+                struct cal_date r;
+
+                if (!cal_date_add_days(&a, n, &r) || cal_days_between(&a, &r) != n || !cal_date_valid(&r)) {
+                    wrong++;
+                }
+            }
+            eq_int("adding days and counting them agree", wrong, 0);
+        }
+    }
+
     printf("cal_date_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

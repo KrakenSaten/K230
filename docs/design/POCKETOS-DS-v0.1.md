@@ -1737,6 +1737,10 @@ this amendment changes nothing about it.
 
 ## 27. Amendment K — Calendar in landscape [ACCEPTED]
 
+> **Amended by §65 (Amendment AV, Calendar 2.0, ACCEPTED 2026-12-04),** kept
+> in `docs/design/DS-65-CALENDAR-2.md`: this section's rules stand, its
+> measures (27.2) are superseded there.
+
 **ACCEPTED 2026-09-17** by the product owner, after the unit A gate
 (`docs/hardware/CALENDAR_LANDSCAPE_GATE.md`: PASS). Proposed the same day,
 host and simulator only, written against §23 and rebased onto the accepted

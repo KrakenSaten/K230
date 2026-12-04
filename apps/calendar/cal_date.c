@@ -194,3 +194,74 @@ void cal_format_month(int year, int month, char *out, size_t out_len)
     }
     snprintf(out, out_len, "%s %d", cal_month_name(month), year);
 }
+
+/* ---- Calendar 2.0 -------------------------------------------------------- */
+
+static void civil_from_days(int64_t z, struct cal_date *out)
+{
+    int64_t era, doe, yoe, y, doy, mp;
+
+    z += 719468;
+    era = (z >= 0 ? z : z - 146096) / 146097;
+    doe = z - era * 146097;                                       /* 0..146096 */
+    yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;  /* 0..399 */
+    y = yoe + era * 400;
+    doy = doe - (365 * yoe + yoe / 4 - yoe / 100);                /* 0..365 */
+    mp = (5 * doy + 2) / 153;                                     /* 0..11 */
+    out->day = (int)(doy - (153 * mp + 2) / 5 + 1);
+    out->month = (int)(mp < 10 ? mp + 3 : mp - 9);
+    out->year = (int)(y + (out->month <= 2));
+}
+
+int64_t cal_days_between(const struct cal_date *a, const struct cal_date *b)
+{
+    if (!cal_date_valid(a) || !cal_date_valid(b)) {
+        return 0;
+    }
+    return days_from_civil(b->year, b->month, b->day) - days_from_civil(a->year, a->month, a->day);
+}
+
+bool cal_date_add_days(const struct cal_date *d, int delta, struct cal_date *out)
+{
+    struct cal_date r;
+
+    if (!out || !cal_date_valid(d)) {
+        return false;
+    }
+    civil_from_days(days_from_civil(d->year, d->month, d->day) + delta, &r);
+    *out = r;
+    return true;
+}
+
+int cal_day_of_year(const struct cal_date *d)
+{
+    if (!cal_date_valid(d)) {
+        return 0;
+    }
+    return (int)(days_from_civil(d->year, d->month, d->day) - days_from_civil(d->year, 1, 1)) + 1;
+}
+
+int cal_iso_week(const struct cal_date *d, int *iso_year)
+{
+    struct cal_date thursday;
+    int week;
+
+    if (!cal_date_valid(d)) {
+        return 0;
+    }
+    /* A week belongs to the year its Thursday is in, and is numbered by how
+     * many Thursdays that year has had: so move to this week's Thursday and
+     * count sevens from 1 January. No table and no special case for either
+     * end of the year. */
+    cal_date_add_days(d, 3 - cal_weekday(d), &thursday);
+    week = (cal_day_of_year(&thursday) - 1) / 7 + 1;
+    if (iso_year) {
+        *iso_year = thursday.year;
+    }
+    return week;
+}
+
+bool cal_is_weekend(const struct cal_date *d)
+{
+    return cal_date_valid(d) && cal_weekday(d) >= 5;
+}

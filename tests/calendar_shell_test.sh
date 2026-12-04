@@ -53,12 +53,16 @@ check "Calendar creates no keyboard of its own" \
 check "and has no store" \
     "$(ls apps/calendar/*store* >/dev/null 2>&1 && echo 0 || echo 1)"
 
-# The selected outline is a role, not a colour set on an object (DS 7).
+# The selected outline stays a shared role (DS 7) for the apps that use it;
+# Calendar 2.0 draws its own ring, in the theme's accent by name (DS 65).
 check "the selected outline is a shared style role" \
     "$(grep -q 'POS_STYLE_SELECTED' ui/pocketui/pos_styles.h && echo 1 || echo 0)"
-check "defined once, in the theme engine" \
-    "$([ "$(grep -c 'styles\[POS_STYLE_SELECTED\]' ui/pocketui/pos_styles.c)" = "1" ] &&
+check "defined in the theme engine, and nowhere else" \
+    "$([ "$(grep -c 'styles\[POS_STYLE_SELECTED\]' ui/pocketui/pos_styles.c)" -ge 1 ] &&
+       ! grep -rq 'styles\[POS_STYLE_SELECTED\]' apps ui/shell &&
        echo 1 || echo 0)"
+check "Calendar names no colour of its own" \
+    "$(grep -qE 'lv_color_hex|lv_color_make|lv_palette_' apps/calendar/*.c && echo 0 || echo 1)"
 
 # The real shell, upright and turned (DS 21.2: --rotation is for this run
 # only, and Calendar lays itself out in whichever body it is given).

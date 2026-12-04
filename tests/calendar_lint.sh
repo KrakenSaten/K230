@@ -14,7 +14,7 @@ PURE="apps/calendar/cal_date.c apps/calendar/cal_date.h \
       apps/calendar/cal_view.c apps/calendar/cal_view.h"
 ALL="apps/calendar/cal_date.c apps/calendar/cal_date.h \
      apps/calendar/cal_view.c apps/calendar/cal_view.h \
-     apps/calendar/cal_app.c"
+     apps/calendar/cal_app.c apps/calendar/cal_app.h"
 
 # Prose is not code. Comment lines are dropped before any of the bans below
 # are looked for, because these files explain at length what they deliberately
@@ -24,7 +24,7 @@ ALL="apps/calendar/cal_date.c apps/calendar/cal_date.h \
 # event; what is left of the word "event" is the app's own.
 strip_prose() {
     grep -vE '^[[:space:]]*(/\*|\*|//)' |
-        sed -E 's/lv_event[a-z_]*//g; s/LV_EVENT_[A-Z_]*//g; s/(add|remove)_event_cb[a-z_]*//g'
+        sed -E 's/lv_event[a-z_]*//g; s/LV_EVENT_[A-Z_]*//g; s/(add|remove)_event_cb[a-z_]*//g; s/pos_event_[a-z_]*//g'
 }
 code() { cat $ALL 2>/dev/null | strip_prose; }
 
@@ -67,15 +67,29 @@ check "and the app has a state for a date it does not know" \
     "$(grep -q '"Date not set"' apps/calendar/cal_app.c && echo 1 || echo 0)"
 
 # Today and the selection are different things and are drawn differently, so
-# neither relies on colour alone (DS 2) and a day can be both at once.
-check "the selection is the DS selected outline" \
-    "$(grep -q 'POS_STYLE_SELECTED' apps/calendar/cal_app.c && echo 1 || echo 0)"
-check "and that role carries no fill of its own" \
-    "$(sed -n '/styles\[POS_STYLE_SELECTED\]/,/^$/p' ui/pocketui/pos_styles.c |
-       grep -q 'bg_color' && echo 0 || echo 1)"
-check "today is the accent, and says so in words too" \
-    "$(grep -q 'POS_STYLE_ACCENT_TEXT' apps/calendar/cal_app.c &&
-       grep -q 'TODAY_SUFFIX' apps/calendar/cal_view.c && echo 1 || echo 0)"
+# neither relies on colour alone (DS 2) and a day can be both at once:
+# Calendar 2.0 (DS 65) draws today as a filled disc and the selection as a
+# ring outside it, both from the one record the numerals are painted from.
+draw() { sed -n '/^static void on_month_draw/,/^}/p' apps/calendar/cal_app.c | strip_prose; }
+check "today is a filled disc and the selection a ring, drawn by the month" \
+    "$(draw | grep -q 'draw_mark(layer, &box, d - 2 \* DISC_INSET, true, opa)' &&
+       draw | grep -q 'draw_mark(layer, &box, d, false, opa)' && echo 1 || echo 0)"
+check "both from what was last painted, not from a second reading of the date" \
+    "$(draw | grep -q 'a->drawn\[i\]' && [ -z "$(draw | grep -E 'have_today|pocketos_shell_system_day')" ] &&
+       echo 1 || echo 0)"
+check "today is said in words too" \
+    "$(grep -q 'TODAY_SUFFIX' apps/calendar/cal_view.c &&
+       grep -q 'snprintf(out, out_len, "Today")' apps/calendar/cal_view.c && echo 1 || echo 0)"
+check "the colours come from the theme's tokens, by name" \
+    "$(grep -q 'pos_theme_color(POS_COLOR_ACCENT_PRIMARY)' apps/calendar/cal_app.c &&
+       grep -q 'pos_theme_watch(block)' apps/calendar/cal_app.c && echo 1 || echo 0)"
+check "and what is put on single objects is put again when the theme changes" \
+    "$(grep -q 'lv_obj_add_event_cb(a->screen, on_theme, (lv_event_code_t)pos_event_theme_changed(), a);' \
+       apps/calendar/cal_app.c && echo 1 || echo 0)"
+
+# ISO 8601 weeks are arithmetic on the date handed in, like everything else.
+check "the week is counted from its Thursday" \
+    "$(grep -q 'cal_date_add_days(d, 3 - cal_weekday(d), &thursday)' apps/calendar/cal_date.c && echo 1 || echo 0)"
 
 # Monday-first is the column order, and it is the arithmetic that decides it,
 # not a table somebody can reorder.
@@ -84,18 +98,34 @@ check "the weekday is Monday-first" \
 check "the grid's leading blanks are the first's weekday" \
     "$(grep -q 'lead = cal_weekday(&first)' apps/calendar/cal_date.c && echo 1 || echo 0)"
 
-# An empty cell must keep its place in the row. LV_OBJ_FLAG_HIDDEN would take
-# it out of the flex layout, close the gap and shift the week left - which is
-# exactly the leading gap that puts the first of the month in the right column.
+# Every cell is a date and keeps its place in the row: a neighbouring month's
+# day is drawn muted, never hidden. LV_OBJ_FLAG_HIDDEN would take a cell out of
+# the flex layout, close the gap and shift the week left.
 hits=$(sed -n '/^static void paint_cell/,/^}/p' apps/calendar/cal_app.c | strip_prose |
-       grep -nE 'set_hidden\(cell|LV_OBJ_FLAG_HIDDEN')
-check "a blank cell is blanked rather than hidden" "$([ -z "$hits" ] && echo 1 || echo 0)"
+       grep -nE 'set_hidden\(|LV_OBJ_FLAG_HIDDEN')
+check "a neighbouring month's cell is muted rather than hidden" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits"
 
-# No motion at all, so there is nothing for the reduced-motion setting to
-# switch off (DS 12): a month change is applied immediately.
-hits=$(grep -nE 'lv_anim|lv_timer_create' $ALL 2>/dev/null)
-check "there is no animation and no timer of its own" "$([ -z "$hits" ] && echo 1 || echo 0)"
+# One motion, the page turn (DS 65.4), and it decides nothing: the dates are
+# the new ones before it starts, reduced motion (DS 12) skips it, it is
+# stopped before the app is freed, and there is still no timer of its own.
+turn=$(sed -n '/^static void turn_page/,/^}/p' apps/calendar/cal_app.c | strip_prose)
+check "the page turn gives way to reduced motion" \
+    "$(printf '%s\n' "$turn" | grep -q 'if (dir == 0 || pocketos_shell_reduced_motion())' && echo 1 || echo 0)"
+check "it is the only animation, and only moves and fades the month" \
+    "$([ "$(code | grep -c 'lv_anim_start')" = "1" ] &&
+       [ "$(code | grep -c 'lv_anim_set_exec_cb(&anim, slide_exec)')" = "1" ] && echo 1 || echo 0)"
+hits=$(sed -n '/^static void slide_exec/,/^}/p' apps/calendar/cal_app.c | strip_prose |
+       grep -nE 'cal_view_|refresh|a->view')
+check "and touches no date" "$([ -z "$hits" ] && echo 1 || echo 0)"
+check "the month is changed before the page turns" \
+    "$(sed -n '/^static void step_month/,/^}/p' apps/calendar/cal_app.c | tr -d '\n' |
+       grep -q 'refresh(a);    turn_page(a' && echo 1 || echo 0)"
+check "it is stopped before the app is freed" \
+    "$(sed -n '/^static void calendar_destroy/,/^}/p' apps/calendar/cal_app.c |
+       grep -q 'lv_anim_delete(a->month, slide_exec);' && echo 1 || echo 0)"
+hits=$(grep -nE 'lv_timer_create' $ALL 2>/dev/null)
+check "there is no timer of its own" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits"
 
 # DS 17.4: the app asks the shell for a keyboard or does without. This one has
@@ -145,9 +175,9 @@ check "and builds nothing there: it only shapes what exists" \
     "$([ -n "$(layout)" ] && [ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
 create=$(sed -n '/^static void \*calendar_create/,/^}/p' "$APP")
-check "the month, its row and the panel are built once, when the app is created" \
-    "$([ "$(printf '%s\n' "$create" | grep -cE '^    build_(frame|nav|grid|footer)\(a, ')" = 4 ] &&
-       [ "$(grep -cE '^    build_(frame|nav|grid|footer)\(a, ' "$APP")" = 4 ] && echo 1 || echo 0)"
+check "the month, its row, the panel and the picker are built once, when the app is created" \
+    "$([ "$(printf '%s\n' "$create" | grep -cE '^    build_(frame|nav|grid|panel|picker)\(a, ')" = 5 ] &&
+       [ "$(grep -cE '^    build_(frame|nav|grid|panel|picker)\(a, ' "$APP")" = 5 ] && echo 1 || echo 0)"
 check "they sit in one frame that is the body's content box" \
     "$(grep -q 'lv_obj_set_size(frame, LV_PCT(100), LV_PCT(100));' "$APP" && echo 1 || echo 0)"
 check "they are shaped again when the body changes size" \
@@ -160,9 +190,17 @@ hits=$(code | grep -nE 'corners|top_left|top_right|bottom_left|bottom_right|pos_
 check "the corner clearance is PocketUI's one rule, taken through the shared layout guard" \
     "$(grep -q 'pocketui_layout_begin(&a->layout_guard, a->frame' "$APP" && [ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
-check "the wide shape keeps both halves portrait-wide and the weeks a paired button tall" \
-    "$(grep -q 'w > h && w >= 2 \* CAL_COLUMN_W + POCKETUI_PAD && h >= WIDE_MONTH_MIN_H' "$APP" &&
-       grep -q '^#define WIDE_CELL_MIN_H 56$' "$APP" && echo 1 || echo 0)"
+check "the wide shape keeps the side column, seven 64 px columns and weeks a paired button tall" \
+    "$(grep -q 'w > h && w >= CAL_SIDE_W + POCKETUI_PAD + WIDE_MONTH_MIN_W && h >= WIDE_MONTH_MIN_H' "$APP" &&
+       grep -q '^#define WIDE_CELL_MIN_H 56$' "$APP" &&
+       grep -q 'CAL_COLS \* POCKETUI_TOUCH_MIN' "$APP" && echo 1 || echo 0)"
+
+# The swipe is the arrows' own step, and the press that began it selects
+# nothing.
+swipe=$(sed -n '/^static void on_swipe/,/^}/p' "$APP" | strip_prose)
+check "a swipe steps the month as the arrows do, and swallows its own press" \
+    "$(printf '%s\n' "$swipe" | grep -q 'lv_indev_wait_release(indev);' &&
+       printf '%s\n' "$swipe" | grep -q 'step_month(a, dir == LV_DIR_LEFT ? 1 : -1);' && echo 1 || echo 0)"
 
 echo "calendar_lint: $failed failure(s)"
 exit $((failed > 0))
