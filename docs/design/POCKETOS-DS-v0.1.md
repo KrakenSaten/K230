@@ -1600,7 +1600,7 @@ To §22.3, §23.4 and §24.4, for the next app. The columns themselves are
 
 ## 26. Amendment J — Clock in landscape [ACCEPTED]
 
-> **Amended by §67 (Amendment AX, Clock 2.0, PROPOSED 2026-12-04),** kept in
+> **Amended by §67 (Amendment AX, Clock 2.0, ACCEPTED 2026-12-04),** kept in
 > `docs/design/DS-67-CLOCK-2.md`: this section's rules stand; the faces, the
 > alarm list, the alert's look and its sound are added there.
 
