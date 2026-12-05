@@ -1,12 +1,14 @@
 # ANIMALS 7 on a unit: gate procedure and window test protocol
 
 Branch `claude/animals7-r1-vision-app` (docs/apps/VISION.md, "ANIMALS 7").
-Status: **NOT RUN.** Nothing below has been executed on a T-Display K230
-yet; every result cell is empty until the owner runs it. Evidence classes as
-AGENTS.md: VERIFIED (measured here, on the unit), DOCUMENTED, ASSUMED;
-"observed" = seen on the screen by the owner, not measured.
+Status: **Part A's helper gate and the app start RUN on unit A,
+2026-12-05 (PASS); the owner's checks with pictures on a screen, CLASSES
+and the MODEL round trip are still open; Part B (window test) NOT RUN.**
+Evidence classes as AGENTS.md: VERIFIED (measured here, on the unit),
+DOCUMENTED, ASSUMED; "observed" = seen on the screen by the owner, not
+measured.
 
-What is already VERIFIED on the build host (2026-12-05), not on a unit:
+What was VERIFIED on the build host first (2026-12-05):
 
 | Check | Result |
 |---|---|
@@ -89,24 +91,37 @@ and its names, starts the shell again. To go back:
 7. Screenshot of DETECT with a box and of CLASSES (`doors call shell
    shell.action action=screenshot`).
 
-### A4. Results (to fill in)
+### A4. Results (unit A, 2026-12-05)
+
+Unit A (wlan0 `88:3b:dc:b7:9e:c7`, Doors 0.5.0 card, shell `9fd2cd11…` =
+master code before). Kit `771a3441` fetched over the LAN and checked (20 of
+20 files), driven over the USB serial console. Logs and the screenshot:
+`C:\K230-artifacts\animals7-r1\unit-a\`.
 
 | Fact | Value | Class |
 |---|---|---|
-| Unit, build installed, rollback dir | | |
-| probe: classes / rows / labels line | | |
-| No `.labels`: refused (exit, text) | | |
-| KPU per frame, live camera, >= 200 frames: median / p95 / min / max (ms) | | |
-| Preprocessing median / p95 (ms) | | |
-| Frame end to end median / p95 (ms); bench fps | | |
-| App: fps, KPU, post, CPU from the log (range over a minute) | | |
-| Helper peak RSS (bench); helper RSS in the app (log) | | |
-| CmaFree before / with ANIMALS 7 open / after leaving (kB) | | |
-| Device vs simulator on the 10 pictures (names; largest confidence difference) | | |
-| Names on pictures on a screen (object -> shown name, %) | | |
-| Real animal, if any | | |
-| TRAFFIC hidden; MODEL round trip; no helper left | | |
-| New ERROR/WARN lines in shell.log | | |
+| Unit, build installed, rollback dir | unit A; `doors-shell` and `pos-vision` of `771a3441`, the model (`8cc8a3a9…`) and its `.labels`; `/root/rollback-animals7/RESTORE.sh` (puts back shell `9fd2cd11…` and pos-vision `32d2c13c…`, removes the two model files) | VERIFIED |
+| probe: classes / rows / labels line | `model det-animals7-yolox-tiny-416.kmodel backend nncase input 416x416 classes 7 rows 3549`; `labels …/det-animals7-yolox-tiny-416.labels: cat dog deer hare fox bird squirrel`; exit 0 | VERIFIED |
+| No `.labels`: refused (exit, text) | exit 5, `no class names for a model of 7 classes (no .labels file)` | VERIFIED |
+| KPU per frame, live camera, 240 frames: median / p95 / min / max (ms) | **46 / 49 / 44 / 70** (the 70 is the first frame) | VERIFIED |
+| Preprocessing median / p95 (ms) | 4 / 6 | VERIFIED |
+| Frame end to end median / p95 (ms); bench fps | 51 / 54; 240 frames in 12.4 s = **19.4 fps** | VERIFIED |
+| App: fps, KPU, pre, post, CPU from the log (first 30 s) | 16.9-17.0 fps, KPU 47-49 ms, pre 3-6 ms, post 0-1 ms, CPU 22-33 %, bad 0 | VERIFIED |
+| Helper peak RSS (bench); helper RSS in the app (log) | 4,992 KB; 5,632 KB | VERIFIED |
+| CmaFree (kB) | 260,876 before and 270,300 after the bench; 269,624 before Vision, 253,060 with ANIMALS 7 open. CmaFree also counts movable pages: a reading, not a KPU figure | VERIFIED (reading) |
+| Device vs simulator on the 10 pictures | the same names on all 10 (no box on the picture without animals; dog 72/89 vs 71/90 %; cats 92/91/92 vs 92/92/92 %; hare 59 vs 58 %; bird 53 vs 53 %); the two bird flocks differ more: 80/77/62/56 vs 78/76/53/45 %, and 8 vs 9 boxes. The unit's AI2D resize is not the host's OpenCV one, so small differences are expected | VERIFIED |
+| The app opens on ANIMALS 7 | log: `detector files: … ANIMALS 7 present`, `7 class names from its .labels file`, `in force: det-animals7-yolox-tiny-416.kmodel, 7 classes`; MODEL button `ANIMALS 7`, status `ANIMALS 7 16.4 fps KPU 50 ms`, `In view: dog 1` (screenshot `shots/app-detect.png`) | VERIFIED |
+| False positive in the room | a steady `dog` at 40-50 % on a dark, textured object at the edge of the picture: 175 of 240 bench frames, and in the app; 7 `deer` boxes as well | VERIFIED |
+| Names on pictures on a screen (object -> shown name, %) | not yet (owner) | |
+| Real animal | not yet | |
+| CLASSES page; TRAFFIC not in the mode list; MODEL round trip to R0; no helper left after leaving | not yet (owner); no helper was left after the bench | |
+| New ERROR/WARN lines in shell.log | none in the Vision lines read | VERIFIED |
+
+Vision's `settings.v1` was changed for the app check (`detector=animals7`,
+was `upstream`); the copy from before is
+`/root/rollback-animals7/settings.v1.before`. Seen in passing: the bench's
+frame lines say `frame 0` for every frame (the camera's sequence number is
+not filled in); cosmetic, older than this branch.
 
 ## Part B: window test protocol (task 6)
 
