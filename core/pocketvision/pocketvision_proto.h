@@ -89,7 +89,10 @@
  *                                 whose model is not on the unit is not
  *                                 listed, and the screen never offers it;
  *                                 without the detector: no detect, track
- *                                 or traffic, and `mode` refuses them)
+ *                                 or traffic, and `mode` refuses them;
+ *                                 traffic only from a detector with a
+ *                                 class TRAFFIC counts, by name - not
+ *                                 from ANIMALS 7)
  *   sharecap <max_side> <max_bytes>
  *                                 right after caps, from a helper that can
  *                                 make a shared picture: the largest side
@@ -103,8 +106,12 @@
  *   sharefail <seq> <mode|size|toolarge|nojpeg|error>
  *                                 no picture was made for that request
  *   nodevice <text>               there is no camera; the helper leaves
- *   nomodel <text>                a model file there could not be opened;
- *                                 the helper leaves
+ *   nomodel <text>                a model file there could not be opened,
+ *                                 or its classes cannot be named (no
+ *                                 .labels sidecar for a count other than
+ *                                 80 or 365, or a sidecar that does not
+ *                                 match; vision_labels.h); the helper
+ *                                 leaves
  *   error <what> <text>           it cannot go on; the helper leaves
  *   frame <slot> <seq> <w> <h>    a preview picture is in slot
  *   det <seq> <n> [<id>:<cls>:<conf>:<x>:<y>:<w>:<h>:<dir>:<kmh10>]...
