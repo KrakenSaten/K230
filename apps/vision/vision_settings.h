@@ -100,11 +100,15 @@ enum vision_speed_mode {
  * replace, which a bench unit may be given by hand for an A/B comparison.
  * Both are YOLOX-Tiny 416 with the same input and output. GENERAL 365 is a
  * third, also by hand only: PP-YOLOE+ s Objects365 at 320, 365 classes, its
- * boxes and scores in two outputs (vision_kpu.h). */
+ * boxes and scores in two outputs (vision_kpu.h). ANIMALS 7 is a fourth, by
+ * hand only: DOORS' own YOLOX-Tiny 416 trained on seven animals (cat, dog,
+ * deer, hare, fox, bird, squirrel; animals7 R1), named from the .labels file
+ * beside it (vision_labels.h). */
 enum vision_detector {
     VISION_DET_R0 = 0,
     VISION_DET_UPSTREAM,
     VISION_DET_GENERAL365,
+    VISION_DET_ANIMALS7,
     VISION_DETECTORS
 };
 

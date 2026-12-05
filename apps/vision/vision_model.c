@@ -43,12 +43,14 @@ static const char *const line_names[VISION_LINE_MODES] = { "OFF", "ACROSS", "DOW
 static const char *const speed_names[VISION_SPEED_MODES] = { "OFF", "NARROW", "WIDE" };
 /* The button names the detector itself: "MODEL: R0 · Beta" does not fit a
  * landscape button. */
-static const char *const model_names[VISION_DETECTORS] = { "R0 · Beta", "GENERAL 80", "GENERAL 365" };
-static const char *const loading_names[VISION_DETECTORS] = { "LOADING R0", "LOADING GENERAL", "LOADING 365" };
+static const char *const model_names[VISION_DETECTORS] = { "R0 · Beta", "GENERAL 80", "GENERAL 365", "ANIMALS 7" };
+static const char *const loading_names[VISION_DETECTORS] = { "LOADING R0", "LOADING GENERAL", "LOADING 365",
+                                                             "LOADING ANIMALS" };
 static const char *const opening_names[VISION_DETECTORS] = {
     "Opening the camera and the R0 · Beta detector",
     "Opening the camera and the GENERAL 80 detector",
     "Opening the camera and the GENERAL 365 detector",
+    "Opening the camera and the ANIMALS 7 detector",
 };
 
 /* GENERAL 365's names on a CLASSES page: 25 pages, none longer than the
@@ -97,7 +99,8 @@ static int det_other(int d)
 }
 
 /* The detector MODEL goes to from d: the next one in `present` in the order
- * R0, GENERAL 80, GENERAL 365 and round again; -1 when no other is there. */
+ * R0, GENERAL 80, GENERAL 365, ANIMALS 7 and round again; -1 when no other is
+ * there. */
 static int det_next(uint32_t present, int d)
 {
     int i;
@@ -112,8 +115,8 @@ static int det_next(uint32_t present, int d)
     return -1;
 }
 
-/* Where a failure to load d goes back to: the first of R0, GENERAL 80 and
- * GENERAL 365 on the unit that is not d, or -1. */
+/* Where a failure to load d goes back to: the first of R0, GENERAL 80,
+ * GENERAL 365 and ANIMALS 7 on the unit that is not d, or -1. */
 static int det_back(const struct vision_model *m, int d)
 {
     int i;
@@ -124,6 +127,16 @@ static int det_back(const struct vision_model *m, int d)
         }
     }
     return -1;
+}
+
+void vision_model_set_labels(struct vision_model *m, const struct vision_labels *l)
+{
+    if (l) {
+        m->labels = *l;
+    } else {
+        memset(&m->labels, 0, sizeof(m->labels));
+    }
+    m->labels_gen++;
 }
 
 void vision_model_set_detector_files(struct vision_model *m, uint32_t present)
@@ -328,24 +341,27 @@ static unsigned when_live(const struct vision_model *m, unsigned acts)
     return m->state == VISION_LIVE ? acts : 0;
 }
 
-/* The class list a box's class is in: INSTANCES' own model names COCO's
- * eighty whatever detector is loaded; otherwise the detector's. */
-static uint32_t label_classes(const struct vision_model *m)
-{
-    return m->mode == VISION_MODE_INSTANCES ? VISION_COCO_CLASSES : m->classes;
-}
-
+/* The name of a box's class: INSTANCES' own model names COCO's eighty
+ * whatever detector is loaded; otherwise the detector's list - its own
+ * (vision_labels.h) when it has one, else the compiled one for its count. */
 const char *vision_model_class_label(const struct vision_model *m, uint32_t cls)
 {
-    return vision_label_for(label_classes(m), cls);
+    return m->mode == VISION_MODE_INSTANCES ? vision_label(cls) : vision_labels_name(&m->labels, m->classes, cls);
+}
+
+/* The detector's own names are in force: a sidecar that names exactly its
+ * classes. */
+static bool own_labels(const struct vision_model *m)
+{
+    return m->labels.count > 0 && m->labels.count == m->classes;
 }
 
 /* A class name as the screen says it: "cell-phone" is "cell phone". */
-static void label_words(uint32_t classes, uint32_t cls, char *out, size_t len)
+static void label_words(const char *label, char *out, size_t len)
 {
     size_t i;
 
-    snprintf(out, len, "%s", vision_label_for(classes, cls));
+    snprintf(out, len, "%s", label);
     for (i = 0; out[i]; i++) {
         if (out[i] == '-') {
             out[i] = ' ';
@@ -390,7 +406,7 @@ static void in_view(struct vision_model *m, const struct vision_shown *t, int n)
         char name[24];
         int w;
 
-        label_words(label_classes(m), cls[i], name, sizeof(name));
+        label_words(vision_model_class_label(m, cls[i]), name, sizeof(name));
         w = snprintf(m->in_view + off, sizeof(m->in_view) - off, "%s%s %d", i ? ", " : "", name, cnt[i]);
         if (w < 0 || (size_t)w >= sizeof(m->in_view) - off) {
             break;
@@ -413,7 +429,7 @@ int vision_model_class_pages(const struct vision_model *m)
 {
     /* R0's six on one page; COCO's eighty a supercategory a page;
      * Objects365's 365 (no groups) VISION_O365_PAGE a page. */
-    if (vision_model_r0_only(m)) {
+    if (vision_model_r0_only(m) || own_labels(m)) {
         return 1;
     }
     if (m->classes == VISION_COCO_CLASSES) {
@@ -1165,7 +1181,7 @@ static void sheet_classes(const struct vision_model *m, struct vision_sheet_view
         for (i = 0; i < VISION_R0_CLASSES; i++) {
             char name[24];
 
-            label_words(VISION_COCO_CLASSES, vision_label_r0_class(i), name, sizeof(name));
+            label_words(vision_label(vision_label_r0_class(i)), name, sizeof(name));
             add(v->body, sizeof(v->body), &off, "%s%s", i ? ", " : "", name);
         }
         add(v->body, sizeof(v->body), &off, ".\nNothing else is boxed: R0 was trained on these only.");
@@ -1177,6 +1193,18 @@ static void sheet_classes(const struct vision_model *m, struct vision_sheet_view
             add(v->body, sizeof(v->body), &off, " This unit has no 80-class detector file.");
         }
         snprintf(caption, sizeof(caption), "R0 IS A BETA");
+    } else if (own_labels(m)) {
+        /* A detector of its own classes (ANIMALS 7): all of them, one page
+         * (a sidecar holds at most VISION_LABELS_MAX). */
+        snprintf(v->title_buf, sizeof(v->title_buf), "%s: %u CLASSES", det, m->classes);
+        for (c = 0; c < m->classes; c++) {
+            char name[24];
+
+            label_words(m->labels.names[c], name, sizeof(name));
+            add(v->body, sizeof(v->body), &off, "%s%s", c ? ", " : "", name);
+        }
+        add(v->body, sizeof(v->body), &off, ".\nNothing else is boxed: %s was trained on these only.", det);
+        snprintf(caption, sizeof(caption), "ITS OWN LIST");
     } else if (m->classes == VISION_O365_CLASSES) {
         first = (uint32_t)page * VISION_O365_PAGE;
         last = first + VISION_O365_PAGE < VISION_O365_CLASSES ? first + VISION_O365_PAGE : VISION_O365_CLASSES;
@@ -1185,7 +1213,7 @@ static void sheet_classes(const struct vision_model *m, struct vision_sheet_view
         for (c = first; c < last; c++) {
             char name[24];
 
-            label_words(VISION_O365_CLASSES, c, name, sizeof(name));
+            label_words(vision_label_o365(c), name, sizeof(name));
             add(v->body, sizeof(v->body), &off, "%s%s", c > first ? ", " : "", name);
         }
         add(v->body, sizeof(v->body), &off, ".\n%s boxes these 365 Objects365 classes.", det);
@@ -1202,7 +1230,7 @@ static void sheet_classes(const struct vision_model *m, struct vision_sheet_view
         for (c = first; c < last; c++) {
             char name[24];
 
-            label_words(VISION_COCO_CLASSES, c, name, sizeof(name));
+            label_words(vision_label(c), name, sizeof(name));
             add(v->body, sizeof(v->body), &off, "%s%s", c > first ? ", " : "", name);
         }
         add(v->body, sizeof(v->body), &off, ".\n%s boxes these 80 COCO classes and nothing else.", det);
@@ -1977,7 +2005,7 @@ void vision_model_text(const struct vision_model *m, struct vision_view_text *ou
                 snprintf(status_buf, status_len, "%s\nIn view: %s", said, m->in_view);
             } else {
                 snprintf(status_buf, status_len, "%s\nNothing it knows in view (%s)", said,
-                         vision_model_r0_only(m) ? "6 classes" : "see CLASSES");
+                         vision_model_r0_only(m) ? "6 classes" : own_labels(m) ? "its own classes" : "see CLASSES");
             }
             out->status = status_buf;
         }

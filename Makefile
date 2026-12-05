@@ -1851,7 +1851,7 @@ tests/vision_session_test: tests/vision_session_test.o $(VISION_APP_DIR)/vision_
 # The settings: the file format, refusals, and the store on a scratch state
 # directory.
 tests/vision_settings_test: tests/vision_settings_test.o $(VISION_APP_DIR)/vision_settings.o \
-                            $(VISION_APP_DIR)/vision_store.o $(PATHS_OBJS)
+                            $(VISION_APP_DIR)/vision_store.o $(VISION_DIR)/vision_labels.o $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 # What Vision answers a paired companion's gateway, and the shared picture's

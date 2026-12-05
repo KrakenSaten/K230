@@ -20,6 +20,8 @@
 
 #include "vision_settings.h"
 
+#include "pocketvision/vision_labels.h"
+
 #define VISION_STORE_SUBDIR "vision"
 #define VISION_STORE_SETTINGS "settings.v1"
 
@@ -32,12 +34,17 @@ int vision_store_save(const struct vision_settings *s);
 
 /* The detector files Vision knows by name (docs/apps/VISION.md, "The
  * model"), in /usr/share/doors/vision/: R0, which the image carries from
- * 0.3.6, and UPSTREAM and GENERAL 365, which only a bench unit is given by
- * hand. Each is overridable for the simulator (,
+ * 0.3.6, and UPSTREAM, GENERAL 365 and ANIMALS 7, which only a bench unit is
+ * given by hand. Each is overridable for the simulator (,
  * , ). Not "yolo*": the image's refusal of the
  * SDK's Ultralytics models goes by that name. */
 const char *vision_store_detector_path(enum vision_detector d);
 /* The detector files on the unit now: a bit per enum vision_detector. */
 uint32_t vision_store_detector_files(void);
+/* Detector d's class names: the .labels file beside its model
+ * (vision_labels.h), read and parsed into l. 0 when there is one; 1 when
+ * there is none (l empty: the compiled list names it, or the helper refuses
+ * it); -1 when it cannot be read or parsed (l empty; the helper says why). */
+int vision_store_detector_labels(enum vision_detector d, struct vision_labels *l);
 
 #endif

@@ -1087,11 +1087,27 @@ static void start_session(struct vision_app *a)
     if (d >= 0) {
         /* The old helper, and the detector it held, are gone before the
          * next one opens: only one detector is ever loaded. */
+        struct vision_labels labels;
+        int lr;
+
         cfg.model = vision_store_detector_path((enum vision_detector)d);
         LOG_INFO("vision: detector %s: starting the helper on %s (the last one left: %d, %lld ms)",
                  vision_detector_name((enum vision_detector)d), cfg.model, (int)left, (long long)(now_ms() - t0));
+        /* Its class names, from the file beside it when it has one; the
+         * helper reads the same file and refuses a model it cannot name. */
+        lr = vision_store_detector_labels((enum vision_detector)d, &labels);
+        vision_model_set_labels(&a->model, lr == 0 ? &labels : NULL);
+        if (lr == 0) {
+            LOG_INFO("vision: detector %s: %u class names from its .labels file",
+                     vision_detector_name((enum vision_detector)d), labels.count);
+        } else if (lr < 0) {
+            LOG_WARN("vision: detector %s: its .labels file cannot be read or is malformed",
+                     vision_detector_name((enum vision_detector)d));
+        }
         a->det_logged = -1;
         a->det_stats_ms = 0;
+    } else {
+        vision_model_set_labels(&a->model, NULL);
     }
     if (strcmp(vision_session_backend(), "fake") == 0) {
         cfg.fake = getenv("POCKETOS_CAMERA_FAKE");
@@ -1900,16 +1916,18 @@ static void *vision_create(lv_obj_t *root)
         LOG_INFO("vision: opening in %s", vision_mode_name(a->model.set.mode));
     }
     {
-        /* The detector files: R0 on every 0.3.6 card, GENERAL 80 and 365 by hand. */
+        /* The detector files: R0 on every 0.3.6 card, GENERAL 80, 365 and ANIMALS 7 by hand. */
         uint32_t present = vision_store_detector_files();
 
         a->det_logged = -1;
         vision_model_set_detector_files(&a->model, present);
         if (present) {
-            LOG_INFO("vision: detector files: R0 %s, GENERAL 80 (upstream) %s, GENERAL 365 %s; last confirmed %s",
+            LOG_INFO("vision: detector files: R0 %s, GENERAL 80 (upstream) %s, GENERAL 365 %s, ANIMALS 7 %s; "
+                     "last confirmed %s",
                      (present & (1u << VISION_DET_R0)) ? "present" : "missing",
                      (present & (1u << VISION_DET_UPSTREAM)) ? "present" : "missing",
                      (present & (1u << VISION_DET_GENERAL365)) ? "present" : "missing",
+                     (present & (1u << VISION_DET_ANIMALS7)) ? "present" : "missing",
                      vision_detector_name(a->model.set.detector));
         }
     }

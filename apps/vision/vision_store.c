@@ -96,11 +96,13 @@ static const char *const det_files[VISION_DETECTORS] = {
     VISION_DET_DIR "det-r0-traffic6-yolox-tiny-416.kmodel",
     VISION_DET_DIR "det-upstream-yolox-tiny-416.kmodel",
     VISION_DET_DIR "det-general365-ppyoloe-s-320.kmodel",
+    VISION_DET_DIR "det-animals7-yolox-tiny-416.kmodel",
 };
 static const char *const det_envs[VISION_DETECTORS] = {
     "POCKETOS_VISION_MODEL_R0",
     "POCKETOS_VISION_MODEL_UPSTREAM",
     "POCKETOS_VISION_MODEL_GENERAL365",
+    "POCKETOS_VISION_MODEL_ANIMALS7",
 };
 
 const char *vision_store_detector_path(enum vision_detector d)
@@ -125,4 +127,30 @@ uint32_t vision_store_detector_files(void)
         }
     }
     return bits;
+}
+
+int vision_store_detector_labels(enum vision_detector d, struct vision_labels *l)
+{
+    char path[POCKETOS_PATH_MAX];
+    char text[VISION_LABELS_FILE_MAX + 1];
+    ssize_t n;
+    int fd;
+    int r;
+
+    memset(l, 0, sizeof(*l));
+    if (vision_labels_path(vision_store_detector_path(d), path, sizeof(path)) != 0) {
+        return -1;
+    }
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return errno == ENOENT ? 1 : -1;
+    }
+    /* One byte past the bound, so a larger file is refused. */
+    n = read(fd, text, sizeof(text));
+    close(fd);
+    if (n < 0) {
+        return -1;
+    }
+    r = vision_labels_parse(text, (size_t)n, l, NULL, 0);
+    return r == 0 ? 0 : -1;
 }
