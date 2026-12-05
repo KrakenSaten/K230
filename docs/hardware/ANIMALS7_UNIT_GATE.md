@@ -1,9 +1,9 @@
 # ANIMALS 7 on a unit: gate procedure and window test protocol
 
 Branch `claude/animals7-r1-vision-app` (docs/apps/VISION.md, "ANIMALS 7").
-Status: **Part A's helper gate and the app start RUN on unit A,
-2026-12-05 (PASS); the owner's checks with pictures on a screen, CLASSES
-and the MODEL round trip are still open; Part B (window test) NOT RUN.**
+Status: **Part A RUN on unit A, 2026-12-05: helper gate and app start
+PASS, then the owner's own test of the app ("testet ok", about five hours,
+no item-by-item record); Part B (window test) NOT RUN.**
 Evidence classes as AGENTS.md: VERIFIED (measured here, on the unit),
 DOCUMENTED, ASSUMED; "observed" = seen on the screen by the owner, not
 measured.
@@ -112,10 +112,13 @@ master code before). Kit `771a3441` fetched over the LAN and checked (20 of
 | Device vs simulator on the 10 pictures | the same names on all 10 (no box on the picture without animals; dog 72/89 vs 71/90 %; cats 92/91/92 vs 92/92/92 %; hare 59 vs 58 %; bird 53 vs 53 %); the two bird flocks differ more: 80/77/62/56 vs 78/76/53/45 %, and 8 vs 9 boxes. The unit's AI2D resize is not the host's OpenCV one, so small differences are expected | VERIFIED |
 | The app opens on ANIMALS 7 | log: `detector files: … ANIMALS 7 present`, `7 class names from its .labels file`, `in force: det-animals7-yolox-tiny-416.kmodel, 7 classes`; MODEL button `ANIMALS 7`, status `ANIMALS 7 16.4 fps KPU 50 ms`, `In view: dog 1` (screenshot `shots/app-detect.png`) | VERIFIED |
 | False positive in the room | a steady `dog` at 40-50 % on a dark, textured object at the edge of the picture: 175 of 240 bench frames, and in the app; 7 `deer` boxes as well | VERIFIED |
-| Names on pictures on a screen (object -> shown name, %) | not yet (owner) | |
-| Real animal | not yet | |
-| CLASSES page; TRAFFIC not in the mode list; MODEL round trip to R0; no helper left after leaving | not yet (owner); no helper was left after the bench | |
-| New ERROR/WARN lines in shell.log | none in the Vision lines read | VERIFIED |
+| The owner's test (pictures, CLASSES, mode list) | "testet ok" (owner, 2026-12-05); which pictures and names were not recorded | observed |
+| Long run in the app (log, 13:28-18:38 UTC, 1,786 stats lines) | 16.2-17.5 fps (median 17.2); KPU 45-57 ms (median 49, p95 52); helper RSS 5,632-6,656 KB; 0 bad tensors | VERIFIED |
+| Shown to the paired companion | 15:43-16:05 UTC; four `vision.pull took 2009-4265 us (budget 2000)` warnings while it watched, none otherwise. Not compared with master: not attributed to this branch | VERIFIED (log) |
+| Leaving | `close app vision` 18:38; no `pos-vision` left; CmaFree 268,908 kB afterwards (269,624 before Vision opened) | VERIFIED |
+| MODEL round trip to R0 | not in the log: Vision stayed on ANIMALS 7 (`detector=animals7` stored) | not done |
+| Real animal | none recorded | |
+| New ERROR lines in shell.log | none; WARN only the four above | VERIFIED |
 
 Vision's `settings.v1` was changed for the app check (`detector=animals7`,
 was `upstream`); the copy from before is
