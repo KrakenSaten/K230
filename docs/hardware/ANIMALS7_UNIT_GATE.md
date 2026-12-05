@@ -1,9 +1,10 @@
 # ANIMALS 7 on a unit: gate procedure and window test protocol
 
 Branch `claude/animals7-r1-vision-app` (docs/apps/VISION.md, "ANIMALS 7").
-Status: **Part A RUN on unit A, 2026-12-05: helper gate and app start
-PASS, then the owner's own test of the app ("testet ok", about five hours,
-no item-by-item record); Part B (window test) NOT RUN.**
+Status: **Part A RUN on unit A, 2026-12-05: helper gate, app start and
+the MODEL round trip PASS, and the owner's own test of the app ("testet
+ok", about five hours, no item-by-item record); Part B (window test) NOT
+RUN.**
 Evidence classes as AGENTS.md: VERIFIED (measured here, on the unit),
 DOCUMENTED, ASSUMED; "observed" = seen on the screen by the owner, not
 measured.
@@ -116,9 +117,9 @@ master code before). Kit `771a3441` fetched over the LAN and checked (20 of
 | Long run in the app (log, 13:28-18:38 UTC, 1,786 stats lines) | 16.2-17.5 fps (median 17.2); KPU 45-57 ms (median 49, p95 52); helper RSS 5,632-6,656 KB; 0 bad tensors | VERIFIED |
 | Shown to the paired companion | 15:43-16:05 UTC; four `vision.pull took 2009-4265 us (budget 2000)` warnings while it watched, none otherwise. Not compared with master: not attributed to this branch | VERIFIED (log) |
 | Leaving | `close app vision` 18:38; no `pos-vision` left; CmaFree 268,908 kB afterwards (269,624 before Vision opened) | VERIFIED |
-| MODEL round trip to R0 | not in the log: Vision stayed on ANIMALS 7 (`detector=animals7` stored) | not done |
+| MODEL round trip (20:06-20:07 UTC, taps injected on MODEL) | ANIMALS 7 -> R0 · Beta -> GENERAL 80 -> GENERAL 365 -> ANIMALS 7: each `asked for`, the old helper gone in 408-484 ms, the new one `in force` 154-210 ms later with 80 / 80 / 365 / 7 classes; the names file read again on the way back to ANIMALS 7. On R0 the button reads `R0 · Beta` and "In view" uses COCO names (`shots/m1-r0.png`). After leaving: no helper, CmaFree 283,936 kB, `detector=animals7` stored | VERIFIED |
 | Real animal | none recorded | |
-| New ERROR lines in shell.log | none; WARN only the four above | VERIFIED |
+| New ERROR lines in shell.log | none; WARN only the four above, and one `screenshot: capture failed (exit 0)` during the round trip's first capture (the file was still written) | VERIFIED |
 
 Vision's `settings.v1` was changed for the app check (`detector=animals7`,
 was `upstream`); the copy from before is
