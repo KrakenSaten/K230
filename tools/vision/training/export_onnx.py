@@ -10,6 +10,12 @@ outputs: the N trained classes sit at their COCO indices
 2026-10-04 evaluation fed to the unchanged DOORS decoder, so vision_decode,
 vision_labels and vision_traffic need no change.
 
+Class sets without DOORS (COCO-80) indices, e.g. animals7 (deer, hare, fox
+and squirrel are not COCO classes), are exported in their NATIVE layout:
+[1, 4 + N, rows], the N scores in the class set's own order. No widening;
+DOORS' decoder must then be told the class count and labels of the model
+(it is not for the COCO-80 layout above).
+
 Input: float NCHW BGR 0..255 (YOLOX's own, legacy=False). The kmodel's
 preprocessing turns DOORS' u8 RGB into that (compile_kmodel.py: swapRB).
 
@@ -85,7 +91,8 @@ class DoorsYolox(nn.Module):
         super().__init__()
         model.eval()
         model.head.decode_in_inference = False  # raw head; decoded below
-        widen_cls_preds(model.head, doors_index)
+        if doors_index is not None:
+            widen_cls_preds(model.head, doors_index)
         self.m = model
         self.register_buffer("pts", grid_points(size))
 
@@ -120,6 +127,11 @@ def main():
     if len(doors_index) != exp.num_classes:
         raise SystemExit("class set %s has %d classes, the exp %d" % (exp.class_set, len(doors_index),
                                                                        exp.num_classes))
+    if all(i is None for i in doors_index):
+        doors_index = None  # native layout, see the module docstring
+    elif any(i is None for i in doors_index):
+        raise SystemExit("class set %s has a DOORS index for some classes only" % exp.class_set)
+    n_out = 80 if doors_index is not None else exp.num_classes
     torch.manual_seed(0)
     x = torch.rand(1, 3, args.size, args.size) * 255
     # The trained N-class head's own scores, before widening.
@@ -145,8 +157,9 @@ def main():
     s = ort.InferenceSession(args.out, providers=["CPUExecutionProvider"])
     got = s.run(None, {"images": x.numpy()})[0]
     rows = sum((args.size // st) ** 2 for st in (8, 16, 32))
-    assert got.shape == (1, 84, rows), got.shape
-    others = np.delete(got[0, 4:], doors_index, axis=0)
+    assert got.shape == (1, 4 + n_out, rows), got.shape
+    trained = got[0, 4:][doors_index] if doors_index is not None else got[0, 4:]
+    others = np.delete(got[0, 4:], doors_index, axis=0) if doors_index is not None else np.zeros(1)
     rec = {
         "onnx": args.out,
         "onnx_sha256": sha256(args.out),
@@ -154,9 +167,11 @@ def main():
         "exp": args.exp,
         "class_set": exp.class_set,
         "doors_index": doors_index,
+        "layout": "coco80" if doors_index is not None else "native",
+        "classes": list(exp.class_names) if hasattr(exp, "class_names") else None,
         "shape": list(got.shape),
         "max_abs_diff_vs_torch": float(np.abs(got - ref).max()),
-        "max_abs_diff_trained_vs_native_head": float(np.abs(got[0, 4:][doors_index] - native).max()),
+        "max_abs_diff_trained_vs_native_head": float(np.abs(trained - native).max()),
         "untrained_scores_max": float(others.max()),
         "ops": sorted({n.op_type for n in m.graph.node}),
         "opset": 11,

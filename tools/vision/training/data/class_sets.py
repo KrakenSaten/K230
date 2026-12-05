@@ -47,6 +47,24 @@ CLASS_SETS = {
     # DeskBuddy follow-up (YOLOX-Nano 320, not trained yet): person only.
     "person1": [
         ("person", ["person"], DOORS_INDEX["person"]),
+    ],    # The animal detector (data/build_animal_dataset.py). DOORS' own classes,
+    # not COCO-80 indices (deer, hare, fox and squirrel are not in COCO-80),
+    # so there is no DOORS index: the export keeps the model's own class count
+    # and Vision reads the labels from the model's label file. The COCO
+    # sources here are informational; build_animal_dataset.py maps COCO,
+    # Open Images and the camera traps itself.
+    # Owner decision 2026-12-03 (from the selection count of animals9): no
+    # hedgehog (3 usable images in all sources) and no person class (persons
+    # are background, so an image need not have Person verified; that rule
+    # had rejected 55,712 Open Images candidates).
+    "animals7": [
+        ("cat", ["cat"], None),
+        ("dog", ["dog"], None),
+        ("deer", [], None),
+        ("hare", [], None),
+        ("fox", [], None),
+        ("bird", ["bird"], None),
+        ("squirrel", [], None),
     ],
 }
 

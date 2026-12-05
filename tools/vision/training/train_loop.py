@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Epoch training of the DOORS YOLOX exp on xpu (Intel GPU), cuda or cpu.
+"""Epoch training of the DOORS YOLOX exp on xpu (Intel GPU), cuda, mps (Apple GPU) or cpu.
 
 YOLOX's Trainer is CUDA-only (see smoke_train.py) and YOLOX stays unpatched,
 so this is the Trainer's recipe rebuilt from the exp's own pieces: model
@@ -36,7 +36,7 @@ Checkpoints keep upstream's format where export_onnx.py reads it: "model" is
 the EMA state_dict, all tensors on the CPU.
 
 Usage:
-  train_loop.py --exp EXP.py --out RUN_DIR [--device auto|cpu|xpu|cuda]
+  train_loop.py --exp EXP.py --out RUN_DIR [--device auto|cpu|xpu|cuda|mps]
       [--batch 64] [--workers 4] [--amp off|bf16|fp16] [--no-multiscale]
       [--max-epoch N --warmup-epochs N --no-aug-epochs N --eval-interval N]
       [--resume latest|CKPT] [--stop-after-epoch N]
@@ -51,17 +51,26 @@ import hashlib
 import io
 import itertools
 import json
+import os
 import random
 import sys
 import time
 import warnings
 from pathlib import Path
 
-import numpy as np
-import torch
+# torch 2.1.2 MPS refuses a high watermark below its default low watermark
+# (1.4): "invalid low watermark ratio 1.4". run_animals.sh sets the high one
+# (1.0); the low one, where the allocator starts giving memory back, goes
+# with it unless set. Must happen before the first MPS allocation.
+if "PYTORCH_MPS_HIGH_WATERMARK_RATIO" in os.environ and "PYTORCH_MPS_LOW_WATERMARK_RATIO" not in os.environ:
+    os.environ["PYTORCH_MPS_LOW_WATERMARK_RATIO"] = "%.2f" % (
+        0.7 * float(os.environ["PYTORCH_MPS_HIGH_WATERMARK_RATIO"]))
 
-import run_record
-from smoke_train import accel, guard_autocast_off, memory, resolve_device, sync
+import numpy as np  # noqa: E402
+import torch  # noqa: E402
+
+import run_record  # noqa: E402
+from smoke_train import accel, device_name, grad_scaler, guard_autocast_off, memory, resolve_device, sync  # noqa: E402
 
 CKPT_FORMAT = "doors-yolox-train-v1"
 EMA_DECAY = 0.9998  # upstream Trainer
@@ -354,7 +363,7 @@ def train(args):
     lr_sched = exp.get_lr_scheduler(exp.basic_lr_per_img * args.batch, ipe)
     ema = ModelEMA(model, EMA_DECAY) if exp.ema else None
     amp_dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(args.amp)
-    scaler = torch.amp.GradScaler(dev.type, enabled=args.amp == "fp16")
+    scaler = grad_scaler(dev, args.amp == "fp16")
     autocast = (lambda: torch.autocast(dev.type, dtype=amp_dtype)) if amp_dtype else contextlib.nullcontext
     if amp_dtype and dev.type != "cuda":
         guard_autocast_off(dev)
@@ -385,7 +394,7 @@ def train(args):
     runj = out / "run.json"
     session = {"started": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                "command": " ".join([Path(sys.executable).name] + sys.argv), "device": dev.type,
-               "device_name": accel(dev).get_device_name(dev) if accel(dev) else "cpu",
+               "device_name": device_name(dev),
                "workers": args.workers, "start_epoch": start_epoch + 1, "resumed_from": resumed_from}
     if ck:
         rec = json.loads(runj.read_text())
@@ -490,6 +499,8 @@ def train(args):
                 rec_i.update(epoch=epoch + 1, iter=i + 1, step=progress + 1, step_lr=step_lr, next_lr=lr,
                              size=tsize[0], mosaic=int(is_mosaic(info, exp.input_size).sum()),
                              it_s=round(iter_s[-1], 4))
+                if dev.type == "mps":
+                    mps_memory_guard(rec_i, i)
                 losses.append(rec_i)
                 append_jsonl(out / "iters.jsonl", rec_i)
                 if args.multiscale and (progress + 1) % 10 == 0:
@@ -543,6 +554,12 @@ def train(args):
             if args.stop_after_epoch and completed == args.stop_after_epoch and completed < exp.max_epoch:
                 session["stopped_after_epoch"] = completed
                 break
+            if dev.type == "mps" and completed < exp.max_epoch and mps_over_soft_limit():
+                # latest_ckpt.pth holds this epoch: a new process resumes from
+                # it exactly, with the MPS memory released (exit code 75)
+                session["stopped_after_epoch"] = completed
+                session["stop_reason"] = "mps_memory_soft_limit"
+                break
 
     sess_s = time.time() - t_start
     session.update(finished=datetime.datetime.now(datetime.timezone.utc).isoformat(), seconds=round(sess_s, 1),
@@ -555,6 +572,9 @@ def train(args):
     write_json(runj, rec)
     print(json.dumps({"session": session, "best": rec["best_checkpoint"],
                       "checkpoints": {k: v["sha256"][:16] for k, v in rec["checkpoints"].items()}}, indent=1))
+    if session.get("stop_reason") == "mps_memory_soft_limit":
+        print("stopping to release MPS memory; resume with --resume latest (exit %d)" % EXIT_RESUME, flush=True)
+        sys.exit(EXIT_RESUME)
 
 
 def eval_only(args):
@@ -574,11 +594,44 @@ def eval_only(args):
     print(json.dumps(m, indent=1))
 
 
+MPS_MEM_LIMIT_GIB = float(os.environ.get("DOORS_MPS_MEM_LIMIT_GIB", "12"))
+MPS_SOFT_LIMIT_GIB = float(os.environ.get("DOORS_MPS_SOFT_LIMIT_GIB", "6"))
+EXIT_RESUME = 75  # run_animals.sh resumes on this exit code without waiting
+
+
+def mps_over_soft_limit():
+    """At an epoch end: MPS driver memory still above the soft limit after the
+    cache is released (memory torch 2.1.2's MPS backend does not give back
+    during a run, see mps_shim.py)."""
+    torch.mps.empty_cache()
+    return torch.mps.driver_allocated_memory() / 2**30 > MPS_SOFT_LIMIT_GIB
+
+
+def mps_memory_guard(rec_i, i):
+    """MPS only: release the allocator cache every 20 iterations, log the MPS
+    memory in iters.jsonl, and stop the run (it resumes from the last epoch
+    checkpoint) before unified memory runs into swap: on 2026-12-03 an
+    unbounded MPS graph cache took a run to 40 GB and 30-75 s per iteration."""
+    if i % 20 == 19:
+        torch.mps.empty_cache()
+    rec_i["mps_alloc_mib"] = round(torch.mps.current_allocated_memory() / 2**20, 1)
+    rec_i["mps_driver_mib"] = round(torch.mps.driver_allocated_memory() / 2**20, 1)
+    if rec_i["mps_driver_mib"] > MPS_MEM_LIMIT_GIB * 1024:
+        torch.mps.empty_cache()
+        drv = torch.mps.driver_allocated_memory() / 2**30
+        if drv > MPS_MEM_LIMIT_GIB:
+            # mid-epoch: this epoch's progress is lost, the run resumes from
+            # the last epoch checkpoint (run_animals.sh, exit 75)
+            print("MPS driver memory %.1f GiB > %.1f GiB (DOORS_MPS_MEM_LIMIT_GIB) at iter %d; exit %d"
+                  % (drv, MPS_MEM_LIMIT_GIB, i + 1, EXIT_RESUME), flush=True)
+            sys.exit(EXIT_RESUME)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--exp", required=True)
     ap.add_argument("--out")
-    ap.add_argument("--device", default="auto", help="auto (xpu, then cuda, then cpu) | cpu | xpu | cuda")
+    ap.add_argument("--device", default="auto", help="auto (xpu, then cuda, then mps, then cpu) | cpu | xpu | cuda | mps")
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--workers", type=int, default=4, help="data loader workers (0: fully seeded, slow)")
     ap.add_argument("--threads", type=int, default=4, help="CPU threads (cpu device only)")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke training on cpu, xpu (Intel GPU) or cuda: proves the pipeline end
+"""Smoke training on cpu, xpu (Intel GPU), cuda or mps (Apple GPU): proves the pipeline end
 to end on a small dataset. It is NOT a way to train the real model.
 
 YOLOX's Trainer is CUDA-only (yolox/core/trainer.py and launch.py set cuda
@@ -9,7 +9,9 @@ refuses a modified YOLOX tree, so YOLOX is not patched. This runs the same
 pieces by hand: the exp's model (fresh init, no pretrained weights), its
 mosaic data loader, its optimizer and warm-cosine schedule, YOLOX's loss and
 EMA, and with --multiscale the Trainer's every-10-iterations input resize.
-The model and loss code are device-neutral (VERIFIED on xpu 2026-10-06).
+The model and loss code are device-neutral (VERIFIED on xpu 2026-10-06; on
+mps with mps_shim.py, VERIFIED by mps_check.py parity 2026-12-03: total loss
+rel. diff 3e-7, grad cosine 0.9999998 against the CPU, torch 2.1.2).
 It writes a checkpoint in the Trainer's own format ({"model": EMA
 state_dict, ...}, CPU tensors) so export_onnx.py treats it like a real one.
 
@@ -17,7 +19,7 @@ Without --fixed-lr a short run sits inside YOLOX's 5-epoch warmup at a
 near-zero lr; with it, a few hundred iterations show whether the loss falls
 at all (labels and loss wired right).
 
-Usage: smoke_train.py --exp EXP.py --out RUN_DIR [--device auto|cpu|xpu|cuda]
+Usage: smoke_train.py --exp EXP.py --out RUN_DIR [--device auto|cpu|xpu|cuda|mps]
            [--iters 60] [--batch 4] [--fixed-lr 0.002] [--amp off|bf16|fp16]
            [--multiscale] [--workers 0] [--parity]
 """
@@ -34,23 +36,54 @@ import numpy as np
 import torch
 
 
+def _mps_available():
+    return hasattr(torch.backends, "mps") and torch.backends.mps.is_available()
+
+
 def resolve_device(name):
     if name == "auto":
         if hasattr(torch, "xpu") and torch.xpu.is_available():
             name = "xpu"
         elif torch.cuda.is_available():
             name = "cuda"
+        elif _mps_available():
+            name = "mps"
         else:
             name = "cpu"
     dev = torch.device(name)
-    if dev.type != "cpu" and not accel(dev).is_available():
+    if dev.type == "mps":
+        if not _mps_available():
+            raise SystemExit("device mps is not available")
+        import mps_shim  # YOLOX's Tensor.type("torch.mps.FloatTensor") casts
+        mps_shim.install()
+    elif dev.type != "cpu" and not accel(dev).is_available():
         raise SystemExit("device %s is not available" % name)
     return dev
 
 
 def accel(dev):
-    """torch.xpu or torch.cuda for an accelerator device, None for the CPU."""
-    return getattr(torch, dev.type) if dev.type in ("xpu", "cuda") else None
+    """torch.xpu, torch.cuda or torch.mps for an accelerator device, None for
+    the CPU. torch.mps has synchronize and the RNG state but not the
+    is_available/memory/device-name API of the other two: resolve_device,
+    memory and device_name handle mps themselves."""
+    return getattr(torch, dev.type) if dev.type in ("xpu", "cuda", "mps") else None
+
+
+def device_name(dev):
+    if dev.type == "mps":
+        return "Apple GPU (mps)"
+    return accel(dev).get_device_name(dev) if accel(dev) else "cpu"
+
+
+def grad_scaler(dev, enabled):
+    """torch.amp.GradScaler(device) from torch 2.3; the pinned torch 2.1.2
+    has only torch.cuda.amp.GradScaler. A disabled scaler is a no-op either
+    way; fp16 with a scaler stays CUDA/XPU-only on 2.1.2."""
+    if hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler(dev.type, enabled=enabled)
+    if enabled and dev.type != "cuda":
+        raise SystemExit("--amp fp16 needs torch >= 2.3 on %s" % dev.type)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
 
 
 def sync(dev):
@@ -63,6 +96,9 @@ def mib(n):
 
 
 def memory(dev):
+    if dev.type == "mps":
+        return {"allocated_mib": mib(torch.mps.current_allocated_memory()),
+                "driver_allocated_mib": mib(torch.mps.driver_allocated_memory())}
     a = accel(dev)
     if not a:
         return {}
@@ -113,7 +149,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--device", default="auto", help="auto (xpu, then cuda, then cpu) | cpu | xpu | cuda")
+    ap.add_argument("--device", default="auto", help="auto (xpu, then cuda, then mps, then cpu) | cpu | xpu | cuda | mps")
     ap.add_argument("--iters", type=int, default=60)
     ap.add_argument("--batch", type=int, default=4)
     ap.add_argument("--threads", type=int, default=4, help="CPU threads (cpu device only)")
@@ -150,7 +186,7 @@ def main():
     lr_sched = exp.get_lr_scheduler(exp.basic_lr_per_img * args.batch, iters_per_epoch)
     ema = ModelEMA(model, 0.9998)
     amp_dtype = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(args.amp)
-    scaler = torch.amp.GradScaler(dev.type, enabled=args.amp == "fp16")
+    scaler = grad_scaler(dev, args.amp == "fp16")
     autocast = (lambda: torch.autocast(dev.type, dtype=amp_dtype)) if amp_dtype else contextlib.nullcontext
     if amp_dtype and dev.type != "cuda":
         guard_autocast_off(dev)
@@ -223,7 +259,7 @@ def main():
     first, last = log[0]["total_loss"], log[-1]["total_loss"]
     summary = {
         "device": dev.type,
-        "device_name": accel(dev).get_device_name(dev) if accel(dev) else "cpu",
+        "device_name": device_name(dev),
         "torch": torch.__version__,
         "iters": args.iters, "batch": args.batch, "amp": args.amp, "multiscale": args.multiscale,
         "workers": args.workers, "fixed_lr": args.fixed_lr,
