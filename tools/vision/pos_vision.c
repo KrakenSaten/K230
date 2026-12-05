@@ -31,6 +31,9 @@
  *       --save writes frame VISION_BENCH_SAVE_AT (once the auto exposure
  *       has settled) as a PPM with that frame's vehicle boxes drawn in;
  *       --save-every N also every N frames after it, numbered.
+ *       --conf PM (50-950) replaces the range's threshold (350, Vision's) for
+ *       this run: a window test lists the boxes from a lower one and counts
+ *       them per threshold afterwards.
  *       --image FILE.ppm feeds that picture to the detector as every frame
  *       instead of the camera, so one saved scene can be compared as it
  *       was taken and changed on the same model.
@@ -3351,6 +3354,7 @@ struct bench_opts {
     int turn;                    /* the frame turned by this for the detector (upright_input) */
     enum vision_range range;     /* the pipeline preset (vision_range.h) */
     bool tracks;                 /* every frame's tracks, one line each, for a tracking replay */
+    int conf;                    /* the threshold in per mille instead of the range's; 0: the range's */
 };
 
 /* A binary PPM (P6, 8-bit) as a planar R, G, B frame - the layout the ISP's
@@ -3607,6 +3611,11 @@ static int run_bench(const char *backend, const char *config, const char *model,
         return EXIT_NOMODEL;
     }
     vision_range_params(o->range, &rp);
+    if (o->conf > 0) {
+        /* A lower threshold than Vision's, to see what it would add: a
+         * window test counts the boxes per threshold afterwards. */
+        rp.conf_min = (uint16_t)o->conf;
+    }
     /* The letterbox: frame pixels to the model's (the same for the turned
      * picture, the smaller ratio of the two sides either way). */
     ratio_pm = mi.in_w * 1000u / info.preview_w < mi.in_h * 1000u / info.preview_h
@@ -4158,7 +4167,7 @@ static void usage(void)
             "       pos-vision bench [N] [--backend NAME] [--config CFG] [--model FILE]\n"
             "                        [--turn 0|90|180|270] [--save FILE.ppm [--save-every N]]\n"
             "                        [--image FILE.ppm | --images A.ppm,B.ppm,...]\n"
-            "                        [--range near|normal|far] [--tracks]\n"
+            "                        [--range near|normal|far] [--tracks] [--conf PERMILLE]\n"
             "       pos-vision describe MODEL.kmodel\n"
             "       pos-vision text IMAGE.ppm DET REC DICT [N]\n"
             "       pos-vision face IMAGE.ppm MODEL [N]\n"
@@ -4176,7 +4185,7 @@ int main(int argc, char **argv)
     const char *backend;
     const char *config;
     const char *model;
-    struct bench_opts bo = { 100, NULL, 0, NULL, NULL, 0, VISION_RANGE_NORMAL, false };
+    struct bench_opts bo = { 100, NULL, 0, NULL, NULL, 0, VISION_RANGE_NORMAL, false, 0 };
     bool bench = cmd && strcmp(cmd, "bench") == 0;
     int i;
 
@@ -4249,6 +4258,9 @@ int main(int argc, char **argv)
             bo.images = argv[++i];
         } else if (bench && strcmp(argv[i], "--tracks") == 0) {
             bo.tracks = true;
+        } else if (bench && strcmp(argv[i], "--conf") == 0 && i + 1 < argc && atoi(argv[i + 1]) >= 50 &&
+                   atoi(argv[i + 1]) <= 950) {
+            bo.conf = atoi(argv[++i]);
         } else if (bench && strcmp(argv[i], "--range") == 0 && i + 1 < argc) {
             int rg = vision_range_parse(argv[++i]);
 

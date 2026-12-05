@@ -1022,6 +1022,93 @@ file is there. A failure to load goes back to the first other file present
 (an older shell reading it keeps its default, R0). CLASSES lists the 365 in
 25 pages of 15. `LOADING 365` while it opens.
 
+### ANIMALS 7: DOORS' own animal detector (claude/animals7-r1-vision-app)
+
+A fourth, optional detector: DOORS' own YOLOX-Tiny 416 trained from scratch on
+seven animals, for pointing a unit out of a window - **cat, dog, deer, hare,
+fox, bird, squirrel**, in that order. Persons are background, not a class.
+Training, data and results: docs/vision/ANIMALS7_R1_RESULTS.md (branch
+research/animals7-mac); the files are the GitHub pre-release `animals7-r1`
+(`gh release download animals7-r1 --repo KrakenSaten/K230 -p 'model.*'`).
+Its licence is not decided and its Open Images pictures need per-image
+attribution, so it is **not packaged, not committed, and refused in an
+image** by name and by hash, as GENERAL 80 and 365 are (MODEL_LICENSES.md).
+
+| | |
+| --- | --- |
+| kmodel | `det-animals7-yolox-tiny-416.kmodel`, the release's `model.kmodel`, sha256 `8cc8a3a99c3382506beafb7c476c26525a6fc970eacac2136d3eaae892187a5a`, 5,862,928 bytes (pinned in `tools/vision/animals7-model.sha256`, listed in `refused-models.sha256`) |
+| Class names | `det-animals7-yolox-tiny-416.labels` beside it, from `tools/vision/animals7.labels` (the order of `model.onnx.json` "classes"). Without it the helper refuses the model (below) |
+| Install | `tools/vision/install-model.sh --animals7 <model.kmodel> <unit ip>` (refuses any other bytes; copies the model and its names, nothing else is touched); override `$POCKETOS_VISION_MODEL_ANIMALS7` (the names are then read beside the override) |
+| Input | u8 NCHW RGB `[1, 3, 416, 416]`, letterboxed top-left, pad 114, swapRB, mean 0, std 1 - R0's compile options (`model.kmodel.json`), so Vision's existing letterbox and the ISP's R, G, B planes feed it as they feed R0 (code read; the planes' order is VERIFIED on unit B, pocketcam.h) |
+| Output | one f32 tensor `[1, 11, 3549]`: `cx, cy, w, h` in input pixels, then 7 scores (`obj * cls`, 0..1). The nncase backend takes any class count up to `VISION_MAX_CLASSES` (384) from the shape (`classes = shape[1] - 4`, `rows` checked against `vision_decode_rows(416, 416)` = 3549), and `vision_decode.c` reads `4 + classes` features of any count |
+| TRAFFIC | not offered: none of its classes is a traffic class, so the helper leaves `traffic` out of `caps` (and refuses `mode traffic`) |
+| Simulator (nncase 2.11.0) | box cosine >= 0.9998, max score error <= 0.023 vs float on 5 pictures (ANIMALS7_R1_RESULTS.md). DOORS' own decoder and names on the release's outputs (2026-12-05, host, `tools/vision/training/decoder_check/check_release.py` on branch claude/animals7-decoder-check): 10 COCO128 pictures, every ONNX and simulator tensor `[1, 11, 3549]` accepted with 0 bad rows, float and simulator boxes the same; cats, dogs and birds named as such, one cat called `hare` (62 %), and in a picture of people and a dog no dog but a `bird` (52 %); the largest simulator-vs-float score error 0.154 (a flock of birds). COCO128 is COCO train2017, possibly in the model's training data: a decoder check, not an accuracy figure |
+| On a unit | **not yet run** (KPU time ASSUMED about R0's 53 ms: same architecture and operators) |
+
+MODEL goes round the files on the unit in the order R0, GENERAL 80,
+GENERAL 365, ANIMALS 7; the choice is stored as `detector=animals7` (an older
+shell reading it keeps its default, R0). `LOADING ANIMALS` while it opens.
+CLASSES lists its seven on one page ("ITS OWN LIST"); "In view" names them.
+
+#### A model's own class names (`.labels`)
+
+`vision_label_for()` knows two compiled lists, COCO's 80 and Objects365's
+365, and used to name any other count from COCO's - a 7-class model's
+class 0 would have been called `person`. A detector of its own classes now
+brings its names in a text file beside it (`vision_labels.h`):
+
+- the path is the model's with `.kmodel` replaced by `.labels`
+  (`/usr/share/doors/vision/det-animals7-yolox-tiny-416.labels`);
+- one name per line in the order of the model's scores; blank lines and
+  lines starting with `#` are not names; a name is 1-20 characters of
+  `a-z`, `0-9` and `-` (one protocol word: never NULL, never longer than
+  20, no spaces, as `vision_label()`); no name twice; at most 64 names and
+  4096 bytes;
+- the helper (`open_model`) reads it for every detector it opens -
+  session, `probe` and `bench`. A sidecar must name exactly the model's
+  classes; without one, a model of 80 classes is named from COCO and one
+  of 365 from Objects365; **any other model is refused** (`nomodel no class
+  names for a model of 7 classes (no .labels file)`, `nomodel labels: 2
+  names for a model of 7 classes`, `nomodel labels: line 2: only a-z, 0-9
+  and - in a name`), so a box is never named from a list it was not
+  trained on;
+- the app reads the same file for the A/B detector it starts
+  (`vision_store_detector_labels`, the app's one file reader) and names
+  boxes, CLASSES and "In view" from it when it names exactly the classes
+  `ready` says. INSTANCES keeps COCO's names (its own model). The
+  companion's label array is rebuilt when the names change;
+- TRAFFIC maps the detector's classes by name as before
+  (`vision_traffic_map_names`), from the same list.
+
+R0, GENERAL 80, GENERAL 365 and yolov8n have no sidecar and behave exactly
+as before.
+
+#### Trying a detector by hand (the helper alone)
+
+`pos-vision` opens `--model FILE`, else `$POCKETOS_VISION_MODEL`, else
+`/usr/share/doors/vision/yolov8n.kmodel`; the app instead starts it with
+`--model` on the A/B file it chose. To try a model without touching any file
+Vision or the image uses:
+
+```sh
+tools/vision/install-model.sh --as my-detector /path/to/my-detector.kmodel <unit ip>
+#   copies it as /usr/share/doors/vision/my-detector.kmodel and, when
+#   /path/to/my-detector.labels exists, that as my-detector.labels; refuses
+#   yolov8n, det-* and the other names Vision uses
+# on the unit (stop Vision first: one camera opener):
+pos-vision probe --model /usr/share/doors/vision/my-detector.kmodel
+pos-vision bench 200 --model /usr/share/doors/vision/my-detector.kmodel --turn 180
+```
+
+`probe` prints `model ... input 416x416 classes 7 rows 3549` and where the
+names come from (`labels /usr/share/doors/vision/....labels: cat dog ...`).
+`bench` prints per-frame boxes by name and, at the end, the median, p95,
+minimum and maximum of the KPU run (`infer`), the preprocessing (`pre`)
+and the whole frame end to end, the frame rate and the peak RSS.
+`--conf PM` (50-950) replaces Vision's threshold (350 per mille) for that
+run only, to list what a lower one would add (the window test protocol,
+docs/hardware/ANIMALS7_UNIT_GATE.md).
+
 ### Detector A/B on a bench unit (feat/vision-model-switch)
 
 A practical comparison on hardware. From 0.3.6 the image carries the R0 file
@@ -1034,6 +1121,7 @@ When a unit has either of
 | `det-r0-traffic6-yolox-tiny-416.kmodel` | `$POCKETOS_VISION_MODEL_R0` | DOORS' R0 YOLOX-Tiny 416 (traffic6), research branch `research/yolox-traffic-training`, docs/vision/R0_TRAFFIC6_RESULTS.md section 9 | `94a20ac01692d9a7b6dfc7f1497c1024141fcef997ff055c219a03e105ded268` |
 | `det-upstream-yolox-tiny-416.kmodel` | `$POCKETOS_VISION_MODEL_UPSTREAM` | upstream YOLOX-Tiny 416, the 2026-10-04 detector evaluation's `yolox_tiny_416_a16` | `8c304651b4c9115f112680f1abb8c604592902f92147368a716a0fb9390ee354` |
 | `det-general365-ppyoloe-s-320.kmodel` | `$POCKETOS_VISION_MODEL_GENERAL365` | PP-YOLOE+ s Objects365 320 a8w8 (GENERAL 365, above) | `0346b40c550684745de0e4b4f638af88ee28affdefc19493e6cb39c0ad5396fd` |
+| `det-animals7-yolox-tiny-416.kmodel` (+ `.labels`) | `$POCKETOS_VISION_MODEL_ANIMALS7` | DOORS' animals7 R1 YOLOX-Tiny 416, 7 classes (ANIMALS 7, above) | `8cc8a3a99c3382506beafb7c476c26525a6fc970eacac2136d3eaae892187a5a` |
 
 DETECT, TRACK and TRAFFIC get a last button, MODEL, naming the detector in
 force (`R0 · Beta`, `GENERAL 80` - `UPSTREAM` before this branch; `LOADING R0` or `LOADING GENERAL` while one
@@ -1212,6 +1300,7 @@ AGAIN. A model of the wrong shape never opens (`nomodel`).
 | Protocol line | 2048 bytes (24 boxes of at most 52 characters) |
 | Preview slots | 3 + 1 unused, 2 MiB each (Camera's) |
 | Model input | 4096 px a side (a corrupt tensor cannot make a larger box) |
+| A model's own class names (`.labels`) | 64 names of at most 20 characters, 4096 bytes read |
 
 Nothing is allocated per frame anywhere in the helper or the app after
 open; the fake detector allocates its tensor once.
@@ -1264,6 +1353,15 @@ chips, §7 buttons (the disabled one for a mode that cannot be chosen).
 Host only; none needs unit A. `make vision-test` runs them all,
 `make vision-san-test` again under ASan and UBSan.
 
+- `tests/vision_labels_test.c` (38 checks): a model's own class names -
+  the sidecar's path; one safe name per line, CRLF, comments and blank
+  lines; too long, a space, upper case, a colon, a tab, a NUL, a name
+  twice, no names, 65 names and an oversized file refused with the line
+  named; which list names a model (its sidecar of the same count, COCO
+  for 80 and Objects365 for 365 without one, refused otherwise); every
+  name handed out one word of at most 20; ANIMALS 7 maps onto no traffic
+  class; the committed `tools/vision/animals7.labels` parses in the
+  release's order.
 - `tests/vision_decode_test.c` (31 checks): the head's row count; a
   tensor built the way the head lays it out decodes to the boxes put in,
   letterbox undone, clipped at the edges; the wrong shape, the wrong size,
