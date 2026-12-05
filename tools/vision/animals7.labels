@@ -1,0 +1,11 @@
+# ANIMALS 7 (animals7 R1, GitHub pre-release animals7-r1): the class names of
+# det-animals7-yolox-tiny-416.kmodel, in the order of its seven scores
+# (model.onnx.json "classes"; docs/vision/ANIMALS7_R1_RESULTS.md). One name
+# per line, a-z 0-9 and -, at most 20 characters (vision_labels.h).
+cat
+dog
+deer
+hare
+fox
+bird
+squirrel

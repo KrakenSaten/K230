@@ -238,6 +238,7 @@ if [ "${P2_LBA:-0}" -gt 0 ] && [ "${P2_CNT:-0}" -gt 0 ]; then
         fi
         for path in /usr/share/doors/vision/yolov8n.kmodel /usr/share/doors/vision/det-upstream-yolox-tiny-416.kmodel \
                     /usr/share/doors/vision/det-general365-ppyoloe-s-320.kmodel \
+                    /usr/share/doors/vision/det-animals7-yolox-tiny-416.kmodel \
                     /usr/share/doors/vision/seg_pp_liteseg_t.kmodel /usr/share/doors/vision/inst_yolov8n_seg.kmodel; do
             if rootfs_has "${path}"; then
                 bad "${path}: a model the image must not carry (MODEL_LICENSES.md)"

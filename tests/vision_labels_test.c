@@ -187,6 +187,33 @@ static void test_traffic(void)
           !vision_traffic_wanted(&tf, 0) && vision_traffic_class(&tf, 1) == VISION_TRAFFIC_CAR);
 }
 
+/* The list install-model.sh --animals7 puts beside the model: the release's
+ * seven classes in the order of its scores (model.onnx.json). Read from the
+ * tree, as the helper reads the installed copy. */
+static void test_animals7_file(void)
+{
+    static const char *const order[] = { "cat", "dog", "deer", "hare", "fox", "bird", "squirrel" };
+    char text[VISION_LABELS_FILE_MAX + 1];
+    struct vision_labels l;
+    char err[96] = "";
+    size_t n = 0;
+    bool same = true;
+    FILE *f = fopen("tools/vision/animals7.labels", "rb");
+    int i;
+
+    if (f) {
+        n = fread(text, 1, sizeof(text), f);
+        fclose(f);
+    }
+    check("tools/vision/animals7.labels is there", f != NULL && n > 0);
+    check("and parses", vision_labels_parse(text, n, &l, err, sizeof(err)) == 0 && l.count == 7 &&
+                            vision_labels_check(&l, 7, err, sizeof(err)) == 0);
+    for (i = 0; i < 7; i++) {
+        same = same && strcmp(l.names[i], order[i]) == 0;
+    }
+    check("in the release's order: cat dog deer hare fox bird squirrel", same);
+}
+
 int main(void)
 {
     test_path();
@@ -194,6 +221,7 @@ int main(void)
     test_check();
     test_names();
     test_traffic();
+    test_animals7_file();
     printf("vision_labels_test: %d checks, %d failure(s)\n", checks, failed);
     return failed > 0;
 }
