@@ -306,8 +306,8 @@ check "apply_to_sdk.sh stages R0 only with the pinned hash" \
     "$(grep -q -F 'tools/vision/r0-model.sha256' platforms/k230/scripts/apply_to_sdk.sh &&
        grep -q -F '"${R0_GOT}" != "${R0_SHA}"' platforms/k230/scripts/apply_to_sdk.sh && echo 1 || echo 0)"
 ext=$(grep -F 'EXTERNAL ONLY' "$MODELS" | grep -o -E '`/usr/share/doors/vision/[A-Za-z0-9_.-]+`' | tr -d '`' | sed 's#.*/##' | sort -u)
-check "MODEL_LICENSES.md names the EXTERNAL ONLY models (upstream YOLOX, GENERAL 365, SEGMENT, INSTANCES, face_det, text_det, text_rec, text_dict, face_embed)" \
-    "$([ "$(printf '%s\n' $ext | tr '\n' ' ')" = 'det-general365-ppyoloe-s-320.kmodel det-upstream-yolox-tiny-416.kmodel face_det.kmodel face_embed.kmodel inst_yolov8n_seg.kmodel seg_pp_liteseg_t.kmodel text_det.kmodel text_dict.txt text_rec.kmodel ' ] && echo 1 || echo 0)"
+check "MODEL_LICENSES.md names the EXTERNAL ONLY models (upstream YOLOX, GENERAL 365, ANIMALS 7, SEGMENT, INSTANCES, face_det, text_det, text_rec, text_dict, face_embed)" \
+    "$([ "$(printf '%s\n' $ext | tr '\n' ' ')" = 'det-animals7-yolox-tiny-416.kmodel det-general365-ppyoloe-s-320.kmodel det-upstream-yolox-tiny-416.kmodel face_det.kmodel face_embed.kmodel inst_yolov8n_seg.kmodel seg_pp_liteseg_t.kmodel text_det.kmodel text_dict.txt text_rec.kmodel ' ] && echo 1 || echo 0)"
 # Executed against packages that break the rules.
 cp "$MK" "$TMP/ext.mk"
 printf '\t$(INSTALL) -D -m 0644 x/face_det.kmodel $(TARGET_DIR)/usr/share/doors/vision/face_det.kmodel\n' >> "$TMP/ext.mk"
@@ -346,6 +346,8 @@ check "the refusal runs after every package (target-finalize hook)" \
 check "its list names the SDK's yolov8n, yolov5n, yolo11n and yolo26n by hash" \
     "$([ "$(grep -c -E '^[0-9a-f]{64}  yolo[a-z0-9]*\.kmodel$' "$REFUSED")" = 4 ] &&
        grep -q '^0b4bcdd3eef7ad05d827127ec630d2354659f6db1b0c627ecb4af32cb2004a09 ' "$REFUSED" && echo 1 || echo 0)"
+check "and ANIMALS 7, by the hash install-model.sh pins" \
+    "$(grep -q "^$(cut -c1-64 tools/vision/animals7-model.sha256)  det-animals7-yolox-tiny-416.kmodel$" "$REFUSED" && echo 1 || echo 0)"
 check "and the bench A/B's upstream YOLOX-Tiny, and never R0" \
     "$(grep -q '^8c304651b4c9115f112680f1abb8c604592902f92147368a716a0fb9390ee354  det-upstream-yolox-tiny-416.kmodel$' "$REFUSED" &&
        ! grep -q "^$(cut -c1-64 tools/vision/r0-model.sha256) " "$REFUSED" && echo 1 || echo 0)"

@@ -174,6 +174,15 @@ static void test_detector(void)
               vision_detector_pick(VISION_DET_GENERAL365, 2u) == VISION_DET_UPSTREAM &&
               vision_detector_pick(VISION_DET_UPSTREAM, 5u) == VISION_DET_R0 &&
               vision_detector_pick(VISION_DET_R0, 4u) == VISION_DET_GENERAL365);
+    check("ANIMALS 7: its name and word, and read back",
+          strcmp(vision_detector_name(VISION_DET_ANIMALS7), "ANIMALS 7") == 0 &&
+              strcmp(vision_detector_word(VISION_DET_ANIMALS7), "animals7") == 0 &&
+              vision_settings_parse(&s, "detector=animals7\n") == 0 && s.detector == VISION_DET_ANIMALS7 &&
+              vision_settings_format(&s, text, sizeof(text)) > 0 && strstr(text, "\ndetector=animals7\n") != NULL);
+    check("ANIMALS 7 kept when its file is there, else the first other",
+          vision_detector_pick(VISION_DET_ANIMALS7, 8u) == VISION_DET_ANIMALS7 &&
+              vision_detector_pick(VISION_DET_ANIMALS7, 1u) == VISION_DET_R0 &&
+              vision_detector_pick(VISION_DET_R0, 8u) == VISION_DET_ANIMALS7);
 }
 
 static void test_refusals(void)
@@ -297,6 +306,58 @@ static void test_store(void)
     rmdir(dir);
 }
 
+/* A detector's class names from the .labels file beside its model: there
+ * and good, absent, malformed; the path follows the model's override. */
+static void test_detector_labels(void)
+{
+    char dir[] = "/tmp/vision-labels-XXXXXX";
+    char model[256];
+    char labels[256];
+    struct vision_labels l;
+    FILE *f;
+
+    if (!mkdtemp(dir)) {
+        check("a scratch directory", 0);
+        return;
+    }
+    snprintf(model, sizeof(model), "%s/det-animals7-yolox-tiny-416.kmodel", dir);
+    snprintf(labels, sizeof(labels), "%s/det-animals7-yolox-tiny-416.labels", dir);
+    setenv("POCKETOS_VISION_MODEL_ANIMALS7", model, 1);
+    check("ANIMALS 7's file follows its override", strcmp(vision_store_detector_path(VISION_DET_ANIMALS7), model) == 0);
+    check("no .labels file: 1, none", vision_store_detector_labels(VISION_DET_ANIMALS7, &l) == 1 && l.count == 0);
+    f = fopen(labels, "w");
+    if (f) {
+        fputs("cat\ndog\ndeer\nhare\nfox\nbird\nsquirrel\n", f);
+        fclose(f);
+    }
+    check("its .labels file is read", vision_store_detector_labels(VISION_DET_ANIMALS7, &l) == 0 && l.count == 7 &&
+                                          strcmp(l.names[6], "squirrel") == 0);
+    f = fopen(labels, "w");
+    if (f) {
+        fputs("cat\nRed Fox\n", f);
+        fclose(f);
+    }
+    check("a malformed one: -1, none", vision_store_detector_labels(VISION_DET_ANIMALS7, &l) == -1 && l.count == 0);
+    f = fopen(labels, "w");
+    if (f) {
+        int i;
+
+        for (i = 0; i < 1000; i++) {
+            fputs("# padding\n", f);
+        }
+        fclose(f);
+    }
+    check("one past the bound: -1", vision_store_detector_labels(VISION_DET_ANIMALS7, &l) == -1);
+    check("the other detectors are untouched by the override",
+          strcmp(vision_store_detector_path(VISION_DET_R0), model) != 0);
+    unsetenv("POCKETOS_VISION_MODEL_ANIMALS7");
+    check("without it: the installed name",
+          strcmp(vision_store_detector_path(VISION_DET_ANIMALS7),
+                 "/usr/share/doors/vision/det-animals7-yolox-tiny-416.kmodel") == 0);
+    unlink(labels);
+    rmdir(dir);
+}
+
 int main(void)
 {
     test_defaults();
@@ -305,6 +366,7 @@ int main(void)
     test_refusals();
     test_detector();
     test_store();
+    test_detector_labels();
     printf("vision_settings_test: %d checks, %d failure(s)\n", checks, failed);
     return failed > 0;
 }

@@ -1261,12 +1261,13 @@ static unsigned det_ready(struct vision_model *m, const char *name, int64_t now)
     snprintf(e.name, sizeof(e.name), "%s", name);
     e.w = 640;
     e.h = 360;
-    e.value = strcmp(name, "none") == 0 ? 0 : strstr(name, "general365") ? 365 : 80;
+    e.value = strcmp(name, "none") == 0 ? 0 : strstr(name, "general365") ? 365 : strstr(name, "animals7") ? 7 : 80;
     acts = vision_model_event(m, &e, NULL, now);
     e = ev(VISION_EV_CAPS);
     e.value = strcmp(name, "none") == 0
                   ? (1 << VISION_MODE_COLOR) | (1 << VISION_MODE_EDGE) | (1 << VISION_MODE_TRACE)
-                  : (1 << VISION_MODE_DETECT) | (1 << VISION_MODE_TRACK) | (1 << VISION_MODE_TRAFFIC) |
+                  : (1 << VISION_MODE_DETECT) | (1 << VISION_MODE_TRACK) |
+                        (strstr(name, "animals7") ? 0 : (1 << VISION_MODE_TRAFFIC)) |
                         (1 << VISION_MODE_COLOR) | (1 << VISION_MODE_EDGE) | (1 << VISION_MODE_TRACE);
     acts |= vision_model_event(m, &e, NULL, now);
     vision_model_event(m, &(struct vision_event) { .kind = VISION_EV_FRAME }, NULL, now + 10);
@@ -1581,6 +1582,113 @@ static void test_detector_365(void)
               m.det_fail[0] == '\0');
 }
 
+#define DET_FOUR (DET_ALL | (1u << VISION_DET_ANIMALS7))
+
+static void animals7_labels(struct vision_labels *l)
+{
+    static const char *const names[] = { "cat", "dog", "deer", "hare", "fox", "bird", "squirrel" };
+    uint32_t i;
+
+    memset(l, 0, sizeof(*l));
+    for (i = 0; i < 7; i++) {
+        snprintf(l->names[i], sizeof(l->names[i]), "%s", names[i]);
+    }
+    l->count = 7;
+}
+
+/* ANIMALS 7: a fourth choice, after GENERAL 365. Its boxes are named from
+ * its own list (the .labels file the app reads for it), its CLASSES is that
+ * list on one page, "In view" names its animals; a list that does not match
+ * the classes ready says is not used; the detector after it is R0 again,
+ * whose names are COCO's. */
+static void test_detector_animals7(void)
+{
+    struct vision_model m;
+    struct vision_view_text t;
+    struct vision_sheet_view v;
+    struct vision_labels l;
+    struct vision_event e;
+    char buf[384];
+    unsigned acts;
+    uint32_t gen;
+
+    animals7_labels(&l);
+    vision_model_init(&m);
+    vision_model_set_detector_files(&m, DET_FOUR);
+    vision_model_open(&m);
+    det_ready(&m, "det-r0-traffic6-yolox-tiny-416.kmodel", 500);
+    vision_model_model_button(&m, DET_FOUR);
+    det_ready(&m, "det-upstream-yolox-tiny-416.kmodel", 600);
+    vision_model_model_button(&m, DET_FOUR);
+    det_ready(&m, "det-general365-ppyoloe-s-320.kmodel", 1000);
+    acts = vision_model_model_button(&m, DET_FOUR);
+    vision_model_text(&m, &t, buf, sizeof(buf));
+    check("ANIMALS 7: after GENERAL 365, MODEL goes to ANIMALS 7, saying so while it loads",
+          acts == VISION_ACT_OPEN && vision_model_detector_to_load(&m) == VISION_DET_ANIMALS7 &&
+              strcmp(t.model_btn, "LOADING ANIMALS") == 0 && strstr(t.detail, "ANIMALS 7 detector") != NULL);
+    gen = m.labels_gen;
+    vision_model_set_labels(&m, &l);
+    check("ANIMALS 7: its names are set with it, and the change is counted", m.labels_gen != gen);
+    det_ready(&m, "det-animals7-yolox-tiny-416.kmodel", 2000);
+    vision_model_text(&m, &t, buf, sizeof(buf));
+    check("ANIMALS 7: in force, named, and stored", m.det_active == VISION_DET_ANIMALS7 &&
+                                                        m.set.detector == VISION_DET_ANIMALS7 && m.classes == 7 &&
+                                                        strcmp(t.model_btn, "ANIMALS 7") == 0 && t.model_enabled);
+    check("ANIMALS 7: boxes are named from its own list", strcmp(vision_model_class_label(&m, 0), "cat") == 0 &&
+                                                              strcmp(vision_model_class_label(&m, 5), "bird") == 0 &&
+                                                              strcmp(vision_model_class_label(&m, 6), "squirrel") == 0 &&
+                                                              strcmp(vision_model_class_label(&m, 7), "?") == 0);
+    m.mode = VISION_MODE_DETECT;
+    vision_model_classes_button(&m);
+    vision_model_sheet(&m, &v);
+    check("ANIMALS 7: CLASSES is its own seven, on one page",
+          vision_model_class_pages(&m) == 1 && strcmp(v.title, "ANIMALS 7: 7 CLASSES") == 0 &&
+              strncmp(v.body, "cat, dog, deer, hare, fox, bird, squirrel.\n", 43) == 0 &&
+              strstr(v.body, "ANIMALS 7 was trained on these only") != NULL);
+    vision_model_sheet_close(&m);
+    e = ev(VISION_EV_DET);
+    e.value = 1;
+    {
+        struct vision_session s;
+
+        vision_session_init(&s);
+        s.shown_count = 2;
+        s.shown[0].cls = 5;
+        s.shown[0].conf = 900;
+        s.shown[1].cls = 5;
+        s.shown[1].conf = 800;
+        vision_model_event(&m, &e, &s, 2100);
+        vision_model_text(&m, &t, buf, sizeof(buf));
+        check("ANIMALS 7: In view names its animals", strstr(t.status, "In view: bird 2") != NULL);
+    }
+    /* A list that does not match what ready says is not used. */
+    l.count = 6;
+    vision_model_set_labels(&m, &l);
+    check("ANIMALS 7: a list of another count is not used", strcmp(vision_model_class_label(&m, 0), "?") != 0 &&
+                                                                strcmp(vision_model_class_label(&m, 0), "cat") != 0);
+    acts = vision_model_model_button(&m, DET_FOUR);
+    check("ANIMALS 7: and round again to R0", acts == VISION_ACT_OPEN &&
+                                                  vision_model_detector_to_load(&m) == VISION_DET_R0);
+    vision_model_set_labels(&m, NULL);
+    det_ready(&m, "det-r0-traffic6-yolox-tiny-416.kmodel", 3000);
+    check("ANIMALS 7: R0 back, COCO names again", m.det_active == VISION_DET_R0 &&
+                                                      strcmp(vision_model_class_label(&m, 2), "car") == 0);
+
+    /* ANIMALS 7 that does not load (no names for it): back, and why. */
+    vision_model_init(&m);
+    m.set.detector = VISION_DET_ANIMALS7;
+    vision_model_set_detector_files(&m, (1u << VISION_DET_R0) | (1u << VISION_DET_ANIMALS7));
+    vision_model_open(&m);
+    check("ANIMALS 7: a confirmed one is opened again, R0 behind it",
+          vision_model_detector_to_load(&m) == VISION_DET_ANIMALS7 && m.det_fallback == VISION_DET_R0);
+    e = ev(VISION_EV_NOMODEL);
+    snprintf(e.text, sizeof(e.text), "no class names for a model of 7 classes (no .labels file)");
+    acts = vision_model_event(&m, &e, NULL, 2000);
+    check("ANIMALS 7: a model without its names goes back to R0, saying why",
+          acts == VISION_ACT_OPEN && vision_model_detector_to_load(&m) == VISION_DET_R0 &&
+              strstr(m.det_fail, "ANIMALS 7 could not be loaded: no class names") != NULL);
+}
+
 /* DETECT's CLASSES and its "In view" line: what the detector in force can
  * name, and only that. */
 static void test_classes(void)
@@ -1880,6 +1988,7 @@ int main(void)
     test_classes();
     test_detector_ab();
     test_detector_365();
+    test_detector_animals7();
     test_no_detector();
     test_picker();
     test_track_and_traffic();
