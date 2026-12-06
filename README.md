@@ -65,7 +65,8 @@ map and a live view of the traffic the radio hears.
 ![RIFT ACTIVITY in landscape, Carbon theme: six activity figures, a live signal scope, twenty minutes of stacked bars in six packet-type colours and a live feed of received frames](docs/apps/rift/activity-landscape-carbon.png)
 
 **PacketShark** · a receive-only packet analyzer for Ethernet and the unit's
-Wi-Fi link, with live graphs, layer-by-layer decoding and `.pcap` export.
+Wi-Fi link, plus passive Wi-Fi monitor capture with a supported USB adapter
+(RTL8822BU), with live graphs, layer-by-layer decoding and `.pcap` export.
 [Guide](docs/apps/PACKETSHARK.md)
 
 ![PacketShark LIVE in landscape, Carbon theme: 400 packets per second, a 60-second traffic graph stacked by protocol, protocol shares, session counters and five signal counts](docs/apps/packetshark/live-landscape-carbon.png)
@@ -79,12 +80,13 @@ Lamplight card tables: Solitaire, Blackjack and Poker.
 </p>
 
 **DeskBuddy** · Pip, an owl desk companion that reacts to touch and notices
-who comes by. **Themes** · seven, from the quiet Carbon to the arcade Neon.
+who comes by. [Guide](docs/apps/DESKBUDDY.md)
 
-<p align="center">
-  <img src="docs/apps/deskbuddy/perch/pip-landscape-carbon.png" width="49%" alt="DeskBuddy in landscape, Carbon theme: Pip the owl on its perch with FEED and Settings buttons and the BUDDY, GUARD and NIGHT modes">
-  <img src="docs/images/launcher-landscape-neon.png" width="49%" alt="The DOORS launcher in landscape, Neon theme: yellow clock, magenta headings, violet frames and brightly coloured app tiles">
-</p>
+![DeskBuddy in landscape, Carbon theme: Pip the owl on its perch with FEED and Settings buttons and the BUDDY, GUARD and NIGHT modes](docs/apps/deskbuddy/perch/pip-landscape-carbon.png)
+
+**Themes** · seven, from the quiet Carbon to the arcade Neon.
+
+![The DOORS launcher in landscape, Neon theme: yellow clock, magenta headings, violet frames and brightly coloured app tiles](docs/images/launcher-landscape-neon.png)
 
 <sub>SDL simulator captures, except RotorTerror (LVGL host test). RIFT and PacketShark run on synthetic test traffic.</sub>
 
@@ -145,9 +147,6 @@ SDL simulator on a PC.
 [Release history](docs/releases/HISTORY.md) ·
 [Contributing](CONTRIBUTING.md)
 
-## License
+---
 
-DOORS' own code is [Apache-2.0](LICENSE). Third-party components, models and
-the Doors mark keep their own terms: see [NOTICE](NOTICE),
-[third-party licenses](THIRD_PARTY_LICENSES.md),
-[model licenses](MODEL_LICENSES.md) and [brand](docs/licensing/BRAND.md).
+<sub>[Apache-2.0](LICENSE) · [Notice](NOTICE) · [Third-party licenses](THIRD_PARTY_LICENSES.md) · [Model licenses](MODEL_LICENSES.md) · [Brand](docs/licensing/BRAND.md) · [Licensing readiness and open items](docs/licensing/APACHE_2_READINESS.md)</sub>
