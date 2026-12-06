@@ -17,8 +17,10 @@ history when resolved.
   for either, so their first boot, kernel, services and first-boot path are
   covered by the image gate and checks only. Their changes were run on units
   A and B as kits, PR by PR. The 0.6.0 Wave release fix is host-tested only.
-- **ATLAS map packs ship under a proposed ADR** (0.6.0): ADR-009 Amendment 2
-  is not accepted, but RIFT MAP prefers an installed pack (PRs #200, #201).
+- **ATLAS map packs are partly checked on a unit** (0.6.0, ADR-009
+  Amendment 2, accepted): not run on a unit were the past-the-edge message,
+  a pack session with Wi-Fi fully off, the `/data` and `/media/usb` pack
+  roots, and finger or eye checks.
 - **An alarm is silent while another app holds the audio device** (0.6.0,
   PR #215): RetroAmp playing, for example; the alarm sheet says "Audio in use
   - no sound". Audible alarms are unverified on a device.
