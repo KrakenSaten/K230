@@ -1,7 +1,7 @@
 # Release history
 
-The current release and what is on master since it are in the
-[README](../../README.md#status). This page keeps the earlier releases, newest
+The current release is in the
+[README](../../README.md). This page keeps the earlier releases, newest
 first, as they were described at the time. The full notes of every release
 from v0.0.10 on are next to this file; the earlier bench and gate records are
 in [docs/hardware/](../hardware/).
