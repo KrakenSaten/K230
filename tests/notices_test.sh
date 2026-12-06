@@ -316,7 +316,7 @@ for f in "$NOTICES" LICENSE NOTICE; do
            [ -n "$want" ] && [ "$want" = "$(git show "HEAD:$f" | sha256sum | cut -d' ' -f1)" ] && echo 1 || echo 0)"
 done
 check "apply_to_sdk.sh requires it, checks it with the notices, and installs it from the snapshot" \
-    "$(grep -q '^         platforms/k230/package/pocketos/pocketos.hash; do$' platforms/k230/scripts/apply_to_sdk.sh &&
+    "$(grep -qE '^         platforms/k230/package/pocketos/pocketos\.hash( [\\]|; do)$' platforms/k230/scripts/apply_to_sdk.sh &&
        awk '/^NOTICES_DIR="\$\(mktemp -d\)"$/{a=NR} /^    platforms\/k230\/package\/pocketos\/pocketos\.hash \\$/{h=NR}
             /gen_notices\.sh" --check/{c=NR} END{exit !(a && h > a && c > h)}' platforms/k230/scripts/apply_to_sdk.sh &&
        grep -q 'install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/pocketos/pocketos.hash" "${PKG_DIR}/pocketos.hash"' platforms/k230/scripts/apply_to_sdk.sh &&
