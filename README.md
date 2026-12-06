@@ -11,16 +11,16 @@ apps that run inside it, and system services that own the radio, the network
 and the hardware. Mesh messaging, on-device object detection, network
 analysis, games and a root Linux terminal all run on the device itself.
 
-**[Download DOORS 0.5.0](https://github.com/KrakenSaten/K230/releases/download/v0.5.0/doors-0.5.0-tdisplay-k230-b37b644a.img.gz)** (122 MB card image)
+**[Download DOORS 0.6.0](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/doors-0.6.0-tdisplay-k230-2ed566f9.img.gz)** (123 MB card image)
 · [Install guide](docs/GETTING_STARTED.md)
-· [Release notes](docs/releases/v0.5.0.md)
+· [Release notes](docs/releases/v0.6.0.md)
 · [Roadmap](docs/ROADMAP.md)
 
 ![The DOORS launcher in landscape, Carbon theme: clock and date, Favorites (Vision, PacketShark, DeskBuddy), Essentials (Terminal, RIFT, Browser, Settings) and the Apps, Utilities and Games folders](docs/images/launcher-landscape-carbon.png)
 
 <sub>The launcher in the Carbon theme, one of seven. SDL simulator capture of the 0.5.0 shell at the panel's native 1232 × 568.</sub>
 
-## What's new in 0.5.0
+## What's new in 0.6.0
 
 <!-- Keep this section short and near the download links. On each release,
 replace this summary, keep the Highlights screenshots current, and move older
@@ -28,20 +28,21 @@ news to docs/releases/HISTORY.md. Use real captures; label simulator or fixture
 data and use stable image paths. A feature merged after the latest release is
 marked as master-only until an image ships it. -->
 
-Released 24 November 2026.
+Released 6 December 2026.
 
-- **PacketShark** joins the image: a receive-only network analyzer for
-  Ethernet and Wi-Fi.
-- **Games Hub**, a poster wall for every game, and the **Lamplight** tables
-  for Blackjack, Poker and Solitaire.
-- **RIFT Activity**: the mesh traffic the radio hears, live, and message
-  banners anywhere in DOORS.
-- **DeskBuddy 2.0**: Pip, a touch-responsive owl with an optional voice.
-- **Zabbix**, redesigned as a card-based monitoring console.
+- **Redesigned apps**: Terminal 2.0, WAVE with a live spectrum analyser,
+  RetroAmp (the music player), Fleet 2.0, Radar 2.0, and Calendar,
+  Calculator and Clock 2.0 with alarms.
+- **PacketShark**: MARK and a mark's evidence, a session record beside each
+  saved capture, reopening saved captures, monitor capture with a USB
+  RTL8822BU adapter (AIR), and a least-privilege capture helper.
+- **RIFT MAP 2.0**, with offline ATLAS map packs as its preferred basemap.
+- **DOORS Companion**: the unit's gateway, `gatewayd`, is in the image, off
+  until it is turned on in Settings > Companion.
+- **Vision**: ANIMALS 7, a fourth detector choice for a model you install
+  yourself.
 
-The DOORS Companion Android app and Fleet over the local network are in the
-source but not active in the image ([Status](#status)).
-[Full release notes](docs/releases/v0.5.0.md) ·
+[Full release notes](docs/releases/v0.6.0.md) ·
 [Earlier releases](docs/releases/HISTORY.md)
 
 ## Highlights
@@ -151,9 +152,9 @@ network: an authenticated TLS 1.3 session to the unit's pinned key, with no
 cloud service or account. It shows the unit's vitals, keeps the RIFT message
 history on the phone and sends messages through the unit's radio; PacketShark
 and a live Vision picture have run against a unit carrying a test build of
-the gateway. **It does not work with 0.5.0 yet:** the image does not include
-the unit's gateway service, `gatewayd`, and no APK is published
-([Status](#status)).
+the gateway. From 0.6.0 the image includes the unit's gateway service,
+`gatewayd`, **off** until Settings > Companion turns it on (a device password
+first). No APK is published yet ([Status](#status)).
 
 <p align="center">
   <img src="android/doors-companion/docs/screens/20-dashboard.png" width="30%" alt="DOORS Companion status dashboard: unit Doors-4f1c, session OPEN over TLS 1.3 with a pinned key, live processor, memory, temperature and uptime, Wi-Fi link, radio and mesh state">
@@ -185,18 +186,19 @@ Each app has a guide in [docs/apps/](docs/apps/).
 
 ## Status
 
-**Doors 0.5.0** (tag `v0.5.0`, 24 November 2026) is the current release.
+**Doors 0.6.0** (tag `v0.6.0`, 6 December 2026) is the current release.
 Everything above is in its image unless marked otherwise; the
-[release notes](docs/releases/v0.5.0.md) list what was validated and the
+[release notes](docs/releases/v0.6.0.md) list what was validated and the
 known limitations.
 
 **In the source, not in the image**
 
-- The DOORS Companion app and its unit service `gatewayd`; shipping the
-  gateway waits on the open security items in
+- The DOORS Companion app (no APK is published). Its unit service
+  `gatewayd` is in the image, off by default; the open items are in
   [issue #172](https://github.com/KrakenSaten/K230/issues/172).
+- The optional DOORS Relay server (`relay/`).
 - Fleet over the local network (the `peerd` peer service), tested end to end
-  on the host. On a 0.5.0 card Fleet plays over the mesh.
+  on the host. On a 0.6.0 card Fleet plays over the mesh.
 - Library, an offline-collection prototype (opt-in build).
 - The optional Vision models: their weights are neither included nor
   published ([MODEL_LICENSES.md](MODEL_LICENSES.md)).
@@ -212,10 +214,10 @@ PacketShark. See the [roadmap](docs/ROADMAP.md) and the
 ## Install
 
 1. Download
-   [`doors-0.5.0-tdisplay-k230-b37b644a.img.gz`](https://github.com/KrakenSaten/K230/releases/download/v0.5.0/doors-0.5.0-tdisplay-k230-b37b644a.img.gz)
+   [`doors-0.6.0-tdisplay-k230-2ed566f9.img.gz`](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/doors-0.6.0-tdisplay-k230-2ed566f9.img.gz)
    and check its SHA-256:
-   `514658c6250c2f635608451a89df6bc4f1f48f972c2621453ad8c7e8de70ee3e`
-   ([all checksums](https://github.com/KrakenSaten/K230/releases/download/v0.5.0/SHA256SUMS.txt)).
+   `c07cdbc1d44804185fbc97a20c4e1976eb934309693e8a624323769bbb745a5e`
+   ([all checksums](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/SHA256SUMS.txt)).
 2. Write it, still compressed, to a microSD card larger than 763 MB with
    balenaEtcher or Rufus.
 3. Insert the card into the K230 and power it on.
@@ -286,7 +288,7 @@ repository or in an image is Apache-2.0:
   the kernel, U-Boot, BusyBox, the Buildroot packages and the vendor packages
   keep their own licences.
 
-Doors 0.5.0, like 0.3.5 to 0.4.0, is published on the product owner's
+Doors 0.6.0, like 0.3.5 to 0.5.0, is published on the product owner's
 decision with some third-party questions still open: the vendor's KPU
 runtime modules and ISP server, the toolchain's source, LILYGO's files, and
 the points about R0's training data in MODEL_LICENSES.md.

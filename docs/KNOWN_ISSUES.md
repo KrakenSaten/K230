@@ -1,6 +1,7 @@
 # Known issues and open questions
 
-Updated 2026-11-24 for v0.5.0 (tag `v0.5.0`; docs/releases/v0.5.0.md), following
+Updated 2026-12-06 for v0.6.0 (tag `v0.6.0`; docs/releases/v0.6.0.md), following
+v0.5.0 (tag `v0.5.0`; docs/releases/v0.5.0.md),
 v0.4.0 (tag `v0.4.0`; docs/releases/v0.4.0.md),
 v0.3.9 (tag `v0.3.9`; docs/releases/v0.3.9.md),
 v0.3.8 (tag `v0.3.8`; docs/releases/v0.3.8.md), v0.3.7
@@ -11,19 +12,32 @@ v0.3.0 summary in docs/releases/v0.3.0.md still applies where not fixed, the
 per-app details are in docs/apps/ and the gate sheets). Move items to git
 history when resolved.
 
-- **The 0.5.0 image was not booted on hardware as a whole** (0.5.0,
-  docs/releases/v0.5.0.md "Validation"): no unit was flashed for it, so its
-  first boot, kernel, services and first-boot path are covered only by the
-  image gate. Its changes were run on units A and B as kits on a 0.4.0
-  base, PR by PR.
-- **Companion and Fleet over the local network are not active in the
-  image** (0.5.0): `gatewayd` and `peerd` are not shipped, so no phone can
-  pair with a 0.5.0 card (Settings → Companion says so) and Fleet plays over
-  the mesh only. The gateway's open items are issue #172; #171 is a flaky
-  host test.
-- **`style_lint` fails** (since 2026-11-20, PRs #152, #179, #183): the card
-  tables and the Zabbix console set colours outside the theme engine. Not a
-  user-visible defect; left for the owner.
+- **The 0.6.0 and 0.5.0 images were not booted on hardware as a whole**
+  (docs/releases/v0.6.0.md and v0.5.0.md, "Validation"): no unit was flashed
+  for either, so their first boot, kernel, services and first-boot path are
+  covered by the image gate and checks only. Their changes were run on units
+  A and B as kits, PR by PR. The 0.6.0 Wave release fix is host-tested only.
+- **ATLAS map packs ship under a proposed ADR** (0.6.0): ADR-009 Amendment 2
+  is not accepted, but RIFT MAP prefers an installed pack (PRs #200, #201).
+- **An alarm is silent while another app holds the audio device** (0.6.0,
+  PR #215): RetroAmp playing, for example; the alarm sheet says "Audio in use
+  - no sound". Audible alarms are unverified on a device.
+- **Preference files of RetroAmp, Fleet and Radar are renamed without
+  `fsync`** (0.6.0): a power cut just after a change can bring back the
+  defaults.
+- **PacketShark's part sweep and a clock behind** (0.6.0, R3): a part file
+  whose time lies in the future is kept, so a unit whose clock is behind after
+  a power cut keeps an abandoned SAVE part (possibly FULL payload) until the
+  clock passes it. The power-cut sweep itself was seen only on `kill -9`
+  parts (PACKETSHARK.md §9.21).
+- **Companion** (0.6.0): `gatewayd` is in the image, off by default; no APK
+  is published. Its open items are issue #172; #171 is a flaky host test.
+  Fleet over the local network is not active (`peerd` is not shipped).
+- **Host gates `app_icons_test` and `terminal_lint` fail** (unchanged since
+  before 0.5.0): RIFT's launcher icon has no mask while the test expects
+  one, and RotorTerror also asks for raw keys. Several host shell tests
+  (card games, chrome, display geometry, 2048, favourites and others) fail
+  in the same way on master; docs/releases/v0.6.0.md lists them.
 - **PacketShark** (0.5.0, docs/apps/PACKETSHARK.md §10): no monitor mode;
   Wi-Fi capture sees the unit's own link only. The Unit A line-rate gate is
   not run; M10-M12.1 were seen on Unit B by injected taps, not by finger,
