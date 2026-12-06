@@ -372,7 +372,7 @@ tests/sysd_companion_test: tests/sysd_companion_test.o services/sysd/sysd_compan
 POCKETOS_ID_OBJS := core/pocketlog/pocketlog.o tools/pos/pos.o tests/pocketlog_test.o \
                     core/zabbix/zbx_http_curl.o core/zabbix/zbx_http_none.o \
                     core/web/web_fetch_curl.o core/web/web_fetch_none.o \
-                    core/pocketcam/pocketcam_exif.o tools/browser/pos_browser_tiles.o
+                    core/pocketcam/pocketcam_exif.o tools/browser/pos_browser_tiles.o \n                    tools/capture/pos_capture.o
 $(POCKETOS_ID_OBJS): $(POCKETOS_BUILD_STAMP)
 
 # Compile-only check of the sx1262 backend on a host without libgpiod v2

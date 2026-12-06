@@ -6,6 +6,19 @@ first, as they were described at the time. The full notes of every release
 from v0.0.10 on are next to this file; the earlier bench and gate records are
 in [docs/hardware/](../hardware/).
 
+**Doors 0.5.0** (tag `v0.5.0`, 2026-11-24): everything merged since 0.4.0 -
+PacketShark in the image (a receive-only network analyzer for Ethernet and
+Wi-Fi), the Games Hub and the Lamplight card tables, RIFT Activity,
+DeskBuddy 2.0 (Pip) and the redesigned Zabbix console; the DOORS Companion
+app and Fleet over the local network in the source only. Release notes:
+[v0.5.0.md](v0.5.0.md).
+
+**Doors 0.4.0** (tag `v0.4.0`, 2026-11-15): everything merged since 0.3.9 -
+Vision's redesigned screen and the optional GENERAL 365, SEGMENT and
+INSTANCES models (weights not part of Doors), Relay Nine's scaled scene,
+RotorTerror, RIFT fixes, DeskBuddy's camera presence fix, radio safety and a
+clean-SDK build. Release notes: [v0.4.0.md](v0.4.0.md).
+
 **Doors 0.3.9** (tag `v0.3.9`, 2026-10-28): everything merged since 0.3.8 -
 Vision's CLASSES list, COLOR and LINE TRACE, the optional GENERAL 80
 detector (weights not part of Doors), DeskBuddy telling a stalled camera

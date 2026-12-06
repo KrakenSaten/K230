@@ -57,7 +57,12 @@ Three tabs; in portrait a bar across the top, in landscape a rail on the left.
   the first arms it for 4 s and reads CONFIRM).
 
 **No send or receive mode.** Wave listens automatically for as long as it is
-open and the microphone toggle is on. A send at any time pauses the listen,
+open, in front and the microphone toggle is on. It is not in front behind the
+lock or under a ringing alarm: the listen ends there and the microphone (and
+the audio device, which the alarm needs) is let go, and it comes back by
+itself when Wave is in front again (fixed for 0.6.0). While Wave is in front
+the screen stays on and the lock stays away (`awake_apps`, as for PacketShark,
+ADR-016 rule 14), so the microphone never listens behind a dark panel. A send at any time pauses the listen,
 plays the preset's copies and resumes the listen by itself. Underneath it is
 still **half duplex** - the K230 needs opposite audio routes for the
 microphone and the speaker, so true simultaneous TX/RX is not possible with
@@ -143,8 +148,7 @@ scrolls inside itself.
 
 Temporary file, fsync, rename (as Notes and Clock); directories 0700, files
 0600. A damaged line costs that line only; a foreign or oversized file is
-refused. **Not stored:** the listen toggle (the microphone never turns itself
-on when the app opens), the typed message, and audio. A capture is removed
+refused. **Not stored:** the listen toggle (it is on whenever the app opens), the typed message, and audio. A capture is removed
 after its decode, when it is stopped, when the app starts and when it closes;
 at the longest (30 s) it is 2.9 MB of RAM on a tmpfs for a few seconds.
 

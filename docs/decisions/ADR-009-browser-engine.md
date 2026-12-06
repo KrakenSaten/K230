@@ -272,11 +272,15 @@ Evidence:
   route"); an unset clock ("CLOCK NOT SET", no request made). Both are
   covered on the host only (tests/web_tiles_test.c, tests/rift_tiles_test.c).
 
-## Amendment 2 (PROPOSED 2026-12-01): ATLAS offline map packs as RIFT's preferred basemap
+## Amendment 2 (ACCEPTED 2026-12-06): ATLAS offline map packs as RIFT's preferred basemap
 
-Status: Proposed on branch `feature/atlas-map-provider`; awaiting the product
-owner. Implemented and host-tested as described; nothing here has run on a
-unit. Until accepted, Amendment 1 stands as written.
+Status: Proposed 2026-12-01 on branch `feature/atlas-map-provider` (merged
+in PRs #200 and #201). Accepted 2026-12-06 for Doors 0.6.0, on the product
+owner's instruction to accept it if the implementation meets the decision.
+The release review found that it does: the pack reader is in the helper,
+pack mode has no network, packs are checked whole, the bounds and provider
+order are as written, and the attribution and scrim are as written. The
+limitations still open are listed under Evidence.
 
 Context: Amendment 1 left "offline packs" undecided, and OpenStreetMap's tile
 policy forbids building one from its servers. ATLAS (KrakenSaten/ATLAS) has
@@ -373,7 +377,23 @@ Evidence:
   and libpng 1.6.46 from the SDK's own sources.
 - DOCUMENTED: `/data/pocketos/maps` (docs/STORAGE_PLAN_v0.0.3.md, a
   proposal) and `/media/usb` (the Files app's root for a USB drive).
-- ASSUMED: decode time and SD-card read latency on the C908; that a unit's
-  card has room for a pack where one of these directories is.
-- Not verified: anything on a unit. See docs/apps/RIFT.md, "What needs
-  hardware".
+- VERIFIED (Unit A, 2026-12-01, a kit build of PR #201 with packs in
+  `<state>/rift/atlas`): the pack was shown by itself without BASEMAP being
+  touched. The helper ran in pack mode with no URL, and a zoom step to a
+  screen of new tiles took about 200 ms (about 5 ms a JPEG tile on the
+  C908). Enlargement to Z17, "NO MAP AT THIS ZOOM", an unreadable pack, a
+  pack removed (after a fix that was checked again on the unit), the stored
+  GRID/ATLAS choice, and the helper stopping when MAP is left all passed. A
+  wide pack and a regional pack were drawn together (Z5-Z9 and Z10-Z13). The
+  owner's results file is kept outside the repository.
+- ASSUMED: that a unit's card has room for a pack where one of these
+  directories is.
+- Not verified on a unit, and open at acceptance:
+  - the past-the-edge message;
+  - Wi-Fi fully off during a pack session (Wi-Fi was on, and the no-network
+    guarantee rests on the host tests);
+  - the `/data/pocketos/maps/atlas` and `/media/usb/atlas` roots (no drive);
+  - OpenStreetMap ONLINE beside a pack;
+  - anything judged by finger or eye on the panel, and portrait.
+
+  See docs/apps/RIFT.md, "What needs hardware".

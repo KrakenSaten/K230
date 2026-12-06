@@ -328,3 +328,21 @@ BUILD_ID
 /services/gatewayd/gatewayd
 /relay/doors-relay
 /relay/lying-relay
+# Test binaries added after 0.5.0 (build_outputs_test)
+/tests/sysd_companion_test
+/tests/radar_theme_test
+/tests/clock_face_test
+/tests/rift_tropo_test
+/tests/rift_organize_test
+/tests/rift_maplay_test
+/tests/web_atp_test
+/tests/ppc_air_test
+/tests/psk_air_test
+/tests/psk_in_test
+/tests/ppc_intel_test
+/tests/ppc_report_test
+/tests/ppc_reread_test
+/tests/psk_summary_test
+/tests/capture_priv_test
+/tests/capture_tune_test
+/tests/vision_labels_test

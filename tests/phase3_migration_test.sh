@@ -35,7 +35,7 @@ before() { # <file> <earlier> <later>
 UNPACK=$(at "$UNIT" 'tar -C / -xf "$PAYLOAD"')
 check "deploy.sh still unpacks a payload" "$([ -n "$UNPACK" ] && echo 1 || echo 0)"
 check "both shell services are stopped before anything is unpacked" \
-    "$([ "$(before "$UNIT" 'for s in S90doors-shell S90pocketos-shell' 'tar -C / -xf "$PAYLOAD"')" = 1 ] && echo 1 || echo 0)"
+    "$([ "$(before "$UNIT" 'S90doors-shell S90pocketos-shell S65meshcored' 'tar -C / -xf "$PAYLOAD"')" = 1 ] && echo 1 || echo 0)"
 check "a stop that fails ends the deployment" \
     "$(grep -q 'could not be stopped; nothing has been installed' "$UNIT" && echo 1 || echo 0)"
 check "no shell of either name may still be running before the unpack" \

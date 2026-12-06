@@ -9,8 +9,10 @@
 # PacketShark AIR makes it a monitor-only radio for one capture.
 #
 # DOORS_USBWIFI_ENABLE=0 in /etc/default/doors-usbwifi leaves the driver
-# unloaded. Copyright (c) 2026 PocketOS authors. SPDX-License-Identifier:
-# Apache-2.0
+# unloaded.
+#
+# Copyright (c) 2026 PocketOS authors.
+# SPDX-License-Identifier: Apache-2.0
 
 DOORS_USBWIFI_ENABLE=1
 [ -r /etc/default/doors-usbwifi ] && . /etc/default/doors-usbwifi
