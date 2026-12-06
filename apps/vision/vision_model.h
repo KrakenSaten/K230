@@ -45,6 +45,8 @@
 #include "vision_session.h"
 #include "vision_settings.h"
 
+#include "pocketvision/vision_labels.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -207,6 +209,12 @@ struct vision_model {
     int det_fallback;     /* where to go back when det_loading fails; -1 nowhere */
     char det_fail[VISION_EVENT_TEXT_MAX + 32]; /* why the last one asked for is not in force */
     int64_t det_fail_ms;  /* when det_fail was shown first; 0 not yet */
+    /* The class names of the detector being started, from the .labels file
+     * beside it (vision_labels.h); used when they name exactly the classes
+     * ready says, else the compiled list for that count. labels_gen moves
+     * on every change, for those who keep a copy (vision_remote.c). */
+    struct vision_labels labels;
+    uint32_t labels_gen;
 };
 
 struct vision_view_text {
@@ -270,6 +278,10 @@ struct vision_view_text {
 void vision_model_init(struct vision_model *m);
 /* The stored settings, before the screen opens. */
 void vision_model_load(struct vision_model *m, const struct vision_settings *s);
+
+/* The class names of the detector about to be started (NULL: none, the
+ * compiled lists): set with VISION_ACT_OPEN's detector, before its ready. */
+void vision_model_set_labels(struct vision_model *m, const struct vision_labels *l);
 
 /* The A/B detector files on the unit (bit per enum vision_detector), before
  * vision_model_open. 0: no A/B, the helper's own default detector. */

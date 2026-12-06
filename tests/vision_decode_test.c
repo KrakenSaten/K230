@@ -7,7 +7,8 @@
  * keeps the most confident of overlapping boxes of one class and never
  * merges classes. GENERAL 365 (PP-YOLOE+ Objects365): boxes as corners decode
  * to the same frame boxes, its 365 names are protocol-safe and distinct, and
- * TRAFFIC finds its road classes by name.
+ * TRAFFIC finds its road classes by name. ANIMALS 7: seven classes of its
+ * own at 416 decode as any other count.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -427,6 +428,71 @@ static void test_general365(void)
               vision_traffic_class(&tf, (uint32_t)o365_index("chair")) == -1);
 }
 
+/* ANIMALS 7 (animals7 R1): YOLOX-Tiny 416 with seven classes of its own,
+ * [1, 4 + 7, 3549]. The decoder reads any class count: the last class of
+ * the last row decodes, the letterbox (416 / 640) is undone, a tensor of
+ * another class count is refused, and the boxes go to their own classes. */
+static void test_animals7(void)
+{
+    enum { A_IN = 416, A_CLASSES = 7 };
+    uint32_t rows = vision_decode_rows(A_IN, A_IN);
+    size_t count = (size_t)(4 + A_CLASSES) * rows;
+    float *t = calloc(count, sizeof(float));
+    uint32_t dims[3] = { 1, 4 + A_CLASSES, 0 };
+    struct vision_decode_params p = { A_IN, A_IN, A_CLASSES, FW, FH, 350, false };
+    struct vision_det d[VISION_MAX_CANDIDATES];
+    float ratio = (float)A_IN / (float)FW; /* 0.65 */
+    uint32_t bad = 99;
+    int n;
+    int i;
+    int bird = -1;
+    int cat = -1;
+
+    check("ANIMALS 7: 416 x 416 has 3549 rows (52^2 + 26^2 + 13^2)", rows == 3549);
+    if (!t) {
+        check("ANIMALS 7: memory for the tensor", 0);
+        return;
+    }
+    dims[2] = rows;
+    /* A bird at (100, 100) 80 x 60 in the last row, a cat at (300, 150)
+     * 120 x 100 in the first, a fox under the threshold. */
+    t[0 * rows + rows - 1] = (100 + 40) * ratio;
+    t[1 * rows + rows - 1] = (100 + 30) * ratio;
+    t[2 * rows + rows - 1] = 80 * ratio;
+    t[3 * rows + rows - 1] = 60 * ratio;
+    t[(4 + 5) * rows + rows - 1] = 0.9f;
+    t[(4 + 6) * rows + rows - 1] = 0.2f;
+    t[0 * rows + 0] = (300 + 60) * ratio;
+    t[1 * rows + 0] = (150 + 50) * ratio;
+    t[2 * rows + 0] = 120 * ratio;
+    t[3 * rows + 0] = 100 * ratio;
+    t[(4 + 0) * rows + 0] = 0.7f;
+    t[0 * rows + 10] = 50 * ratio;
+    t[1 * rows + 10] = 50 * ratio;
+    t[2 * rows + 10] = 20 * ratio;
+    t[3 * rows + 10] = 20 * ratio;
+    t[(4 + 4) * rows + 10] = 0.3f;
+    n = vision_decode(t, count, dims, &p, d, VISION_MAX_CANDIDATES, &bad);
+    for (i = 0; i < n; i++) {
+        bird = d[i].cls == 5 ? i : bird;
+        cat = d[i].cls == 0 ? i : cat;
+    }
+    check("ANIMALS 7: two boxes over the threshold, none refused", n == 2 && bad == 0 && bird >= 0 && cat >= 0);
+    check("ANIMALS 7: the bird is class 5 (its best score), letterbox undone",
+          bird >= 0 && d[bird].conf == 900 && abs(d[bird].box.x - 100) <= 1 && abs(d[bird].box.y - 100) <= 1 &&
+              abs(d[bird].box.w - 80) <= 1 && abs(d[bird].box.h - 60) <= 1);
+    check("ANIMALS 7: the cat is class 0", cat >= 0 && d[cat].conf == 700 && abs(d[cat].box.x - 300) <= 1 &&
+                                               abs(d[cat].box.w - 120) <= 1);
+    dims[1] = 4 + 80;
+    check("ANIMALS 7: a tensor claiming 80 classes is refused",
+          vision_decode(t, count, dims, &p, d, VISION_MAX_CANDIDATES, &bad) == -EPROTO);
+    dims[1] = 4 + A_CLASSES;
+    p.classes = 80;
+    check("ANIMALS 7: params of 80 classes for its tensor are refused",
+          vision_decode(t, count, dims, &p, d, VISION_MAX_CANDIDATES, &bad) == -EPROTO);
+    free(t);
+}
+
 /* The best class is found a block of rows at a time (vision_decode.c):
  * rows either side of a block's edge and in the last, partial block decode
  * as any other; equal scores go to the first class; a score that is not
@@ -476,6 +542,7 @@ int main(void)
     test_blocks();
     test_corners();
     test_general365();
+    test_animals7();
     test_bounded();
     test_nms();
     free(tensor);

@@ -12,6 +12,9 @@
 
 #include "vision_seg.h"
 
+#include <stdbool.h>
+#include <string.h>
+
 static const char *const coco[VISION_COCO_CLASSES] = {
     "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
     "traffic-light", "fire-hydrant", "stop-sign", "parking-meter", "bench", "bird", "cat", "dog",
@@ -113,6 +116,170 @@ const char *vision_label_for(uint32_t classes, uint32_t cls)
 uint32_t vision_label_r0_class(int i)
 {
     return i >= 0 && i < VISION_R0_CLASSES ? r0_classes[i] : VISION_COCO_CLASSES;
+}
+
+/* ---- the labels sidecar ------------------------------------------------------------ */
+
+/* A reason into err, built without stdio (the core does no I/O,
+ * vision_lint.sh): text and numbers appended in turn. */
+static size_t put_text(char *err, size_t errlen, size_t off, const char *t)
+{
+    for (; err && t && *t && off + 1 < errlen; t++) {
+        err[off++] = *t;
+    }
+    if (err && errlen > 0) {
+        err[off < errlen ? off : errlen - 1] = '\0';
+    }
+    return off;
+}
+
+static size_t put_num(char *err, size_t errlen, size_t off, unsigned long v)
+{
+    char num[24];
+    int k = 0;
+
+    do {
+        num[k++] = (char)('0' + v % 10);
+        v /= 10;
+    } while (v && k < (int)sizeof(num));
+    while (k > 0 && err && off + 1 < errlen) {
+        err[off++] = num[--k];
+    }
+    if (err && errlen > 0) {
+        err[off < errlen ? off : errlen - 1] = '\0';
+    }
+    return off;
+}
+
+/* "labels: line N: what" */
+static void line_reason(char *err, size_t errlen, unsigned long line, const char *what)
+{
+    put_text(err, errlen, put_num(err, errlen, put_text(err, errlen, 0, "labels: line "), line), what);
+}
+
+int vision_labels_path(const char *model, char *out, size_t len)
+{
+    static const char kext[] = ".kmodel";
+    static const char lext[] = ".labels";
+    size_t n;
+    size_t stem;
+
+    if (!model || !out || len == 0 || !*model) {
+        return -1;
+    }
+    n = strlen(model);
+    stem = n;
+    if (n > sizeof(kext) - 1 && strcmp(model + n - (sizeof(kext) - 1), kext) == 0) {
+        stem = n - (sizeof(kext) - 1);
+    }
+    if (stem + sizeof(lext) > len) {
+        out[0] = '\0';
+        return -1;
+    }
+    memcpy(out, model, stem);
+    memcpy(out + stem, lext, sizeof(lext));
+    return 0;
+}
+
+static bool name_char(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+}
+
+int vision_labels_parse(const char *text, size_t len, struct vision_labels *l, char *err, size_t errlen)
+{
+    size_t i = 0;
+    unsigned long line = 0;
+
+    if (!l) {
+        return -1;
+    }
+    memset(l, 0, sizeof(*l));
+    if (!text || len > VISION_LABELS_FILE_MAX) {
+        put_text(err, errlen, 0, "labels: larger than 4096 bytes");
+        return -1;
+    }
+    while (i < len) {
+        size_t start = i;
+        size_t end;
+        size_t n;
+        uint32_t j;
+
+        line++;
+        while (i < len && text[i] != '\n') {
+            i++;
+        }
+        end = i;
+        if (i < len) {
+            i++; /* the newline */
+        }
+        if (end > start && text[end - 1] == '\r') {
+            end--;
+        }
+        n = end - start;
+        if (n == 0 || text[start] == '#') {
+            continue;
+        }
+        if (n > VISION_LABEL_LEN) {
+            line_reason(err, errlen, line, ": a name longer than 20 characters");
+            goto bad;
+        }
+        for (j = 0; j < n; j++) {
+            if (!name_char(text[start + j])) {
+                line_reason(err, errlen, line, ": only a-z, 0-9 and - in a name");
+                goto bad;
+            }
+        }
+        if (l->count >= VISION_LABELS_MAX) {
+            put_text(err, errlen, 0, "labels: more than 64 names");
+            goto bad;
+        }
+        for (j = 0; j < l->count; j++) {
+            if (strlen(l->names[j]) == n && memcmp(l->names[j], text + start, n) == 0) {
+                line_reason(err, errlen, line, ": a name given twice");
+                goto bad;
+            }
+        }
+        memcpy(l->names[l->count], text + start, n);
+        l->names[l->count][n] = '\0';
+        l->count++;
+    }
+    if (l->count == 0) {
+        put_text(err, errlen, 0, "labels: no names");
+        goto bad;
+    }
+    return 0;
+bad:
+    memset(l, 0, sizeof(*l));
+    return -1;
+}
+
+int vision_labels_check(const struct vision_labels *l, uint32_t classes, char *err, size_t errlen)
+{
+    if (l && l->count > 0) {
+        if (l->count != classes) {
+            size_t off = put_num(err, errlen, put_text(err, errlen, 0, "labels: "), l->count);
+
+            off = put_num(err, errlen, put_text(err, errlen, off, " names for a model of "), classes);
+            put_text(err, errlen, off, " classes");
+            return -1;
+        }
+        return 0;
+    }
+    if (classes == VISION_COCO_CLASSES || classes == VISION_O365_CLASSES) {
+        return 0;
+    }
+    put_text(err, errlen, put_num(err, errlen, put_text(err, errlen, 0, "no class names for a model of "), classes),
+             " classes (no .labels file)");
+    return -1;
+}
+
+const char *vision_labels_name(const struct vision_labels *l, uint32_t classes, uint32_t cls)
+{
+    if (l && l->count > 0 && l->count == classes) {
+        return cls < l->count ? l->names[cls] : "?";
+    }
+    return vision_label_for(classes, cls);
 }
 
 #define RGB565(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))

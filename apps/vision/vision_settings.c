@@ -37,8 +37,9 @@ static const char *const range_words[VISION_RANGES] = { "near", "normal", "far" 
 /* R0 ships in the image from Doors 0.3.6 as an experimental beta, and says
  * so wherever it is named. "·" is U+00B7, inside the Latin-1 range the
  * product fonts carry. */
-static const char *const detector_names[VISION_DETECTORS] = { "R0 · Beta", "GENERAL 80", "GENERAL 365" };
-static const char *const detector_words[VISION_DETECTORS] = { "r0", "upstream", "general365" };
+static const char *const detector_names[VISION_DETECTORS] = { "R0 · Beta", "GENERAL 80", "GENERAL 365",
+                                                               "ANIMALS 7" };
+static const char *const detector_words[VISION_DETECTORS] = { "r0", "upstream", "general365", "animals7" };
 
 void vision_settings_defaults(struct vision_settings *s)
 {

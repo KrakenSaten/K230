@@ -626,6 +626,86 @@ static void test_no_detector(void)
     vision_session_abandon(&s, 1000);
 }
 
+/* A detector of its own classes against the real helper: with its sidecar it
+ * says ready with its 7 classes, offers DETECT and TRACK but not TRAFFIC (it
+ * knows no road class) and boxes its classes by index; without a sidecar, or
+ * with one that names another count, it is refused (nomodel), never named
+ * from COCO. */
+static void write_text(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "w");
+
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+}
+
+static void test_own_labels(void)
+{
+    struct vision_session s;
+    struct vision_event ev;
+    struct watch w = { 0, 0, 0, 0, 0, 0, NULL };
+    char dir[] = "/tmp/vision-labels-XXXXXX";
+    char model[128];
+    char labels[128];
+    const struct vision_shown *t;
+    const char *kpu = "in=416x416,classes=7,box=5:900:100:100:80:60";
+    int n = 0;
+    int i;
+
+    if (!mkdtemp(dir)) {
+        check("a scratch directory", 0);
+        return;
+    }
+    snprintf(model, sizeof(model), "%s/det-animals7.kmodel", dir);
+    snprintf(labels, sizeof(labels), "%s/det-animals7.labels", dir);
+    write_text(model, "");
+    write_text(labels, "cat\ndog\ndeer\nhare\nfox\nbird\nsquirrel\n");
+
+    vision_session_init(&s);
+    check("ANIMALS 7: the helper starts on a model with its sidecar", start(&s, "period=20", kpu, model) == 0);
+    check("ANIMALS 7: ready with 7 classes", wait_for(&s, VISION_EV_READY, 3000, &ev, seen, &w) && ev.value == 7);
+    check("ANIMALS 7: DETECT and TRACK are offered, TRAFFIC is not",
+          wait_for(&s, VISION_EV_CAPS, 1000, &ev, seen, &w) && (ev.value & (1 << VISION_MODE_DETECT)) &&
+              (ev.value & (1 << VISION_MODE_TRACK)) && !(ev.value & (1 << VISION_MODE_TRAFFIC)));
+    vision_session_view(&s, 360, 640, 0);
+    vision_session_mode_word(&s, "detect");
+    vision_session_stream(&s, true, now_ms());
+    w.s = &s;
+    for (i = 0; i < 4; i++) {
+        wait_for(&s, VISION_EV_DET, 1000, &ev, seen, &w);
+    }
+    t = vision_session_tracks(&s, &n, NULL);
+    check("ANIMALS 7: the bird is boxed as class 5", n == 1 && t[0].cls == 5);
+    vision_session_abandon(&s, 1000);
+
+    unlink(labels);
+    vision_session_init(&s);
+    check("ANIMALS 7 without its sidecar: the helper starts", start(&s, "period=20", kpu, model) == 0);
+    check("and refuses the model, naming the missing names",
+          wait_for(&s, VISION_EV_NOMODEL, 3000, &ev, seen, &w) && strstr(ev.text, "7 classes") != NULL);
+    vision_session_abandon(&s, 1000);
+
+    write_text(labels, "cat\ndog\n");
+    vision_session_init(&s);
+    check("a sidecar of the wrong count: the helper starts", start(&s, "period=20", kpu, model) == 0);
+    check("and refuses the model", wait_for(&s, VISION_EV_NOMODEL, 3000, &ev, seen, &w) &&
+                                       strstr(ev.text, "2 names") != NULL);
+    vision_session_abandon(&s, 1000);
+
+    write_text(labels, "cat\nRed Fox\n");
+    vision_session_init(&s);
+    check("a sidecar that is not protocol-safe: the helper starts", start(&s, "period=20", kpu, model) == 0);
+    check("and refuses the model", wait_for(&s, VISION_EV_NOMODEL, 3000, &ev, seen, &w) &&
+                                       strstr(ev.text, "line 2") != NULL);
+    vision_session_abandon(&s, 1000);
+
+    unlink(labels);
+    unlink(model);
+    rmdir(dir);
+}
+
 /* READ against the real helper: the fake text models (vision_kpu_fake.c)
  * behind files that exist or not, a dictionary of '!' to '~' and the blank
  * last; the lines read, in view pixels; rapid reads; one that does not fit
@@ -1659,6 +1739,7 @@ int main(int argc, char **argv)
     test_range();
     test_read();
     test_no_detector();
+    test_own_labels();
     test_replay();
     test_face();
     test_recognize();

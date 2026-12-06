@@ -59,13 +59,15 @@ static const cJSON *labels_of(const struct vision_model *m)
     static uint32_t kept_classes;
     static const char *kept_first;
     static const char *kept_last;
+    static uint32_t kept_gen;
     size_t label_bytes = 0;
     uint32_t i;
 
     if (m->classes == 0 || m->classes > VISION_REMOTE_LABELS_MAX) {
         return NULL;
     }
-    if (kept && kept_classes == m->classes && kept_first == vision_model_class_label(m, 0) &&
+    if (kept && kept_classes == m->classes && kept_gen == m->labels_gen &&
+        kept_first == vision_model_class_label(m, 0) &&
         kept_last == vision_model_class_label(m, m->classes - 1)) {
         return kept;
     }
@@ -88,6 +90,7 @@ static const cJSON *labels_of(const struct vision_model *m)
         }
     }
     kept_classes = m->classes;
+    kept_gen = m->labels_gen;
     kept_first = vision_model_class_label(m, 0);
     kept_last = vision_model_class_label(m, m->classes - 1);
     return kept;

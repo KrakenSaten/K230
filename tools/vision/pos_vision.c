@@ -13,14 +13,17 @@
  *       and the KPU are closed. A model opened later (READ, FACE,
  *       RECOGNIZE) is announced with `loading` first.
  *   pos-vision probe [--backend NAME] [--fake SCRIPT] [--config CFG] [--model FILE]
- *       Open the camera and the model, say what they are, close both.
+ *       Open the camera and the model, say what they are (and where the
+ *       model's class names come from), close both.
  *       Exit 0, 3 without a camera, 5 without a model.
  *   pos-vision bench [N] [--backend NAME] [--config CFG] [--model FILE]
  *                    [--turn R] [--save FILE.ppm [--save-every N]] [--image FILE.ppm]
  *       Stream N frames (default 100) through the detector and print the
  *       timings and what was found, for the unit A gate; and every vehicle
  *       candidate from VISION_BENCH_VEHICLE_FLOOR up, with its size in the
- *       model's pixels and whether the threshold takes it.
+ *       model's pixels and whether the threshold takes it. The summary has
+ *       the median and 95th percentile of the run, the preprocessing and
+ *       the whole frame, and the peak RSS.
  *       --turn R gives the detector the frame turned clockwise by R, as the
  *       session does with the preview's turn (bench has no screen to take
  *       it from: unit A held landscape with the screen the right way up is
@@ -28,6 +31,9 @@
  *       --save writes frame VISION_BENCH_SAVE_AT (once the auto exposure
  *       has settled) as a PPM with that frame's vehicle boxes drawn in;
  *       --save-every N also every N frames after it, numbered.
+ *       --conf PM (50-950) replaces the range's threshold (350, Vision's) for
+ *       this run: a window test lists the boxes from a lower one and counts
+ *       them per threshold afterwards.
  *       --image FILE.ppm feeds that picture to the detector as every frame
  *       instead of the camera, so one saved scene can be compared as it
  *       was taken and changed on the same model.
@@ -48,6 +54,10 @@
  * at most every POCKETCAM_PREVIEW_MIN_INTERVAL_MS. Frames that arrive while
  * this runs wait in the driver's buffers, or are dropped by it: the helper
  * never queues them, so it never falls behind.
+ *
+ * The model's class names: its <model>.labels sidecar, or the compiled
+ * COCO (80) or Objects365 (365) list for a model without one; a model whose
+ * classes cannot be named is not opened (vision_labels.h).
  *
  * Exit codes: 0 done, 2 usage or setup, 3 no camera, 4 the camera went
  * away, 5 no model.
@@ -429,6 +439,7 @@ struct session {
      * that does not ship it, docs/apps/VISION.md "The model") still runs
      * the pixel modes and the modes with models of their own. */
     bool detect_offered;
+    bool traffic_offered;         /* the detector knows a traffic class (by name) */
     bool text_offered;
     bool text_tried;
     struct vision_net *tdet;
@@ -2456,7 +2467,7 @@ static void command(struct session *s, char *line)
     } else if (strcmp(w, "mode") == 0) {
         char *a = strtok_r(NULL, " ", &save);
 
-        if (a && strcmp(a, "traffic") == 0 && s->detect_offered) {
+        if (a && strcmp(a, "traffic") == 0 && s->traffic_offered) {
             set_mode(s, MODE_TRAFFIC);
         } else if (a && strcmp(a, "detect") == 0 && s->detect_offered) {
             set_mode(s, MODE_DETECT);
@@ -3061,6 +3072,58 @@ static int open_camera(struct pocketcam_backend *cam, struct pocketcam_info *inf
     return r;
 }
 
+/* The open detector's class names (vision_labels.h): its sidecar, or none
+ * for a model named from a compiled list. One detector is open at a time,
+ * so one list; set by open_model. */
+static struct vision_labels model_labels;
+static uint32_t model_classes;
+static char model_labels_path[512];
+
+/* The name of class cls of the open detector: never NULL, one word. */
+static const char *model_label(uint32_t cls)
+{
+    return vision_labels_name(&model_labels, model_classes, cls);
+}
+
+/* The detector's sidecar, if it has one, into model_labels; whether its
+ * classes can be named (vision_labels_check). 0, or -EPROTO with the reason
+ * in err. */
+static int load_labels(const char *model, uint32_t classes, char *err, size_t errlen)
+{
+    char text[VISION_LABELS_FILE_MAX + 1];
+    size_t n;
+    FILE *fp;
+
+    memset(&model_labels, 0, sizeof(model_labels));
+    model_classes = classes;
+    model_labels_path[0] = '\0';
+    if (vision_labels_path(model, model_labels_path, sizeof(model_labels_path)) != 0) {
+        snprintf(err, errlen, "labels: the model path is too long");
+        return -EPROTO;
+    }
+    fp = fopen(model_labels_path, "rb");
+    if (!fp && errno != ENOENT) {
+        snprintf(err, errlen, "labels: %s", strerror(errno));
+        return -EPROTO;
+    }
+    if (fp) {
+        /* One byte past the bound is read, so a larger file is refused. */
+        n = fread(text, 1, sizeof(text), fp);
+        if (ferror(fp)) {
+            fclose(fp);
+            snprintf(err, errlen, "labels: cannot be read");
+            return -EPROTO;
+        }
+        fclose(fp);
+        if (vision_labels_parse(text, n, &model_labels, err, errlen) != 0) {
+            return -EPROTO;
+        }
+    } else {
+        model_labels_path[0] = '\0';
+    }
+    return vision_labels_check(&model_labels, classes, err, errlen) == 0 ? 0 : -EPROTO;
+}
+
 static int open_model(struct vision_kpu **kpu, struct vision_kpu_info *info, const char *model,
                       const char *script, bool events)
 {
@@ -3069,7 +3132,14 @@ static int open_model(struct vision_kpu **kpu, struct vision_kpu_info *info, con
     int r = vision_kpu_open(kpu, model, script, info, err, sizeof(err));
 
     if (r == 0) {
-        return 0;
+        /* A model whose boxes cannot be named is not opened: it would name
+         * them from a list it was not trained on. */
+        r = load_labels(model, info->classes, err, sizeof(err));
+        if (r == 0) {
+            return 0;
+        }
+        vision_kpu_close(*kpu);
+        *kpu = NULL;
     }
     if (events) {
         say("nomodel %s", clean(err[0] ? err : "the detector could not be opened", t, sizeof(t)));
@@ -3077,6 +3147,35 @@ static int open_model(struct vision_kpu **kpu, struct vision_kpu_info *info, con
         fprintf(stderr, "pos-vision: %s: %s\n", model, err[0] ? err : "cannot open");
     }
     return r;
+}
+
+/* Whether any detector class is a traffic class. */
+static bool traffic_mapped(const struct vision_traffic *tf)
+{
+    uint32_t c;
+
+    for (c = 0; c < tf->classes; c++) {
+        if (vision_traffic_wanted(tf, c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* probe and bench: where the open detector's names come from. */
+static void print_labels(uint32_t classes)
+{
+    uint32_t c;
+
+    if (model_labels.count > 0) {
+        printf("labels %s:", model_labels_path);
+    } else {
+        printf("labels %s:", classes == VISION_O365_CLASSES ? "compiled Objects365" : "compiled COCO");
+    }
+    for (c = 0; c < classes && c < 8; c++) {
+        printf(" %s", model_label(c));
+    }
+    printf("%s\n", classes > 8 ? " ..." : "");
 }
 
 static int run_session(const char *backend, const char *config, const char *model,
@@ -3157,8 +3256,10 @@ static int run_session(const char *backend, const char *config, const char *mode
         s->detect_offered = true;
         /* The model's classes onto the traffic classes, by name: the
          * traffic logic never learns which detector this is. */
-        vision_traffic_map_names(&s->tf, s->model.classes,
-                                 s->model.classes == VISION_O365_CLASSES ? vision_label_o365 : vision_label);
+        vision_traffic_map_names(&s->tf, s->model.classes, model_label);
+        /* TRAFFIC only for a detector that knows a road class: an animal
+         * detector would count nothing there. */
+        s->traffic_offered = traffic_mapped(&s->tf);
     }
     say("ready %s %u %u %d %s %u %u %u", s->info.name, s->info.preview_w, s->info.preview_h,
         s->info.simulated ? 1 : 0, s->model.model, s->model.in_w, s->model.in_h, s->model.classes);
@@ -3170,7 +3271,8 @@ static int run_session(const char *backend, const char *config, const char *mode
     s->recog_offered = s->face_offered && access(s->face_embed_path, R_OK) == 0;
     s->seg_offered = access(s->seg_path, R_OK) == 0;
     s->inst_offered = access(s->inst_path, R_OK) == 0;
-    say("caps%s color edge trace%s%s%s%s%s", s->detect_offered ? " detect track traffic" : "",
+    say("caps%s%s color edge trace%s%s%s%s%s", s->detect_offered ? " detect track" : "",
+        s->traffic_offered ? " traffic" : "",
         s->text_offered ? " read" : "", s->face_offered ? " face" : "", s->recog_offered ? " recognize" : "",
         s->seg_offered ? " segment" : "", s->inst_offered ? " instances" : "");
     /* Whether this build can make the picture a companion is shown, and its
@@ -3237,6 +3339,7 @@ static int run_probe(const char *backend, const char *config, const char *model,
     }
     printf("model %s backend %s input %ux%u classes %u rows %u\n", mi.model, mi.backend, mi.in_w,
            mi.in_h, mi.classes, mi.rows);
+    print_labels(mi.classes);
     vision_kpu_close(kpu);
     return 0;
 }
@@ -3251,6 +3354,7 @@ struct bench_opts {
     int turn;                    /* the frame turned by this for the detector (upright_input) */
     enum vision_range range;     /* the pipeline preset (vision_range.h) */
     bool tracks;                 /* every frame's tracks, one line each, for a tracking replay */
+    int conf;                    /* the threshold in per mille instead of the range's; 0: the range's */
 };
 
 /* A binary PPM (P6, 8-bit) as a planar R, G, B frame - the layout the ISP's
@@ -3398,6 +3502,29 @@ static int save_frame(const char *path, const struct pocketcam_frame *f, const s
  * nothing drawn: the measurement the gate reads. With --image or --images a
  * saved picture (or a sequence of them) stands in for the camera, so one
  * scene can be compared at every range on the same model. */
+static int cmp_int(const void *a, const void *b)
+{
+    int x = *(const int *)a;
+    int y = *(const int *)b;
+
+    return (x > y) - (x < y);
+}
+
+/* "infer ms: median 53, p95 55, min 52, max 61 (200 frames)": v sorted in
+ * place. The percentile is the nearest rank. */
+static void print_spread(const char *what, int *v, int n)
+{
+    int p95;
+
+    if (n <= 0) {
+        return;
+    }
+    qsort(v, (size_t)n, sizeof(*v), cmp_int);
+    p95 = (95 * n + 99) / 100 - 1;
+    printf("%s ms: median %d, p95 %d, min %d, max %d (%d frames)\n", what, v[n / 2], v[p95 < 0 ? 0 : p95], v[0],
+           v[n - 1], n);
+}
+
 static int run_bench(const char *backend, const char *config, const char *model,
                      const char *kpu_script, const struct bench_opts *o)
 {
@@ -3422,6 +3549,11 @@ static int run_bench(const char *backend, const char *config, const char *model,
     int64_t pre_sum = 0;
     int64_t infer_sum = 0;
     int64_t post_sum = 0;
+    /* Every frame's times, for the median and the 95th percentile. */
+    int *t_pre = NULL;
+    int *t_infer = NULL;
+    int *t_frame = NULL;
+    int64_t t_last;
     int64_t t_start;
     /* Vehicle candidates of the full picture at and below the threshold, and
      * of those it takes: in how many frames, their height in the model's own
@@ -3479,6 +3611,11 @@ static int run_bench(const char *backend, const char *config, const char *model,
         return EXIT_NOMODEL;
     }
     vision_range_params(o->range, &rp);
+    if (o->conf > 0) {
+        /* A lower threshold than Vision's, to see what it would add: a
+         * window test counts the boxes per threshold afterwards. */
+        rp.conf_min = (uint16_t)o->conf;
+    }
     /* The letterbox: frame pixels to the model's (the same for the turned
      * picture, the smaller ratio of the two sides either way). */
     ratio_pm = mi.in_w * 1000u / info.preview_w < mi.in_h * 1000u / info.preview_h
@@ -3486,13 +3623,14 @@ static int run_bench(const char *backend, const char *config, const char *model,
                    : mi.in_h * 1000u / info.preview_h;
     printf("camera %s %ux%u, model %s %ux%u classes %u rows %u, %d frames\n", info.name,
            info.preview_w, info.preview_h, mi.model, mi.in_w, mi.in_h, mi.classes, mi.rows, o->frames);
+    print_labels(mi.classes);
     printf("range %s: threshold %u%%, smallest box %u per mille of the side, zoom %s, confirm %u, kept %u\n",
            vision_range_word(o->range), rp.conf_min / 10, rp.min_side_pm, rp.zoom ? "yes" : "no", rp.min_hits,
            rp.max_misses);
     printf("vehicles: full-picture candidates shown from %u%%; model px = frame px x %u.%03u\n",
            VISION_BENCH_VEHICLE_FLOOR / 10, ratio_pm / 1000, ratio_pm % 1000);
     vision_traffic_init(&tf);
-    vision_traffic_map_names(&tf, mi.classes, mi.classes == VISION_O365_CLASSES ? vision_label_o365 : vision_label);
+    vision_traffic_map_names(&tf, mi.classes, model_label);
     vision_tracker_init(&tr);
     /* Tracked as TRAFFIC tracks at this range: vehicles across their group,
      * confirmed and kept as the range says. */
@@ -3503,8 +3641,12 @@ static int run_bench(const char *backend, const char *config, const char *model,
     if (o->turn != 0) {
         printf("upright: the frame is turned %d degrees for the detector\n", o->turn);
     }
-    r = from_file ? 0 : pocketcam_start(&cam);
+    t_pre = calloc((size_t)o->frames, sizeof(int));
+    t_infer = calloc((size_t)o->frames, sizeof(int));
+    t_frame = calloc((size_t)o->frames, sizeof(int));
+    r = !t_pre || !t_infer || !t_frame ? -ENOMEM : from_file ? 0 : pocketcam_start(&cam);
     t_start = mono_ms();
+    t_last = t_start;
     while (r == 0 && done < o->frames && !stop_requested()) {
         struct pocketcam_frame f;
         int pre_ms;
@@ -3612,7 +3754,7 @@ static int run_bench(const char *backend, const char *config, const char *model,
             printf("frame %u: pre %d ms infer %d ms, %d boxes%s, %u rows refused:", f.seq, pre_ms, infer_ms, n,
                    po.zoomed ? " (zoom pass)" : "", bad);
             for (i = 0; i < n && i < 8; i++) {
-                printf(" %s %u%% (%d,%d %dx%d)", vision_label_for(mi.classes, dets[i].cls), dets[i].conf / 10,
+                printf(" %s %u%% (%d,%d %dx%d)", model_label(dets[i].cls), dets[i].conf / 10,
                        dets[i].box.x, dets[i].box.y, dets[i].box.w, dets[i].box.h);
             }
             printf("; %d tracks, %d confirmed\n", tr.count, live);
@@ -3624,7 +3766,7 @@ static int run_bench(const char *backend, const char *config, const char *model,
                 for (i = 0; i < tr.count; i++) {
                     const struct vision_track *k = &tr.t[i];
 
-                    printf(" %u:%s:%d,%d,%d,%d:%u:%u:%c", k->id, vision_label_for(mi.classes, k->cls), k->box.x, k->box.y, k->box.w,
+                    printf(" %u:%s:%d,%d,%d,%d:%u:%u:%c", k->id, model_label(k->cls), k->box.x, k->box.y, k->box.w,
                            k->box.h, k->hits, k->misses, k->confirmed ? 'C' : 'n');
                 }
                 printf("\n");
@@ -3653,7 +3795,7 @@ static int run_bench(const char *backend, const char *config, const char *model,
                         veh_below++;
                     }
                     conf_max = d->conf > conf_max ? d->conf : conf_max;
-                    printf(" %s %u%% (%d,%d %dx%d, model %dx%d) %s", vision_label_for(mi.classes, d->cls), d->conf / 10,
+                    printf(" %s %u%% (%d,%d %dx%d, model %dx%d) %s", model_label(d->cls), d->conf / 10,
                            d->box.x, d->box.y, d->box.w, d->box.h, mw, mh,
                            d->conf >= VISION_CONF_MIN ? "DETECT" : "below");
                 }
@@ -3669,6 +3811,10 @@ static int run_bench(const char *backend, const char *config, const char *model,
         pre_sum += pre_ms;
         infer_sum += infer_ms;
         post_sum += (mono_ms() - t0) - pre_ms - infer_ms;
+        t_pre[done] = pre_ms;
+        t_infer[done] = infer_ms;
+        t_frame[done] = (int)(mono_ms() - t_last);
+        t_last = mono_ms();
         done++;
     }
     if (done > 0) {
@@ -3677,6 +3823,16 @@ static int run_bench(const char *backend, const char *config, const char *model,
         printf("%d frames in %lld ms: %.1f fps; mean pre %.1f ms, infer %.1f ms, post %.1f ms\n",
                done, (long long)wall, wall > 0 ? done * 1000.0 / (double)wall : 0.0,
                (double)pre_sum / done, (double)infer_sum / done, (double)post_sum / done);
+        print_spread("infer", t_infer, done);
+        print_spread("pre", t_pre, done);
+        print_spread("frame (end to end)", t_frame, done);
+        {
+            struct rusage ru;
+
+            if (getrusage(RUSAGE_SELF, &ru) == 0) {
+                printf("peak RSS %ld KB\n", ru.ru_maxrss);
+            }
+        }
         printf("full-picture vehicle candidates: %u at the threshold, %u below it", veh_detect, veh_below);
         if (veh_detect > 0) {
             printf("; those are %d..%d model px tall (mean %.1f), in %u of %d frames", h_min, h_max,
@@ -3697,6 +3853,9 @@ static int run_bench(const char *backend, const char *config, const char *model,
     vision_kpu_close(kpu);
     free(image_buf);
     free(turn_buf);
+    free(t_pre);
+    free(t_infer);
+    free(t_frame);
     free(cands);
     free(vcands);
     return r == 0 ? 0 : EXIT_LOST;
@@ -4008,7 +4167,7 @@ static void usage(void)
             "       pos-vision bench [N] [--backend NAME] [--config CFG] [--model FILE]\n"
             "                        [--turn 0|90|180|270] [--save FILE.ppm [--save-every N]]\n"
             "                        [--image FILE.ppm | --images A.ppm,B.ppm,...]\n"
-            "                        [--range near|normal|far] [--tracks]\n"
+            "                        [--range near|normal|far] [--tracks] [--conf PERMILLE]\n"
             "       pos-vision describe MODEL.kmodel\n"
             "       pos-vision text IMAGE.ppm DET REC DICT [N]\n"
             "       pos-vision face IMAGE.ppm MODEL [N]\n"
@@ -4026,7 +4185,7 @@ int main(int argc, char **argv)
     const char *backend;
     const char *config;
     const char *model;
-    struct bench_opts bo = { 100, NULL, 0, NULL, NULL, 0, VISION_RANGE_NORMAL, false };
+    struct bench_opts bo = { 100, NULL, 0, NULL, NULL, 0, VISION_RANGE_NORMAL, false, 0 };
     bool bench = cmd && strcmp(cmd, "bench") == 0;
     int i;
 
@@ -4099,6 +4258,9 @@ int main(int argc, char **argv)
             bo.images = argv[++i];
         } else if (bench && strcmp(argv[i], "--tracks") == 0) {
             bo.tracks = true;
+        } else if (bench && strcmp(argv[i], "--conf") == 0 && i + 1 < argc && atoi(argv[i + 1]) >= 50 &&
+                   atoi(argv[i + 1]) <= 950) {
+            bo.conf = atoi(argv[++i]);
         } else if (bench && strcmp(argv[i], "--range") == 0 && i + 1 < argc) {
             int rg = vision_range_parse(argv[++i]);
 
