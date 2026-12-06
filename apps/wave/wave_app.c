@@ -155,6 +155,7 @@ struct wave_app {
     unsigned strip_seq;
     int shown_any;
     int frozen;
+    int held_back;                      /* the listen paused while Wave is not in front */
 
     /* SETUP */
     lv_obj_t *preset_btn[8];
@@ -1010,10 +1011,26 @@ static void send_now(struct wave_app *a)
 static void on_poll(lv_timer_t *t)
 {
     struct wave_app *a = lv_timer_get_user_data(t);
+    int front = pocketos_shell_app_in_front();
+    int busy;
+    int events;
+
+    /* The microphone listens only while Wave is in front: never behind the
+     * lock, and not under a ringing alarm, which needs the audio device. The
+     * toggle comes back by itself when Wave is in front again. */
+    if (!front && a->ctl.view.listen_on) {
+        a->held_back = 1;
+        wave_ctl_listen(&a->ctl, now_ms(), wall_s());
+    } else if (front && a->held_back) {
+        a->held_back = 0;
+        if (!a->ctl.view.listen_on) {
+            wave_ctl_listen(&a->ctl, now_ms(), wall_s());
+        }
+    }
     /* Busy before this poll, not after it: the poll that delivers the exit is
      * the one whose result has to reach the screen. */
-    int busy = wave_session_active(&a->ctl.session) || a->ctl.view.phase != WAVE_PHASE_IDLE;
-    int events = wave_ctl_poll(&a->ctl, now_ms(), wall_s());
+    busy = wave_session_active(&a->ctl.session) || a->ctl.view.phase != WAVE_PHASE_IDLE;
+    events = wave_ctl_poll(&a->ctl, now_ms(), wall_s());
 
     /* SENT stays for a moment after its helper has gone. */
     if (busy || events || a->ctl.view.clear_armed_ms || a->ctl.view.link == WAVE_LINK_SENT) {

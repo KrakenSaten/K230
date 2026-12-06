@@ -766,10 +766,11 @@ int pocketos_shell_set_debug_overlay(int on)
 
 /* An alarm ringing, or an app that plays or watches: the screen stays on and
  * the lock stays up while one of them is in front (DS §52.4). By id, from
- * this table, so the apps themselves do not change. PacketShark for privacy:
- * screen-off is not sleep here, so a capture would go on behind a dark panel
+ * this table, so the apps themselves do not change. PacketShark and Wave for
+ * privacy: screen-off is not sleep here, so a capture, or Wave's microphone
+ * (it listens for as long as it is open), would go on behind a dark panel
  * with nothing on screen saying so (ADR-016 rule 14). */
-static const char *const awake_apps[] = { "video", "camera", "vision", "deskbuddy", "packetshark" };
+static const char *const awake_apps[] = { "video", "camera", "vision", "deskbuddy", "packetshark", "wave" };
 
 static bool power_hold(void)
 {

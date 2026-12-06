@@ -93,6 +93,9 @@ void pocketos_shell_set_status_hint(const char *text)
     hint_writes++;
 }
 void pocketos_shell_go_home(void) { }
+/* In front: no lock and no alarm over the app (ui/shell/shell.c). */
+static int g_in_front = 1;
+bool pocketos_shell_app_in_front(void) { return g_in_front != 0; }
 int pocketos_shell_reduced_motion(void) { return 0; }
 int64_t pocketos_shell_system_day(void) { return -1; }
 const char *pocketos_shell_radio_state(void) { return NULL; }
@@ -813,6 +816,21 @@ int main(void)
     check("the conversation survives a restart",
           shows("DOORS") && shows("HELLO") && shows("SEE YOU AT THE PIER") && shows("PING"));
     check("and Wave is listening again", wait_for("LISTENING", 0, 3000));
+
+    /* ---- not in front: the lock or an alarm over Wave ---------------------------- */
+    {
+        pid_t pid = wait_helper_pid(2000);
+        int before;
+
+        g_in_front = 0;
+        run_ms(400);
+        check("behind the lock or an alarm the microphone is let go", pid > 0 && gone(pid));
+        before = count_in(logpath, "listen --events");
+        run_ms(600);
+        check("and no listen starts while Wave is not in front", count_in(logpath, "listen --events") == before);
+        g_in_front = 1;
+        check("in front again, Wave listens again by itself", wait_for("LISTENING", 0, 3000));
+    }
     tap("SETUP");
     tap("CLEAR");
     check("CLEAR asks once more", shows("CONFIRM"));
