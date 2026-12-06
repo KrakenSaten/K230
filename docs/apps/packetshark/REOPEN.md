@@ -95,7 +95,7 @@ A replay loses nothing of a file, so how the capture was seen is never taken fro
 - **Marks.** They are listed from the record; their evidence and WHEN are not recomputed. A window could not know the original's per-second losses.
 - **Export.** A reopened capture cannot be saved again or exported.
 - **Capacity.** The store holds at most what SAVE could write. A file larger than SAVE writes is refused, so a reopen always fits.
-- **Hardware.** Not run on a unit. The replay time of a full 16 MiB capture on the C908 is not measured. Unit B saved one in 1.63 s; reading it back is expected in the same range (ASSUMED).
+- **Hardware.** Run on Unit B on 2026-12-02 (§7.1): a full FULL capture (16.9 MB) reopened in 0.24 s with a 23 MB peak RSS. The finger test was not run (the owner chose to skip it).
 
 ## 7. Hardware validation (when approved)
 

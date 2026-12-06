@@ -136,7 +136,7 @@ Each limitation is deliberate, technical or unresolved, as marked.
    - Per-channel frame counts use that frequency.
    - Access points take their channel from the beacon's DS parameter set when present (`ppc_air.c` 1152-1155), so NEARBY's channel column is not affected.
 10. **No VHT rate, no noise floor in radiotap (technical).** These come from the driver, as measured in the driver gate.
-11. **SAVE durability (technical, minor).** SAVE `fsync`s each file and then `renameat`s it, but never `fsync`s the folder. On ext4 a power loss within the journal's commit interval may lose a rename that the app had already reported done (ASSUMED, standard ext4 semantics). A power loss mid-save leaves `.capture-….part` files: they are hidden from the app's list, nothing removes them, and under FULL they may hold payload and network names.
+11. **SAVE durability (technical, minor; fixed in R3, pull request #204: the folder is synced after the renames and abandoned parts are swept at START, `pos_capture.c` `parts_sweep`; the text below is the finding as it was written).** SAVE `fsync`s each file and then `renameat`s it, but never `fsync`s the folder. On ext4 a power loss within the journal's commit interval may lose a rename that the app had already reported done (ASSUMED, standard ext4 semantics). A power loss mid-save leaves `.capture-….part` files: they are hidden from the app's list, nothing removes them, and under FULL they may hold payload and network names.
 12. **WHEN (deliberate).** Observation-only, verdicts off. Known engine findings:
     - E2: an asymmetric return path reads as fewer DNS answers, with quality "good", 4 of 4 times. The face's wording covers it.
     - E1: a wrong reason on bursty rates.
