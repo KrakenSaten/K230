@@ -428,3 +428,9 @@ On the C908:
 - Next, if the owner wants them: GET forms with one text field; a "no
   pictures" switch; text size; find in page; HTTP basic authentication
   (never stored).
+
+## Navigation in landscape (DS §68, proposed)
+
+Integrated: the address bar is built in the header row, beside the shell's back corner
+(`pocketui_nav()->slot`); the page has the row it took (433 px tall where it was 353).
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

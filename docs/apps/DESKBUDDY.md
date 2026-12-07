@@ -818,3 +818,10 @@ under `pos-supervise`; meshcored and radiod the same processes throughout; no
 radio use. Rollback (shell `b5936ccd` and the four state files from their
 backups): `ssh root@172.16.5.198 /root/pr121-6dad57e9/RESTORE.sh`. The run's
 evidence stays in `/root/pr121-6dad57e9/run/` on the unit.
+
+## Navigation in landscape (DS §68, proposed)
+
+Immersive: no header row and no body padding. The root pads itself clear of the panel's
+corners and starts 8 px beside the shell's back corner, so a stroke never starts under the way
+out; Pip's scene is 544 px where it was 452.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.
