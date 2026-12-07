@@ -1261,6 +1261,7 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
     in.inset_left = ins.left;
     in.inset_right = ins.right;
     in.inset_bottom = ins.bottom;
+    in.inset_top = g->corners.top_left;
     if (keepout) {
         in.keepout = rect_of(keepout);
     }

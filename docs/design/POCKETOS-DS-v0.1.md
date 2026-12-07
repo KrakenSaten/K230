@@ -6862,8 +6862,8 @@ geometry is `ui/shell/home_layout.c`, pure C and host-tested (69.10).
 
 | | Portrait (568 x 1232) | Landscape (1232 x 568) |
 | --- | --- | --- |
-| Time | the 64 px digits at 20,14, up to the status cluster | sans 40 semibold at 76,6, in a 64 px header row |
-| Date | its own line, y 82 | beside the time, on its centre line |
+| Time | the 64 px digits at 30,14, up to the status cluster | sans 40 semibold at 76,6, in a 64 px header row |
+| Date | its own line under the time, 30,82 | beside the time, on its centre line |
 | Terminal, RIFT, Browser, Settings | heroes 258 x 220, two across: x 20, 290; y 124, 356 | the same, x 76, 346; y 80, 312 |
 | Apps, Utilities, Games | doors 168 x 220 at x 20, 200, 380; y 616, under the caption FOLDERS (y 590) | x 628, 808, 988; y 80, beside the heroes |
 | The favorites | y 876, under the caption FAVORITES (y 850): the last row, nearest the thumb | y 312, under the folders |
@@ -6871,7 +6871,10 @@ geometry is `ui/shell/home_layout.c`, pure C and host-tested (69.10).
 | Wall | x 20..548, y 124..1096 | x 76..1156, y 80..532 |
 
 12 px between tiles, 14 px between a group and the next caption, 26 px for a
-caption. The essentials lead because they are what the launcher is for; the
+caption. The time and the date start 30 px in, not at the wall's 20: the
+top-left corner's square (§21.1) cut text 20 px from the edge on unit A. It
+is 30 px on a rectangular panel too, so the launcher does not move with the
+corners; a larger corner pushes it further. The essentials lead because they are what the launcher is for; the
 favorites come last because in the hand the foot of the screen is where the
 thumb is, and because a new device has three empty ones. Landscape has no
 captions: its two rows leave no line for them, and a folder says what it is

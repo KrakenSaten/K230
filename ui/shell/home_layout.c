@@ -20,6 +20,7 @@
 #define COMPACT_GAP 16
 #define BLOCK_GAP 24            /* between the heroes and the doors, landscape */
 #define HEADER_CLEAR 16         /* between what the header holds and the status cluster */
+#define HEADER_CORNER 30        /* the panel's top corner square in portrait (DS §21.1) */
 #define BUTTON_Y_COMPACT 6
 /* Under the footer: clear of a 30 px rounded corner with 12 px to spare, and
  * the same on a rectangular panel, so the launcher above it does not move
@@ -121,6 +122,19 @@ static int32_t header_right(const struct home_layout_in *in, int32_t right, int3
     return right;
 }
 
+/* Where the time starts: the wall's left edge, or - when a header at row y
+ * would begin inside the top corner's square - to the right of it. The
+ * square is taken as HEADER_CORNER at least, the panel's own (DS §21.1), so
+ * the header is in the same place on a rectangular panel and does not move
+ * with the corners, as the footer does not (FOOTER_PAD); a larger bench
+ * corner pushes it further. */
+static int32_t header_left(const struct home_layout_in *in, int32_t x0, int32_t y)
+{
+    int32_t corner = max32(in->inset_top, HEADER_CORNER);
+
+    return (y < corner && x0 < corner) ? corner : x0;
+}
+
 /* Stacked: the heroes, then each group under its caption. The header is the
  * tall one unless `compact`. */
 static void stacked(const struct home_layout_in *in, struct home_layout *out, bool compact)
@@ -135,6 +149,7 @@ static void stacked(const struct home_layout_in *in, struct home_layout *out, bo
     int32_t end;
     int32_t by;
     int32_t bw;
+    int32_t hx;
     bool placed = false;
     int k;
     int g;
@@ -142,13 +157,16 @@ static void stacked(const struct home_layout_in *in, struct home_layout *out, bo
     if (compact) {
         int32_t right = header_right(in, x0 + wall, BUTTON_Y_COMPACT, HOME_BUTTON_H_COMPACT);
 
-        out->header = rect(x0, BUTTON_Y_COMPACT, CLOCK_W_COMPACT, HOME_BUTTON_H_COMPACT);
-        out->date = rect(x0 + CLOCK_W_COMPACT + COMPACT_GAP, BUTTON_Y_COMPACT,
-                         max32(right - (x0 + CLOCK_W_COMPACT + COMPACT_GAP), 0), HOME_BUTTON_H_COMPACT);
+        hx = header_left(in, x0, BUTTON_Y_COMPACT);
+        out->header = rect(hx, BUTTON_Y_COMPACT, CLOCK_W_COMPACT, HOME_BUTTON_H_COMPACT);
+        out->date = rect(hx + CLOCK_W_COMPACT + COMPACT_GAP, BUTTON_Y_COMPACT,
+                         max32(right - (hx + CLOCK_W_COMPACT + COMPACT_GAP), 0), HOME_BUTTON_H_COMPACT);
         y = WALL_Y_COMPACT;
     } else {
-        out->header = rect(x0, HEADER_Y, max32(header_right(in, x0 + wall, HEADER_Y, CLOCK_H) - x0, 0), CLOCK_H);
-        out->date = rect(x0, DATE_Y, wall, DATE_H);
+        /* The date under the time, on the time's left edge. */
+        hx = header_left(in, x0, HEADER_Y);
+        out->header = rect(hx, HEADER_Y, max32(header_right(in, x0 + wall, HEADER_Y, CLOCK_H) - hx, 0), CLOCK_H);
+        out->date = rect(hx, DATE_Y, wall - (hx - x0), DATE_H);
         y = WALL_Y_PORTRAIT;
     }
     end = y;
@@ -191,6 +209,7 @@ static bool side_by_side(const struct home_layout_in *in, struct home_layout *ou
     int32_t y;
     int32_t end = WALL_Y_COMPACT;
     int32_t bx;
+    int32_t hx;
     int k;
     int g;
 
@@ -230,9 +249,10 @@ static bool side_by_side(const struct home_layout_in *in, struct home_layout *ou
                                 HOME_BUTTON_H_COMPACT);
     out->lock_button = rect(out->controls_button.x - HOME_GAP - HOME_BUTTON_W_COMPACT, BUTTON_Y_COMPACT,
                             HOME_BUTTON_W_COMPACT, HOME_BUTTON_H_COMPACT);
-    out->header = rect(x0, BUTTON_Y_COMPACT, CLOCK_W_COMPACT, HOME_BUTTON_H_COMPACT);
-    out->date = rect(x0 + CLOCK_W_COMPACT + COMPACT_GAP, BUTTON_Y_COMPACT,
-                     max32(out->lock_button.x - COMPACT_GAP - (x0 + CLOCK_W_COMPACT + COMPACT_GAP), 0),
+    hx = header_left(in, x0, BUTTON_Y_COMPACT);
+    out->header = rect(hx, BUTTON_Y_COMPACT, CLOCK_W_COMPACT, HOME_BUTTON_H_COMPACT);
+    out->date = rect(hx + CLOCK_W_COMPACT + COMPACT_GAP, BUTTON_Y_COMPACT,
+                     max32(out->lock_button.x - COMPACT_GAP - (hx + CLOCK_W_COMPACT + COMPACT_GAP), 0),
                      HOME_BUTTON_H_COMPACT);
     out->content_h = max32(in->height, end + wall_pad(x0, in->inset_bottom));
     out->compact = true;

@@ -172,6 +172,7 @@ static void input(struct home_layout_in *in, bool landscape, const uint8_t *coun
     in->height = landscape ? PANEL_W : PANEL_H;
     in->landscape = landscape;
     in->inset_bottom = CORNER; /* the content area reaches the bottom corners */
+    in->inset_top = landscape ? CORNER_LANDSCAPE_TOP : CORNER; /* DS §21.1 */
     in->keepout.x = in->width - (landscape ? CORNER_LANDSCAPE_TOP : CORNER) - CLUSTER_W;
     in->keepout.y = CLUSTER_Y;
     in->keepout.w = CLUSTER_W;
@@ -340,6 +341,15 @@ static void check_layout(const char *name, const struct home_layout_in *in, cons
         snprintf(what, sizeof(what), "%s: the time has room (%d px) at the wall's left edge", name, (int)l->header.w);
         check(what, l->header.w >= 124 && l->header.x >= HOME_MARGIN);
     }
+    /* DS §21.1: the panel's top-left corner cut text 20 px from the edge on
+     * unit A. Neither the time nor the date begins inside its square. */
+    {
+        struct home_rect corner = { 0, 0, in->inset_top > 30 ? in->inset_top : 30, in->inset_top > 30 ? in->inset_top : 30 };
+
+        snprintf(what, sizeof(what), "%s: the time and the date start clear of the top-left corner's %d px square", name,
+                 (int)in->inset_top);
+        check(what, !overlap(&l->header, &corner) && !overlap(&l->date, &corner) && l->date.x >= l->header.x);
+    }
 }
 
 static void test_reference(void)
@@ -355,9 +365,18 @@ static void test_reference(void)
     check_layout("portrait", &in, &l, false, false);
     check("portrait: the wall is 528 px between 20 px margins", HOME_WALL_W == 528 && PANEL_W - 2 * HOME_MARGIN == 528 &&
                                                                     2 * HOME_HERO_W + HOME_GAP == HOME_WALL_W);
-    check("portrait: the time at 20,14 up to the cluster, the date on the line under it",
-          l.header.x == 20 && l.header.y == 14 && l.header.x + l.header.w == in.keepout.x - 16 && l.date.x == 20 &&
-              l.date.y == 82 && l.date.w == 528);
+    check("portrait: the time at 30,14 - right of the corner's square - up to the cluster, the date under it on its edge",
+          l.header.x == 30 && l.header.y == 14 && l.header.x + l.header.w == in.keepout.x - 16 && l.date.x == 30 &&
+              l.date.y == 82 && l.date.x + l.date.w == 548);
+    in.inset_top = 0;
+    home_layout_compute(&in, &l);
+    check("portrait on a rectangular panel: the same header, so the launcher does not move with the corners",
+          l.header.x == 30 && l.date.x == 30);
+    in.inset_top = 44;
+    home_layout_compute(&in, &l);
+    check("portrait with a larger bench corner: the time starts right of it", l.header.x == 44 && l.date.x == 44);
+    page_input(&in, false, 4, 3, 0);
+    home_layout_compute(&in, &l);
     check("portrait: the four heroes two across from y 124",
           is_rect(&l.cell[3], 20, 124, 258, 220) && is_rect(&l.cell[4], 290, 124, 258, 220) &&
               is_rect(&l.cell[5], 20, 356, 258, 220) && is_rect(&l.cell[6], 290, 356, 258, 220));

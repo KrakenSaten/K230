@@ -74,6 +74,12 @@ struct home_layout_in {
     int32_t inset_left;
     int32_t inset_right;
     int32_t inset_bottom;
+    /* The side of the square the panel's top-left corner may cut (DS §21.1:
+     * 30 px in portrait, 50 in landscape). The time and the date start to
+     * its right when the wall's margin would put them inside it: on unit A
+     * the corner cut text 20 px from the edge. Taken as 30 px at least, so a
+     * rectangular panel (0) lays out as the T-Display's does. */
+    int32_t inset_top;
     /* The status cluster's widest box, in content coordinates (DS §36): the
      * time, the date's row in landscape, and the landscape buttons keep to
      * its left. w == 0: no cluster. */
