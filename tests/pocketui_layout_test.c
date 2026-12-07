@@ -356,6 +356,84 @@ int main(void)
     check("so the box that was laid out is still refused",
           !pocketui_layout_begin(&guard, frame, &in));
 
+    /* ---- 4. an immersive app's frame (DS §68.4) -------------------------- *
+     *
+     * The one box that is the whole display steps in along its long axis:
+     * the sides in landscape, the top and foot in portrait. The guard hands
+     * that over only while the shell floats its back corner (an immersive
+     * app), and only for the frame that is the display. */
+    {
+        struct pos_display_geometry g;
+        struct pocketui_nav nav;
+        const struct pocketui_nav *seen = pocketui_nav();
+
+        check("with no shell there is no slot and no corner to keep clear of",
+              seen->slot == NULL && seen->corner_w == 0 && seen->corner_h == 0);
+
+        /* The reference panel in landscape: 50 px top corners, 30 px foot. */
+        memset(&g, 0, sizeof(g));
+        g.rotation = POS_ROTATION_90;
+        g.native_width = PANEL_W;
+        g.native_height = PANEL_H;
+        g.width = PANEL_H;
+        g.height = PANEL_W;
+        g.corners.top_left = 50;
+        g.corners.top_right = 50;
+        g.corners.bottom_left = 30;
+        g.corners.bottom_right = 30;
+        pocketui_set_display_geometry(&g);
+        pocketui_immersive_insets(&in);
+        check("landscape: the sides step in to the corners, the top and foot keep the margin",
+              insets_are(in, 50, POCKETUI_IMMERSIVE_MARGIN, 50, POCKETUI_IMMERSIVE_MARGIN));
+        check("so what is inside is clear of every corner square at the full height",
+              pos_display_rect_is_safe(&g, in.left, in.top, g.width - 1 - in.right, g.height - 1 - in.bottom));
+
+        force_area(frame, 0, 0, PANEL_H - 1, PANEL_W - 1);
+        memset(&guard, 0, sizeof(guard));
+        check("a full-display frame under the header's rule is laid out",
+              pocketui_layout_begin(&guard, frame, &in));
+        check("and loses the corners off its top and foot, the short axis", insets_are(in, 0, 50, 0, 30));
+
+        memset(&nav, 0, sizeof(nav));
+        nav.corner_w = 122;
+        nav.corner_h = 72;
+        pocketui_set_nav(&nav);
+        check("the shell's corner is what an app reads",
+              pocketui_nav()->corner_w == 122 && pocketui_nav()->corner_h == 72 && pocketui_nav()->slot == NULL);
+        check("immersive is a change the guard sees on the very same box",
+              pocketui_layout_begin(&guard, frame, &in));
+        check("and what it hands back is the immersive rule's",
+              insets_are(in, 50, POCKETUI_IMMERSIVE_MARGIN, 50, POCKETUI_IMMERSIVE_MARGIN));
+        check("which leaves 544 of 568 px of height, where the header's rule left 488",
+              PANEL_W - in.top - in.bottom == 544);
+        check("the repeat is refused", !pocketui_layout_begin(&guard, frame, &in));
+
+        /* A frame that is not the display keeps the rule for a box in a column. */
+        force_area(frame, 0, 100, PANEL_H - 1, PANEL_W - 1);
+        check("an immersive app's inner box is laid out", pocketui_layout_begin(&guard, frame, &in));
+        check("by the rule for a box in a column", insets_are(in, 0, 0, 0, 30));
+
+        /* Square corners: only the margins and the side padding. */
+        memset(&g.corners, 0, sizeof(g.corners));
+        pocketui_set_display_geometry(&g);
+        pocketui_immersive_insets(&in);
+        check("landscape, square corners: the side margin and the immersive margin",
+              insets_are(in, POCKETUI_PAD, POCKETUI_IMMERSIVE_MARGIN, POCKETUI_PAD, POCKETUI_IMMERSIVE_MARGIN));
+
+        /* Portrait: the long axis is the height. */
+        set_geometry(no_edges, round_corners);
+        pocketui_immersive_insets(&in);
+        check("portrait: the top and foot step in to the corners, the sides keep the side margin",
+              insets_are(in, POCKETUI_PAD, CORNER, POCKETUI_PAD, CORNER));
+
+        pocketui_set_nav(NULL);
+        check("closing the app clears it", pocketui_nav()->corner_w == 0 && pocketui_nav()->corner_h == 0);
+        force_area(frame, 0, 0, PANEL_W - 1, PANEL_H - 1);
+        memset(&guard, 0, sizeof(guard));
+        check("and the next app's full-display frame is laid out", pocketui_layout_begin(&guard, frame, &in));
+        check("by the header's rule again", insets_are(in, 0, CORNER, 0, CORNER));
+    }
+
     printf("pocketui_layout_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

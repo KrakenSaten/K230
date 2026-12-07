@@ -347,6 +347,147 @@ static void test_chip(void)
     check("a negative line height counts as none", c.height == 32 && c.pad_top == 16);
 }
 
+/* ---- adaptive navigation (DS §68) ---------------------------------------- *
+ *
+ * How an app is navigated is resolved from its declaration and the
+ * orientation, and the viewport follows from the mode. These are the numbers
+ * a claim about recovered space is made from, so they are held here to the
+ * pixel, on the reference panel in both orientations. */
+#define PAD 20
+#define BODY_PAD_TOP 24
+
+static void viewport_is(const char *what, enum pocketos_nav nav, int32_t dw, int32_t dh, int32_t x, int32_t y,
+                        int32_t w, int32_t h)
+{
+    struct chrome_rect r;
+    char label[160];
+
+    chrome_nav_viewport(nav, dw, dh, &r);
+    snprintf(label, sizeof(label), "viewport %s: %d,%d %dx%d (got %d,%d %dx%d)", what, (int)x, (int)y, (int)w,
+             (int)h, (int)r.x, (int)r.y, (int)r.w, (int)r.h);
+    check(label, r.x == x && r.y == y && r.w == w && r.h == h);
+}
+
+static void test_nav(void)
+{
+    static const enum pocketos_header decl[] = { POCKETOS_HEADER_DEFAULT, POCKETOS_HEADER_NONE_LANDSCAPE,
+                                                 POCKETOS_HEADER_INTEGRATED_LANDSCAPE,
+                                                 POCKETOS_HEADER_IMMERSIVE_LANDSCAPE, POCKETOS_HEADER_IMMERSIVE };
+    static const enum pocketos_nav modes[] = { POCKETOS_NAV_STANDARD, POCKETOS_NAV_INTEGRATED, POCKETOS_NAV_APP,
+                                               POCKETOS_NAV_IMMERSIVE };
+    struct chrome_pad pad;
+    struct chrome_rect box;
+    struct chrome_rect std;
+    struct chrome_rect imm;
+    struct chrome_rect itg;
+    size_t i;
+
+    /* The whole rule: what each declaration is in each orientation. */
+    check("nav: an app that says nothing has the header in portrait",
+          chrome_nav_resolve(POCKETOS_HEADER_DEFAULT, false) == POCKETOS_NAV_STANDARD);
+    check("nav: and in landscape", chrome_nav_resolve(POCKETOS_HEADER_DEFAULT, true) == POCKETOS_NAV_STANDARD);
+    check("nav: NONE_LANDSCAPE is the app's own row in landscape",
+          chrome_nav_resolve(POCKETOS_HEADER_NONE_LANDSCAPE, true) == POCKETOS_NAV_APP);
+    check("nav: INTEGRATED_LANDSCAPE is integrated in landscape",
+          chrome_nav_resolve(POCKETOS_HEADER_INTEGRATED_LANDSCAPE, true) == POCKETOS_NAV_INTEGRATED);
+    check("nav: IMMERSIVE_LANDSCAPE is immersive in landscape",
+          chrome_nav_resolve(POCKETOS_HEADER_IMMERSIVE_LANDSCAPE, true) == POCKETOS_NAV_IMMERSIVE);
+    check("nav: IMMERSIVE is immersive in landscape",
+          chrome_nav_resolve(POCKETOS_HEADER_IMMERSIVE, true) == POCKETOS_NAV_IMMERSIVE);
+    check("nav: and in portrait", chrome_nav_resolve(POCKETOS_HEADER_IMMERSIVE, false) == POCKETOS_NAV_IMMERSIVE);
+    /* Portrait is preserved: every declaration that names landscape keeps
+     * the shell's header there. */
+    for (i = 0; i < sizeof(decl) / sizeof(decl[0]); i++) {
+        char label[96];
+
+        if (decl[i] == POCKETOS_HEADER_IMMERSIVE) {
+            continue;
+        }
+        snprintf(label, sizeof(label), "nav: declaration %d keeps the header in portrait", (int)decl[i]);
+        check(label, chrome_nav_resolve(decl[i], false) == POCKETOS_NAV_STANDARD);
+    }
+    check("nav: a declaration nobody defined is the header, in portrait",
+          chrome_nav_resolve((enum pocketos_header)99, false) == POCKETOS_NAV_STANDARD);
+    check("nav: and in landscape", chrome_nav_resolve((enum pocketos_header)99, true) == POCKETOS_NAV_STANDARD);
+
+    check("nav names: standard", strcmp(chrome_nav_name(POCKETOS_NAV_STANDARD), "standard") == 0);
+    check("nav names: integrated", strcmp(chrome_nav_name(POCKETOS_NAV_INTEGRATED), "integrated") == 0);
+    check("nav names: app", strcmp(chrome_nav_name(POCKETOS_NAV_APP), "app") == 0);
+    check("nav names: immersive", strcmp(chrome_nav_name(POCKETOS_NAV_IMMERSIVE), "immersive") == 0);
+
+    /* The row above the body: the header's or none. Never a third height,
+     * so no mode can leave a strip that is neither header nor body. */
+    check("nav: the standard header is 72", chrome_nav_header_height(POCKETOS_NAV_STANDARD) == HEADER_H);
+    check("nav: the integrated header is the same row", chrome_nav_header_height(POCKETOS_NAV_INTEGRATED) == HEADER_H);
+    check("nav: an app's own row reserves nothing", chrome_nav_header_height(POCKETOS_NAV_APP) == 0);
+    check("nav: immersive reserves nothing", chrome_nav_header_height(POCKETOS_NAV_IMMERSIVE) == 0);
+
+    pad = chrome_nav_body_pad(POCKETOS_NAV_STANDARD);
+    check("pad: standard is DS 7's", pad.left == PAD && pad.top == BODY_PAD_TOP && pad.right == PAD && pad.bottom == PAD);
+    pad = chrome_nav_body_pad(POCKETOS_NAV_APP);
+    check("pad: an app's own row keeps it", pad.left == PAD && pad.top == BODY_PAD_TOP && pad.right == PAD && pad.bottom == PAD);
+    pad = chrome_nav_body_pad(POCKETOS_NAV_INTEGRATED);
+    check("pad: integrated keeps the sides and the foot", pad.left == PAD && pad.right == PAD && pad.bottom == PAD);
+    /* A 64 px control centred in the 72 px row ends 4 px above its foot; the
+     * body's first row is one side margin below that control. */
+    check("pad: integrated puts the first row one row gap under a 64 px control", pad.top + (HEADER_H - 64) / 2 == PAD);
+    pad = chrome_nav_body_pad(POCKETOS_NAV_IMMERSIVE);
+    check("pad: immersive has none", pad.left == 0 && pad.top == 0 && pad.right == 0 && pad.bottom == 0);
+
+    /* The viewport on the reference panel. Landscape is 1232 x 568. */
+    viewport_is("standard, landscape", POCKETOS_NAV_STANDARD, PANEL_H, PANEL_W, 20, 96, 1192, 452);
+    viewport_is("integrated, landscape", POCKETOS_NAV_INTEGRATED, PANEL_H, PANEL_W, 20, 88, 1192, 460);
+    viewport_is("app's own row, landscape", POCKETOS_NAV_APP, PANEL_H, PANEL_W, 20, 24, 1192, 524);
+    viewport_is("immersive, landscape", POCKETOS_NAV_IMMERSIVE, PANEL_H, PANEL_W, 0, 0, 1232, 568);
+    viewport_is("standard, portrait", POCKETOS_NAV_STANDARD, PANEL_W, PANEL_H, 20, 96, 528, 1116);
+    viewport_is("immersive, portrait", POCKETOS_NAV_IMMERSIVE, PANEL_W, PANEL_H, 0, 0, 568, 1232);
+    /* What the modes give back in landscape, as the height an app lays out
+     * in: the claim of DS 68, held as arithmetic. */
+    chrome_nav_viewport(POCKETOS_NAV_STANDARD, PANEL_H, PANEL_W, &std);
+    chrome_nav_viewport(POCKETOS_NAV_INTEGRATED, PANEL_H, PANEL_W, &itg);
+    chrome_nav_viewport(POCKETOS_NAV_IMMERSIVE, PANEL_H, PANEL_W, &imm);
+    check("landscape: immersive returns the header and the body's padding, 116 px of 568", imm.h - std.h == 116);
+    check("landscape: integrated returns 8 px of padding", itg.h - std.h == 8);
+    for (i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        struct chrome_rect r;
+        char label[96];
+
+        /* Header, padding and viewport account for every row: nothing is
+         * reserved that is not one of the three. */
+        chrome_nav_viewport(modes[i], PANEL_H, PANEL_W, &r);
+        pad = chrome_nav_body_pad(modes[i]);
+        snprintf(label, sizeof(label), "%s: header + padding + viewport is the display's height",
+                 chrome_nav_name(modes[i]));
+        check(label, chrome_nav_header_height(modes[i]) + pad.top + r.h + pad.bottom == PANEL_W);
+        snprintf(label, sizeof(label), "%s: padding + viewport is the display's width", chrome_nav_name(modes[i]));
+        check(label, pad.left + r.w + pad.right == PANEL_H);
+        chrome_nav_viewport(modes[i], 10, 10, &r);
+        snprintf(label, sizeof(label), "%s: a display too small for it has an empty viewport, not a negative one",
+                 chrome_nav_name(modes[i]));
+        check(label, r.w >= 0 && r.h >= 0);
+    }
+
+    /* The back corner: one box in every mode that has the shell's (DS 48.2). */
+    chrome_back_corner_box(CORNER_PORTRAIT, &box);
+    check("corner: 102 x 72 in portrait", box.x == 0 && box.y == 0 && box.w == 102 && box.h == HEADER_H);
+    chrome_back_corner_box(CORNER_LANDSCAPE_TOP, &box);
+    check("corner: 122 x 72 in landscape", box.x == 0 && box.y == 0 && box.w == 122 && box.h == HEADER_H);
+    chrome_back_corner_box(0, &box);
+    check("corner: 92 x 72 on a panel with square corners", box.w == 92 && box.h == HEADER_H);
+    check("corner: never under the 64 px touch target", box.w >= 64 && box.h >= 64);
+    {
+        /* It is the header's own corner, so a floating one is where a
+         * header's would have been, and clear of the cluster. */
+        struct chrome_rect cl = chrome_cluster_box(PANEL_H, CORNER_LANDSCAPE_TOP, chrome_cluster_width(CHIP_W, CLOCK_W));
+
+        check("corner: clear of the status cluster in landscape", !chrome_rects_overlap(&box, &cl));
+        chrome_back_corner_box(CORNER_PORTRAIT, &box);
+        cl = chrome_cluster_box(PANEL_W, CORNER_PORTRAIT, chrome_cluster_width(CHIP_W, CLOCK_W));
+        check("corner: and in portrait", !chrome_rects_overlap(&box, &cl));
+    }
+}
+
+
 int main(void)
 {
     test_resolve();
@@ -356,6 +497,7 @@ int main(void)
     test_cluster();
     test_reserve();
     test_chip();
+    test_nav();
     printf("chrome_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

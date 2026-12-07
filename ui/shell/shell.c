@@ -217,6 +217,11 @@ struct shell {
     lv_obj_t *app_header;   /* its header row, or NULL: none open, or the app draws its own (app.h `header`) */
     lv_obj_t *app_body;     /* the body the app was created in, or NULL */
     bool app_fullscreen;
+    /* How the open app is navigated (chrome.h, DS §68): resolved from its
+     * declaration when it opens. STANDARD with no app open. */
+    enum pocketos_nav nav;
+    lv_obj_t *app_corner; /* IMMERSIVE: the back slab floating over the body, or NULL */
+    lv_obj_t *header_slot; /* INTEGRATED: the app's row inside the header, or NULL */
     const struct pocketos_app *app;
     void *app_priv;
     lv_timer_t *tick;
@@ -622,6 +627,15 @@ static void environment_apply(void)
     }
 }
 
+static void obj_set_hidden(lv_obj_t *obj, bool hidden)
+{
+    if (hidden) {
+        lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 /* The hint lives in the app header (DS §36.1, as §30.8 had it under NONE):
  * kept here as text so a header built later - the next app's, or this one's
  * after a rotation - starts from what was last written. */
@@ -630,6 +644,11 @@ void pocketos_shell_set_status_hint(const char *text)
     snprintf(sh.status_hint, sizeof(sh.status_hint), "%s", text ? text : "");
     if (sh.header_hint) {
         lv_label_set_text(sh.header_hint, sh.status_hint);
+        /* Beside an app's own toolbar (INTEGRATED) an empty hint takes no
+         * room at all, not even the row's gap before it. */
+        if (sh.nav == POCKETOS_NAV_INTEGRATED) {
+            obj_set_hidden(sh.header_hint, sh.status_hint[0] == '\0');
+        }
     }
 }
 
@@ -1375,6 +1394,10 @@ int pocketos_shell_hw_keyboard_capital_pending(void)
  * first layout pass is its only one.
  */
 
+_Static_assert(POCKETUI_HEADER_H == POCKETOS_NAV_HEADER_H && POCKETUI_PAD == POCKETOS_NAV_PAD &&
+                   POCKETUI_BODY_PAD_TOP == POCKETOS_NAV_BODY_PAD_TOP &&
+                   POCKETUI_TOUCH_MIN == POCKETOS_NAV_TOUCH_MIN,
+               "chrome.h's navigation numbers are pocketui.h's (DS 7)");
 _Static_assert(POCKETUI_PAD == POCKETOS_CHROME_EDGE_MIN,
                "the cluster keeps the side margin the app header keeps");
 
@@ -1461,6 +1484,17 @@ static enum pocketos_chrome declared_chrome(const struct pocketos_app *app)
     return app->chrome;
 }
 
+/* The body's padding under a navigation mode (chrome_nav_body_pad). */
+static void body_pad_apply(lv_obj_t *body, enum pocketos_nav nav)
+{
+    struct chrome_pad p = chrome_nav_body_pad(nav);
+
+    lv_obj_set_style_pad_left(body, p.left, 0);
+    lv_obj_set_style_pad_top(body, p.top, 0);
+    lv_obj_set_style_pad_right(body, p.right, 0);
+    lv_obj_set_style_pad_bottom(body, p.bottom, 0);
+}
+
 /* Reuse the same chrome and body as app_open; keep header objects alive so
  * returning to a menu restores its back slab without moving keyboard focus. */
 void pocketos_shell_set_fullscreen(bool fullscreen)
@@ -1469,15 +1503,16 @@ void pocketos_shell_set_fullscreen(bool fullscreen)
         return;
     }
     sh.app_fullscreen = fullscreen;
+    /* The shell's way back goes with the request, wherever the mode put it:
+     * the header's, or the corner floating over an immersive body. The app
+     * keeps a control of its own on screen (app.h). */
     if (sh.app_header) {
-        if (fullscreen) {
-            lv_obj_add_flag(sh.app_header, LV_OBJ_FLAG_HIDDEN);
-        } else {
-            lv_obj_remove_flag(sh.app_header, LV_OBJ_FLAG_HIDDEN);
-        }
+        obj_set_hidden(sh.app_header, fullscreen);
     }
-    lv_obj_set_style_pad_all(sh.app_body, fullscreen ? 0 : POCKETUI_PAD, 0);
-    lv_obj_set_style_pad_top(sh.app_body, fullscreen ? 0 : POCKETUI_BODY_PAD_TOP, 0);
+    if (sh.app_corner) {
+        obj_set_hidden(sh.app_corner, fullscreen);
+    }
+    body_pad_apply(sh.app_body, fullscreen ? POCKETOS_NAV_IMMERSIVE : sh.nav);
     lv_obj_scroll_to(sh.app_body, 0, 0, LV_ANIM_OFF);
     chrome_apply(chrome_resolve(fullscreen ? POCKETOS_CHROME_NONE : declared_chrome(sh.app),
                                is_landscape(sh.display.geometry.rotation), false), sh.app->id);
@@ -1519,6 +1554,10 @@ static void app_close(void)
     sh.header_hint = NULL; /* it goes with the header */
     sh.header_title = NULL;
     sh.app_header = NULL;
+    sh.app_corner = NULL;
+    sh.header_slot = NULL;
+    sh.nav = POCKETOS_NAV_STANDARD;
+    pocketui_set_nav(NULL); /* the slot goes with the header */
     sh.app_body = NULL;
     lv_obj_delete(sh.app_root);
     sh.app_root = NULL;
@@ -1726,12 +1765,38 @@ static bool app_turns_first(const struct pocketos_app *app)
     return true;
 }
 
+/* The shell's way back: the 72 x 56 slab (DS §7), drawn and touched as the
+ * screen's top-left corner (DS §48) - from the edges to the slab's right
+ * edge and the header row's foot. `left` and `top` are the slab's distance
+ * from those edges where the caller puts it: in the header row, or floating
+ * over an immersive body (DS §68.4). One slab for every mode, so the way
+ * back is in one place and goes one way (on_back). Its look is the surface
+ * slab with a hairline edge (the secondary button's style), pressed as the
+ * slab was. */
+static lv_obj_t *back_slab_create(lv_obj_t *parent, int32_t left, int32_t top)
+{
+    lv_obj_t *back = lv_button_create(parent);
+    lv_obj_t *chevron;
+
+    lv_obj_remove_style_all(back);
+    lv_obj_set_size(back, POCKETOS_NAV_BACK_W, 56); /* back slab, DS §7: its place in the row */
+    lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(back, on_back, LV_EVENT_CLICKED, NULL);
+    chevron = lv_label_create(back);
+    lv_label_set_text(chevron, LV_SYMBOL_LEFT);
+    pos_style_add(chevron, POS_STYLE_SYMBOL, 0);
+    pos_style_add(chevron, POS_STYLE_BUTTON_GLYPH, 0);
+    lv_obj_center(chevron);
+    pocketui_back_corner(back, left, top, POS_STYLE_BUTTON_SECONDARY, POS_STYLE_SLAB_PRESSED);
+    return back;
+}
+
 static void app_open(const struct pocketos_app *app)
 {
-    lv_obj_t *header;
-    lv_obj_t *back;
-    lv_obj_t *name;
+    lv_obj_t *header = NULL;
     lv_obj_t *body;
+    struct pocketui_nav nav = { 0 };
+    bool landscape = is_landscape(sh.display.geometry.rotation);
     /* The app in front, created again: nobody chose to open it. */
     bool again = sh.app == app;
 
@@ -1753,8 +1818,7 @@ static void app_open(const struct pocketos_app *app)
     controls_hide();
     /* Before anything of the app exists, so the body it is created in is
      * its final one and its first layout pass is its only one (DS §30.2). */
-    chrome_apply(chrome_resolve(declared_chrome(app), is_landscape(sh.display.geometry.rotation), false),
-                 app->id);
+    chrome_apply(chrome_resolve(declared_chrome(app), landscape, false), app->id);
 
     sh.app_root = lv_obj_create(sh.content);
     lv_obj_remove_style_all(sh.app_root);
@@ -1769,71 +1833,72 @@ static void app_open(const struct pocketos_app *app)
         lv_obj_align(sh.app_root, LV_ALIGN_TOP_MID, 0, 0);
     }
 
-    /* An app that draws its own top row in landscape (app.h `header`, DS
-     * §37.2) gets no header there: the body starts at the top edge, and
-     * the app's own row takes the corner inset through the layout guard
-     * as any content does. Portrait is the shell's header as ever. */
-    if (app->header == POCKETOS_HEADER_NONE_LANDSCAPE &&
-        is_landscape(sh.display.geometry.rotation)) {
-        header = NULL;
-        sh.header_hint = NULL;
-        sh.header_title = NULL;
-        goto body;
+    /* How the app is navigated here (app.h `header`, DS §68). Resolved once,
+     * before anything of the app exists, as its chrome is. */
+    sh.nav = chrome_nav_resolve(app->header, landscape);
+    sh.header_hint = NULL;
+    sh.header_title = NULL;
+    /* STANDARD and INTEGRATED have the header row; an app that draws its own
+     * top row (DS §37.2) and an immersive one have none, and their body
+     * starts at the top edge. */
+    if (chrome_nav_header_height(sh.nav) > 0) {
+        header = lv_obj_create(sh.app_root);
+        lv_obj_remove_style_all(header);
+        lv_obj_set_size(header, LV_PCT(100), POCKETUI_HEADER_H);
+        lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(header, 16, 0);
+        /* The header is the top row of every app (DS §36): it runs corner to
+         * corner along the top edge, where the panel's rounded corners are, so
+         * the back slab and the title keep clear of them through the safe area
+         * (DS §21.1). Under the cluster its right end is the cluster's: the
+         * header stops short of the widest box the cluster can take, so the
+         * title and the hint never run under it and never move when the chip
+         * changes state. */
+        header_fit(header);
+        {
+            int32_t pt = lv_obj_get_style_pad_top(header, LV_PART_MAIN);
+            int32_t pb = lv_obj_get_style_pad_bottom(header, LV_PART_MAIN);
+
+            (void)back_slab_create(header, lv_obj_get_style_pad_left(header, LV_PART_MAIN),
+                                   pt + (POCKETUI_HEADER_H - pt - pb - 56) / 2);
+        }
     }
-    header = lv_obj_create(sh.app_root);
-    lv_obj_remove_style_all(header);
-    lv_obj_set_size(header, LV_PCT(100), POCKETUI_HEADER_H);
-    lv_obj_set_flex_flow(header, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(header, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(header, 16, 0);
-    /* The header is the top row of every app (DS §36): it runs corner to
-     * corner along the top edge, where the panel's rounded corners are, so
-     * the back slab and the title keep clear of them through the safe area
-     * (DS §21.1). Under the cluster its right end is the cluster's: the
-     * header stops short of the widest box the cluster can take, so the
-     * title and the hint never run under it and never move when the chip
-     * changes state. */
-    header_fit(header);
+    if (sh.nav == POCKETOS_NAV_STANDARD) {
+        sh.header_title = pocketui_label(header, app->name, POS_STYLE_TITLE);
+        /* The hint: what an app writes with pocketos_shell_set_status_hint() is
+         * state the player or the user needs - Fleet's turn, Radar's and
+         * Timber's run state, Wave's MIC ON, a Clock or Notes storage error (DS
+         * §30.2). It had a cell in the full-width bar; with the bar gone the
+         * header carries it for every app, at its right end in the bar's caption
+         * type, as it did for the fullscreen apps (§30.8, §36.1). A hint longer
+         * than the room left wraps onto a second line inside the header. */
+        sh.header_hint = pocketui_label(header, sh.status_hint, POS_STYLE_CAPTION);
+        lv_obj_set_flex_grow(sh.header_hint, 1);
+        lv_obj_set_style_text_align(sh.header_hint, LV_TEXT_ALIGN_RIGHT, 0);
+    } else if (sh.nav == POCKETOS_NAV_INTEGRATED) {
+        /* The app's own toolbar in place of the title and the hint (DS
+         * §68.3): one row for the way back and the app's controls, instead
+         * of a row for each. It ends where the header's padding does, clear
+         * of the cluster as the title was. */
+        lv_obj_t *slot = lv_obj_create(header);
 
-    back = lv_button_create(header);
-    lv_obj_remove_style_all(back);
-    lv_obj_set_size(back, 72, 56); /* back slab, DS §7: its place in the row */
-    lv_obj_add_flag(back, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(back, on_back, LV_EVENT_CLICKED, NULL);
-    name = lv_label_create(back);
-    lv_label_set_text(name, LV_SYMBOL_LEFT);
-    pos_style_add(name, POS_STYLE_SYMBOL, 0);
-    pos_style_add(name, POS_STYLE_BUTTON_GLYPH, 0);
-    lv_obj_center(name);
-    /* Drawn and touched as the screen's top-left corner (DS §48): from the
-     * edges to the slab's right edge and the header's foot. The header
-     * starts at the top edge; the slab sits at its left padding, centred
-     * in its height. Its look is the surface slab with a hairline edge (the
-     * secondary button's style), pressed as the slab was. */
-    {
-        int32_t pt = lv_obj_get_style_pad_top(header, LV_PART_MAIN);
-        int32_t pb = lv_obj_get_style_pad_bottom(header, LV_PART_MAIN);
-
-        pocketui_back_corner(back, lv_obj_get_style_pad_left(header, LV_PART_MAIN),
-                             pt + (POCKETUI_HEADER_H - pt - pb - 56) / 2, POS_STYLE_BUTTON_SECONDARY,
-                             POS_STYLE_SLAB_PRESSED);
+        lv_obj_remove_style_all(slot);
+        lv_obj_set_height(slot, LV_PCT(100));
+        lv_obj_set_flex_grow(slot, 1);
+        lv_obj_set_flex_flow(slot, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(slot, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(slot, 8, 0);
+        lv_obj_remove_flag(slot, LV_OBJ_FLAG_SCROLLABLE);
+        sh.header_slot = slot;
+        nav.slot = slot;
+        /* The hint keeps its place at the row's right end, as wide as what
+         * an app writes there and no wider: nothing while it says nothing. */
+        sh.header_hint = pocketui_label(header, sh.status_hint, POS_STYLE_CAPTION);
+        lv_obj_set_style_text_align(sh.header_hint, LV_TEXT_ALIGN_RIGHT, 0);
+        obj_set_hidden(sh.header_hint, sh.status_hint[0] == '\0');
     }
 
-    name = pocketui_label(header, app->name, POS_STYLE_TITLE);
-    sh.header_title = name;
-    /* The hint: what an app writes with pocketos_shell_set_status_hint() is
-     * state the player or the user needs - Fleet's turn, Radar's and
-     * Timber's run state, Wave's MIC ON, a Clock or Notes storage error (DS
-     * §30.2). It had a cell in the full-width bar; with the bar gone the
-     * header carries it for every app, at its right end in the bar's caption
-     * type, as it did for the fullscreen apps (§30.8, §36.1). A hint longer
-     * than the room left wraps onto a second line inside the header. */
-    sh.header_hint = pocketui_label(header, sh.status_hint, POS_STYLE_CAPTION);
-    lv_obj_set_flex_grow(sh.header_hint, 1);
-    lv_obj_set_style_text_align(sh.header_hint, LV_TEXT_ALIGN_RIGHT, 0);
-
-body:
     sh.app_header = header;
     body = lv_obj_create(sh.app_root);
     sh.app_body = body;
@@ -1841,11 +1906,29 @@ body:
     lv_obj_set_width(body, LV_PCT(100));
     lv_obj_set_flex_grow(body, 1);
     lv_obj_set_flex_flow(body, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_all(body, POCKETUI_PAD, 0);
-    lv_obj_set_style_pad_top(body, POCKETUI_BODY_PAD_TOP, 0); /* DS §7 */
+    body_pad_apply(body, sh.nav); /* DS §7, §68.2 */
     lv_obj_set_style_pad_row(body, POCKETUI_PAD, 0);
     lv_obj_add_flag(body, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_scroll_dir(body, LV_DIR_VER);
+
+    if (sh.nav == POCKETOS_NAV_IMMERSIVE) {
+        /* No row at all: the way back is the same corner, in the same place,
+         * floating over the body's top-left (DS §68.4). After the body, so
+         * it is drawn and touched above it; outside the column's layout, so
+         * the body is the whole content area. */
+        struct pos_insets top = pos_display_bar_insets(pocketui_display_geometry(), POS_EDGE_TOP);
+        struct chrome_rect box;
+        lv_obj_t *back;
+
+        chrome_back_corner_box(top.left, &box);
+        back = back_slab_create(sh.app_root, box.w - POCKETOS_NAV_BACK_W, (box.h - 56) / 2);
+        lv_obj_add_flag(back, LV_OBJ_FLAG_FLOATING);
+        lv_obj_set_pos(back, box.w - POCKETOS_NAV_BACK_W, (box.h - 56) / 2);
+        sh.app_corner = back;
+        nav.corner_w = box.w;
+        nav.corner_h = box.h;
+    }
+    pocketui_set_nav(&nav);
 
     sh.app = app;
     environment_apply();
@@ -3405,6 +3488,25 @@ static void on_shell_request(struct pocketipc_server *s, struct pocketipc_client
 
                 lv_obj_update_layout(sh.app_root);
                 cJSON_AddBoolToObject(h, "present", header != NULL && !sh.app_fullscreen);
+                /* The navigation mode in force (DS §68) and, where the
+                 * shell's back corner is on screen, its box. */
+                cJSON_AddStringToObject(h, "nav", chrome_nav_name(sh.nav));
+                if (!sh.app_fullscreen && (header || sh.app_corner)) {
+                    struct pos_insets top = pos_display_bar_insets(pocketui_display_geometry(), POS_EDGE_TOP);
+                    struct chrome_rect box;
+                    cJSON *c = cJSON_CreateObject();
+
+                    chrome_back_corner_box(top.left, &box);
+                    cJSON_AddNumberToObject(c, "w", box.w);
+                    cJSON_AddNumberToObject(c, "h", box.h);
+                    cJSON_AddBoolToObject(c, "floating", sh.app_corner != NULL);
+                    cJSON_AddItemToObject(h, "corner", c);
+                }
+                if (sh.header_slot) {
+                    lv_obj_get_coords(sh.header_slot, &a);
+                    cJSON_AddNumberToObject(h, "slot_x", a.x1);
+                    cJSON_AddNumberToObject(h, "slot_w", lv_area_get_width(&a));
+                }
                 if (header) {
                     lv_obj_get_coords(header, &a);
                     cJSON_AddNumberToObject(h, "y", a.y1);
@@ -3425,6 +3527,8 @@ static void on_shell_request(struct pocketipc_server *s, struct pocketipc_client
                 }
                 lv_obj_get_coords(body, &a);
                 cJSON_AddNumberToObject(h, "body_y", a.y1);
+                cJSON_AddNumberToObject(h, "body_content_x", a.x1 + lv_obj_get_style_pad_left(body, LV_PART_MAIN));
+                cJSON_AddNumberToObject(h, "body_content_y", a.y1 + lv_obj_get_style_pad_top(body, LV_PART_MAIN));
                 cJSON_AddNumberToObject(h, "body_content_w", lv_obj_get_content_width(body));
                 cJSON_AddNumberToObject(h, "body_content_h", lv_obj_get_content_height(body));
                 cJSON_AddItemToObject(chrome, "header", h);
