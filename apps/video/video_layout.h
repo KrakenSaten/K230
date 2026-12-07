@@ -77,4 +77,17 @@ struct video_layout {
 int video_layout_compute(struct video_layout *l, int32_t w, int32_t h, int32_t il, int32_t it,
                          int32_t ir, int32_t ib, bool landscape, bool fullscreen);
 
+/* The landscape list's title row as what it is - a bar along the top edge
+ * (DS §21.1) - laid over what video_layout_compute() put there. A body that
+ * is the whole display has the panel's corner squares in its top corners,
+ * and the rule for a box (inset the top by the corner's reach, `it`) started
+ * the row 50 px down on the T-Display K230 for the sake of two squares at
+ * its ends. A bar steps in at its ends instead: bar_left and bar_right are
+ * the top edge's insets there (pos_display_bar_insets). The row starts one
+ * gap under the edge; the list under it starts clear of the corner's reach
+ * and keeps the foot compute() gave it. Only the list's four rects change:
+ * the player's are untouched, so the picture is the size it was. No-op for a
+ * layout that is not landscape. */
+void video_layout_list_bar(struct video_layout *l, int32_t w, int32_t it, int32_t bar_left, int32_t bar_right);
+
 #endif

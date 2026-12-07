@@ -43,14 +43,14 @@ check() { if [ "$2" = "1" ]; then echo "ok   $1"; else echo "FAIL $1"; failed=$(
 # app not named here is standard in both. `fullscreen` is an app that asks
 # for the whole body itself when it is created (ui/cards, Rotor Terror).
 IMMERSIVE="radar fleet mp3 2048 deskbuddy"
-INTEGRATED="clock browser zabbix"
+INTEGRATED="clock browser zabbix library"
 OWN_ROW="rift video packetshark"
 FULLSCREEN="solitaire blackjack rotorterror"
 PORTRAIT_ONLY="timber poker"
 APPS="radio system settings notes clock calendar calculator wave files camera recorder vision photo terminal
-      neon-outpost timber radar fleet mp3 2048 deskbuddy browser zabbix rift video packetshark
+      neon-outpost timber radar fleet mp3 2048 deskbuddy browser zabbix library rift video packetshark
       solitaire blackjack rotorterror"
-MOVED="radar fleet mp3 2048 deskbuddy clock browser zabbix"
+MOVED="radar fleet mp3 2048 deskbuddy clock browser zabbix library video"
 
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 expect() { # <app> <orientation>

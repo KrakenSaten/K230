@@ -48,4 +48,7 @@ const struct pocketos_app app_library = {
     .tick = NULL,
     .destroy = browser_app_destroy,
     .chrome = POCKETOS_CHROME_NONE,
+    /* Browser's screen, so Browser's navigation: the search bar is the
+     * header in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_INTEGRATED_LANDSCAPE,
 };
