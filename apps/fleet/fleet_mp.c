@@ -144,7 +144,7 @@ static void refresh_status(struct fleet_app *app)
 
     if (app->mode == FLEET_MODE_MULTI && app->current != FLEET_SCREEN_COMMAND &&
         app->current != FLEET_SCREEN_HOME && app->mp && app->mp->engaged && fleet_app_mp_status(app, status, sizeof(status)) == 0) {
-        pocketos_shell_set_status_hint(status);
+        fleet_app_set_status(app, status);
     }
 }
 

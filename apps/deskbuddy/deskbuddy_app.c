@@ -1593,6 +1593,19 @@ static void build(struct deskbuddy_app *a, lv_obj_t *body)
     lv_obj_set_flex_flow(a->root, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(a->root, GAP, 0);
     lv_obj_set_style_pad_column(a->root, GAP, 0);
+    /* Immersive (landscape, DS §68.4): the body is the display, so the root
+     * pads itself clear of the panel's corners - and starts beside the
+     * shell's back corner, because the face takes strokes and a stroke must
+     * never start under the way out. */
+    if (pocketui_nav()->corner_w > 0) {
+        struct pos_insets in;
+
+        pocketui_immersive_insets(&in);
+        lv_obj_set_style_pad_left(a->root, LV_MAX(in.left, pocketui_nav()->corner_w + POCKETUI_NAV_CORNER_GAP), 0);
+        lv_obj_set_style_pad_right(a->root, in.right, 0);
+        lv_obj_set_style_pad_top(a->root, in.top, 0);
+        lv_obj_set_style_pad_bottom(a->root, in.bottom, 0);
+    }
 
     a->face = plain(a->root);
     lv_obj_add_flag(a->face, LV_OBJ_FLAG_CLICKABLE);
@@ -2020,5 +2033,7 @@ const struct pocketos_app app_deskbuddy = {
     /* Fullscreen, like the games (DS §36): no status cluster over the face
      * or the night clock; the shell's header keeps the way back. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* Pip is the screen in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_IMMERSIVE_LANDSCAPE,
     .back = deskbuddy_back,
 };
