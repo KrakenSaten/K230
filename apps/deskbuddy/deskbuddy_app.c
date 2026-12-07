@@ -1105,8 +1105,21 @@ static void apply_layout(struct deskbuddy_app *a)
      * (88,104) and (168,104), 4/3 eye boxes apart. */
     int side = LV_MAX(16, LV_MIN(LV_MIN(w, h), 584));
     int top = (h - side) / 2;
+    int left = (w - side) / 2;
     lv_obj_set_size(a->perch.view, side, side);
-    lv_obj_set_pos(a->perch.view, (w - side) / 2, top);
+    /* Pip's scene is a disc. Under the shell's floating back corner
+     * (immersive) it moves right by exactly what keeps the disc clear of
+     * it: nothing on the reference panel, where it is centred as ever. */
+    {
+        lv_area_t fa;
+
+        lv_obj_get_coords(a->face, &fa);
+        left += pocketui_nav_circle_shift(fa.x1 + left, fa.y1 + top, side);
+        if (left + side > w) {
+            left = LV_MAX(0, w - side);
+        }
+    }
+    lv_obj_set_pos(a->perch.view, left, top);
     box = LV_MAX(8, side * 60 / DB_PERCH_SIZE);
     a->eye_box = box;
     a->char_w = 2 * box + box / 3;
@@ -1528,6 +1541,13 @@ static void build_settings(struct deskbuddy_app *a)
     pos_style_add(a->panel, POS_STYLE_SCREEN, 0);
     lv_obj_set_flex_flow(a->panel, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(a->panel, GAP, 0);
+    /* Its heading starts under the shell's back corner, not behind it. */
+    if (pocketui_nav()->corner_h > 0) {
+        lv_obj_set_style_pad_top(a->panel,
+                                 pocketui_nav()->corner_h - lv_obj_get_style_pad_top(a->root, LV_PART_MAIN) +
+                                     POCKETUI_NAV_CORNER_GAP,
+                                 0);
+    }
     list = plain(a->panel);
     lv_obj_set_width(list, LV_PCT(100));
     lv_obj_set_flex_grow(list, 1);
@@ -1594,14 +1614,15 @@ static void build(struct deskbuddy_app *a, lv_obj_t *body)
     lv_obj_set_style_pad_row(a->root, GAP, 0);
     lv_obj_set_style_pad_column(a->root, GAP, 0);
     /* Immersive (landscape, DS §68.4): the body is the display, so the root
-     * pads itself clear of the panel's corners - and starts beside the
-     * shell's back corner, because the face takes strokes and a stroke must
-     * never start under the way out. */
+     * pads itself clear of the panel's corners. The face is the ground Pip
+     * stands on and is far larger than he is: its top-left runs under the
+     * shell's back corner, where there is nothing of Pip to stroke, and a
+     * touch there is the way out's (apply_layout keeps Pip himself clear). */
     if (pocketui_nav()->corner_w > 0) {
         struct pos_insets in;
 
         pocketui_immersive_insets(&in);
-        lv_obj_set_style_pad_left(a->root, LV_MAX(in.left, pocketui_nav()->corner_w + POCKETUI_NAV_CORNER_GAP), 0);
+        lv_obj_set_style_pad_left(a->root, in.left, 0);
         lv_obj_set_style_pad_right(a->root, in.right, 0);
         lv_obj_set_style_pad_top(a->root, in.top, 0);
         lv_obj_set_style_pad_bottom(a->root, in.bottom, 0);
@@ -1609,6 +1630,7 @@ static void build(struct deskbuddy_app *a, lv_obj_t *body)
 
     a->face = plain(a->root);
     lv_obj_add_flag(a->face, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(a->face, POCKETUI_FLAG_UNDER_NAV);
     lv_obj_remove_flag(a->face, LV_OBJ_FLAG_CLICK_FOCUSABLE);
     /* A stroke is the face's own, not a scroll of what holds it. */
     lv_obj_remove_flag(a->face, LV_OBJ_FLAG_SCROLL_CHAIN);

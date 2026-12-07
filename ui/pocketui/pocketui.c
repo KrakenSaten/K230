@@ -58,6 +58,33 @@ const struct pocketui_nav *pocketui_nav(void)
     return &nav_state;
 }
 
+int32_t pocketui_nav_circle_shift(int32_t x, int32_t y, int32_t d)
+{
+    int32_t r = d / 2;
+    int32_t reach = r + POCKETUI_NAV_CORNER_GAP; /* centre to the box, at least */
+    int32_t cx = x + r;
+    int32_t cy = y + r;
+    int32_t dy;
+    int32_t need;
+
+    if (nav_state.corner_w <= 0 || nav_state.corner_h <= 0 || d <= 0) {
+        return 0;
+    }
+    /* The box is the body's top-left: the nearest point of it to a centre
+     * below its foot is on the foot, straight above or at the foot's end. */
+    dy = cy > nav_state.corner_h ? cy - nav_state.corner_h : 0;
+    if (dy >= reach) {
+        return 0;
+    }
+    /* The least horizontal distance from the box's right edge: the other
+     * side of the right triangle, rounded up. */
+    need = 0;
+    while (need * need + dy * dy < reach * reach) {
+        need++;
+    }
+    return cx - nav_state.corner_w >= need ? 0 : nav_state.corner_w + need - cx;
+}
+
 static int32_t max3(int32_t a, int32_t b, int32_t c)
 {
     int32_t m = a > b ? a : b;

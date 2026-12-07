@@ -426,7 +426,52 @@ int main(void)
         check("portrait: the top and foot step in to the corners, the sides keep the side margin",
               insets_are(in, POCKETUI_PAD, CORNER, POCKETUI_PAD, CORNER));
 
+        /* A circle beside the corner (pocketui_nav_circle_shift): the square
+         * round it may run under the corner's box while the circle keeps its
+         * 8 px from it. Radar's 520 px scope and Pip's 544 px scene at the
+         * frame's top-left on the reference panel are both clear as they
+         * stand, so neither moves. */
+        nav.corner_w = 122;
+        nav.corner_h = 72;
+        pocketui_set_nav(&nav);
+        check("a 520 px circle at (50, 12) is clear of the 122 x 72 corner and does not move",
+              pocketui_nav_circle_shift(50, 12, 520) == 0);
+        check("a 544 px circle at (136, 12) is clear too", pocketui_nav_circle_shift(136, 12, 544) == 0);
+        check("a circle far below the corner never moves", pocketui_nav_circle_shift(0, 300, 200) == 0);
+        check("a circle far to the right never moves", pocketui_nav_circle_shift(600, 0, 200) == 0);
+        {
+            /* A small circle in the very corner has to move, and by exactly
+             * enough: after the move it is clear, one pixel less is not. */
+            int32_t d = 100;
+            int32_t r = d / 2;
+            int32_t shift = pocketui_nav_circle_shift(0, 0, d);
+            int32_t reach = r + POCKETUI_NAV_CORNER_GAP;
+            int32_t dy = 0; /* its centre (y 50) is above the corner's foot (72) */
+            int32_t dx = shift + r - 122;
+
+            check("a 100 px circle in the corner moves", shift > 0);
+            check("to where it is clear by the gap", dx * dx + dy * dy >= reach * reach);
+            check("and no further", (dx - 1) * (dx - 1) + dy * dy < reach * reach);
+            check("moved, it does not move again", pocketui_nav_circle_shift(shift, 0, d) == 0);
+        }
+        {
+            /* Below the foot the distance is to the box's corner point. */
+            int32_t d = 200;
+            int32_t r = d / 2;
+            int32_t y = 20;
+            int32_t shift = pocketui_nav_circle_shift(60, y, d);
+            int32_t reach = r + POCKETUI_NAV_CORNER_GAP;
+            int32_t dy = y + r - 72;
+            int32_t dx = 60 + shift + r - 122;
+
+            check("a 200 px circle at (60, 20) moves", shift > 0);
+            check("to where its edge is the gap from the box's corner", dx * dx + dy * dy >= reach * reach);
+            check("and no further than that", (dx - 1) * (dx - 1) + dy * dy < reach * reach);
+        }
+        check("nothing to draw, nothing to move", pocketui_nav_circle_shift(0, 0, 0) == 0);
+
         pocketui_set_nav(NULL);
+        check("with no corner floating no circle moves", pocketui_nav_circle_shift(0, 0, 100) == 0);
         check("closing the app clears it", pocketui_nav()->corner_w == 0 && pocketui_nav()->corner_h == 0);
         force_area(frame, 0, 0, PANEL_W - 1, PANEL_H - 1);
         memset(&guard, 0, sizeof(guard));

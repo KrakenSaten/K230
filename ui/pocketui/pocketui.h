@@ -98,6 +98,47 @@ const struct pocketui_nav *pocketui_nav(void);
  * thing of its own that is read or touched (the slab's own foot, DS §48). */
 #define POCKETUI_NAV_CORNER_GAP 8
 
+/* A navigation overlay, said to the layout audit (pocketui_audit.h, DS
+ * §68.4) so that it is neither blind to one nor wrong about one.
+ *
+ * NAV_OVERLAY is the shell's: the control that floats over an immersive
+ * body - the back corner. It lies over the app on purpose.
+ *
+ * UNDER_NAV is an app's, on a control that is a surface larger than what it
+ * draws - a scope's square round its circle, the ground a character stands
+ * on - and whose own box runs under the overlay with nothing of it there to
+ * see or to press. Only that pair is not an overlap: a control an app marks
+ * and the overlay the shell marks. A label under the overlay is still
+ * reported, so is a control the app did not mark, so are that control's own
+ * children, and so is anything it does to any other control. An app marks a
+ * surface only when it has made sure what the surface draws is clear of the
+ * corner (pocketui_nav_circle_shift for a circle).
+ *
+ * LVGL leaves an application two flags and DeskBuddy's buttons have the
+ * first, so both marks are the second: on an object that floats (the shell's
+ * overlay is out of its parent's layout by construction) it is NAV_OVERLAY,
+ * on one that does not it is UNDER_NAV. pocketui_nav_overlay() and
+ * pocketui_under_nav() are how anything asks. */
+#define POCKETUI_FLAG_NAV LV_OBJ_FLAG_USER_2
+#define POCKETUI_FLAG_NAV_OVERLAY POCKETUI_FLAG_NAV /* with LV_OBJ_FLAG_FLOATING */
+#define POCKETUI_FLAG_UNDER_NAV POCKETUI_FLAG_NAV   /* without it */
+static inline bool pocketui_nav_overlay(const lv_obj_t *obj)
+{
+    return obj && lv_obj_has_flag(obj, POCKETUI_FLAG_NAV) && lv_obj_has_flag(obj, LV_OBJ_FLAG_FLOATING);
+}
+static inline bool pocketui_under_nav(const lv_obj_t *obj)
+{
+    return obj && lv_obj_has_flag(obj, POCKETUI_FLAG_NAV) && !lv_obj_has_flag(obj, LV_OBJ_FLAG_FLOATING);
+}
+
+/* How far right a circle must move to keep POCKETUI_NAV_CORNER_GAP clear of
+ * the back corner's box: the circle is `d` across and the square round it
+ * has its top-left at (x, y) in the body's coordinates. 0 when it is clear
+ * already, and always 0 when no corner floats. A circle's square can run
+ * under the corner while the circle itself does not; this is the exact
+ * answer, so an app moves by what is needed and not by the box's width. */
+int32_t pocketui_nav_circle_shift(int32_t x, int32_t y, int32_t d);
+
 /* The padding a frame that fills the whole display needs so that everything
  * in it is visible, spending the display's long axis and never its short
  * one. In landscape the sides step in to the corner squares (and at least

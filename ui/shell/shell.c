@@ -1773,10 +1773,11 @@ static bool app_turns_first(const struct pocketos_app *app)
  * back is in one place and goes one way (on_back). Its look is the surface
  * slab with a hairline edge (the secondary button's style), pressed as the
  * slab was. */
-static lv_obj_t *back_slab_create(lv_obj_t *parent, int32_t left, int32_t top)
+static lv_obj_t *back_slab_create(lv_obj_t *parent, int32_t left, int32_t top, bool quiet)
 {
     lv_obj_t *back = lv_button_create(parent);
     lv_obj_t *chevron;
+    lv_obj_t *face;
 
     lv_obj_remove_style_all(back);
     lv_obj_set_size(back, POCKETOS_NAV_BACK_W, 56); /* back slab, DS §7: its place in the row */
@@ -1787,7 +1788,20 @@ static lv_obj_t *back_slab_create(lv_obj_t *parent, int32_t left, int32_t top)
     pos_style_add(chevron, POS_STYLE_SYMBOL, 0);
     pos_style_add(chevron, POS_STYLE_BUTTON_GLYPH, 0);
     lv_obj_center(chevron);
-    pocketui_back_corner(back, left, top, POS_STYLE_BUTTON_SECONDARY, POS_STYLE_SLAB_PRESSED);
+    face = pocketui_back_corner(back, left, top, POS_STYLE_BUTTON_SECONDARY, POS_STYLE_SLAB_PRESSED);
+    if (quiet && face) {
+        /* Over an app that is the screen (DS §68.4) the corner is its
+         * chevron and nothing else: no slab and no hairline at rest, so the
+         * app's own picture runs into the glass's corner and unlit pixels
+         * stay unlit. The box, its place and what a tap does are the
+         * header's; the slab is still there to light under a finger, which
+         * is when it is needed. Opacity only: every colour is the role's, so
+         * it follows the theme and the display mode as the header's does. */
+        lv_obj_set_style_bg_opa(face, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_opa(face, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_bg_opa(face, LV_OPA_COVER, LV_STATE_PRESSED);
+        lv_obj_set_style_border_opa(face, LV_OPA_COVER, LV_STATE_PRESSED);
+    }
     return back;
 }
 
@@ -1861,7 +1875,7 @@ static void app_open(const struct pocketos_app *app)
             int32_t pb = lv_obj_get_style_pad_bottom(header, LV_PART_MAIN);
 
             (void)back_slab_create(header, lv_obj_get_style_pad_left(header, LV_PART_MAIN),
-                                   pt + (POCKETUI_HEADER_H - pt - pb - 56) / 2);
+                                   pt + (POCKETUI_HEADER_H - pt - pb - 56) / 2, false);
         }
     }
     if (sh.nav == POCKETOS_NAV_STANDARD) {
@@ -1921,8 +1935,10 @@ static void app_open(const struct pocketos_app *app)
         lv_obj_t *back;
 
         chrome_back_corner_box(top.left, &box);
-        back = back_slab_create(sh.app_root, box.w - POCKETOS_NAV_BACK_W, (box.h - 56) / 2);
+        back = back_slab_create(sh.app_root, box.w - POCKETOS_NAV_BACK_W, (box.h - 56) / 2, true);
         lv_obj_add_flag(back, LV_OBJ_FLAG_FLOATING);
+        /* An overlay on purpose, and said so to the layout audit. */
+        lv_obj_add_flag(back, POCKETUI_FLAG_NAV_OVERLAY);
         lv_obj_set_pos(back, box.w - POCKETOS_NAV_BACK_W, (box.h - 56) / 2);
         sh.app_corner = back;
         nav.corner_w = box.w;

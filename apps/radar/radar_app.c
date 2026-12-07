@@ -190,13 +190,14 @@ static void radar_app_layout(struct radar_app *app)
     }
     box = &app->layout_guard.area;
     app->layouts++;
-    /* Immersive (landscape, DS §68.4): the scope is a square that takes
-     * touches and stands in the frame's top-left, where the shell's back
-     * corner floats, so the frame starts beside the corner. Width is what
-     * landscape has to spare; the scope keeps the whole height. */
-    if (pocketui_nav()->corner_w > 0) {
-        in.left = LV_MAX(in.left, pocketui_nav()->corner_w + POCKETUI_NAV_CORNER_GAP);
-    }
+    /* Immersive (landscape, DS §68.4): the scope's square stands in the
+     * frame's top-left, where the shell's back corner floats, but the scope
+     * is a circle and its square's corner is empty. The frame moves right
+     * only as far as the circle itself needs to stay clear of the corner -
+     * nothing at all on the reference panel - and the scope says to the
+     * layout audit that its box runs under the overlay (radar_screens.c). */
+    in.left += pocketui_nav_circle_shift(
+        in.left, in.top, radar_scope_for_height(lv_area_get_height(box) - in.top - in.bottom));
     lv_obj_set_style_pad_left(app->frame, in.left, 0);
     lv_obj_set_style_pad_top(app->frame, in.top, 0);
     lv_obj_set_style_pad_right(app->frame, in.right, 0);

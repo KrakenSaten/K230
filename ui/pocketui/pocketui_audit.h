@@ -21,7 +21,11 @@
  *              shortened with "...", which an app may intend; reported so
  *              that it is a decision rather than an accident.
  *   overlap    two meaningful objects, neither inside the other, whose
- *              visible areas share more than a sliver.
+ *              visible areas share more than a sliver. One pair is not
+ *              one: the shell's navigation overlay over a control that an
+ *              app has marked as a surface running under it (pocketui.h,
+ *              POCKETUI_FLAG_NAV_OVERLAY and POCKETUI_FLAG_UNDER_NAV).
+ *              Text under the overlay is always reported.
  *   zero       a meaningful object with no visible width or height.
  *
  * Copyright (c) 2026 PocketOS authors.
