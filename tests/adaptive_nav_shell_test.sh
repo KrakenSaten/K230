@@ -14,8 +14,8 @@
 #      header is there exactly when the mode has one;
 #   3. every mode with the shell's corner: the box is 72 high and at least 64
 #      wide; a tap on the screen's top-left pixel, the middle of the box and
-#      its last pixel goes home; a tap one pixel past its right edge and one
-#      row under its foot does not;
+#      its last pixel goes back (home; Settings from System); a tap one pixel
+#      past its right edge and one row under its foot does not;
 #   4. INTEGRATED: the app's row starts after the corner, ends before the
 #      status cluster's reserve, and holds what the app built in it;
 #   5. IMMERSIVE: the corner floats, the body is the display, and what the
@@ -162,8 +162,16 @@ for o in portrait landscape; do
         got=$nav
         [ "$fullscreen" = 1 ] && got=fullscreen
         check "$o $a: navigated as $want (is $got)" "$([ "$got" = "$want" ] && echo 1 || echo 0)"
-        check "$o $a: its body is the $want viewport ($(viewport "$want"); is $bx $by $bw $bh)" \
-            "$([ "$(viewport "$want")" = "$bx $by $bw $bh" ] && echo 1 || echo 0)"
+        if has "$OWN_ROW" "$a"; then
+            # These three shape the body themselves, as they did before this
+            # amendment (their own tests hold how); what is held here is that
+            # the shell reserves nothing above it but the header it built.
+            check "$o $a: its body starts where the header ends ($by)" \
+                "$([ "$by" = "$([ "$want" = standard ] && echo 72 || echo 0)" ] || [ "$by" = "$([ "$want" = standard ] && echo 96 || echo 24)" ] && echo 1 || echo 0)"
+        else
+            check "$o $a: its body is the $want viewport ($(viewport "$want"); is $bx $by $bw $bh)" \
+                "$([ "$(viewport "$want")" = "$bx $by $bw $bh" ] && echo 1 || echo 0)"
+        fi
         case $want in
             standard | integrated) hdr=1 ;;
             *) hdr=0 ;;
@@ -175,14 +183,17 @@ for o in portrait landscape; do
             # 3. the shell's corner
             check "$o $a: the corner is ${cw} x ${ch}, a full touch target, floating only when immersive ($floating)" \
                 "$([ "$ch" = 72 ] && [ "$cw" -ge 64 ] && [ "$floating" = "$([ "$want" = immersive ] && echo 1 || echo 0)" ] && echo 1 || echo 0)"
+            # System is a page of Settings (DS §47): its way back is there.
+            to=home
+            [ "$a" = system ] && to=settings
             ok=0
             for xy in "0 0" "$((cw / 2)) $((ch / 2))" "$((cw - 1)) $((ch - 1))"; do
                 set -- $xy
                 tap "$1" "$2"
-                [ "$(current)" = home ] && ok=$((ok + 1))
+                [ "$(current)" = "$to" ] && ok=$((ok + 1))
                 open_app "$a"
             done
-            check "$o $a: the corner's first, middle and last pixel each go home ($ok of 3)" \
+            check "$o $a: the corner's first, middle and last pixel each go back to $to ($ok of 3)" \
                 "$([ "$ok" = 3 ] && echo 1 || echo 0)"
             ok=0
             for xy in "$cw $((ch / 2))" "$((cw / 2)) $ch"; do
