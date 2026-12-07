@@ -1,25 +1,28 @@
 /*
- * The DOORS launcher (DS §31.3): the time and the date, the apps in glass
- * panels by group (home_layout.h), and two shell actions at the foot - Lock
- * and Controls. Built once per shell run, for the orientation of that run.
+ * The DOORS launcher (DS §69, Launcher 2.0): a wall of door tiles (tile.h)
+ * under the time and the date - the four essentials as heroes, the folders
+ * and the favorites as doors (home_layout.h) - and two shell actions, Lock
+ * and Controls: at the foot in portrait, in the header row in landscape.
+ * Built once per shell run, for the orientation of that run.
  *
  * Folders (app groups, home_layout.h): an app in a folder is not on the
- * launcher's own page; its folder's cell is, and opening that shows the
- * folder's page - a way back, the folder's name and its apps in one panel.
- * A folder's page is built when it opens and deleted when it closes; one
+ * launcher's own page; its folder's tile is, and opening that shows the
+ * folder's wall - a way back, the folder's name, a count and its apps'
+ * doors. A wall is built when it opens and deleted when it closes; one
  * folder is open at most. Coming home from an app opened in a folder comes
  * back to the folder.
  *
  * Keys (DS §17.4): at home the launcher is the focused object and the
- * arrows move a focus among the cells of the page showing - the package's
- * press mark follows it once a key has been used - Enter opens the focused
- * app or folder, and Esc or Backspace goes back from a folder to the cell it
- * was opened from. The shell hands the keys to the launcher when home shows
- * and takes them away when an app or Controls covers it.
+ * arrows move a focus among the tiles of the page showing, by where they
+ * are - a frame in the theme's focus colour follows it once a key has been
+ * used - Enter opens the focused app or folder, and Esc or Backspace goes
+ * back from a folder to the tile it was opened from. The shell hands the
+ * keys to the launcher when home shows and takes them away when an app or
+ * Controls covers it.
  *
- * The background is not the launcher's: the shell draws the home
- * photograph behind the status cluster and the launcher alike (shell.c), so
- * the two read as one surface.
+ * The ground is the launcher's own, opaque, in the theme's bg (pos_styles.h
+ * POS_STYLE_LAUNCH_BG): the shell's home photograph stays behind it, for
+ * Controls, which the shell shows in the launcher's place (shell.c).
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -68,12 +71,12 @@ void home_keys_detach(void);
 
 /* ---- favorites ------------------------------------------------------------- *
  *
- * The first three cells of the launcher's page (home_layout.h, favorites).
- * An empty slot shows a dimmed empty portal with a plus; a tap on it, or a
- * long press, opens the picker. A tap on a slot holding an installed app
- * opens the app; a long press opens the picker. The picker is a page like a
- * folder's: a way back, "Favorite N", and a panel with - when the slot holds
- * something - a Clear cell first, then every installed app the other slots
+ * The first three cells of the launcher's page (home_layout.h, favorites):
+ * the wall's last row. An empty slot shows the empty door with a plus; a
+ * tap on it, or a long press, opens the picker. A tap on a slot holding an installed app
+ * opens the app; a long press opens the picker. The picker is a wall like a
+ * folder's: a way back, "Favorite N", and - when the slot holds something -
+ * a Clear tile first, then a door for every installed app the other slots
  * do not hold, each once. Choosing one sets the slot (and keeps it through
  * favorite_set) and comes back to the launcher's page, the focus on the
  * slot. The way back, Esc or Backspace leave the slot as it was.
@@ -138,11 +141,11 @@ struct home_info {
     int folders;         /* folder cells on it */
     int favorites;       /* favorite slots on it, before those cells (HOME_FAVORITES) */
     int favorites_set;   /* of them, holding an installed app now */
-    int icons_art;       /* cells drawn with their portal icon file */
-    int icons_fallback;  /* cells drawn on the empty frame or as text */
+    int icons_art;       /* cells shown with their picture (tile.h) */
+    int icons_fallback;  /* cells drawn without one: the picture missing or unusable */
     bool scrolls;
-    bool wrapped;
-    int cell_w;
+    bool wrapped;        /* always false since DS §69; kept for shell.info's readers */
+    int cell_w;          /* a door's width */
 };
 void home_info(struct home_info *out);
 

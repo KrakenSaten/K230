@@ -119,6 +119,7 @@ add_executable(pocketos-shell
     home.c
     home_layout.c
     hub.c
+    tile.c
     hub_layout.c
     shell_lock.c
     controls.c
@@ -989,8 +990,9 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/tests/home_folder_test.c
         home.c
         home_layout.c
-        hub.c
         hub_layout.c
+        hub.c
+        tile.c
         art.c
         art_format.c
         ../pocketui/pos_glyphs.c
@@ -1017,6 +1019,42 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         target_compile_definitions(home_folder_test PRIVATE LV_CONF_PATH="${CMAKE_BINARY_DIR}/lv_conf.h")
     endif()
     target_link_libraries(home_folder_test PRIVATE lvgl ${SDL2_LIBRARIES} m)
+
+    # What the launcher costs to draw (DS 69.8): a bench, run by hand, never
+    # by a test. It uses only home.h, so the same file measures the launcher
+    # of an older tree for a before and after.
+    add_executable(launcher_render_bench
+        ${REPO_DIR}/tests/launcher_render_bench.c
+        home.c
+        home_layout.c
+        hub_layout.c
+        hub.c
+        tile.c
+        art.c
+        art_format.c
+        ../pocketui/pos_glyphs.c
+        ../pocketui/pocketui.c
+        ../pocketui/pos_display.c
+        ../pocketui/pos_input.c
+        ../pocketui/pos_keyboard.c
+        ../pocketui/pos_keymap.c
+        ../pocketui/pos_theme.c
+        ../pocketui/pos_styles.c
+        ${REPO_DIR}/core/pocketlog/pocketlog.c
+        ${REPO_DIR}/core/pocketpaths.c
+        ${POCKETUI_FONT_OBJS})
+    target_include_directories(launcher_render_bench PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}/../pocketui"
+        "${REPO_DIR}/core" "${REPO_DIR}/tests")
+    target_compile_options(launcher_render_bench PRIVATE -Wall -Wextra)
+    target_compile_definitions(launcher_render_bench PRIVATE LV_LVGL_H_INCLUDE_SIMPLE
+        POCKETOS_VERSION="${POCKETOS_VERSION}" POCKETOS_BUILD_ID="${POCKETOS_BUILD_ID}"
+        POCKETOS_ART_DIR_DEFAULT="${POCKETOS_ART_SRC_DIR}")
+    if(POCKETOS_LVGL_MODE STREQUAL "source")
+        target_include_directories(launcher_render_bench PRIVATE "${LVGL_DIR}")
+        target_compile_definitions(launcher_render_bench PRIVATE LV_CONF_PATH="${CMAKE_BINARY_DIR}/lv_conf.h")
+    endif()
+    target_link_libraries(launcher_render_bench PRIVATE lvgl ${SDL2_LIBRARIES} m)
 
     # The shared responsive-layout guard every responsive app opens its layout
     # pass with (run by tests/display_geometry_shell_test.sh). DS 21.3, 22.2.

@@ -6,14 +6,17 @@
 #      apps still use (pocketui_tile_test);
 #   2. boot -> lock -> open -> home -> app -> home over shell.*: a cold start
 #      is locked, the lock draws its photograph, opening shows the launcher
-#      on the home photograph, relocking and reopening twenty times ends as
+#      on its own ground in the theme's bg (DS §69.6; the home photograph is
+#      Controls'), relocking and reopening twenty times ends as
 #      it started and holds no more art, the door sequence runs and ends,
 #      shell.open and shell.home open the device, every app opens and comes
 #      home, Controls opens and closes;
-#   3. the launcher in both orientations: every app has a cell, every cell's
-#      portal icon is drawn exactly where shell.info says, from its own art;
+#   3. the launcher in both orientations: every app has a cell, every cell
+#      is a door tile whose picture is drawn exactly where shell.info says,
+#      from its own art - a hero's for the essentials (DS §69);
 #   4. with no art installed the shell still starts, locks, opens and draws
-#      every app on a fallback, and says so in shell.info;
+#      every app as a drawn tile, and says so in shell.info; with one picture
+#      installed that place alone has its picture;
 #   5. a rotation restart keeps the lock as it was - locked stays locked and
 #      open stays open, through repeated restarts and whatever the argv says;
 #      a mark from an older build starts as a cold start; a fresh start locks
@@ -105,6 +108,58 @@ print(1 if n and ok == n else 0, ok, n)
 PY
 }
 
+# tile_art <png> <art-name> <x> <y>: how many of a door tile's pixels are
+# drawn at (x, y) in the screenshot, as "<matched> <compared>". Every third
+# pixel of the picture above its foot and inside its rounded corners: the
+# name is written on the foot and the corners are the ground's.
+tile_art() {
+    python3 - "$@" <<'PY'
+import struct, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, "docs/design/timber-art/tools")
+from pngio import read_png
+png, name, x0, y0 = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+try:
+    d = open("ui/assets/doors/%s.bin" % name, "rb").read()
+except OSError:
+    print(0, 0)
+    sys.exit(0)
+_, cf, _, w, h, _, _ = struct.unpack("<BBHHHHH", d[:12])
+W, H, rows = read_png(png)
+matched = n = 0
+for y in range(16, 150, 3):
+    for x in range(16, w - 16, 3):
+        if not (0 <= x0 + x < W and 0 <= y0 + y < H):
+            continue
+        v = struct.unpack_from("<H", d, 12 + (y * w + x) * 2)[0]
+        want = (((v >> 11) & 31) * 255 / 31, ((v >> 5) & 63) * 255 / 63, (v & 31) * 255 / 31)
+        n += 1
+        matched += all(abs(rows[y0 + y][x0 + x][k] - want[k]) <= 4 for k in range(3))
+print(matched, n, w, h)
+PY
+}
+# ground_is <png> <theme> <mode> <x0> <y0> <x1> <y1>: every sampled pixel of
+# a region is the theme's bg (docs/design/themes.json).
+ground_is() {
+    python3 - "$@" <<'PY'
+import json, sys
+sys.dont_write_bytecode = True
+sys.path.insert(0, "docs/design/timber-art/tools")
+from pngio import read_png
+png, theme, mode = sys.argv[1:4]
+x0, y0, x1, y1 = (int(v) for v in sys.argv[4:8])
+bg = json.load(open("docs/design/themes.json", encoding="utf-8"))["themes"][theme]["modes"][mode]["bg"]
+want = tuple(int(bg[i:i + 2], 16) for i in (1, 3, 5))
+W, H, rows = read_png(png)
+ok = n = 0
+for y in range(y0, y1, 5):
+    for x in range(x0, x1, 3):
+        n += 1
+        ok += all(abs(rows[y][x][k] - want[k]) <= 8 for k in range(3))   # RGB565's steps
+print(1 if n and ok == n else 0, ok, n, bg)
+PY
+}
+
 # ---- 1. unit tests built beside the shell -------------------------------------
 for t in shell_lock_test pocketui_tile_test; do
     BIN=$(dirname "$SHELL_BIN")/$t
@@ -131,10 +186,13 @@ call shell.unlock
 sleep 0.3
 check "shell.unlock opens it at once" "$([ "$(field '["lock"]["locked"]')" = false ] && echo 1 || echo 0)"
 shot "$OUT/p-home.png"
-# Sampled in the left gutter, beside the panels, where nothing of the
-# launcher is drawn in any layout it has had.
-set -- $(region_is "$OUT/p-home.png" bg-home-portrait 0 150 24 1200)
-check "the launcher lies on the home photograph ($2 of $3 sampled pixels in its left gutter)" "${1:-0}"
+# Sampled in the left gutter, beside the wall (DS §69.2: 20 px margins),
+# where nothing of the launcher is drawn: its own opaque ground, the theme's
+# bg, not the photograph the shell keeps behind it.
+set -- $(ground_is "$OUT/p-home.png" ice normal 0 150 18 1200)
+check "the launcher's wall stands on its own ground, the theme's bg $4 ($2 of $3 sampled pixels in its left gutter)" "${1:-0}"
+set -- $(region_is "$OUT/p-home.png" bg-home-portrait 0 150 18 1200)
+check "which is not the home photograph ($2 of $3 sampled pixels are the photograph's)" "$([ "${1:-1}" = 0 ] && echo 1 || echo 0)"
 held_open=$(field '["art"]["bytes_held"]')
 check "opening released the lock's photograph ($held_locked -> $held_open bytes held)" \
     "$([ -n "$held_open" ] && [ "$held_open" -lt "$held_locked" ] && echo 1 || echo 0)"
@@ -177,6 +235,9 @@ call shell.controls
 sleep 0.3
 check "shell.controls opens Controls" "$([ "$(field '["launcher"]["controls"]')" = true ] && echo 1 || echo 0)"
 shot "$OUT/p-controls.png"
+# Controls takes the launcher's place over the shell's home photograph.
+set -- $(region_is "$OUT/p-controls.png" bg-home-portrait 0 150 24 1200)
+check "Controls lies on the home photograph, as before ($2 of $3 sampled pixels in its left gutter)" "${1:-0}"
 call shell.controls show=false
 check "and show=false closes it" "$([ "$(field '["launcher"]["controls"]')" = false ] && echo 1 || echo 0)"
 call shell.controls
@@ -202,8 +263,7 @@ for c in d["launcher"]["cells"]:
     if c["y"] + c["h"] > fold:
         print("below", c["id"], c["y"])
         continue
-    # C's division truncates toward zero; a landscape cell is narrower than the icon.
-    print(c["id"], c["x"] + int((c["w"] - 96) / 2), c["y"], c["w"], c["h"])
+    print(c["id"], c["x"], c["y"], c["w"], c["h"])
 print("apps", d["launcher"]["apps"], d["launcher"]["icons_art"], d["launcher"]["icons_fallback"],
       json.dumps(d["launcher"]["scrolls"]), len(d["apps"]), d["launcher"]["home_cells"],
       d["launcher"]["home_cells"] - d["launcher"]["folder_cells"])
@@ -215,7 +275,7 @@ PY
     # (DS §31.3 keeps the right to: the layout grows rather than shortening
     # anything). The counts are the shell's own: every registered app is the
     # launcher's, and every place on its page is drawn from its art.
-    check "$o: every registered app is the launcher's, every place on its page has its portal icon from the art, none on a fallback, no scroll ($2 of $6 apps, $3 icons for $7 places, $4 fallback, scrolls $5)" \
+    check "$o: every registered app is the launcher's, every place on its page has its picture from the art, none is a drawn tile, no scroll ($2 of $6 apps, $3 pictures for $7 places, $4 drawn, scrolls $5)" \
         "$([ "$2" = "$6" ] && [ "$2" -gt 0 ] && [ "$3" = "$7" ] && [ "$4" = 0 ] && [ "$5" = false ] && echo 1 || echo 0)"
     app_cells=$8
     below=$(grep -c '^below ' "$OUT/$o-cells.txt")
@@ -223,15 +283,17 @@ PY
     while read -r id x y w h; do
         [ "$id" = apps ] && continue
         [ "$id" = below ] && continue
-        set -- $(art "$OUT/$o-launcher.png" "icon-$id" "$x" "$y")
-        if [ "${1:-0}" = "${2:--1}" ] && [ "${2:-0}" -gt 2000 ]; then
+        # The essentials are heroes (258 wide), with the hero's picture.
+        kind=tile; [ "$w" = 258 ] && kind=hero
+        set -- $(tile_art "$OUT/$o-launcher.png" "$kind-$id" "$x" "$y")
+        if [ "${1:-0}" = "${2:--1}" ] && [ "${2:-0}" -gt 2000 ] && [ "${3:-0}" = "$w" ] && [ "${4:-0}" = "$h" ]; then
             good=$((good + 1))
         else
-            echo "     $o: $id icon at ($x, $y): $1 of $2 opaque pixels match"
+            echo "     $o: $id $kind at ($x, $y): ${1:-0} of ${2:-0} pixels match, art ${3:-?} x ${4:-?} for a $w x $h cell"
         fi
-        [ "$w" -ge 64 ] && [ "$h" -ge 64 ] || echo "     $o: $id cell $w x $h is below the touch minimum"
+        [ "$h" = 220 ] && { [ "$w" = 168 ] || [ "$w" = 258 ]; } || echo "     $o: $id cell $w x $h is not a door or a hero"
     done < "$OUT/$o-cells.txt"
-    check "$o: every app's own portal icon is drawn in its cell, pixel for pixel, none below the fold ($good of $app_cells)" \
+    check "$o: every app's own picture is drawn in its tile, pixel for pixel, each tile a whole door or hero, none below the fold ($good of $app_cells)" \
         "$([ "$good" = "$app_cells" ] && [ "$below" = 0 ] && [ "$good" -ge 4 ] && echo 1 || echo 0)"
 done
 
@@ -241,7 +303,7 @@ mkdir -p "$OUT/noart"
 POCKETOS_ART_DIR="$OUT/noart" start_shell --rotation portrait
 check "with no art the shell starts, locked" "$([ "$(field '["lock"]["locked"]')" = true ] && echo 1 || echo 0)"
 check "and says it has no background" "$([ "$(field '["art"]["background"]')" = false ] && echo 1 || echo 0)"
-check "every place is on the fallback frame" \
+check "every place is a drawn tile" \
     "$([ "$(field '["launcher"]["icons_fallback"]')" = "$(field '["launcher"]["home_cells"]')" ] &&
        [ "$(field '["launcher"]["icons_art"]')" = 0 ] && echo 1 || echo 0)"
 shot "$OUT/noart-lock.png"
@@ -254,31 +316,34 @@ check "and apps still open" "$([ "$(field '["current"]')" = '"clock"' ] && echo 
 check "the missing files are logged as warnings, not faults" \
     "$(yes_if eval 'grep -q "art: .*No such file" "$POCKETOS_LOG_DIR/shell.log" && ! grep -qE " ERROR |assert" "$POCKETOS_LOG_DIR/shell.log"')"
 stop_shell
-# Only the empty frame: every app's own mask on it.
+# One picture installed - RIFT's hero - and nothing else: that tile has its
+# picture where shell.info puts it, every other place is a drawn tile on the
+# theme's surface, and all of them are still whole doors.
 fresh
-mkdir -p "$OUT/frameonly"
-cp ui/assets/doors/icon-frame.bin "$OUT/frameonly/"
-POCKETOS_ART_DIR="$OUT/frameonly" start_shell --rotation portrait --no-lock
-shot "$OUT/frameonly.png"
-python3 - "$(info)" > "$OUT/fo.txt" <<'PY'
+mkdir -p "$OUT/oneart"
+cp ui/assets/doors/hero-rift.bin "$OUT/oneart/"
+POCKETOS_ART_DIR="$OUT/oneart" start_shell --rotation portrait --no-lock
+shot "$OUT/oneart.png"
+python3 - "$(info)" > "$OUT/one.txt" <<'PY'
 import json, sys
 d = json.loads(sys.argv[1])
-for c in d["launcher"]["cells"]:
-    if c["y"] + c["h"] > d["display"]["height"]:
-        print("below", c["id"], c["y"])
-        continue
-    print(c["id"], c["x"] + int((c["w"] - 96) / 2), c["y"])
+l = d["launcher"]
+for c in l["cells"]:
+    print(c["id"], c["x"], c["y"], c["w"], c["h"])
+print("counts", l["icons_art"], l["icons_fallback"], l["home_cells"])
 PY
-below=$(grep -c '^below ' "$OUT/fo.txt")
-good=0
-while read -r id x y; do
-    [ "$id" = below ] && continue
-    set -- $(art "$OUT/frameonly.png" icon-frame "$x" "$y")
-    # The frame's opaque pixels, less the few the app's mask covers.
-    [ "${2:-0}" -gt 2000 ] && [ $(( ${2:-0} - ${1:-0} )) -lt 400 ] && good=$((good + 1))
-done < "$OUT/fo.txt"
-check "with only the empty frame installed, every app's cell is drawn on it ($good, $below below the fold)" \
-    "$([ "$good" = "$(wc -l < "$OUT/fo.txt")" ] && [ "$below" = 0 ] && [ "$good" -ge 4 ] && echo 1 || echo 0)"
+set -- $(grep '^counts' "$OUT/one.txt")
+check "with one picture installed, one place has its picture and the other six are drawn ($2 pictured, $3 drawn of $4)" \
+    "$([ "$2" = 1 ] && [ "$3" = 6 ] && [ "$4" = 7 ] && echo 1 || echo 0)"
+set -- $(grep '^rift ' "$OUT/one.txt")
+set -- $(tile_art "$OUT/oneart.png" hero-rift "$2" "$3")
+check "RIFT's hero is drawn in its tile ($1 of $2 pixels)" "$([ "${1:-0}" = "${2:--1}" ] && [ "${2:-0}" -gt 2000 ] && echo 1 || echo 0)"
+set -- $(grep '^terminal ' "$OUT/one.txt")
+set -- $(tile_art "$OUT/oneart.png" hero-rift "$2" "$3")
+check "and Terminal's tile beside it is not RIFT's picture: a drawn tile, the same size ($1 of $2 pixels)" \
+    "$([ "${1:-0}" -lt 200 ] && grep -q '^terminal [0-9]* [0-9]* 258 220$' "$OUT/one.txt" && echo 1 || echo 0)"
+"$POS" app start terminal >/dev/null 2>&1; sleep 0.3
+check "a drawn tile's app opens" "$([ "$(field '["current"]')" = '"terminal"' ] && echo 1 || echo 0)"
 stop_shell
 
 # ---- 5. restarts ------------------------------------------------------------------

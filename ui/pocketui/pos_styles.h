@@ -138,11 +138,34 @@ enum pos_style_role {
     POS_STYLE_SECTION_HEADING,
     POS_STYLE_NAV_SELECTED,
     POS_STYLE_NAV_LABEL_SELECTED,
-    POS_STYLE_ENV_LEGACY_ICON,
-    POS_STYLE_ENV_TILE,
-    POS_STYLE_ENV_TILE_SELECTED,
-    POS_STYLE_ENV_TILE_FOCUS,
-    POS_STYLE_ENV_TILE_SYMBOL,
+    /* Launcher 2.0 (DS §69): the door wall. Unlike the environment and
+     * the Games Hub, the launcher's own surfaces are the theme's - ground,
+     * text, captions, buttons and the focus frame come from its tokens and
+     * follow a live theme or mode change - while a tile's picture is the
+     * app's and is the same in every theme (Night dims it, as it dims the
+     * hub's posters). Text over a picture is a fixed light ink. */
+    POS_STYLE_LAUNCH_BG,           /* the wall's ground: the theme's bg, opaque */
+    POS_STYLE_LAUNCH_CLOCK,        /* 64 px clock digits, text_primary */
+    POS_STYLE_LAUNCH_CLOCK_COMPACT, /* sans 40 semibold (landscape header) */
+    POS_STYLE_LAUNCH_DATE,         /* env-label, text_secondary */
+    POS_STYLE_LAUNCH_CAPTION,      /* meta (mono), text_secondary, +2 px tracking: FAVORITES, 9 APPS */
+    POS_STYLE_LAUNCH_TITLE,        /* sans 48 semibold: a folder wall's name */
+    POS_STYLE_LAUNCH_TITLE_COMPACT, /* sans 28 semibold (landscape) */
+    POS_STYLE_LAUNCH_TEXT,         /* env-label, text_primary: Lock, Controls */
+    POS_STYLE_LAUNCH_GLYPH,        /* an A8 glyph in the same colour */
+    POS_STYLE_LAUNCH_BUTTON,       /* surface, hairline, radius 14 */
+    POS_STYLE_LAUNCH_BUTTON_PRESSED, /* surface_raised */
+    POS_STYLE_LAUNCH_BACK,         /* the back corner: surface, hairline */
+    POS_STYLE_LAUNCH_BACK_PRESSED,
+    POS_STYLE_TILE,                /* a door tile's own body: surface, radius 14 (shows when it has no picture) */
+    POS_STYLE_TILE_FRAME,          /* held or focused: a 3 px frame inside the tile, drawn over the picture */
+    POS_STYLE_TILE_ART,            /* the picture: dimmed in Night */
+    POS_STYLE_TILE_ART_PRESSED,    /* the picture, lit, while held */
+    POS_STYLE_TILE_NAME_20,        /* sans 20 semibold, ink over the picture */
+    POS_STYLE_TILE_NAME_24,        /* sans 24 semibold */
+    POS_STYLE_TILE_NAME_28,        /* sans 28 semibold */
+    POS_STYLE_TILE_COUNT,          /* mono 16 medium, secondary ink: a folder's size */
+    POS_STYLE_TILE_SYMBOL,         /* the drawn stand-in for a missing picture: a mask or symbol, text_secondary */
     /* The Games Hub (DS §60): a shell-owned, art-led screen with one fixed
      * palette of its own, the same in every theme (Neon included), as the
      * environment's is. The display mode still applies: Night dims the art
@@ -241,9 +264,15 @@ lv_color_t pos_packet_hue(enum pos_packet_kind kind);
 /* A colour-only text style in that hue, to add over a role that brings the
  * font (a caption, a row title). */
 lv_style_t *pos_style_identity(unsigned index);
-/* A launcher tile's colour by app family (enum pos_env_hue), to add over
- * POS_STYLE_ENV_TILE. Empty in every theme but Neon. */
-lv_style_t *pos_style_env_tile_family(enum pos_env_hue hue);
+/* A door tile's edge by app family (enum pos_env_hue), to add over
+ * POS_STYLE_TILE: Neon's 2 px family-coloured rim inside the tile (DS §58.4,
+ * §69.6). Empty in every other theme. */
+lv_style_t *pos_style_tile_family(enum pos_env_hue hue);
+/* The launcher's ground as the theme and display mode give it now, for the
+ * draw callback that rounds a tile's corners against it. */
+lv_color_t pos_launch_ground(void);
+/* The radius of a door tile's corners. */
+#define POS_TILE_RADIUS 14
 
 /* Scan colours: a QR code (or any code a phone camera reads) is pure black
  * modules on pure white, whatever the theme or display mode - a dark theme's
