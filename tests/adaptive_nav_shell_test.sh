@@ -235,10 +235,12 @@ for z in small medium large; do
         n=$((n + 1))
         co=$(audit_co)
         if [ "$co" = "0 0" ]; then ok=$((ok + 1)); else echo "# landscape $z $a audit clipped/overlap: $co"; fi
-        tap 0 0
-        [ "$(current)" = home ] || { echo "# landscape $z $a: the corner did not go home"; ok=$((ok - 1)); call shell.home; sleep 0.2; }
+        # The shell's corner; Video's own slab in its own top row (DS 68.7),
+        # which starts one gap under the top edge at the corner's inset.
+        if has "$OWN_ROW" "$a"; then tap 86 44; else tap 0 0; fi
+        [ "$(current)" = home ] || { echo "# landscape $z $a: the way back did not go home"; ok=$((ok - 1)); call shell.home; sleep 0.2; }
     done
-    check "landscape $z: the audit is clean and the corner goes home on every moved app ($ok of $n)" \
+    check "landscape $z: the audit is clean and the way back goes home on every moved app ($ok of $n)" \
         "$([ "$n" -gt 0 ] && [ "$ok" = "$n" ] && echo 1 || echo 0)"
     stop_shell
 done

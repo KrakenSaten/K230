@@ -211,3 +211,9 @@ internal link that is in view ("Earth's energy budget") in place of "greenhouse
 gases", which needs scrolling. The owner asked for the install to stay; the
 rollback is `/root/rollback-library-7474d752/RESTORE.sh` on the unit
 (docs/validation/UNIT_B_LIBRARY.md).
+
+## Navigation in landscape (DS §68, proposed)
+
+Library is Browser's screen, so it has Browser's navigation: in landscape the search bar is
+built in the header row, beside the shell's back corner, and the article has the row it took.
+Portrait keeps the shell's header. Simulator only (a `-DPOCKETOS_WITH_LIBRARY=ON` build).

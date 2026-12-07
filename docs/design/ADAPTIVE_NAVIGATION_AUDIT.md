@@ -30,7 +30,8 @@ in all of them:
 - **INTEGRATED** (landscape): the header row carries the back corner and the
   app's own toolbar or tabs, built by the app in `pocketui_nav()->slot`.
 - **IMMERSIVE** (landscape, or both): no header row, no body padding; the
-  back corner floats over the body's top-left.
+  back corner floats over the body's top-left, drawn as its chevron alone at
+  rest and as the whole slab while pressed (DS §68.4).
 
 No new framework: the same `header` field, the same resolver file as the
 status chrome, the same back slab built by one function for both places.
@@ -57,17 +58,17 @@ otherwise. "STANDARD" is the shell's 72 px header.
 
 | App | Previous navigation | Portrait | Landscape | Changes | Usable viewport, landscape | Validation (host) |
 | --- | --- | --- | --- | --- | --- | --- |
-| Radar | STANDARD | STANDARD | **IMMERSIVE** | declaration; frame starts beside the corner | body 1192 × 452 → 1232 × 568; scope 442 → 520 px (+38 % area; 520 is its frame-cost cap, DS §29 H1) | nav test, audit clean S/M/L, `radar_app_test`, `radar_shell_test`, `radar_lint`, captures |
+| Radar | STANDARD | STANDARD | **IMMERSIVE** | declaration; the scope's square is marked as a surface under the corner, its circle checked clear (no displacement) | body 1192 × 452 → 1232 × 568; scope 442 → 520 px (+38 % area; 520 is its frame-cost cap, DS §29 H1); side column 590 px | nav test, audit clean S/M/L, `radar_app_test`, `radar_shell_test`, `radar_lint`, captures |
 | Fleet | STANDARD, back one level in app | STANDARD | **IMMERSIVE** | declaration; frame starts under the corner (the board and its two 280 px columns need the full width); status line in the band beside the corner | board rows 40 → 44 px (+10 %); side panels 434 → 474 px tall | nav test, audit clean S/M/L, `fleet_app_test`, `fleet_shell_test`, `fleet_lint`, captures (start, battle) |
 | 2048 | STANDARD | STANDARD | **IMMERSIVE** | declaration; root pads itself, board beside the corner | tiles 100 → 121 px; board +46 % area | nav test, audit clean S/M/L, `g2048_app_test`, `g2048_shell_test`, captures |
-| DeskBuddy | STANDARD | STANDARD | **IMMERSIVE** | declaration; root pads itself, face beside the corner | Pip's scene 452 → 544 px (+45 % area); settings list one row taller | nav test, audit clean S/M/L, `deskbuddy_app_test`, `deskbuddy_shell_test`, captures (Pip, settings) |
+| DeskBuddy | STANDARD | STANDARD | **IMMERSIVE** | declaration; root pads itself; the face is marked as a surface under the corner, Pip's disc checked clear (no displacement) | Pip's scene 452 → 544 px (+45 % area), centred; settings list one row taller | nav test, audit clean S/M/L, `deskbuddy_app_test`, `deskbuddy_shell_test`, captures (Pip, settings) |
 | RetroAmp | STANDARD; own bar in its picture view (`set_fullscreen`) | STANDARD | **IMMERSIVE**; picture view unchanged | declaration; name strip beside the corner, display under it | skin 1192 × 452 → 1232 × 568; visualiser and playlist 436 → 528 px tall | nav test, audit clean S/M/L, `mp3_shell_test` (runs `mp3_app_test`), captures |
 | Clock | STANDARD | STANDARD | **INTEGRATED** | declaration; tab row built in the header slot; hidden with the main screen | face and panes 368 → 460 px tall (+25 %) | nav test, audit clean S/M/L, `clock_app_test`, `clock_shell_test`, captures |
 | Browser | STANDARD | STANDARD | **INTEGRATED** | declaration; address bar built in the header slot | page 353 → 433 px tall (+23 %) | nav test, audit clean S/M/L, `browser_shell_test`, captures |
 | Zabbix | STANDARD | STANDARD | **INTEGRATED** | declaration; tab strip built in the header slot | pages 72 px taller | nav test, audit clean S/M/L, `zabbix_shell_test`, captures |
 | RIFT | STANDARD portrait; own top row with its own back slab in landscape | STANDARD | app's own row | none | already optimized (DS §37.2, §51) | nav test, identical |
 | PacketShark | as RIFT | STANDARD | app's own row | none | already optimized (DS §59; its back reach was fixed on the unit) | nav test, identical |
-| Video | as RIFT | STANDARD | app's own row | none | player already fills the display; see findings | nav test, identical |
+| Video | as RIFT | STANDARD | app's own row | the list's title row laid out as a bar along the top edge | list 50 px taller (title row at 12 px, was 62); player and picture size unchanged | nav test, audit clean S/M/L, `video_layout_test` (player rects byte-identical), `video_shell_test`, captures |
 | Solitaire | whole body, own chevron (`ui/cards`) | fullscreen | fullscreen | none | already the display | nav test, identical |
 | Blackjack | as Solitaire | fullscreen | fullscreen | none | already the display | nav test, identical |
 | Poker | as Solitaire; portrait only | fullscreen | (portrait only) | none | already the display | nav test (portrait), identical |
@@ -87,7 +88,7 @@ otherwise. "STANDARD" is the shell's 72 px header.
 | Camera | STANDARD | STANDARD | STANDARD | none | deferred, see below | nav test, identical |
 | Vision | STANDARD | STANDARD | STANDARD | none | deferred, see below | nav test, identical |
 | Photo | STANDARD | STANDARD | STANDARD | none | deferred, see below | nav test, identical |
-| Library | STANDARD | STANDARD | STANDARD | none | not in the default build; shares Browser's code and can take its declaration when it is built | not rendered |
+| Library | STANDARD | STANDARD | **INTEGRATED** | declaration only: it is Browser's screen (`browser_app_create` with `library` set), so its search bar is built in the header slot by the same lines | page 80 px taller, as Browser's | not in the default build; built with `-DPOCKETOS_WITH_LIBRARY=ON` for the nav test and a capture |
 
 Portrait: no app changed. The header is 72 of 1232 px there, every portrait
 layout was accepted on the unit with it, and the captures are identical.
@@ -116,22 +117,50 @@ layout was accepted on the unit with it, and the captures are identical.
   and for that reason were not touched: the preview's size is the size of
   the picture the camera helper sends, and what that costs on the K230 cannot
   be measured in the simulator. Next candidates, with a unit.
-- **RIFT, PacketShark, Video** - already draw their own top row in landscape,
-  accepted on the unit with their own back slabs.
+- **RIFT, PacketShark** - already draw their own top row in landscape,
+  accepted on the unit with their own back slabs. Video does too; only its
+  list's row moved (below).
 - **The card tables, Rotor Terror, Relay Nine** - already the whole display
   with their own way out, by design of each game.
 - **Timber, Poker** - portrait only.
 
+## Refinements after the first review round
+
+1. **The floating corner** was the header's slab. It is now its chevron
+   alone at rest and the whole slab while pressed (DS §68.4): one shared
+   implementation, same box, same touch target, same semantics.
+2. **Radar and DeskBuddy were displaced 80 px** to the right in the first
+   round, to keep their touch areas' *bounding boxes* out of the corner's
+   box. That was not necessary. Radar's scope is a circle and Pip's scene is
+   a disc; the corner of the square round each is empty, and the circle
+   itself clears the corner by more than the 8 px gap where it stands
+   (`pocketui_nav_circle_shift()` returns 0 for both on this panel, and is
+   the exact move on any other). The layout audit was not loosened: it
+   gained the notion of a navigation overlay, excused only against a control
+   the app marks as a surface running under it, and still reports text, an
+   unmarked control, a marked control's children, and any overlap between
+   two controls of the app.
+3. **Video's list in landscape** started 62 px down: its frame is the whole
+   display and took the 50 px corner squares off its top, the rule for a
+   box. Its title row is now a bar along the top edge, as RIFT's and
+   PacketShark's always were. Only the list's four rectangles change; the
+   player's - and so the size of the picture the helper sends - are byte for
+   byte what they were (`tests/video_layout_test.c`).
+4. **Library** was audited in source: `apps/library/library_app.c` is a
+   table of strings and a call to Browser's `browser_app_create`; there is
+   no layout of its own. It takes Browser's declaration.
+5. **Clock** was checked for IMMERSIVE and stays INTEGRATED: with its tabs
+   on screen an immersive Clock gives the face the same 460 px in a narrower
+   frame and loses the status cluster; hiding the tabs is a new feature and
+   a hidden control (DS §68.6, §68.10).
+
 ## Findings left open
 
-1. **Video's list in landscape** starts 62 px down: its full-display frame
-   takes the 50 px corner squares off its top (the rule for a box in a
-   column, DS §22.2). The same content would start at 12 px under the
-   immersive rule. Left as it is because Video's layout was accepted with
-   its player on the unit; it is the first candidate for INTEGRATED.
-2. **Notes' empty-list glyph** draws as a missing-glyph box in the simulator
+1. **Notes' empty-list glyph** draws as a missing-glyph box in the simulator
    on master as well. Not navigation; noted only because the captures show it.
-3. **Files in landscape** is a candidate for INTEGRATED (above).
+2. **Files in landscape** is a candidate for INTEGRATED (above): a layout
+   change of its own, not a correction.
+3. **Camera, Vision, Photo and Video's player**: need a unit (above).
 
 ## Hardware validation still required
 
