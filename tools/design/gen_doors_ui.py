@@ -3,12 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Generate the DOORS shell's runtime art from the approved visual package.
 
-    gen_doors_ui.py [--check] [--only backgrounds|icons|glyphs|hub] [--compare]
+    gen_doors_ui.py [--check] [--only backgrounds|tiles|glyphs|hub] [--compare]
 
 Sources (never shipped): docs/design/brand/doors-visual-pack-v1 (the B
-package: backgrounds, portal icon masters, system glyphs), the Doors icon
-masters in docs/design/brand/doors-threshold and doors-icon-extension, and
-the first-party app icons in docs/design/doors-app-icons.
+package: backgrounds, system glyphs), the launcher's tile art in
+docs/design/launcher/art and the Games Hub's in docs/design/games-hub/art.
 
 Outputs, all committed so a build needs neither this script nor the sources:
 
@@ -20,13 +19,14 @@ Outputs, all committed so a build needs neither this script nor the sources:
       static scrims of the package's ui-layers are baked in (they are
       decoration, not state), and the result is Floyd-Steinberg dithered to
       565 so the dark gradients do not band on the AMOLED.
-  ui/assets/doors/icon-<app>.bin, icon-frame.bin
-      the B portal icon for every launcher app, ICON_PX square, RGB565A8.
-      Drawn from vector: the package's portal frame (its app-icon SVG, less
-      the glyph) with the app's glyph in its colour. Apps the package has a
-      glyph for use it; the others use their Doors icon from the earlier
-      packages, redrawn in the B line weight. icon-frame.bin is the empty
-      portal the shell puts an app's own mask on when it has no icon here.
+  ui/assets/doors/tile-<id>.bin, hero-<id>.bin
+      the launcher's door tiles (DS §69): one 168 x 220 tile for every app,
+      for each folder and for an empty favorite, and a 258 x 220 hero for the
+      four essentials. RGB565, dithered as the backgrounds are, square
+      cornered: the shell rounds them against the theme's ground. Made from
+      the PNGs in docs/design/launcher/art, which
+      tools/design/gen_launcher_art.py draws. They replace the 96 px portal
+      icons of DS §31.3, whose sources stay in the packages.
   ui/assets/doors/hub-<game>-<orientation>.bin
       the Games Hub's posters (DS §60): nine games and the lobby, each at
       its tile's size in each orientation, RGB565 as the backgrounds are and
@@ -42,9 +42,9 @@ Outputs, all committed so a build needs neither this script nor the sources:
       reason for a missing lock or power symbol.
 
 --check regenerates into memory and compares with what is committed.
---compare prints how far the drawn portal icons and 32 px glyphs are from
+--compare prints how far a drawn portal icon and the 32 px glyphs are from
 the package's own PNG exports of the same art (a check of the renderer, not
-of the art). docs/design/doors-glyphs holds the glyphs the package lacks.
+of the art; the portal icons themselves are no longer shipped). docs/design/doors-glyphs holds the glyphs the package lacks.
 Standard library only.
 """
 import hashlib
@@ -61,9 +61,6 @@ from pngstrict import read_png  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 PACK = "docs/design/brand/doors-visual-pack-v1"
-THRESHOLD = "docs/design/brand/doors-threshold/icons/svg/"
-EXTENSION = "docs/design/brand/doors-icon-extension/svg/"
-FIRST_PARTY = "docs/design/doors-app-icons/svg/"
 OUT = "ui/assets/doors"
 
 ICON_PX = 96
@@ -76,52 +73,16 @@ GLYPH_WEIGHT = 1.35
 ACCENT_OPA = 0.6
 LV_MAGIC, CF_RGB565, CF_RGB565A8, CF_A8 = 0x19, 0x12, 0x14, 0x0E
 
-# The package's colours (b_ui_layout.json) and one per launcher app. The
-# shell's registry (ui/shell/home.c) carries the same colour for the focus
-# mark; tests/doors_ui_assets_test.sh checks the two agree.
+# The package's colours (b_ui_layout.json). The shell's environment hues
+# (ui/pocketui/pos_styles.c env_hues) are these; tests/doors_ui_assets_test.sh
+# checks the two agree.
 PALETTE = {"radio": "#b5cfa5", "mesh": "#a6c4da", "network": "#9fbdd5", "tools": "#dcb387",
            "ai": "#b9afd4", "games": "#dfad85", "settings": "#d5d7d5", "files": "#d7b78a",
            "apps": "#e5e2d4"}
 B_GLYPH = PACK + "/source/system-icons/svg/"
-# app id: (glyph source, palette colour)
-APP_ICONS = {
-    "rift": (B_GLYPH + "mesh.svg", "mesh"),
-    "radio": (B_GLYPH + "radio.svg", "radio"),
-    "wave": (EXTENSION + "wave.svg", "network"),
-    "notes": (THRESHOLD + "notes.svg", "files"),
-    "calendar": (THRESHOLD + "calendar.svg", "tools"),
-    "clock": (THRESHOLD + "clock.svg", "ai"),
-    "calculator": (THRESHOLD + "calculator.svg", "apps"),
-    "fleet": (THRESHOLD + "fleet.svg", "games"),
-    "radar": (THRESHOLD + "radar.svg", "radio"),
-    "timber": (THRESHOLD + "timber.svg", "files"),
-    "settings": (B_GLYPH + "settings.svg", "settings"),
-    "system": (THRESHOLD + "system.svg", "apps"),
-    "files": (B_GLYPH + "files.svg", "files"),
-    "camera": (EXTENSION + "camera.svg", "tools"),
-    "recorder": (EXTENSION + "recorder.svg", "tools"),
-    "zabbix": (FIRST_PARTY + "zabbix.svg", "tools"),
-    "browser": (FIRST_PARTY + "browser.svg", "network"),
-    "vision": (FIRST_PARTY + "vision.svg", "ai"),
-    "mp3": (FIRST_PARTY + "mp3.svg", "apps"),
-    "video": (FIRST_PARTY + "video.svg", "tools"),
-    # Not an app: the GAMES folder's cell (ui/shell/home_layout.h, folders).
-    "games": (FIRST_PARTY + "games.svg", "games"),
-    # Nor this: the UTILITIES folder's cell, a toolbox.
-    "utilities": (FIRST_PARTY + "utilities.svg", "tools"),
-    # Nor this: the APPS folder's cell (DS §47), the package's own Apps
-    # category glyph in the Apps colour (DS §31.2 reuses its glyphs and hues).
-    "apps": (B_GLYPH + "apps.svg", "apps"),
-    "solitaire": (FIRST_PARTY + "solitaire.svg", "games"),
-    "blackjack": (FIRST_PARTY + "blackjack.svg", "games"),
-    "2048": (FIRST_PARTY + "2048.svg", "games"),
-    "poker": (FIRST_PARTY + "poker.svg", "games"),
-    "rotorterror": (FIRST_PARTY + "rotorterror.svg", "games"),
-    "deskbuddy": (FIRST_PARTY + "deskbuddy.svg", "ai"),
-    "terminal": (FIRST_PARTY + "terminal.svg", "tools"),
-    "packetshark": (FIRST_PARTY + "packetshark.svg", "network"),
-    "photo": (EXTENSION + "gallery.svg", "files"),
-}
+# The launcher's door tiles (ui/shell/tile.h): every tile-*.png and hero-*.png
+# tools/design/gen_launcher_art.py has drawn.
+TILE_ART = "docs/design/launcher/art"
 # The system glyphs the shell uses, from the package's 32 px exports.
 GLYPHS = ["lock", "power", "wifi", "radio", "sun", "display", "info", "settings", "apps",
           "network", "mesh", "sound"]
@@ -240,19 +201,6 @@ def portal(px, colour_hex, glyph=None):
         sp, w = glyph
         c.stroke(P(sp), w * GLYPH_WEIGHT * k, sr.solid(col))
     return c.rgba()
-
-
-def rgb565(r, g, b):
-    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
-
-
-def icon_bin(rgba, px):
-    colour = bytearray()
-    alpha = bytearray()
-    for r, g, b, a in rgba:
-        colour += struct.pack("<H", rgb565(r, g, b) if a else 0)
-        alpha.append(a)
-    return lv_header(CF_RGB565A8, px, px, px * 2) + bytes(colour) + bytes(alpha)
 
 
 # ---- backgrounds -----------------------------------------------------------
@@ -383,14 +331,13 @@ def build(only=None):
     """{relative path: bytes}, and the manifest rows."""
     files = {}
     rows = []
-    if only in (None, "icons"):
-        frame = portal(ICON_PX, PALETTE["apps"])
-        files[OUT + "/icon-frame.bin"] = icon_bin(frame, ICON_PX)
-        rows.append((OUT + "/icon-frame.bin", PACK + "/source/app-icons/svg/apps.svg (frame only)"))
-        for app, (src, colour) in sorted(APP_ICONS.items()):
-            rgba = portal(ICON_PX, PALETTE[colour], glyph_in_portal(src))
-            name = OUT + "/icon-%s.bin" % app
-            files[name] = icon_bin(rgba, ICON_PX)
+    if only in (None, "tiles"):
+        for png in sorted((ROOT / TILE_ART).glob("*.png")):
+            if not png.name.startswith(("tile-", "hero-")):
+                continue
+            src = "%s/%s" % (TILE_ART, png.name)
+            name = "%s/%s.bin" % (OUT, png.stem)
+            files[name] = background_bin(src, [])
             rows.append((name, src))
     if only in (None, "backgrounds"):
         for (screen, orient), scrims in sorted(BACKGROUNDS.items()):

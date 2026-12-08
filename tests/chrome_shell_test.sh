@@ -279,12 +279,16 @@ k, cells = i["chrome"]["cluster"], i["launcher"]["cells"]
 t, d = i["launcher"].get("time"), i["launcher"].get("date")
 W = i["display"]["width"]
 clear = lambda a: a["x"] + a["w"] <= k["x"] or a["y"] >= k["y"] + k["h"] or a["y"] + a["h"] <= k["y"]
-centred = lambda a: abs(a["x"] - (W - a["x"] - a["w"])) <= 1
+# DS §69.2: the time and the date at the wall's left, and (DS §21.1) clear
+# of the square the top-left corner may cut: 30 px in portrait, 50 in landscape.
+corner = 50 if W > i["display"]["height"] else 30
+at_left = lambda a: corner <= a["x"] < W // 3
 print(("ok   " if not k["clock"] else "FAIL ") + "home: the cluster holds no clock (the launcher shows the time large)")
 print(("ok   " if t and d and clear(t) and clear(d) else "FAIL ")
       + "home: the time and the date keep clear of the cluster (%s, %s)" % (t, d))
 print(("ok   " if all(clear(c) for c in cells) else "FAIL ") + "home: no launcher cell lies under the cluster")
-print(("ok   " if t and d and centred(t) and centred(d) else "FAIL ") + "home: the time and the date stay centred")
+print(("ok   " if t and d and at_left(t) and at_left(d) and d["x"] >= t["x"] else "FAIL ")
+      + "home: the time and the date start at the wall's left, clear of the top-left corner's square")
 PY
     n=0
     for id in $APPS; do

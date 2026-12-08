@@ -92,7 +92,8 @@ static void test_committed(const char *dir)
     int files = 0;
     int bad = 0;
     int bg = 0;
-    int icons = 0;
+    int tiles = 0;
+    int heroes = 0;
     int hub = 0;
 
     check("the art directory opens", d != NULL);
@@ -130,10 +131,18 @@ static void test_committed(const char *dir)
                 printf("FAIL %s: not an opaque full-screen %s background\n", e->d_name, land ? "landscape" : "portrait");
                 bad++;
             }
-        } else if (strncmp(name, "icon-", 5) == 0) {
-            icons++;
-            if (h.cf != ART_CF_RGB565A8 || h.w != 96 || h.h != 96) {
-                printf("FAIL %s: not a 96 px RGB565A8 icon\n", e->d_name);
+        } else if (strncmp(name, "tile-", 5) == 0 || strncmp(name, "hero-", 5) == 0) {
+            /* The launcher's door tiles (DS §69, ui/shell/tile.h): opaque,
+             * exactly a door's or a hero's size. */
+            int hero = name[0] == 'h';
+
+            if (hero) {
+                heroes++;
+            } else {
+                tiles++;
+            }
+            if (h.cf != ART_CF_RGB565 || h.w != (hero ? 258 : 168) || h.h != 220) {
+                printf("FAIL %s: not an opaque %d x 220 %s\n", e->d_name, hero ? 258 : 168, hero ? "hero" : "door tile");
                 bad++;
             }
         } else if (strncmp(name, "hub-", 4) == 0) {
@@ -150,12 +159,14 @@ static void test_committed(const char *dir)
     closedir(d);
     check("every committed art file is one the shell accepts, at its size", bad == 0);
     check("six backgrounds: lock, open, home in both orientations", bg == 6);
-    /* Terminal made twenty-five apps (its icon came without this count, so
-     * master read 28 here), Photo twenty-six, Poker twenty-seven, RotorTerror twenty-eight; the
-     * Apps folder (DS §47) is a third folder cell. */
-    check("thirty-three icons: twenty-nine apps, the Games, Utilities and Apps folders and the empty frame", icons == 33);
+    /* A door for each of the thirty-one apps the shell can register (the
+     * twenty-eight of every build, Zabbix, PacketShark and Library), for the
+     * three folders and for an empty favorite; a hero for the four
+     * essentials. tests/doors_ui_assets_test.sh holds them to the registry. */
+    check("thirty-five door tiles: thirty-one apps, three folders and the empty favorite", tiles == 35);
+    check("four heroes: Terminal, RIFT, Browser and Settings", heroes == 4);
     check("twenty Games Hub posters: nine games and the lobby in both orientations", hub == 20);
-    check("nothing else is in the directory as art", files == bg + icons + hub);
+    check("nothing else is in the directory as art", files == bg + tiles + heroes + hub);
 }
 
 int main(int argc, char **argv)

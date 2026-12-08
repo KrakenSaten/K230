@@ -7062,3 +7062,477 @@ landscape with the keyboard base and in forced landscape without it:
 4. **A full-screen desk-clock state** for Clock - the face alone, the tabs
    back on a tap - is not built: it is a new feature and a hidden control,
    and Clock's INTEGRATED face is already 460 px tall. Say if it is wanted.
+
+## 69. Amendment AZ — Launcher 2.0: the door wall [PROPOSED — direction approved, gate open]
+
+**Proposed 2026-12-07** on branch `claude/doors-launcher-redesign-2c4120`.
+Not accepted, not merged, not on a unit: the owner's review of the rendered
+launcher is the acceptance, and the gate of 69.11 has not been run. The
+number 68 is left for the adaptive-navigation amendment of PR 221, which is
+also proposed and not merged; the two do not depend on each other.
+
+**Creative direction approved by the owner 2026-12-08.** After a study of
+two alternatives that brought the home photograph back onto the launcher
+(§69.13), the owner chose the launcher of §69.2-§69.6 as it stands: the wall
+on its own ground. The visual direction is closed. What is still open is the
+gate of §69.11 - nothing here has been on a unit - and the engineering
+review of the pull request; the amendment becomes ACCEPTED when the gate has
+been run.
+
+The launcher of §31.3, §39, §42 and §47 - 96 px portal icons in glass panels
+over the home photograph - is redrawn as a wall of **door tiles**: every
+place is a picture 220 px tall with the app's name on its foot. The direction
+is "Door Wall", the first of the three studied in
+[launcher/README.md](launcher/README.md); what is built is shown by the
+captures in [launcher/captures/](launcher/captures/).
+
+It changes how the launcher is drawn and laid out, and nothing about what it
+holds:
+
+- **Unchanged:** the ten places and what they are (§47.1: three favorites,
+  Terminal, RIFT, Browser, Settings, the Apps, Utilities and Games folders);
+  what each folder holds and in what order (§47.2); System as Settings' page
+  (§47.3); favorites as app ids in settings.conf, the picker, long press and
+  E (§42); the keys' meaning (§17.4, §39.5); the Games Hub and when it stands
+  for the Games folder (§60); Controls, the lock and its photographs (§31.4,
+  §31.5); the status cluster (§36); the back corner (§48); the registry,
+  every app id, `shell.info`, `shell.folder`, `shell.favorite`, the rotation
+  restart into an open folder; every app.
+- **Superseded, for the launcher only:** §31.3's panels, cells and portal
+  icons and §47.1's sizes (69.2, 69.3); §31.1's fixed palette, which stays
+  Controls' and the lock's (69.6); §20.5 and §31.6's portal icons, whose
+  files are no longer shipped - the §20 masks stay, as the drawn tile's
+  subject (69.3); §39.3's folder page (69.5); §42.3's place for the
+  favorites, now the wall's last row (69.2); §58.4's per-family tile fills
+  in Neon, now a per-family rim round the app's picture (69.6).
+
+It adds twenty-two style roles (`POS_STYLE_LAUNCH_*`, `POS_STYLE_TILE_*`),
+removes five (`POS_STYLE_ENV_LEGACY_ICON`, `POS_STYLE_ENV_TILE*`), and adds
+no token and no type role. Nothing in §1-§67 is renumbered.
+
+### 69.1 Why
+
+The apps were redrawn one after another (§49, §59-§67) and the Games Hub
+(§60) showed what a shell page can look like; the launcher still showed
+thirty apps as 64 x 83 px outlines of a door with a thin glyph inside, the
+same for every app. Measured on the reference panel:
+
+| | Before (§47) | Launcher 2.0 |
+| --- | --- | --- |
+| A place's touch target, portrait | 124 x 128 | 168 x 220 (a hero: 258 x 220) |
+| The same, landscape | 108 x 128 | 168 x 220 (a hero: 258 x 220) |
+| Its picture | 96 x 96, of which the frame is 64 x 83 | the whole tile |
+| Target area, portrait / landscape | 15,872 / 13,824 px² | 36,960 px² (x2.3 / x2.7); a hero 56,760 (x3.6 / x4.1) |
+| Picture area | 5,312 px² of frame | 36,960 px² (x7.0); a hero 56,760 |
+| Of the screen, the ten places | 22 % of 568 x 1232 | 64 % |
+| Gap between two targets | 0 (cells touch) | 12 px |
+| Layout audit on the launcher's page (`shell.audit`) | fails at every size in both orientations on master `39d37076` | clean |
+
+### 69.2 The wall
+
+The same tiles in both orientations, never scaled, arranged for each. The
+geometry is `ui/shell/home_layout.c`, pure C and host-tested (69.10).
+
+| | Portrait (568 x 1232) | Landscape (1232 x 568) |
+| --- | --- | --- |
+| Time | the 64 px digits at 30,14, up to the status cluster | sans 40 semibold at 76,6, in a 64 px header row |
+| Date | its own line under the time, 30,82 | beside the time, on its centre line |
+| Terminal, RIFT, Browser, Settings | heroes 258 x 220, two across: x 20, 290; y 124, 356 | the same, x 76, 346; y 80, 312 |
+| Apps, Utilities, Games | doors 168 x 220 at x 20, 200, 380; y 616, under the caption FOLDERS (y 590) | x 628, 808, 988; y 80, beside the heroes |
+| The favorites | y 876, under the caption FAVORITES (y 850): the last row, nearest the thumb | y 312, under the folders |
+| Lock, Controls | 258 x 64 each at the foot, y 1126 | 150 x 64 each in the header row, ending 16 px left of the status cluster |
+| Wall | x 20..548, y 124..1096 | x 76..1156, y 80..532 |
+
+12 px between tiles, 14 px between a group and the next caption, 26 px for a
+caption. The time and the date start 30 px in, not at the wall's 20: the
+top-left corner's square (§21.1) cut text 20 px from the edge on unit A. It
+is 30 px on a rectangular panel too, so the launcher does not move with the
+corners; a larger corner pushes it further. The essentials lead because they are what the launcher is for; the
+favorites come last because in the hand the foot of the screen is where the
+thumb is, and because a new device has three empty ones. Landscape has no
+captions: its two rows leave no line for them, and a folder says what it is
+by its count and an empty favorite by its plus. The captions keep §47.1's
+words; ESSENTIALS is not written, the heroes need no label.
+
+The cells keep their numbers - the favorites are cells 0-2, the essentials
+3-6, the folders 7-9 - so `shell.info`, the settings keys and everything
+that names a cell are as before; only where they are drawn changed.
+
+Nothing is shortened to fit, as §31.3 said. A content area too short for the
+wall (the on-screen keyboard up) scrolls; a landscape too narrow for the two
+blocks side by side stacks them under the one-row header; a wider one
+(1920 x 1080) centres the same wall; MORE (§31.2), when it holds anything,
+is a group of doors under its caption between the folders and the favorites.
+
+**Adaptive navigation.** The landscape header is PR 221's *integrated* idea
+applied to the shell's own page: the two actions that had a 64 px footer of
+their own share one row with the time, so the wall has 452 of the 568 px.
+This amendment uses none of that PR's code and touches none of its files.
+
+### 69.3 The door tile
+
+One widget, `ui/shell/tile.[ch]`, for every place: an app, a folder, an
+empty favorite, the picker's Clear.
+
+- **Sizes.** A door is 168 x 220; a hero is 258 x 220 (two heroes and a gap
+  are three doors and two gaps: 528 px). No other size exists, so one picture
+  per app serves the launcher, every folder wall and the picker in both
+  orientations.
+- **Picture.** `ui/assets/doors/tile-<id>.bin` (or `hero-<id>.bin`), RGB565,
+  exactly the tile's size, drawn 1:1 with no blending, scaling or decoding.
+  Read when the tile is made and unmapped when its page goes (§31.6's
+  loader).
+- **Corners.** 14 px, rounded in the shell: the picture is square in its
+  file, and after it the tile paints the wall's ground over the four corner
+  ears (one rounded-border draw, clipped to the tile). One file therefore
+  serves every theme, and the ground can change live.
+- **Name.** Live text over the picture's dark foot, 12 px from the left and
+  10 from the bottom (a hero: 14 and 12), in a fixed light ink `#f6f3ec` that
+  follows the display mode by §60.2's rule. Sans semibold, by the text size
+  (§46): a door's name 20, 24, 24 px and a hero's 24, 28, 28 px at Small,
+  Medium, Large - stepping down one size when the name would not fit its
+  tile, and ending in "..." only when it does not fit at 20 px. No name in
+  today's registry is cut at any size.
+- **A folder** also shows how many apps it holds, mono 16 medium at the
+  foot's right.
+- **Held or focused:** a 3 px frame inside the tile, over the picture, in the
+  theme's `focus`; while held the picture also lifts 13 % toward white.
+  Instant (§12: press is instant); nothing on the wall animates. The frame
+  is the keys' and a held finger's only: a tile that was tapped has none
+  when its app closes (a tile is not click-focusable).
+- **Touch.** The whole tile, name and corners included, is one target: a tap
+  opens, a long press on a favorite opens its picker (§42.4). The 12 px
+  between two tiles belongs to neither.
+- **No picture.** A tile whose file is missing, damaged, in another format
+  or another size is a drawn tile: the theme's `surface`, the app's §20 mask
+  at twice its size (or its symbol) where the subject would be, the same
+  name, the same target. It is logged and never an error: a unit with no art
+  at all has a whole launcher (69.10).
+
+### 69.4 The icon family
+
+Thirty-nine pictures, all drawn in the repository by
+`tools/design/gen_launcher_art.py` as vector art - nothing traced, bought or
+taken from a stock set - on one recipe, so they read as one family:
+
+1. **A room.** A dark ground in the app's own colour, lighter at the top,
+   lit from above; never a flat tile, never a frame.
+2. **A subject.** One object from the app, in flat shapes of two or three
+   tones with one accent, lit from the top left, 150 px across in a door
+   (172 in a hero), its middle 43 % of the way down. Outlines only where the
+   object has them (a screen, a lens); no glyph strokes.
+3. **A floor.** A soft pool of the subject's own light under it and a faint
+   glow behind it. No drop shadows.
+4. **A foot.** From 60 % down the picture fades to 74 % black, where the
+   shell writes the name. Nothing of the subject stands in the last 50 px.
+5. **No lettering.** The name is the shell's. Digits and signs a subject
+   needs (a display, a key) are drawn as shapes.
+
+| App | Room | Subject |
+| --- | --- | --- |
+| Terminal | amber-black | a shell window: prompt, cursor, three lines |
+| RIFT | deep sea blue | a mesh of six nodes round a coral one, with its rings |
+| Browser | ultramarine | a globe with meridians and a pointer |
+| Settings | graphite | a machined dial with lit ticks and a slider |
+| DeskBuddy | night violet | Pip the owl on a branch under the moon |
+| RetroAmp | bottle green | the amp's face: LCD spectrum, seek bar, five keys |
+| PacketShark | ocean teal | a fin over a waterline made of packets |
+| Photo | plum | two prints, a sunset in the front one |
+| Radio | forest green | a lattice mast, waves leaving its tip |
+| Video | wine red | a screen with film perforations and a play disc |
+| Vision | indigo | an eye inside a detection box with its label |
+| Wave | violet | a spoken waveform, magenta to cyan, between two wavefronts |
+| Zabbix | oxblood | a monitor with a pulse and three status lamps |
+| Clock | midnight blue | an alarm clock |
+| Calendar | umber | a wall calendar with one day ringed |
+| Calculator | slate | a calculator, its operator keys in sand |
+| Notes | olive gold | a ruled pad and a pencil |
+| Files | amber brown | a folder with two sheets in it |
+| Recorder | dark red | a studio microphone and a record lamp |
+| Camera | petrol | a camera, its lens in teal glass |
+| System | steel | a chip whose die carries a door ajar |
+| Library | walnut | five books on a shelf |
+| Apps, Utilities, Games | charcoal, khaki, plum | four of the folder's own apps, each in its room |
+| An empty favorite | the ground | a dashed door and a plus |
+
+The nine games keep the pictures of their Games Hub posters (§60.6): the
+same drawing functions, set into the tall tile - a square picture whole
+across the top, melting into its own ground; RotorTerror's and Relay Nine's
+large pictures cut to the tile - with the hub's baked names left out, since
+a tile's name is live. A game therefore looks the same on a favorite, in the
+picker and on its poster.
+
+The four heroes are their apps' doors with ninety more pixels of room: the
+subject a size larger and, faint behind it, more of the app's own world -
+scrolled lines, the mesh running on, stars and an orbit, more sliders.
+
+The contact sheet is [launcher/art/contact-sheet.png](launcher/art/contact-sheet.png).
+
+### 69.5 Folder walls and the picker
+
+A folder that is not the Games Hub, and the favorites' picker, open as a
+wall of doors on the launcher's ground:
+
+- the way back is the screen's corner (§48), unchanged in place and size;
+- the name beside it, sans 48 semibold in portrait, 28 in landscape;
+- a count line in the caption style - "9 APPS", "7 UTILITIES", "CHOOSE AN
+  APP" - right-aligned under the header row in portrait, in it in landscape;
+- the doors from y 116 in portrait, three across; from y 80 in landscape, up
+  to six across in rows as even as the count allows - nine are five and
+  four, seven are four and three - the wall centred.
+
+Apps (nine) and Utilities (seven) fit one screen in both orientations. The
+picker (up to thirty doors) scrolls, as it may (§42.4); it fitted one
+screen in portrait before, with cells a third the size.
+
+A wall longer than the screen scrolls its doors only, in a window that
+starts 12 px over the first row: the header - the way back, the name, the
+count - stays where it is, and no door passes under it or under the status
+cluster. The launcher's own page, when a short content area makes it scroll,
+scrolls whole, as before.
+
+### 69.6 Themes and modes
+
+The launcher's own surfaces are now the theme's (§4, §8), not §31.1's fixed
+palette: the ground is `bg`; the time `text_primary`; the date and the
+captions `text_secondary`; Lock, Controls and the back corner `surface`
+with a `line` hairline, `surface_raised` held; the focus frame `focus`; a
+drawn tile `surface`. They change with a live theme or mode switch like any
+app's, with no object rebuilt and no art read (69.10).
+
+A tile's picture is the app's and is the same in every theme. The display
+mode applies as it does to the hub (§60.2): **Night** dims every picture
+(black at 110/255) and the ink over it, and the ground is true black;
+**Outdoor** leaves the pictures and the ground is true black. Normal is
+each theme's own `bg` (`#0b0b0a` in `doors`).
+
+**Neon** (§58.4) keeps its signs: the time yellow, the captions and wall
+titles magenta, the date orange, Lock and Controls cyan, and each tile a
+2 px rim in its app family's colour, inside the tile; the focus frame is
+Neon's light ring. The family fills of §58.4 are gone: the picture is the
+tile.
+
+The home photograph stays loaded behind the launcher, covered by its
+ground: Controls, which the shell shows in the launcher's place, still lies
+on it (§31.5), as the lock lies on its own.
+
+### 69.7 Keys
+
+Unchanged in meaning (§17.4, §39.5, §42.5): the first arrow shows the focus,
+arrows move it, Enter or Space opens, E opens a favorite's picker, Esc and
+Backspace go back. The wall is no longer a list, so the arrows go by where
+the tiles are:
+
+- to the nearest tile in the arrow's direction that lies beside the focused
+  one; of several equally near, the one most beside it, then the one whose
+  edge starts closest (Down from Browser is Apps; Up from Games is Settings);
+- where none lies beside: Up and Down take the nearest row and the tile
+  nearest in x; Left and Right run on to the tile read before or after, so a
+  row's end leads to the next row's start;
+- at the wall's edge the focus stays.
+
+The focus is first shown on the tile the wall is read from - Terminal - not
+on the first favorite, which is now the last row.
+
+### 69.8 Art, storage, memory and cost
+
+**Pipeline** (reproducible, standard-library Python plus a headless
+Chromium-family browser for the one render, as §60.6):
+
+1. `tools/design/gen_launcher_art.py` draws all thirty-nine tiles on one SVG
+   sheet (`docs/design/launcher/art/sheet.svg`, committed), renders it once
+   and cuts each tile to `docs/design/launcher/art/<name>.png` (committed).
+   `--sizes` prints what it draws; `--svg` needs no browser.
+2. `tools/design/gen_doors_ui.py --only tiles` turns each PNG into its
+   `.bin`, RGB565, Floyd-Steinberg dithered, and records both hashes in
+   `MANIFEST.txt`; `--check` (run by `make test`) refuses a `.bin` that is
+   not what its PNG makes.
+
+Licence: the art is first-party, Apache-2.0 like the code that draws it.
+The games' pictures set a few characters (card ranks, 21, 2048) in IBM Plex
+Sans (SIL OFL 1.1), as the hub's posters do; nothing else uses a typeface.
+The inventory is [launcher/ASSETS.md](launcher/ASSETS.md).
+
+**Storage.** 35 doors x 73,932 bytes and 4 heroes x 113,532: 3,041,748
+bytes. The 33 portal icon files (912,780 bytes) are removed. All runtime art
+is 13,484,268 bytes (it was 11,355,300); the budget of
+`tests/doors_ui_assets_test.sh` rises from 11 to 14 MiB.
+
+**Memory** (bytes of pixels held, `shell.info` `art.bytes_held`; the home
+photograph, 1,399,552, is in every figure):
+
+| | Before | Launcher 2.0 |
+| --- | --- | --- |
+| The launcher's page, three favorites set | 1,676,032 | 2,297,152 (+621,120) |
+| Apps open (nine) | 1,924,864 | 2,962,432 |
+| The Games Hub open, portrait | 2,676,232 | 3,297,352 |
+| The picker open (27 apps) | 2,422,528 | 4,292,992 |
+
+A page's pictures are unmapped when it closes, as before: after any number
+of open/close rounds the launcher holds what it held (69.10). The picker is
+the peak, 1.9 MB over the launcher's page, for as long as it is up.
+
+**Cost of drawing**, on the build host (x86-64, the shell's own software
+renderer, whole-screen redraws in 40-line strips; `tests/launcher_render_bench.c`,
+the same file against master `39d37076` and this branch, 400 frames each).
+These compare the two launchers; they are not the K230's frame times:
+
+| Whole-screen redraw | Before | Launcher 2.0 |
+| --- | --- | --- |
+| The launcher's page, portrait / landscape | 2.26 / 2.10 ms | 0.95 / 1.14 ms |
+| Apps open | 1.71 / 1.80 ms | 0.70 / 0.91 ms |
+| The picker | 3.77 / 4.20 ms | 1.07 / 1.26 ms |
+| The picker, scrolled | 3.95 / 4.51 ms | 1.11 / 1.15 ms |
+| Objects: the launcher's page | 91 | 47 |
+| Objects: the picker | 297 | 137 |
+| Time to build the launcher | 1.6 - 2.0 ms | 1.2 - 1.7 ms |
+
+It is cheaper because it does less per pixel: an opaque ground instead of a
+photograph under translucent glass, opaque RGB565 pictures instead of
+alpha-blended icons, and half the objects.
+
+**Not measured:** anything on the K230 - the time to read ten pictures from
+the card at start, frame times, scrolling the picker under a finger, memory
+by RssAnon. The hub's gate (§60.8) read and built a wall of the same weight
+(1.0 MB of RGB565) in about 10 ms on Unit A; that is an indication for this
+wall, not a measurement of it.
+
+**Motion.** None was added. §12 makes a press instant, and the app
+open/close fade it lists is not implemented anywhere in the shell; adding a
+whole-screen fade to the software renderer for this page alone was judged
+not worth its cost.
+
+### 69.9 A new app
+
+An app joins the launcher complete when it brings:
+
+1. its row in the launcher's table (`ui/shell/home_layout.c`), as before;
+2. a door: a subject function and a row in `FAMILY` in
+   `tools/design/gen_launcher_art.py`, drawn to 69.4's recipe - a room in a
+   colour no neighbour in its folder uses, one subject, the foot left clear -
+   then both generators run and the PNG, the `.bin` and `MANIFEST.txt`
+   committed;
+3. a hero as well only if it becomes an essential.
+
+`tests/doors_ui_assets_test.sh` fails a registered app with no door, a door
+for an app that does not exist, and a tile of the wrong size. Until its
+picture exists an app is not hidden: it is a drawn tile (69.3). Its §20 mask
+is still what the drawn tile shows.
+
+A new shell page that shows apps uses `tile_create()`; it does not draw its
+own cells.
+
+### 69.10 Validation on the host
+
+`tests/home_layout_test.c` (make test: the table and the folders as before;
+the wall to the pixel in both orientations; every tile one of the two
+sizes, inside its group and the content area, 12 px from its neighbours,
+clear of the time, the date, the buttons and the status cluster; captions
+on their own doors; a short area, 1920 x 1080, a narrow landscape, more
+groups, fewer, none; folder walls of 0 to 48 doors),
+`tests/home_folder_test.c` (the running launcher under a real pointer and
+the key stream: the wall in both orientations, the arrows across it, folders
+by finger and keys, the hub and its fallback; the tiles - each a whole door
+or hero, every corner a target and the gap not, exactly the wall's ten
+pictures in memory, an essential kept as a favorite; all seven themes in
+three modes switched live with no object or art changed; pictures missing,
+cut short or the wrong size, and no art at all, in both orientations; every
+registry app's own picture; fifty and thirty rounds with everything given
+back), `tests/art_format_test.c` and `tests/doors_ui_assets_test.sh` (every
+tile is what the generators make, exists for every registered app, folder
+and essential at `tile.h`'s sizes, and nothing else is shipped),
+`tests/launcher_groups_shell_test.sh`, `tests/launcher_folder_shell_test.sh`,
+`tests/launcher_favorites_shell_test.sh` and `tests/doors_shell_test.sh`
+(the running shell: the wall from `shell.info` at Small, Medium and Large in
+both orientations with the layout audit clean on the launcher, every folder
+and the picker; every picture pixel for pixel where `shell.info` puts it;
+the launcher on its own ground and Controls on the photograph; no art, and
+one picture alone; favorites, the picker, rotation restarts).
+
+Compared against untouched master `39d37076` on the same host: see the pull
+request for the suite-by-suite results.
+
+### 69.11 Gate (before acceptance) — not performed
+
+Nothing in this amendment has been on a unit. On unit A or B, both
+orientations, by finger and by the keyboard base, with the installed
+production build:
+
+1. The look on the AMOLED: the pictures' colours and dark grounds, banding
+   in the dithered gradients, the corner ears against the ground, the names
+   at arm's length at Small and Large.
+2. Start: from the lock opening to the wall drawn (the art log lines give
+   each file's read time), against the launcher before.
+3. Memory: RssAnon at home, with Apps open, with the picker open, and after
+   twenty open/close rounds of each.
+4. Every tile opens its app or folder by finger, at its edges as well as its
+   middle; the gap opens nothing; a long press on a favorite opens the
+   picker and its release chooses nothing.
+5. The picker scrolls under a finger without a visible stutter; a drag that
+   starts on a door opens nothing.
+6. The keys cross the wall as 69.7 says, on the keyboard base.
+7. A theme and a display-mode change with the launcher up; Neon's rims.
+8. Rotation with a folder and with the picker open.
+9. Controls from both orientations, and back.
+
+### 69.12 For the owner to decide
+
+Meaningful departures from what was accepted before, each of which is the
+owner's to keep or reverse:
+
+| Was | Is | Why |
+| --- | --- | --- |
+| The launcher over the home photograph, in glass (§31) | on its own ground in the theme's `bg`; the photograph is the lock's and Controls' | pictures on a photograph are noise; black is what the AMOLED does best |
+| One fixed look in every theme but Neon (§31.1) | the launcher's surfaces follow the theme | the brief asked for it; the pictures stay fixed |
+| Favorites first (§42.3) | favorites last | the thumb; and three empty slots do not lead a new device's first screen |
+| Captions FAVORITES, ESSENTIALS, FOLDERS in both orientations (§47.1) | FOLDERS and FAVORITES in portrait, none in landscape; ESSENTIALS never written | no line for them beside two rows of tiles |
+| The first key shows the first favorite | it shows Terminal | the top left of the wall |
+| Portal icons from the owner's packages (§20, §31.6) | first-party pictures; the packages' icons are no longer on the launcher, their masks remain the fallback | the brief: a new family for every app |
+| Neon: tiles filled in their family's colour with a symbol (§58.4) | the app's picture with a 2 px family rim | the picture is the tile in every theme |
+| The picker on one screen in portrait | it scrolls | doors three times the size |
+| A folder cell says nothing of its size | it shows its count | there is room, and it is true |
+
+### 69.13 Identity study: the photograph on the launcher [CLOSED — the wall of §69.2 chosen]
+
+A record, not a contract. Owner review of §69 on 2026-12-08 asked whether
+taking the home photograph off the launcher had taken DOORS' identity with
+it. Three directions were rendered by one build in the simulator, in both
+orientations, and compared:
+
+| | A. Modern AMOLED | B. Heritage Hybrid | C. Heritage Reimagined |
+| --- | --- | --- | --- |
+| Ground | the theme's `bg` (§69.2) | the home photograph | the home photograph |
+| Composition | the wall whole | parted round one opening, the time in it | the same opening |
+| Tiles | radius 14 | radius 14, cut out of the picture | square, in a hairline frame |
+| Lock, Controls | theme surface, at the foot in portrait | glass, in the top row | square glass, in the top row |
+
+**The owner chose A** (2026-12-08): on the photograph the launcher read as
+cluttered; the wall on its own ground is the cleaner and more cohesive of
+the three. §69.2-§69.6 and §69.12 therefore stand as written, and the
+departure in §69.12's first row - the launcher off the photograph - is
+confirmed.
+
+What the study established, for whoever asks the question again:
+
+- Ten 220 px tiles and their gaps are 64 % of the panel. Behind the whole
+  wall the photograph shows in the 12 px seams only; it is seen only if the
+  wall is parted round one opening (216 px across in portrait, 152 px from
+  top to bottom in landscape), which costs the portrait footer row and the
+  captions.
+- On the build host the launcher's page drew in 0.94 / 1.14 ms (A), 1.35 /
+  1.49 ms (B) and 1.18 / 1.27 ms (C), portrait / landscape; none of this was
+  measured on the K230 and nothing was seen on the panel.
+
+**The photograph stays DOORS'.** It is the lock's and Controls' ground, as
+§31.4 and §31.5 have it and as §69 never changed: `bg-home-*` and the lock's
+photographs are shipped and loaded as before, and no asset was added,
+changed or removed by the study.
+
+**Nothing of B or C is in the build.** The study's code - a scene switch
+read from an environment variable, the parted layout, the photograph ground
+and its style role, the square and clipped tiles - was removed when the
+choice was made; the launcher's sources are those of the launcher the owner
+reviewed. The study itself is kept as a record in
+[launcher/IDENTITY.md](launcher/IDENTITY.md) with its captures in
+[launcher/identity/](launcher/identity/); the code that drew B and C is
+commit `223aef69` in the pull request's history.

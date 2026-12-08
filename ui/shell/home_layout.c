@@ -8,27 +8,34 @@
 
 #include <string.h>
 
-#define MARGIN_PORTRAIT 28
-#define MARGIN_LANDSCAPE 36
-/* The top of the header band: level with the top of the status cluster (DS
- * §36, POCKETOS_CHROME_CLUSTER_Y), which now shares the top edge with it. */
+/* The top of the header: level with the top of the status cluster (DS §36,
+ * POCKETOS_CHROME_CLUSTER_Y), which shares the top edge with it. */
 #define HEADER_Y 14
-#define HEADER_H_PORTRAIT 116
-#define HEADER_H_LANDSCAPE 100
-/* The date's line under the time, from the top of the header band. */
-#define DATE_Y_PORTRAIT 78
-#define DATE_Y_LANDSCAPE 70
+#define CLOCK_H 64              /* the 64 px digits */
+#define DATE_Y 82               /* the date's line, portrait */
 #define DATE_H 28
-#define BUTTON_W_LANDSCAPE 240
-#define HEADER_CLEAR 16         /* between the header band and the status cluster */
+#define WALL_Y_PORTRAIT 124
+#define WALL_Y_COMPACT 80       /* under the landscape header row */
+#define CLOCK_W_COMPACT 124     /* "23:59" in sans 40 semibold */
+#define COMPACT_GAP 16
+#define BLOCK_GAP 24            /* between the heroes and the doors, landscape */
+#define HEADER_CLEAR 16         /* between what the header holds and the status cluster */
+#define HEADER_CORNER 30        /* the panel's top corner square in portrait (DS §21.1) */
+#define BUTTON_Y_COMPACT 6
 /* Under the footer: clear of a 30 px rounded corner with 12 px to spare, and
  * the same on a rectangular panel, so the launcher above it does not move
  * with the corners (a larger bench corner pushes it up, footer_pad()). */
 #define FOOTER_PAD 42
+#define WALL_PAD 28             /* under a wall that ends the page */
 
 static int32_t max32(int32_t a, int32_t b)
 {
     return a > b ? a : b;
+}
+
+static int32_t min32(int32_t a, int32_t b)
+{
+    return a < b ? a : b;
 }
 
 static struct home_rect rect(int32_t x, int32_t y, int32_t w, int32_t h)
@@ -38,204 +45,218 @@ static struct home_rect rect(int32_t x, int32_t y, int32_t w, int32_t h)
     return r;
 }
 
-static int32_t panel_height(int rows)
-{
-    return HOME_PANEL_HEAD + HOME_PANEL_PAD + rows * HOME_CELL_H + (rows - 1) * HOME_PANEL_PAD +
-           HOME_PANEL_BOTTOM;
-}
-
-/* One panel at (x, y), its n cells in rows of cols; returns its height. */
-static int32_t place_panel(struct home_layout *out, int g, uint16_t *next, int n, int cols, int32_t x,
-                           int32_t y, int32_t w, int32_t cw)
-{
-    int rows = (n + cols - 1) / cols;
-    int i;
-
-    out->panel[g] = rect(x, y, w, panel_height(rows));
-    for (i = 0; i < n; i++) {
-        out->cell[(*next)++] = rect(x + HOME_PANEL_PAD + (i % cols) * cw,
-                                    y + HOME_PANEL_HEAD + HOME_PANEL_PAD + (i / cols) * (HOME_CELL_H + HOME_PANEL_PAD),
-                                    cw, HOME_CELL_H);
-    }
-    return out->panel[g].h;
-}
-
 static int32_t footer_pad(const struct home_layout_in *in)
 {
     return max32(FOOTER_PAD, in->inset_bottom + 12);
 }
 
-/* The header band (the time and the date) at (x, y, w, h), narrowed on both
- * sides until it is clear of the status cluster (DS §36): the cluster sits in
- * the top-right corner, and narrowing only the right side would push the
- * time off the centre line the panels are laid out on. */
-static struct home_rect header_band(const struct home_layout_in *in, int32_t x, int32_t y, int32_t w,
-                                    int32_t h)
+/* Under a wall that ends the page, whose doors start at x: WALL_PAD, or -
+ * when they start inside the bottom corner's square (the inset is as wide as
+ * it is tall) - clear of the corner as the footer is. */
+static int32_t wall_pad(int32_t x, int32_t inset_bottom)
+{
+    return x >= inset_bottom + 12 ? WALL_PAD : max32(WALL_PAD, inset_bottom + 12);
+}
+
+/* How many tiles w wide fit across `room`, at most `most`, at least one. */
+static int columns(int32_t room, int32_t w, int most)
+{
+    int n = (int)((room + HOME_GAP) / (w + HOME_GAP));
+
+    return n > most ? most : n < 1 ? 1 : n;
+}
+
+static int32_t span(int cols, int32_t w)
+{
+    return cols * w + (cols - 1) * HOME_GAP;
+}
+
+/* The cells of group g start here in out->cell. */
+static int first_cell(const struct home_layout_in *in, int g)
+{
+    int k;
+    int n = 0;
+
+    for (k = 0; k < g; k++) {
+        n += in->count[k];
+    }
+    return n;
+}
+
+/* Group g's tiles from (x, y), cols across, each w wide; its box into
+ * out->panel[g]. Returns the y under its last row. */
+static int32_t place_group(const struct home_layout_in *in, struct home_layout *out, int g, int cols, int32_t w,
+                           int32_t x, int32_t y)
+{
+    int n = in->count[g];
+    int first = first_cell(in, g);
+    int rows = (n + cols - 1) / cols;
+    int i;
+
+    for (i = 0; i < n; i++) {
+        out->cell[first + i] = rect(x + (i % cols) * (w + HOME_GAP), y + (i / cols) * (HOME_TILE_H + HOME_GAP), w,
+                                    HOME_TILE_H);
+    }
+    out->panel[g] = rect(x, y, span(n < cols ? n : cols, w), rows * HOME_TILE_H + (rows - 1) * HOME_GAP);
+    return y + out->panel[g].h;
+}
+
+/* The k-th group drawn, or -1 past the last. */
+static int drawn(const struct home_layout_in *in, int k)
+{
+    if (in->norder) {
+        return k < in->norder && in->order[k] < in->ngroups ? in->order[k] : -1;
+    }
+    return k < in->ngroups ? k : -1;
+}
+
+/* Where what the header holds must end: the content's right margin, or the
+ * status cluster's left when the cluster shares rows y .. y+h with it. */
+static int32_t header_right(const struct home_layout_in *in, int32_t right, int32_t y, int32_t h)
 {
     const struct home_rect *k = &in->keepout;
-    int32_t right = x + w;
 
     if (k->w > 0 && k->h > 0 && k->y < y + h && y < k->y + k->h && k->x - HEADER_CLEAR < right) {
         right = k->x - HEADER_CLEAR;
-        x = max32(x, in->width - right);
-        w = max32(right - x, 0);
     }
-    return rect(x, y, w, h);
+    return right;
 }
 
-static void portrait(const struct home_layout_in *in, struct home_layout *out)
+/* Where the time starts: the wall's left edge, or - when a header at row y
+ * would begin inside the top corner's square - to the right of it. The
+ * square is taken as HEADER_CORNER at least, the panel's own (DS §21.1), so
+ * the header is in the same place on a rectangular panel and does not move
+ * with the corners, as the footer does not (FOOTER_PAD); a larger bench
+ * corner pushes it further. */
+static int32_t header_left(const struct home_layout_in *in, int32_t x0, int32_t y)
 {
-    int32_t m = MARGIN_PORTRAIT;
-    int32_t pw = in->width - 2 * m;
-    int32_t inner = pw - 2 * HOME_PANEL_PAD;
-    int cols = HOME_PORTRAIT_COLUMNS;
-    int32_t cw;
+    int32_t corner = max32(in->inset_top, HEADER_CORNER);
+
+    return (y < corner && x0 < corner) ? corner : x0;
+}
+
+/* Stacked: the heroes, then each group under its caption. The header is the
+ * tall one unless `compact`. */
+static void stacked(const struct home_layout_in *in, struct home_layout *out, bool compact)
+{
+    int32_t m = HOME_MARGIN;
+    int32_t room = in->width - 2 * m;
+    int cols = columns(room, HOME_TILE_W, HOME_TILE_COLUMNS);
+    int hcols = columns(room, HOME_HERO_W, HOME_HERO_COLUMNS);
+    int32_t wall = max32(span(cols, HOME_TILE_W), span(hcols, HOME_HERO_W));
+    int32_t x0 = (in->width - wall) / 2;
     int32_t y;
     int32_t end;
     int32_t by;
     int32_t bw;
-    uint16_t next = 0;
+    int32_t hx;
+    bool placed = false;
+    int k;
     int g;
 
-    while (cols > 1 && inner / cols < HOME_CELL_MIN_W) {
-        cols--;
+    if (compact) {
+        int32_t right = header_right(in, x0 + wall, BUTTON_Y_COMPACT, HOME_BUTTON_H_COMPACT);
+
+        hx = header_left(in, x0, BUTTON_Y_COMPACT);
+        out->header = rect(hx, BUTTON_Y_COMPACT, CLOCK_W_COMPACT, HOME_BUTTON_H_COMPACT);
+        out->date = rect(hx + CLOCK_W_COMPACT + COMPACT_GAP, BUTTON_Y_COMPACT,
+                         max32(right - (hx + CLOCK_W_COMPACT + COMPACT_GAP), 0), HOME_BUTTON_H_COMPACT);
+        y = WALL_Y_COMPACT;
+    } else {
+        /* The date under the time, on the time's left edge. */
+        hx = header_left(in, x0, HEADER_Y);
+        out->header = rect(hx, HEADER_Y, max32(header_right(in, x0 + wall, HEADER_Y, CLOCK_H) - hx, 0), CLOCK_H);
+        out->date = rect(hx, DATE_Y, wall - (hx - x0), DATE_H);
+        y = WALL_Y_PORTRAIT;
     }
-    cw = inner / cols;
-    if (cw > HOME_CELL_W_PORTRAIT) {
-        cw = HOME_CELL_W_PORTRAIT;
-    }
-    out->cell_w = cw;
-    out->small_labels = cw < 110;
-    out->header = header_band(in, m, HEADER_Y, pw, HEADER_H_PORTRAIT);
-    out->date = rect(m, HEADER_Y + DATE_Y_PORTRAIT, pw, DATE_H);
-    y = HEADER_Y + HEADER_H_PORTRAIT + 12;
     end = y;
-    for (g = 0; g < in->ngroups; g++) {
+    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
+        bool hero = in->hero == g + 1;
+
         if (!in->count[g]) {
             continue;
         }
-        y += place_panel(out, g, &next, in->count[g], cols, m, y, pw, cw) + HOME_PANEL_GAP;
-        end = y - HOME_PANEL_GAP;
+        if (placed) {
+            y = end + HOME_GROUP_GAP;
+        }
+        placed = true;
+        if (!hero) {
+            out->caption[g] = rect(x0, y, wall, HOME_CAPTION_H);
+            y += HOME_CAPTION_H;
+        }
+        end = hero ? place_group(in, out, g, hcols, HOME_HERO_W, x0 + (wall - span(hcols, HOME_HERO_W)) / 2, y)
+                   : place_group(in, out, g, cols, HOME_TILE_W, x0 + (wall - span(cols, HOME_TILE_W)) / 2, y);
+        y = end;
     }
-    out->napps = next;
-    by = max32(in->height - footer_pad(in) - HOME_BUTTON_H, end + 2 * HOME_PANEL_GAP);
-    bw = (pw - 16) / 2;
-    out->lock_button = rect(m, by, bw, HOME_BUTTON_H);
-    out->controls_button = rect(m + pw - bw, by, bw, HOME_BUTTON_H);
+    by = max32(in->height - footer_pad(in) - HOME_BUTTON_H, end + 16);
+    bw = (wall - HOME_GAP) / 2;
+    out->lock_button = rect(x0, by, bw, HOME_BUTTON_H);
+    out->controls_button = rect(x0 + wall - bw, by, bw, HOME_BUTTON_H);
     out->content_h = max32(in->height, by + HOME_BUTTON_H + footer_pad(in));
+    out->compact = compact;
 }
 
-static void landscape(const struct home_layout_in *in, struct home_layout *out)
+/* Side by side: one header row; the heroes at the left, the other groups in
+ * rows at the right. False when the content area is too narrow for both
+ * blocks, and nothing is placed. */
+static bool side_by_side(const struct home_layout_in *in, struct home_layout *out)
 {
-    int32_t m = MARGIN_LANDSCAPE;
-    int32_t line = in->width - 2 * m;
-    int groups = 0;
-    int napps = 0;
-    int32_t cw;
+    int32_t left = 0;
+    int32_t right = 0;
+    int32_t total;
+    int32_t x0;
+    int32_t xr;
     int32_t y;
-    int32_t end;
-    int32_t by;
-    uint16_t next = 0;
+    int32_t end = WALL_Y_COMPACT;
+    int32_t bx;
+    int32_t hx;
+    int k;
     int g;
 
-    for (g = 0; g < in->ngroups; g++) {
-        if (in->count[g]) {
-            groups++;
-            napps += in->count[g];
+    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
+        if (!in->count[g]) {
+            continue;
+        }
+        if (in->hero == g + 1) {
+            left = span(HOME_HERO_COLUMNS, HOME_HERO_W);
+        } else {
+            right = span(HOME_TILE_COLUMNS, HOME_TILE_W);
         }
     }
-    out->header = header_band(in, m, HEADER_Y, line, HEADER_H_LANDSCAPE);
-    out->date = rect(m, HEADER_Y + DATE_Y_LANDSCAPE, line, DATE_H);
-    y = HEADER_Y + HEADER_H_LANDSCAPE + 4;
-    end = y;
-    cw = napps ? (line - (groups - 1) * HOME_PANEL_GAP - groups * 2 * HOME_PANEL_PAD) / napps : 0;
-    if (cw > HOME_CELL_W_PORTRAIT) {
-        cw = HOME_CELL_W_PORTRAIT;
+    total = left + right + (left && right ? BLOCK_GAP : 0);
+    if (total > in->width - 2 * HOME_MARGIN) {
+        return false;
     }
-    if (napps && cw >= HOME_CELL_MIN_W) {
-        /* One row, centred. */
-        int32_t total = napps * cw + groups * 2 * HOME_PANEL_PAD + (groups - 1) * HOME_PANEL_GAP;
-        int32_t x = (in->width - total) / 2;
-
-        for (g = 0; g < in->ngroups; g++) {
-            int32_t w;
-
-            if (!in->count[g]) {
-                continue;
-            }
-            w = in->count[g] * cw + 2 * HOME_PANEL_PAD;
-            place_panel(out, g, &next, in->count[g], in->count[g], x, y, w, cw);
-            x += w + HOME_PANEL_GAP;
+    x0 = (in->width - total) / 2;
+    xr = x0 + (left ? left + BLOCK_GAP : 0);
+    y = WALL_Y_COMPACT;
+    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
+        if (!in->count[g]) {
+            continue;
         }
-        end = y + panel_height(1);
-    } else if (napps) {
-        /* Wrapped: lines of panels, each line centred; a group wider than a
-         * line wraps its own cells. */
-        int32_t lx = 0;
-        int32_t lh = 0;
-        int line_first = 0;
-
-        cw = HOME_CELL_WRAP_W;
-        out->wrapped = true;
-        for (g = 0; g <= in->ngroups; g++) {
-            int cols;
-            int32_t w;
-
-            if (g < in->ngroups && !in->count[g]) {
-                continue;
-            }
-            if (g < in->ngroups) {
-                cols = in->count[g];
-                if (cols * cw + 2 * HOME_PANEL_PAD > line) {
-                    cols = (int)((line - 2 * HOME_PANEL_PAD) / cw);
-                }
-                w = cols * cw + 2 * HOME_PANEL_PAD;
-            } else {
-                cols = 0;
-                w = 0;
-            }
-            /* Close the line when this panel does not fit on it (or at the end). */
-            if (g == in->ngroups || (lx > 0 && lx + HOME_PANEL_GAP + w > line)) {
-                int32_t shift = m + (line - lx) / 2 - m;
-                int k;
-
-                for (k = line_first; k < g; k++) {
-                    int c;
-                    int first = 0;
-
-                    if (!in->count[k]) {
-                        continue;
-                    }
-                    for (c = 0; c < k; c++) {
-                        first += in->count[c];
-                    }
-                    out->panel[k].x += shift;
-                    for (c = 0; c < in->count[k]; c++) {
-                        out->cell[first + c].x += shift;
-                    }
-                }
-                y += lh + HOME_PANEL_GAP;
-                lx = 0;
-                lh = 0;
-                line_first = g;
-                if (g == in->ngroups) {
-                    break;
-                }
-            }
-            lh = max32(lh, place_panel(out, g, &next, in->count[g], cols, m + (lx ? lx + HOME_PANEL_GAP : 0),
-                                       y, w, cw));
-            lx += (lx ? HOME_PANEL_GAP : 0) + w;
+        if (in->hero == g + 1) {
+            end = max32(end, place_group(in, out, g, HOME_HERO_COLUMNS, HOME_HERO_W, x0, WALL_Y_COMPACT));
+        } else {
+            y = place_group(in, out, g, HOME_TILE_COLUMNS, HOME_TILE_W, xr, y);
+            end = max32(end, y);
+            y += HOME_GAP;
         }
-        end = y - HOME_PANEL_GAP;
     }
-    out->cell_w = cw;
-    out->small_labels = cw < 110;
-    out->napps = next;
-    by = max32(in->height - footer_pad(in) - HOME_BUTTON_H, end + 2 * HOME_PANEL_GAP);
-    out->lock_button = rect(max32(m, in->inset_left + 12), by, BUTTON_W_LANDSCAPE, HOME_BUTTON_H);
-    out->controls_button = rect(in->width - max32(m, in->inset_right + 12) - BUTTON_W_LANDSCAPE, by,
-                                BUTTON_W_LANDSCAPE, HOME_BUTTON_H);
-    out->content_h = max32(in->height, by + HOME_BUTTON_H + footer_pad(in));
+    /* The header row: the time and the date from the wall's left edge, the
+     * two buttons ending at its right edge or at the status cluster. */
+    bx = header_right(in, x0 + total, BUTTON_Y_COMPACT, HOME_BUTTON_H_COMPACT);
+    out->controls_button = rect(bx - HOME_BUTTON_W_COMPACT, BUTTON_Y_COMPACT, HOME_BUTTON_W_COMPACT,
+                                HOME_BUTTON_H_COMPACT);
+    out->lock_button = rect(out->controls_button.x - HOME_GAP - HOME_BUTTON_W_COMPACT, BUTTON_Y_COMPACT,
+                            HOME_BUTTON_W_COMPACT, HOME_BUTTON_H_COMPACT);
+    hx = header_left(in, x0, BUTTON_Y_COMPACT);
+    out->header = rect(hx, BUTTON_Y_COMPACT, CLOCK_W_COMPACT, HOME_BUTTON_H_COMPACT);
+    out->date = rect(hx + CLOCK_W_COMPACT + COMPACT_GAP, BUTTON_Y_COMPACT,
+                     max32(out->lock_button.x - COMPACT_GAP - (hx + CLOCK_W_COMPACT + COMPACT_GAP), 0),
+                     HOME_BUTTON_H_COMPACT);
+    out->content_h = max32(in->height, end + wall_pad(x0, in->inset_bottom));
+    out->compact = true;
+    return true;
 }
 
 int home_layout_compute(const struct home_layout_in *in, struct home_layout *out)
@@ -243,8 +264,8 @@ int home_layout_compute(const struct home_layout_in *in, struct home_layout *out
     int total = 0;
     int g;
 
-    if (!in || !out || in->ngroups > HOME_MAX_GROUPS || in->width < HOME_CELL_MIN_W + 2 * 48 ||
-        in->height < HOME_CELL_H) {
+    if (!in || !out || in->ngroups > HOME_MAX_GROUPS || in->norder > HOME_MAX_GROUPS ||
+        in->width < HOME_TILE_W + 2 * HOME_MARGIN || in->height < HOME_TILE_H) {
         return -1;
     }
     for (g = 0; g < in->ngroups; g++) {
@@ -254,20 +275,27 @@ int home_layout_compute(const struct home_layout_in *in, struct home_layout *out
         return -1;
     }
     memset(out, 0, sizeof(*out));
-    if (in->landscape) {
-        landscape(in, out);
-    } else {
-        portrait(in, out);
+    out->cell_w = HOME_TILE_W;
+    out->napps = (uint16_t)total;
+    if (!in->landscape) {
+        stacked(in, out, false);
+    } else if (!side_by_side(in, out)) {
+        memset(out, 0, sizeof(*out));
+        out->cell_w = HOME_TILE_W;
+        out->napps = (uint16_t)total;
+        stacked(in, out, true);
     }
     return 0;
 }
 
 /* ---- the groups ------------------------------------------------------------ */
 
-/* Launcher order within a group is this table's order. Colours are the
- * package's (tools/design/gen_doors_ui.py draws each icon in the same one;
- * tests/doors_ui_assets_test.sh holds the two tables together). The last
- * column is the folder an app is shown in (home_layout.h). DS §47:
+/* Launcher order within a group is this table's order. The colour is the
+ * app's family (the package's hues): Neon's rim round its tile (DS §58.4,
+ * §69.6). Every row has a door tile, tile-<id> (tools/design/
+ * gen_launcher_art.py; tests/doors_ui_assets_test.sh holds the table and
+ * the art together). The last column is the folder an app is shown in
+ * (home_layout.h). DS §47:
  * ESSENTIALS holds Terminal, RIFT, Browser and Settings, one tap from home;
  * every other app is in FOLDERS, inside a folder, and the folders' cells
  * come in the order of their first rows here - Apps, Utilities, Games.
@@ -369,8 +397,8 @@ int home_group_order(const char *const *ids, int n, uint8_t order[HOME_MAX_APPS]
 
 /* ---- the folders ----------------------------------------------------------- */
 
-/* One row per folder, in enum home_folder order; the art for a folder's cell
- * is icon-<id> (tools/design/gen_doors_ui.py, in the same colour). */
+/* One row per folder, in enum home_folder order; the art for a folder's tile
+ * is tile-<id> (tools/design/gen_launcher_art.py: four of its apps). */
 static const struct home_folder_def folders[HOME_FOLDER_COUNT] = {
     [HOME_FOLDER_NONE] = { NULL, NULL, HOME_HUE_APPS },
     [HOME_FOLDER_GAMES] = { "games", "Games", HOME_HUE_GAMES },
@@ -554,78 +582,84 @@ void home_layout_groups(struct home_layout_in *in, const uint8_t count[HOME_GROU
     for (g = 0; g < HOME_GROUP_COUNT; g++) {
         in->count[g + 1] = count[g];
     }
+    in->hero = HOME_GROUP_ESSENTIALS + 2;
+    in->norder = 0;
+    in->order[in->norder++] = HOME_GROUP_ESSENTIALS + 1;
+    in->order[in->norder++] = HOME_GROUP_FOLDERS + 1;
+    in->order[in->norder++] = HOME_GROUP_MORE + 1;
+    in->order[in->norder++] = 0;
 }
 
-/* ---- a folder's page --------------------------------------------------------- */
+/* ---- a folder's wall --------------------------------------------------------- */
 
+#define FOLDER_BACK_X_PORTRAIT 28 /* the back slab's place, as before Launcher 2.0 (DS §48) */
+#define FOLDER_BACK_X_LANDSCAPE 36
 #define FOLDER_BACK_Y 8          /* the back slab's row, as the app header's */
-#define FOLDER_PANEL_GAP 20      /* between the header row and the panel */
 #define FOLDER_TITLE_GAP 16      /* between the back slab and the title */
-#define FOLDER_MAX_COLUMNS 9
+#define FOLDER_META_Y 80         /* the count line, portrait */
+#define FOLDER_META_H 24
+#define FOLDER_META_W 220        /* the count line in the landscape header row */
+#define FOLDER_WALL_Y_PORTRAIT 116
+#define FOLDER_MARGIN_LANDSCAPE 30
 
 int home_folder_layout_compute(const struct home_folder_layout_in *in, struct home_folder_layout *out)
 {
-    int32_t m;
-    int32_t line;
-    int32_t cw;
-    int32_t pw;
-    int32_t px;
-    int32_t py;
+    int32_t bx;
     int32_t title_right;
+    int32_t wall;
+    int32_t x0;
+    int32_t y0;
     int rows;
     int cols;
+    int most;
     int i;
 
-    if (!in || !out || in->n < 0 || in->n > HOME_MAX_APPS || in->width < HOME_CELL_MIN_W + 2 * 48 ||
-        in->height < HOME_CELL_H) {
+    if (!in || !out || in->n < 0 || in->n > HOME_MAX_APPS || in->width < HOME_TILE_W + 2 * HOME_MARGIN ||
+        in->height < HOME_TILE_H) {
         return -1;
     }
     memset(out, 0, sizeof(*out));
-    m = in->landscape ? MARGIN_LANDSCAPE : MARGIN_PORTRAIT;
-    line = in->width - 2 * m;
-    out->back = rect(m, FOLDER_BACK_Y, HOME_BACK_W, HOME_BACK_H);
+    bx = in->landscape ? FOLDER_BACK_X_LANDSCAPE : FOLDER_BACK_X_PORTRAIT;
+    out->back = rect(bx, FOLDER_BACK_Y, HOME_BACK_W, HOME_BACK_H);
     /* The title runs from the slab to the status cluster, never under it. */
-    title_right = in->width - m;
+    title_right = in->width - bx;
     if (in->keepout.w > 0 && in->keepout.y < FOLDER_BACK_Y + HOME_BACK_H &&
         in->keepout.y + in->keepout.h > FOLDER_BACK_Y && in->keepout.x - HEADER_CLEAR < title_right) {
         title_right = in->keepout.x - HEADER_CLEAR;
     }
-    out->title = rect(m + HOME_BACK_W + FOLDER_TITLE_GAP, FOLDER_BACK_Y,
-                      max32(title_right - (m + HOME_BACK_W + FOLDER_TITLE_GAP), 0), HOME_BACK_H);
 
     if (in->landscape) {
-        /* A row of as many as fit, the panel exactly as wide as its cells. */
-        cols = (int)((line - 2 * HOME_PANEL_PAD) / HOME_CELL_W_PORTRAIT);
-        cols = cols > FOLDER_MAX_COLUMNS ? FOLDER_MAX_COLUMNS : cols;
-        cols = in->n < cols ? (in->n > 0 ? in->n : 1) : cols;
-        cw = HOME_CELL_W_PORTRAIT;
-        pw = cols * cw + 2 * HOME_PANEL_PAD;
-        px = (in->width - pw) / 2;
+        most = columns(in->width - 2 * FOLDER_MARGIN_LANDSCAPE, HOME_TILE_W, HOME_FOLDER_COLUMNS_MAX);
+        rows = in->n > 0 ? (in->n + most - 1) / most : 1;
+        cols = in->n > 0 ? (in->n + rows - 1) / rows : 1;
+        y0 = WALL_Y_COMPACT;
     } else {
-        /* The launcher's portrait columns, the panel the whole width. */
-        int32_t inner = line - 2 * HOME_PANEL_PAD;
-
-        cols = HOME_PORTRAIT_COLUMNS;
-        while (cols > 1 && inner / cols < HOME_CELL_MIN_W) {
-            cols--;
-        }
-        cw = inner / cols;
-        cw = cw > HOME_CELL_W_PORTRAIT ? HOME_CELL_W_PORTRAIT : cw;
-        pw = line;
-        px = m;
+        most = columns(in->width - 2 * HOME_MARGIN, HOME_TILE_W, HOME_TILE_COLUMNS);
+        cols = most;
+        rows = in->n > 0 ? (in->n + cols - 1) / cols : 1;
+        y0 = FOLDER_WALL_Y_PORTRAIT;
     }
-    rows = in->n > 0 ? (in->n + cols - 1) / cols : 1;
-    py = FOLDER_BACK_Y + HOME_BACK_H + FOLDER_PANEL_GAP;
-    out->panel = rect(px, py, pw, panel_height(rows));
+    wall = span(cols, HOME_TILE_W);
+    x0 = (in->width - wall) / 2;
+    if (in->landscape) {
+        /* In the header row, ending where the title's room ends. */
+        out->meta = rect(max32(title_right - FOLDER_META_W, bx + HOME_BACK_W + FOLDER_TITLE_GAP), FOLDER_BACK_Y,
+                         min32(FOLDER_META_W, max32(title_right - (bx + HOME_BACK_W + FOLDER_TITLE_GAP), 0)),
+                         HOME_BACK_H);
+        title_right = out->meta.x - FOLDER_TITLE_GAP;
+    } else {
+        out->meta = rect(x0, FOLDER_META_Y, wall, FOLDER_META_H);
+    }
+    out->title = rect(bx + HOME_BACK_W + FOLDER_TITLE_GAP, FOLDER_BACK_Y,
+                      max32(title_right - (bx + HOME_BACK_W + FOLDER_TITLE_GAP), 0), HOME_BACK_H);
     for (i = 0; i < in->n; i++) {
-        out->cell[i] = rect(px + HOME_PANEL_PAD + (i % cols) * cw,
-                            py + HOME_PANEL_HEAD + HOME_PANEL_PAD + (i / cols) * (HOME_CELL_H + HOME_PANEL_PAD), cw,
-                            HOME_CELL_H);
+        out->cell[i] = rect(x0 + (i % cols) * (HOME_TILE_W + HOME_GAP), y0 + (i / cols) * (HOME_TILE_H + HOME_GAP),
+                            HOME_TILE_W, HOME_TILE_H);
     }
+    out->panel = rect(x0, y0, wall, rows * HOME_TILE_H + (rows - 1) * HOME_GAP);
     out->napps = (uint16_t)in->n;
     out->cols = cols;
-    out->cell_w = cw;
-    out->small_labels = cw < 110;
-    out->content_h = max32(in->height, out->panel.y + out->panel.h + max32(FOOTER_PAD, in->inset_bottom + 12));
+    out->cell_w = HOME_TILE_W;
+    out->content_h = max32(in->height, out->panel.y + out->panel.h + wall_pad(x0, in->inset_bottom));
     return 0;
 }

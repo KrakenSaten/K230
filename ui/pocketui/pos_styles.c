@@ -18,6 +18,7 @@ LV_FONT_DECLARE(pos_font_sans_20)
 LV_FONT_DECLARE(pos_font_sans_22)
 LV_FONT_DECLARE(pos_font_sans_24)
 LV_FONT_DECLARE(pos_font_sans_28)
+LV_FONT_DECLARE(pos_font_sans_20_semibold)
 LV_FONT_DECLARE(pos_font_sans_24_semibold)
 LV_FONT_DECLARE(pos_font_sans_28_semibold)
 LV_FONT_DECLARE(pos_font_sans_32_semibold)
@@ -518,10 +519,10 @@ static lv_color_t neon_role(uint32_t rgb)
     return lv_color_hex(neon_mode_rgb(rgb));
 }
 
-/* A launcher tile's colour by app family, added over POS_STYLE_ENV_TILE.
- * Empty in every theme but Neon; the selected/pressed tile style is
- * state-specific and so still wins over it. */
-lv_style_t *pos_style_env_tile_family(enum pos_env_hue hue)
+/* A door tile's rim by app family, added over POS_STYLE_TILE. Empty in
+ * every theme but Neon; the held/focused frame is state-specific and so
+ * still wins over it. */
+lv_style_t *pos_style_tile_family(enum pos_env_hue hue)
 {
     return &family_styles[(hue >= 0 && hue < POS_HUE_COUNT) ? hue : POS_HUE_APPS];
 }
@@ -538,9 +539,11 @@ static void fill_family_styles(void)
         if (!neon_environment()) {
             continue;
         }
-        lv_style_set_bg_color(s, lv_color_hex(rgb));
-        lv_style_set_outline_color(s, lv_color_hex(pos_mix(rgb, 0xffffff, .55)));
-        lv_style_set_shadow_color(s, lv_color_hex(pos_mix(rgb, pos_theme_rgb(POS_COLOR_BG), .55)));
+        /* Inside the tile and after its picture, as the focus frame is. */
+        lv_style_set_border_color(s, lv_color_hex(rgb));
+        lv_style_set_border_width(s, 2);
+        lv_style_set_border_opa(s, LV_OPA_COVER);
+        lv_style_set_border_post(s, true);
     }
 }
 
@@ -596,7 +599,11 @@ static int style_type(enum pos_style_role role)
         return POS_TYPE_DISPLAY_48;
     case POS_STYLE_ENV_TEXT:
     case POS_STYLE_ENV_TEXT_SECONDARY:
+    case POS_STYLE_LAUNCH_DATE:
+    case POS_STYLE_LAUNCH_TEXT:
         return POS_TYPE_ENV_LABEL;
+    case POS_STYLE_LAUNCH_CAPTION:
+        return POS_TYPE_META;
     case POS_STYLE_ENV_TEXT_SMALL:
         return POS_TYPE_ENV_SMALL;
     case POS_STYLE_ENV_CAPTION:
@@ -967,6 +974,124 @@ static void fill_hub_styles(void)
     lv_style_set_image_recolor_opa(s, LV_OPA_COVER);
 }
 
+/* ---- Launcher 2.0 (DS §69) ---------------------------------------------- *
+ *
+ * The door wall's own surfaces, from the theme's tokens: they change with
+ * the theme and the display mode like any app's. The ink over a tile's
+ * picture is fixed, as the hub's is over its posters, and follows the mode
+ * by the hub's rule.
+ */
+#define TILE_INK 0xf6f3ec
+#define TILE_INK_SECONDARY 0xcfcbc1
+#define TILE_PRESSED_OPA 34 /* the picture lifts toward white while held */
+
+lv_color_t pos_launch_ground(void)
+{
+    return tok(POS_COLOR_BG);
+}
+
+static void launch_text(lv_style_t *s, lv_color_t colour, const lv_font_t *font)
+{
+    reset(s);
+    lv_style_set_text_color(s, colour);
+    lv_style_set_text_font(s, font);
+}
+
+static void fill_launch_styles(void)
+{
+    bool neon = neon_environment();
+    bool night = pos_theme_current_mode() == POS_MODE_NIGHT;
+    lv_color_t sign = neon ? neon_role(NEON_SIGN) : tok(POS_COLOR_TEXT_PRIMARY);
+    lv_color_t label = neon ? neon_role(NEON_LABEL) : tok(POS_COLOR_TEXT_PRIMARY);
+    lv_style_t *s;
+
+    s = &styles[POS_STYLE_LAUNCH_BG];
+    reset(s);
+    lv_style_set_bg_color(s, pos_launch_ground());
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+
+    launch_text(&styles[POS_STYLE_LAUNCH_CLOCK], sign, &pos_font_clock_64);
+    launch_text(&styles[POS_STYLE_LAUNCH_CLOCK_COMPACT], sign, &pos_font_sans_40_semibold);
+    launch_text(&styles[POS_STYLE_LAUNCH_DATE], neon ? neon_role(NEON_CAPTION) : tok(POS_COLOR_TEXT_SECONDARY),
+                role_font(POS_TYPE_ENV_LABEL));
+    launch_text(&styles[POS_STYLE_LAUNCH_CAPTION], neon ? tok(POS_COLOR_ACCENT_SECONDARY) : tok(POS_COLOR_TEXT_SECONDARY),
+                role_font(POS_TYPE_META));
+    lv_style_set_text_letter_space(&styles[POS_STYLE_LAUNCH_CAPTION], 2);
+    launch_text(&styles[POS_STYLE_LAUNCH_TITLE], neon ? tok(POS_COLOR_ACCENT_SECONDARY) : tok(POS_COLOR_TEXT_PRIMARY),
+                &pos_font_sans_48_semibold);
+    launch_text(&styles[POS_STYLE_LAUNCH_TITLE_COMPACT],
+                neon ? tok(POS_COLOR_ACCENT_SECONDARY) : tok(POS_COLOR_TEXT_PRIMARY), &pos_font_sans_28_semibold);
+    launch_text(&styles[POS_STYLE_LAUNCH_TEXT], label, role_font(POS_TYPE_ENV_LABEL));
+
+    s = &styles[POS_STYLE_LAUNCH_GLYPH];
+    reset(s);
+    lv_style_set_image_recolor(s, label);
+    lv_style_set_image_recolor_opa(s, LV_OPA_COVER);
+
+    s = &styles[POS_STYLE_LAUNCH_BUTTON];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_radius(s, POS_TILE_RADIUS);
+    s = &styles[POS_STYLE_LAUNCH_BUTTON_PRESSED];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE_RAISED));
+    lv_style_set_border_color(s, tok(POS_COLOR_FOCUS));
+
+    s = &styles[POS_STYLE_LAUNCH_BACK];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, 1);
+    lv_style_set_radius(s, 6);
+    s = &styles[POS_STYLE_LAUNCH_BACK_PRESSED];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE_RAISED));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+
+    s = &styles[POS_STYLE_TILE];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_radius(s, POS_TILE_RADIUS);
+
+    /* The frame: a border, drawn after the picture (border_post), so the
+     * tile needs no object for it. Neon keeps its light ring (DS §58). */
+    s = &styles[POS_STYLE_TILE_FRAME];
+    reset(s);
+    lv_style_set_border_color(s, neon ? tok(POS_COLOR_TEXT_PRIMARY) : tok(POS_COLOR_FOCUS));
+    lv_style_set_border_width(s, 3);
+    lv_style_set_border_opa(s, LV_OPA_COVER);
+    lv_style_set_border_post(s, true);
+
+    s = &styles[POS_STYLE_TILE_ART];
+    reset(s);
+    lv_style_set_image_recolor(s, lv_color_hex(0x000000));
+    lv_style_set_image_recolor_opa(s, night ? HUB_NIGHT_ART_OPA : LV_OPA_TRANSP);
+    s = &styles[POS_STYLE_TILE_ART_PRESSED];
+    reset(s);
+    if (!night) {
+        lv_style_set_image_recolor(s, lv_color_hex(0xffffff));
+        lv_style_set_image_recolor_opa(s, TILE_PRESSED_OPA);
+    } else {
+        lv_style_set_image_recolor_opa(s, HUB_NIGHT_ART_OPA / 2);
+    }
+
+    launch_text(&styles[POS_STYLE_TILE_NAME_20], hub_text(TILE_INK), &pos_font_sans_20_semibold);
+    launch_text(&styles[POS_STYLE_TILE_NAME_24], hub_text(TILE_INK), &pos_font_sans_24_semibold);
+    launch_text(&styles[POS_STYLE_TILE_NAME_28], hub_text(TILE_INK), &pos_font_sans_28_semibold);
+    launch_text(&styles[POS_STYLE_TILE_COUNT], hub_text(TILE_INK_SECONDARY), &pos_font_mono_16_medium);
+
+    s = &styles[POS_STYLE_TILE_SYMBOL];
+    reset(s);
+    lv_style_set_image_recolor(s, tok(POS_COLOR_TEXT_SECONDARY));
+    lv_style_set_image_recolor_opa(s, LV_OPA_COVER);
+    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_SECONDARY));
+}
+
 /* A static tube edge: a crisp core and a flat darker outer band. The
  * one-pixel LVGL shadow kernel is deliberately not a soft/animated glow;
  * spread is bounded to 3 px. Reading panels and text never use it. */
@@ -1071,35 +1196,6 @@ static void fill_neon_styles(void)
      * labels unreadable. The light ring still communicates the press. */
     lv_style_remove_prop(&styles[POS_STYLE_SLAB_PRESSED], LV_STYLE_BG_COLOR);
     lv_style_set_outline_width(&styles[POS_STYLE_FIELD_DISABLED], 0);
-    lv_style_set_opa(&styles[POS_STYLE_ENV_LEGACY_ICON], LV_OPA_TRANSP);
-    s = &styles[POS_STYLE_ENV_TILE];
-    lv_style_set_opa(s, LV_OPA_COVER);
-    lv_style_set_bg_color(s, tok(POS_COLOR_ACCENT_SECONDARY));
-    lv_style_set_bg_opa(s, LV_OPA_COVER);
-    lv_style_set_radius(s, 8);
-    tube(s, POS_COLOR_ACCENT_SECONDARY);
-    /* The family styles (fill_family_styles) recolour fill and edges per
-     * app family; a tile with no family keeps this magenta. */
-    lv_style_set_outline_color(s, lv_color_hex(pos_mix(pos_theme_rgb(POS_COLOR_ACCENT_SECONDARY), 0xffffff, .55)));
-    lv_style_set_shadow_color(s, lv_color_hex(pos_mix(pos_theme_rgb(POS_COLOR_ACCENT_SECONDARY),
-                                                   pos_theme_rgb(POS_COLOR_BG), .55)));
-    s = &styles[POS_STYLE_ENV_TILE_SELECTED];
-    lv_style_set_bg_color(s, neon_role(NEON_SIGN));
-    lv_style_set_bg_opa(s, LV_OPA_COVER);
-    lv_style_set_outline_color(s, neon_role(NEON_SIGN));
-    lv_style_set_outline_width(s, 3);
-    lv_style_set_outline_pad(s, -3);
-    lv_style_set_shadow_color(s, lv_color_hex(pos_mix(neon_mode_rgb(NEON_SIGN), pos_theme_rgb(POS_COLOR_BG), .55)));
-    s = &styles[POS_STYLE_ENV_TILE_FOCUS];
-    lv_style_set_outline_width(s, 3);
-    lv_style_set_outline_pad(s, -3);
-    lv_style_set_outline_color(s, tok(POS_COLOR_TEXT_PRIMARY));
-    lv_style_set_radius(s, 10);
-    s = &styles[POS_STYLE_ENV_TILE_SYMBOL];
-    lv_style_set_opa(s, LV_OPA_COVER);
-    lv_style_set_image_recolor(s, tok(POS_COLOR_TEXT_ON_ACCENT));
-    lv_style_set_image_recolor_opa(s, LV_OPA_COVER);
-    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_ON_ACCENT));
 }
 
 /* Fill every style from the current tokens. Called at init and on change. */
@@ -1803,14 +1899,6 @@ static void fill_styles(void)
     reset(&styles[POS_STYLE_NAV_SELECTED]);
     reset(&styles[POS_STYLE_NAV_LABEL_SELECTED]);
     lv_style_set_text_color(&styles[POS_STYLE_NAV_LABEL_SELECTED], tok(POS_COLOR_ACCENT_PRIMARY));
-    reset(&styles[POS_STYLE_ENV_LEGACY_ICON]);
-    lv_style_set_opa(&styles[POS_STYLE_ENV_LEGACY_ICON], LV_OPA_COVER);
-    reset(&styles[POS_STYLE_ENV_TILE]);
-    lv_style_set_opa(&styles[POS_STYLE_ENV_TILE], LV_OPA_TRANSP);
-    reset(&styles[POS_STYLE_ENV_TILE_SELECTED]);
-    reset(&styles[POS_STYLE_ENV_TILE_FOCUS]);
-    reset(&styles[POS_STYLE_ENV_TILE_SYMBOL]);
-    lv_style_set_opa(&styles[POS_STYLE_ENV_TILE_SYMBOL], LV_OPA_TRANSP);
     fill_env_styles();
     if (neon_environment()) {
         lv_style_set_image_recolor(&styles[POS_STYLE_ENV_GLYPH], tok(POS_COLOR_ACCENT_PRIMARY));
@@ -1824,6 +1912,7 @@ static void fill_styles(void)
         fill_neon_styles();
     }
     fill_hub_styles();
+    fill_launch_styles();
     fill_identity_styles();
     fill_family_styles();
     fill_size_samples();

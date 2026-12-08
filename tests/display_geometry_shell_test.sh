@@ -142,12 +142,15 @@ src = open("ui/pocketui/pos_app_icons.c", encoding="utf-8").read()
 masks = {n: [int(v, 16) for v in re.findall(r"0x([0-9a-f]{2})",
                                              re.search(r"pos_app_icon_%s_map\[\][^{]*\{(.*?)\};" % n, src, re.S).group(1))]
          for n in re.findall(r"^const lv_image_dsc_t pos_app_icon_(\w+) = \{", src, re.M)}
-# DS §36: no status bar and no wordmark along the top edge. Over the plain
-# background the top-left of the screen is empty: the launcher's time is
-# centred and starts well right of it.
+# DS §36: no status bar and no wordmark along the top edge. DS §69.2 puts
+# the launcher's time at the wall's left, so the top-left is no longer
+# empty; what DS §21.1 learned on unit A still holds - nothing is drawn in
+# the square the top-left corner may cut, nor in the strip above the time.
 barbg = px(2, 3)
-left = [(x, y) for y in range(0, 64) for x in range(0, 150) if not near(px(x, y), barbg, 12)]
-check("no wordmark and no bar: nothing drawn in the top-left 150 x 64 (%d points)" % len(left), not left)
+left = [(x, y) for y in range(0, top) for x in range(0, top) if not near(px(x, y), barbg, 12)]
+left += [(x, y) for y in range(0, 6) for x in range(0, 150) if not near(px(x, y), barbg, 12)]
+check("no wordmark and no bar: nothing drawn in the top-left corner's %d px square or along the top edge (%d points)"
+      % (top, len(left)), not left)
 # The status cluster: ink in the top-right corner band, the glass capsule
 # with the radio chip in it. The launcher shows its time large, so the
 # cluster holds no clock here (DS §31.1).

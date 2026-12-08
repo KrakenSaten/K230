@@ -75,8 +75,8 @@ check "Files is in the shell's registry" \
     "$(grep -q '&app_files' ui/shell/shell.c && echo 1 || echo 0)"
 check "on the launcher, in the Utilities folder, in the files colour" \
     "$(grep -q '{ "files", HOME_GROUP_FOLDERS, HOME_HUE_FILES, HOME_FOLDER_UTILITIES }' ui/shell/home_layout.c && echo 1 || echo 0)"
-check "with its portal icon and its mask" \
-    "$([ -f ui/assets/doors/icon-files.bin ] && grep -q 'pos_app_icon_files = {' ui/pocketui/pos_app_icons.c &&
+check "with its door tile and its mask" \
+    "$([ -f ui/assets/doors/tile-files.bin ] && grep -q 'pos_app_icon_files = {' ui/pocketui/pos_app_icons.c &&
        echo 1 || echo 0)"
 
 echo "files_shell_test: $failed failure(s)"
