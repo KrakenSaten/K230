@@ -549,3 +549,14 @@ progression systems. PocketRadar is a local single-player micro-game.
 
 Sound arrived with Radar 2.0 (above), on the seam this section used to name:
 the engine's event queue. Haptics are not implemented.
+
+## Navigation in landscape (DS §68, proposed)
+
+Immersive: no header row and no body padding. The frame is the display and steps in to the
+corner squares at the sides; the scope takes the height and reaches its 520 px cap (it was
+442 px under the header). The shell's back corner floats over the top-left as its chevron
+alone. The scope's square runs under that corner's box and says so to the layout audit
+(`POCKETUI_FLAG_UNDER_NAV`); the scope itself is a circle and is clear of it where it stands,
+which `pocketui_nav_circle_shift()` works out rather than assumes - on another panel the frame
+would move right by exactly what the circle needed. The run state the header's hint carried is the status card's own title.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

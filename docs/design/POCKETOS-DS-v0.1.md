@@ -215,7 +215,7 @@ not change between modes except the `type_default` and `hairline` tokens.
 | --- | --- |
 | status bar height | none: the full-width bar is retired (§36, accepted); was 56 (FULL chrome), 32 (COMPACT), 0 (NONE) under §30 |
 | status cluster | 44 tall, 14 from the top edge (centred on the 72 px header row), right edge at the header's side margin (§21.1 insets); as wide as its content (§36.1) |
-| app header height | 72 |
+| app header height | 72 (STANDARD and INTEGRATED navigation; none under IMMERSIVE, §68) |
 | screen horizontal padding | 20 |
 | body top padding | 24 (first-boot: 40) |
 | gap between panels | 22 (Theme screen rows: 12) |
@@ -1147,6 +1147,8 @@ verified hardware operation and nothing in this amendment asks for it.
   icon, the row-title label - in as few columns as let every row fit without
   scrolling: six columns and two rows for eleven apps on 1232x512. Only the
   column count and so the tile width (182 px) differ from portrait.
+- How an app is navigated in landscape - the header, the app's own row in
+  the header, or no row at all - is §68 (accepted 2026-12-08).
 - App bodies are not re-laid out: fixed-width content stays at its portrait
   width and the body scrolls vertically. An app that needs a landscape layout
   gets one in its own amendment. Calculator: §22. Notes: §23. Settings: §24.
@@ -6797,3 +6799,286 @@ The alert hardware), and the alert says only what it can observe
 ("Sounding" once the service has answered, or why there is no sound).
 - **Not done:** the full `make test`; frame rate, CPU and redraw-cost
   measurements; Unit B.
+
+## 68. Amendment AY — Adaptive navigation [ACCEPTED]
+
+**Accepted 2026-12-08.** The product owner tested the combined hardware
+acceptance image e67f20ca (this section's pull request together with
+Launcher 2.0, §69, on master 39d37076) on Unit A, reported that everything
+looks good, and approved it for merge. What that covered, and what it did
+not, is 68.9.
+
+**Proposed 2026-12-07** on branch `claude/doors-adaptive-nav-landscape-3af009`.
+How an app is navigated becomes a declaration with three answers instead of
+one, chosen per app and per orientation. It adds two modes to the two that
+existed, moves nothing in portrait, and changes no token, colour, type or
+component. It amends §7 (the header is one of three ways to the same back
+corner), §21.3 (landscape), §30.2 (where the hint is shown) and §37.2 (the
+app-drawn top row is kept for the apps that have one, and is no longer the
+way a new app does it); §48's back corner is unchanged and becomes the one
+way back in every mode. Nothing in §1-§67 is renumbered. It was proposed from
+the simulator; the unit acceptance is §68.9.
+
+### 68.1 Why
+
+In landscape the panel is 1232 × 568. A standard app spends 72 px of that
+height on the header row, 24 px on the padding under it and 20 px on the
+padding at the foot: 116 px of 568, a fifth of the height, before it draws
+anything. The header row holds a back slab, the app's name - which the
+person opened a moment ago - and a hint that most apps leave empty. Width is
+what landscape has to spare; height is what every board, scope, face and
+page in it is short of.
+
+The parts of an answer existed already, each built once and by hand: RIFT,
+PacketShark and Video draw their own top row in landscape with their own
+back slab (§37.2); the card tables and Rotor Terror ask for the whole body
+(`pocketos_shell_set_fullscreen`) and draw their own way out. Five apps, five
+back controls, and no way for the sixth app to have what they have without
+writing a sixth.
+
+### 68.2 The three modes
+
+| Mode | The top row | The body | The way back |
+| --- | --- | --- | --- |
+| **STANDARD** | the shell's 72 px header: back corner, the app's name or page title, the hint | below the header, padded 20 / 24 top / 20 (§7) | the shell's back corner (§48) |
+| **INTEGRATED** | the same 72 px row, holding the back corner and **the app's own toolbar or tabs** in place of the name; the hint keeps the row's right end when an app writes one | below the row, padded 20 / 16 top / 20 | the same corner |
+| **IMMERSIVE** | none | the whole display, no padding | the same corner, floating over the body's top-left, drawn as its chevron alone (§68.4) |
+
+- **One way back.** In all three the way back is §48's corner: the same
+  box (102 × 72 in portrait, 122 × 72 in landscape on the T-Display K230),
+  the same chevron, the same place, the same tap and the same destination -
+  one level back inside the app first where the app says so (§47.3), then
+  home. It is never a gesture, never hidden, never moved by an app. A
+  person who has left one Doors app knows how to leave every one.
+- **An app declares, the shell resolves.** `struct pocketos_app.header`:
+  `DEFAULT` (STANDARD in both orientations), `INTEGRATED_LANDSCAPE`,
+  `IMMERSIVE_LANDSCAPE`, `IMMERSIVE`, and the older `NONE_LANDSCAPE` (§68.7).
+  Resolved before the app is created (`chrome_nav_resolve`), like its status
+  chrome, so the app is built once in its final body.
+- **Portrait is STANDARD** for every declaration but `IMMERSIVE`. The header
+  is 6 % of the height there and every portrait layout was accepted with it.
+- **The integrated top padding is derived, not chosen:** a 64 px control
+  centred in the 72 px row ends 4 px above its foot, and the body's first row
+  is one side margin (20) below that control: 20 − 4 = 16.
+
+### 68.3 When each is right
+
+**STANDARD** when the header says something the body does not: the title of
+the page a person is on (Settings, System), or a state that must be in view
+on every screen of the app (Wave's MIC ON, a recorder running); and for any
+app whose content already fits its landscape body with full-size targets and
+has nothing to gain. A list that scrolls is not short of height.
+
+**INTEGRATED** when the app has a row of its own at the top of its body - a
+tab strip, an address bar, a toolbar. Two full-width rows, one for the way
+back and one for the app, become one. The app builds that row in the slot the
+shell gives it (`pocketui_nav()->slot`) instead of in its body, and the body
+gets the row back. An app with no such row has nothing to integrate and is
+not INTEGRATED.
+
+**IMMERSIVE** when the content is the screen: a game board, a scope, a
+character, a player, a clock face. It is the default to try first for a new
+game, visualiser or media app. Not for an app whose first row of text or
+controls starts in the top-left, unless it can start beside or under the
+corner without losing what it gained.
+
+An app-drawn fullscreen state (`pocketos_shell_set_fullscreen`) remains for
+a *state* of an app - a run in play, FOCUS, a picture - where the app shows
+its own pause or close. An app that is always the screen declares IMMERSIVE
+and keeps the shell's corner.
+
+### 68.4 The floating corner, and rules for an immersive app
+
+- **The floating corner is its chevron.** In the header the corner is a
+  slab: `surface` with a hairline, part of a row of chrome. Over an app that
+  is the screen the same slab is a lit grey rectangle on someone else's
+  picture, and on this panel a rectangle of pixels switched on for nothing.
+  So at rest the floating corner draws **the chevron and nothing else** - the
+  same glyph, in the same role and colour, in the same place - and the app's
+  own picture runs into the glass's corner under it. **Pressed, it is the
+  whole slab**: `surface_raised` and the 2 px `focus` outline over the full
+  box, exactly as the header's corner lights (§48.2), which is when a person
+  needs to see how large it is. The box, the touch target, the place and
+  what a tap does are unchanged. Opacity is all that differs: every colour is
+  still the role's, so it follows the theme and the display mode. One
+  implementation (`back_slab_create` in `ui/shell/shell.c`); no app draws or
+  styles it. It is how the card tables have always drawn their own way out,
+  now shared.
+- **Nothing read or touched under the corner.** The corner's box is
+  `pocketui_nav()->corner_w × corner_h` at the body's top-left. An app's
+  labels and touch targets do not intersect it; the layout audit (§46.6)
+  reports one that does as an overlap, and `tests/adaptive_nav_shell_test.sh`
+  holds every immersive app to an audit with none. Start beside it (8 px,
+  `POCKETUI_NAV_CORNER_GAP`) when width can be spared, under it when it
+  cannot.
+- **A surface may run under it, and says so.** A control that is larger than
+  what it draws - a scope's square round its circle, the ground a character
+  stands on - may have its empty corner under the overlay. The audit is told,
+  not blinded: the shell marks its floating corner as a navigation overlay
+  (`POCKETUI_FLAG_NAV_OVERLAY`), the app marks that one control
+  (`POCKETUI_FLAG_UNDER_NAV`), and only that pair is not an overlap. Text
+  under the overlay is still reported; so is a control the app did not mark,
+  a marked control's own children, and anything a marked control does to any
+  other control (`tests/text_size_ui_test.c`). An app marks a surface only
+  when what the surface draws is clear of the corner, and for a circle that
+  is arithmetic, not judgement: `pocketui_nav_circle_shift()` gives how far
+  the circle must move to keep 8 px from the box - 0 for Radar's 520 px scope
+  and for Pip's 544 px scene on this panel, so neither is displaced.
+- **Spend the long axis on the corners.** A frame that is the whole display
+  steps in at the *sides* to the corner squares in landscape (50 px on this
+  panel) and keeps 12 px at the top and foot, so content runs the full
+  height between the corners: 1132 × 544 clear of every corner square. §22.2's
+  rule for a box in a column - take the corner off the top or the foot - is
+  still the rule for every other box. `pocketui_layout_begin()` hands an
+  immersive app's full-display frame the right insets; an app with a layout
+  guard writes nothing for it.
+- **The app shows its own state.** There is no header and so no hint. What
+  the header's hint said is said in the app (Fleet: one caption line in the
+  band beside the corner).
+- **No reserved band.** An immersive app does not draw a toolbar where the
+  header was. If it needs a row there, it is INTEGRATED.
+- **Touch targets stay 64 px** (§7, C1). Recovered height goes to content,
+  not to shrinking controls.
+
+### 68.5 Shared layout and viewport
+
+The viewport is one function of the mode (`chrome_nav_viewport`,
+`ui/shell/chrome.h`), and the header's height, the body's padding and the
+viewport account for every row of the display - no mode can leave a strip
+that is none of the three (`tests/chrome_test.c`).
+
+| Landscape, 1232 × 568 | Header | Body content box | Height an app lays out in |
+| --- | --- | --- | --- |
+| STANDARD | 72 | 1192 × 452 at (20, 96) | 452 |
+| INTEGRATED | 72, shared with the app's row | 1192 × 460 at (20, 88) | 460, plus the 84 px row and gap it no longer spends: 544 |
+| IMMERSIVE | none | 1232 × 568 at (0, 0) | 544 between the corners (1132 wide) |
+
+Portrait, 568 × 1232: STANDARD is 528 × 1116 at (20, 96), as before.
+
+### 68.6 The apps
+
+Landscape; every app is STANDARD in portrait, unchanged to the pixel.
+
+| App | Landscape mode | What it gained |
+| --- | --- | --- |
+| Radar | IMMERSIVE | scope 442 → 520 px (its H1 frame-cost cap, §29), +38 % area; not displaced: the scope's circle clears the corner where it stands |
+| Fleet | IMMERSIVE | board rows 40 → 44 px; status in the band beside the corner |
+| 2048 | IMMERSIVE | tiles 100 → 121 px, board +46 % area |
+| DeskBuddy | IMMERSIVE | Pip's scene 452 → 544 px, +45 % area; centred as before |
+| RetroAmp | IMMERSIVE | the skin is the screen: 1232 × 568 from 1192 × 452; visualiser and playlist 436 → 528 px tall |
+| Clock | INTEGRATED | tabs in the header row; face and panes 368 → 460 px tall |
+| Browser | INTEGRATED | address bar in the header row; page 353 → 433 px tall |
+| Zabbix | INTEGRATED | tab strip in the header row; pages +72 px |
+| Library (optional build) | INTEGRATED | Browser's screen and so Browser's row: page +80 px |
+| Video | app's own row (§37.2) | its list's title row is a bar along the top edge (§21.1) and no longer starts under the corner squares: list +50 px. The player, and so the picture's size, is untouched |
+| RIFT, PacketShark | app's own row (§37.2) | unchanged |
+| Solitaire, Blackjack, Rotor Terror, Relay Nine in play | fullscreen state | unchanged |
+| every other app | STANDARD | unchanged; reasons in docs/design/ADAPTIVE_NAVIGATION_AUDIT.md |
+
+**Clock is INTEGRATED, not IMMERSIVE**, and that was checked rather than
+assumed. Clock's main screen is four tabs, and a person must be able to
+reach them. Without the header an immersive Clock would have to draw its tab
+row in its own body: 544 px between the corners less the 64 px row and its
+20 px gap is 460 px for the face - the height INTEGRATED already gives it -
+in a frame 60 px narrower, and without the status cluster. The only way
+IMMERSIVE gives the face more is to hide the tabs until the screen is
+touched, which is a way of navigating that nothing on the screen says is
+there (§68.2: never hidden) and a feature Clock does not have. A full-screen
+desk-clock state is a decision of its own (§68.10).
+
+### 68.7 The older ways
+
+`NONE_LANDSCAPE` (RIFT's section strip, PacketShark, Video) is kept: those
+rows were accepted on the unit with their own back slab. A new app does not
+use it; INTEGRATED gives the same result with the shell's corner and no code
+for a back control. One thing in it was wrong and is put right: a top row in
+a body that is the whole display is a *bar along the top edge* (§21.1, it
+steps in at its ends), not a box (§22.2, it loses its top to the corners).
+RIFT and PacketShark always laid theirs out as a bar; Video's list did not,
+and started 50 px down.
+
+### 68.8 Implementation and validation on the host
+
+`ui/shell/chrome.[ch]` (the resolver, the padding, the viewport, the corner's
+box: pure C), `ui/shell/shell.c` (`app_open` builds from the resolved mode;
+one `back_slab_create` for the header and the floating corner; shell.info
+reports the mode, the corner and the slot), `ui/pocketui/pocketui.[ch]`
+(`pocketui_nav()`, `pocketui_immersive_insets()`, the guard's hand-off).
+
+- `tests/chrome_test.c`: the resolver for every declaration in both
+  orientations, portrait preserved, the padding, the viewport to the pixel,
+  the corner's box and its clearance from the status cluster.
+- `tests/pocketui_layout_test.c`: the immersive insets in both orientations
+  and with square corners, the guard handing them over only to an immersive
+  app's full-display frame, and clearing when the app closes; the circle
+  rule - no move where a circle is clear, exactly enough where it is not.
+- `tests/text_size_ui_test.c`: the audit's navigation pair - excused only
+  when both are marked, never for text, never for a marked control's
+  children, never between two controls of the app.
+- `tests/video_layout_test.c`: the landscape list's title row as a bar; the
+  player's rectangles byte for byte what they were.
+- `tests/adaptive_nav_shell_test.sh` (the running simulator): every
+  registered app in both orientations is in the mode of §68.6 and its body is
+  that mode's viewport to the pixel; the corner's first, middle and last
+  pixel go back and the pixels just outside do not, in every mode; the
+  integrated row lies between the corner and the cluster's reserve; the
+  layout audit is clean on every moved app at Small, Medium and Large.
+- Before-and-after captures of every app in both orientations, compared
+  pixel by pixel: no app that kept STANDARD changed outside the cluster's
+  clock digits, and no portrait screen changed at all.
+
+### 68.9 Gate, and Unit A (2026-12-08)
+
+The gate as proposed, to be checked on unit A in landscape with the keyboard
+base and in forced landscape without it:
+
+1. The floating corner under the glass's rounded corner on each immersive
+   app: its chevron seen at rest in Normal, Night and Outdoor - over
+   RetroAmp's skin and over black - reached by a thumb, 18 of 18 as §48.5,
+   and the slab seen to light under the finger.
+2. No accidental exit in play: Radar's ENGAGE, Fleet's grid and nudges, 2048
+   swipes that start near the top-left, strokes on Pip.
+3. Content at the full height between the corners: nothing of Radar's scope,
+   2048's board, Pip or RetroAmp's skin cut by the glass at 12 px from the
+   top and foot edges (the §21.1 squares were calibrated for a bar's text,
+   not for a circle's edge).
+4. Radar's frame rate and CPU at a 520 px scope (it is the tall shape's
+   size, so H1's bound holds by construction; measure it all the same).
+5. RetroAmp's visualiser at 290 × 528 while playing: frame rate, no audio
+   underrun.
+6. Clock, Browser, Zabbix: the tabs and the address bar under a finger in
+   the header row; the status cluster beside them; a Clock storage error
+   hint shown at the row's end.
+7. Night and Outdoor modes, Medium and Large text, on the eight moved apps.
+8. Rotation while one of the eight is open: it comes back in the other
+   orientation's mode with its state.
+
+**Unit A, 2026-12-08.** The combined image e67f20ca (`integ/221-222`: master
+39d37076, this amendment at 016f159d and Launcher 2.0 at e8d81d5e; raw image
+sha256 13360c50...c1c0, built with the Doors 0.6.0 SDK, image gate PASS) was
+written to a spare card, read back identical, and run on Unit A.
+
+- **Done by the owner:** a hands-on evaluation on Unit A, reported as
+  "everything looks good", and approval for merge. Its individual checks
+  were not reported item by item, so none of the eight items above is
+  claimed here as passed on its own.
+- **Not measured:** Radar's frame rate and CPU (item 4) and RetroAmp's
+  visualiser frame rate and underruns (item 5). No figure for either is
+  recorded.
+
+### 68.10 Decided by the owner (2026-12-08: approved as implemented)
+
+1. **The floating corner's look at rest**: the chevron alone (§68.4), as
+   implemented. The alternative is the header's slab, which is more visible
+   and heavier; it is one argument in `back_slab_create`. Whether the chevron
+   alone is found readily enough on the glass is item 1 of the gate.
+2. **Camera, Vision, Photo and Video's player** stay as they are: a larger
+   preview is a larger picture from the helper, and that cost is not
+   measurable in the simulator. They are the next candidates once a unit can
+   measure it. (Video's *list* is not a picture and is fixed here.)
+3. **Terminal** keeps its header and its FOCUS; **Wave** keeps its header
+   for MIC ON.
+4. **A full-screen desk-clock state** for Clock - the face alone, the tabs
+   back on a tap - is not built: it is a new feature and a hidden control,
+   and Clock's INTEGRATED face is already 460 px tall. It stays unbuilt unless
+   the owner asks for it.

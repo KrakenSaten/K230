@@ -34,12 +34,88 @@ enum pocketos_chrome {
     POCKETOS_CHROME_NONE,
 };
 
-/* The app header row (app.h `header`): the shell's in both orientations,
- * or the app's own in landscape (DS §37.2). */
+/* How an app is navigated, by orientation (app.h `header`, DS §68). What an
+ * app declares; chrome_nav_resolve turns it into the mode in force.
+ *   DEFAULT               the shell's 72 px header row in both orientations.
+ *   NONE_LANDSCAPE        landscape: no header, the app draws its own top
+ *                         row and its own way back (DS §37.2 - RIFT's
+ *                         strip, PacketShark, Video). Portrait: the header.
+ *   INTEGRATED_LANDSCAPE  landscape: the header row carries the shell's back
+ *                         corner and, in place of the title and the hint,
+ *                         the app's own toolbar (pocketui_nav()->slot).
+ *                         Portrait: the header.
+ *   IMMERSIVE_LANDSCAPE   landscape: no header row and no body padding; the
+ *                         body is the display and the shell's back corner
+ *                         floats over its top-left. Portrait: the header.
+ *   IMMERSIVE             that in both orientations. */
 enum pocketos_header {
     POCKETOS_HEADER_DEFAULT = 0,
     POCKETOS_HEADER_NONE_LANDSCAPE,
+    POCKETOS_HEADER_INTEGRATED_LANDSCAPE,
+    POCKETOS_HEADER_IMMERSIVE_LANDSCAPE,
+    POCKETOS_HEADER_IMMERSIVE,
 };
+
+/* The navigation mode in force for one app in one orientation (DS §68). */
+enum pocketos_nav {
+    POCKETOS_NAV_STANDARD = 0, /* header row: back corner, title, hint */
+    POCKETOS_NAV_INTEGRATED,   /* header row: back corner and the app's toolbar */
+    POCKETOS_NAV_APP,          /* no shell row: the app's own top row and back */
+    POCKETOS_NAV_IMMERSIVE,    /* no row at all: the back corner floats over the body */
+};
+
+/* The layout numbers the modes are built from. They are pocketui.h's (DS §7)
+ * - shell.c holds the two sets equal at compile time - repeated here because
+ * this file is pure C and the viewport is worked out without LVGL. */
+#define POCKETOS_NAV_HEADER_H 72     /* POCKETUI_HEADER_H */
+#define POCKETOS_NAV_PAD 20          /* POCKETUI_PAD */
+#define POCKETOS_NAV_BODY_PAD_TOP 24 /* POCKETUI_BODY_PAD_TOP */
+#define POCKETOS_NAV_TOUCH_MIN 64    /* POCKETUI_TOUCH_MIN */
+#define POCKETOS_NAV_BACK_W 72       /* the back slab's width (DS §7) */
+
+/* The mode an app's declaration gives in this orientation. An unknown
+ * declaration is STANDARD: a header nobody asked for is a smaller fault than
+ * an app with no way back. */
+enum pocketos_nav chrome_nav_resolve(enum pocketos_header declared, bool landscape);
+
+/* "standard", "integrated", "app", "immersive". */
+const char *chrome_nav_name(enum pocketos_nav nav);
+
+/* Pixels the mode keeps as a row above the body: the header's 72 under
+ * STANDARD and INTEGRATED, 0 under APP and IMMERSIVE. */
+int32_t chrome_nav_header_height(enum pocketos_nav nav);
+
+struct chrome_pad {
+    int32_t left;
+    int32_t top;
+    int32_t right;
+    int32_t bottom;
+};
+
+/* The body's padding under the mode.
+ *   STANDARD, APP: the side margin all round and DS §7's 24 at the top.
+ *   INTEGRATED:    the side margin, and at the top what puts the body's first
+ *                  row one row gap (the side margin) below a 64 px control
+ *                  centred in the header: 20 - (72 - 64) / 2 = 16.
+ *   IMMERSIVE:     none. The body is the display; the app pads its own frame
+ *                  (pocketui_immersive_insets). */
+struct chrome_pad chrome_nav_body_pad(enum pocketos_nav nav);
+
+struct chrome_rect;
+
+/* The app's viewport: the body's content box on a display display_w x
+ * display_h whose content area starts at the top edge (every chrome's does,
+ * chrome_height). What an app can draw in, and the one number a claim about
+ * recovered space is measured from. Never negative. */
+void chrome_nav_viewport(enum pocketos_nav nav, int32_t display_w, int32_t display_h,
+                         struct chrome_rect *out);
+
+/* The back corner's box (DS §48.2): from the display's top-left to the back
+ * slab's right edge and the header row's foot, for a top edge that needs
+ * inset_left at its left end. The same box in every mode that has the
+ * shell's corner: in the header under STANDARD and INTEGRATED, floating over
+ * the body under IMMERSIVE. */
+void chrome_back_corner_box(int32_t inset_left, struct chrome_rect *out);
 
 /* Resolve a declaration into what the screen gets; never DEFAULT.
  *   home:      the shell's own screens (launcher, Controls), which always

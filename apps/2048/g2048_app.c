@@ -405,6 +405,19 @@ static void build(struct g2048_app *a, lv_obj_t *body)
     lv_obj_set_flex_grow(a->root, 1);
     lv_obj_remove_flag(a->root, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(a->root, LV_OBJ_FLAG_CLICKABLE);
+    /* Immersive (landscape, DS §68.4): the body is the display. The root
+     * pads itself clear of the panel's corners, and the board - which
+     * starts in the root's top-left - starts beside the shell's back corner
+     * rather than under it. */
+    if (pocketui_nav()->corner_w > 0) {
+        struct pos_insets in;
+
+        pocketui_immersive_insets(&in);
+        lv_obj_set_style_pad_left(a->root, LV_MAX(in.left, pocketui_nav()->corner_w + POCKETUI_NAV_CORNER_GAP), 0);
+        lv_obj_set_style_pad_right(a->root, in.right, 0);
+        lv_obj_set_style_pad_top(a->root, in.top, 0);
+        lv_obj_set_style_pad_bottom(a->root, in.bottom, 0);
+    }
 
     a->hud = lv_obj_create(a->root);
     lv_obj_remove_style_all(a->hud);
@@ -593,4 +606,6 @@ const struct pocketos_app app_2048 = {
     /* Fullscreen, like Fleet, Radar and Timber (DS §36): no status
      * cluster over the game; the shell's header keeps the way back. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The board is the screen in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_IMMERSIVE_LANDSCAPE,
 };

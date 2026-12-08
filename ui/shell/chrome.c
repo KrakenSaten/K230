@@ -20,6 +20,82 @@ enum pocketos_chrome chrome_resolve(enum pocketos_chrome declared, bool landscap
     return POCKETOS_CHROME_CLUSTER;
 }
 
+/* ---- navigation (DS §68) -------------------------------------------------- */
+
+enum pocketos_nav chrome_nav_resolve(enum pocketos_header declared, bool landscape)
+{
+    switch (declared) {
+    case POCKETOS_HEADER_NONE_LANDSCAPE:
+        return landscape ? POCKETOS_NAV_APP : POCKETOS_NAV_STANDARD;
+    case POCKETOS_HEADER_INTEGRATED_LANDSCAPE:
+        return landscape ? POCKETOS_NAV_INTEGRATED : POCKETOS_NAV_STANDARD;
+    case POCKETOS_HEADER_IMMERSIVE_LANDSCAPE:
+        return landscape ? POCKETOS_NAV_IMMERSIVE : POCKETOS_NAV_STANDARD;
+    case POCKETOS_HEADER_IMMERSIVE:
+        return POCKETOS_NAV_IMMERSIVE;
+    case POCKETOS_HEADER_DEFAULT:
+    default:
+        return POCKETOS_NAV_STANDARD;
+    }
+}
+
+const char *chrome_nav_name(enum pocketos_nav nav)
+{
+    switch (nav) {
+    case POCKETOS_NAV_INTEGRATED:
+        return "integrated";
+    case POCKETOS_NAV_APP:
+        return "app";
+    case POCKETOS_NAV_IMMERSIVE:
+        return "immersive";
+    case POCKETOS_NAV_STANDARD:
+    default:
+        return "standard";
+    }
+}
+
+int32_t chrome_nav_header_height(enum pocketos_nav nav)
+{
+    return nav == POCKETOS_NAV_APP || nav == POCKETOS_NAV_IMMERSIVE ? 0 : POCKETOS_NAV_HEADER_H;
+}
+
+struct chrome_pad chrome_nav_body_pad(enum pocketos_nav nav)
+{
+    struct chrome_pad p = { POCKETOS_NAV_PAD, POCKETOS_NAV_BODY_PAD_TOP, POCKETOS_NAV_PAD, POCKETOS_NAV_PAD };
+
+    if (nav == POCKETOS_NAV_IMMERSIVE) {
+        p.left = p.top = p.right = p.bottom = 0;
+    } else if (nav == POCKETOS_NAV_INTEGRATED) {
+        p.top = POCKETOS_NAV_PAD - (POCKETOS_NAV_HEADER_H - POCKETOS_NAV_TOUCH_MIN) / 2;
+    }
+    return p;
+}
+
+void chrome_nav_viewport(enum pocketos_nav nav, int32_t display_w, int32_t display_h, struct chrome_rect *out)
+{
+    struct chrome_pad p = chrome_nav_body_pad(nav);
+    int32_t top = chrome_nav_header_height(nav) + p.top;
+
+    out->x = p.left;
+    out->y = top;
+    out->w = display_w - p.left - p.right;
+    out->h = display_h - top - p.bottom;
+    if (out->w < 0) {
+        out->w = 0;
+    }
+    if (out->h < 0) {
+        out->h = 0;
+    }
+}
+
+void chrome_back_corner_box(int32_t inset_left, struct chrome_rect *out)
+{
+    out->x = 0;
+    out->y = 0;
+    out->w = (inset_left > POCKETOS_CHROME_EDGE_MIN ? inset_left : POCKETOS_CHROME_EDGE_MIN) + POCKETOS_NAV_BACK_W;
+    out->h = POCKETOS_NAV_HEADER_H;
+}
+
 int32_t chrome_height(enum pocketos_chrome effective)
 {
     (void)effective;

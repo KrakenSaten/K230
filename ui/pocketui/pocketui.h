@@ -66,6 +66,91 @@ void pocketui_apply_bar_insets(lv_obj_t *bar, enum pos_edge edge);
 lv_obj_t *pocketui_back_corner(lv_obj_t *back, int32_t left, int32_t top, enum pos_style_role look,
                                enum pos_style_role pressed);
 
+/* ---- Adaptive navigation (DS §68) -------------------------------------- */
+
+/* What the shell gives the open app besides its body, by the navigation mode
+ * in force (ui/shell/chrome.h). The shell sets it before create() and clears
+ * it when the app closes; an app only reads it, in create() or a layout pass.
+ * All zero under the standard header, on the launcher, and in an app test
+ * that builds no shell - so an app that reads it lays out exactly as it
+ * always did wherever there is nothing to read.
+ *
+ *   slot      INTEGRATED: a row inside the header, from the back corner to
+ *             the status cluster's reserve, the header's height less its
+ *             padding. The app builds its own toolbar or tabs in it instead
+ *             of in a row of its body. A flex row, centred, 8 px between
+ *             children; the app may restyle it. NULL in every other mode.
+ *   corner_w  IMMERSIVE: the box of the shell's back corner, which floats
+ *   corner_h  over the body's top-left (0, 0 .. corner_w, corner_h in the
+ *             body's own coordinates). Nothing the app needs seen or touched
+ *             goes in it. 0 in every other mode. */
+struct pocketui_nav {
+    lv_obj_t *slot;
+    int32_t corner_w;
+    int32_t corner_h;
+};
+void pocketui_set_nav(const struct pocketui_nav *nav); /* the shell's; NULL clears */
+const struct pocketui_nav *pocketui_nav(void);
+
+/* The least air an immersive frame keeps to a straight screen edge. */
+#define POCKETUI_IMMERSIVE_MARGIN 12
+/* What an immersive app keeps between the back corner's box and the nearest
+ * thing of its own that is read or touched (the slab's own foot, DS §48). */
+#define POCKETUI_NAV_CORNER_GAP 8
+
+/* A navigation overlay, said to the layout audit (pocketui_audit.h, DS
+ * §68.4) so that it is neither blind to one nor wrong about one.
+ *
+ * NAV_OVERLAY is the shell's: the control that floats over an immersive
+ * body - the back corner. It lies over the app on purpose.
+ *
+ * UNDER_NAV is an app's, on a control that is a surface larger than what it
+ * draws - a scope's square round its circle, the ground a character stands
+ * on - and whose own box runs under the overlay with nothing of it there to
+ * see or to press. Only that pair is not an overlap: a control an app marks
+ * and the overlay the shell marks. A label under the overlay is still
+ * reported, so is a control the app did not mark, so are that control's own
+ * children, and so is anything it does to any other control. An app marks a
+ * surface only when it has made sure what the surface draws is clear of the
+ * corner (pocketui_nav_circle_shift for a circle).
+ *
+ * LVGL leaves an application two flags and DeskBuddy's buttons have the
+ * first, so both marks are the second: on an object that floats (the shell's
+ * overlay is out of its parent's layout by construction) it is NAV_OVERLAY,
+ * on one that does not it is UNDER_NAV. pocketui_nav_overlay() and
+ * pocketui_under_nav() are how anything asks. */
+#define POCKETUI_FLAG_NAV LV_OBJ_FLAG_USER_2
+#define POCKETUI_FLAG_NAV_OVERLAY POCKETUI_FLAG_NAV /* with LV_OBJ_FLAG_FLOATING */
+#define POCKETUI_FLAG_UNDER_NAV POCKETUI_FLAG_NAV   /* without it */
+static inline bool pocketui_nav_overlay(const lv_obj_t *obj)
+{
+    return obj && lv_obj_has_flag(obj, POCKETUI_FLAG_NAV) && lv_obj_has_flag(obj, LV_OBJ_FLAG_FLOATING);
+}
+static inline bool pocketui_under_nav(const lv_obj_t *obj)
+{
+    return obj && lv_obj_has_flag(obj, POCKETUI_FLAG_NAV) && !lv_obj_has_flag(obj, LV_OBJ_FLAG_FLOATING);
+}
+
+/* How far right a circle must move to keep POCKETUI_NAV_CORNER_GAP clear of
+ * the back corner's box: the circle is `d` across and the square round it
+ * has its top-left at (x, y) in the body's coordinates. 0 when it is clear
+ * already, and always 0 when no corner floats. A circle's square can run
+ * under the corner while the circle itself does not; this is the exact
+ * answer, so an app moves by what is needed and not by the box's width. */
+int32_t pocketui_nav_circle_shift(int32_t x, int32_t y, int32_t d);
+
+/* The padding a frame that fills the whole display needs so that everything
+ * in it is visible, spending the display's long axis and never its short
+ * one. In landscape the sides step in to the corner squares (and at least
+ * the side margin) and the top and foot keep only the margin, so content
+ * runs the full height between the corners; in portrait the top and foot
+ * step in and the sides keep the side margin. pos_display_rect_insets() is
+ * the rule for a box in a column (DS §22.2: it insets the top or foot); this
+ * is the rule for the one box that is the screen, and what
+ * pocketui_layout_begin() hands an immersive app whose frame is the display,
+ * so an app with a layout guard needs no call of its own. */
+void pocketui_immersive_insets(struct pos_insets *out);
+
 /* ---- Responsive layout guard (DS §21.3, §22.2) ------------------------ */
 
 /* What a responsive app's layout was last chosen from: the frame's box, and
@@ -97,7 +182,9 @@ struct pocketui_layout_guard {
  *
  * Otherwise it records the box and the insets as what this pass is chosen
  * from, writes the insets to *insets, and returns true. The insets are
- * pos_display_rect_insets() over the current display geometry, so every app
+ * pos_display_rect_insets() over the current display geometry (or, for an
+ * immersive app's frame that is the whole display,
+ * pocketui_immersive_insets()), so every app
  * takes the corner clearance from the one platform rule rather than working
  * it out for itself. The box the pass was chosen from is guard->area.
  *

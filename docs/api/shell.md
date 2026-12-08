@@ -29,7 +29,14 @@ developer tooling, not for applications.
   `chip`: `{h, content_h, line_h, y, text}` - the radio chip as drawn; and,
   with an app open, `header`: `{y, h, content_x2, pad_left, pad_right,
   hint_x2, hint, body_y}` - the shell's app header and where the app's body
-  starts. `launcher.time`, `launcher.date`: `{x, y, w, h}` - where the
+  starts - with `present` (false when the mode has no header row or the app
+  asked for the whole body), `nav` (`standard`, `integrated`, `app` or
+  `immersive`: the navigation mode in force, DS 68), `corner`: `{w, h,
+  floating}` (the shell's back corner while it is on screen; `floating` when
+  it lies over an immersive body rather than in the header), `slot_x`,
+  `slot_w` (the app's row inside an integrated header) and
+  `body_content_x`, `body_content_y`, `body_content_w`, `body_content_h`
+  (the body's content box: the app's viewport). `launcher.time`, `launcher.date`: `{x, y, w, h}` - where the
   launcher's time and date labels are.
 - `shell.open` params `{id}`: opens an app. Error 2 for unknown id.
 - `shell.home`: closes the current app and shows the launcher.

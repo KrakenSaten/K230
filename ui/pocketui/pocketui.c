@@ -40,6 +40,76 @@ const struct pos_display_geometry *pocketui_display_geometry(void)
     return &geometry;
 }
 
+/* ---- Adaptive navigation (DS §68) -------------------------------------- */
+
+static struct pocketui_nav nav_state;
+
+void pocketui_set_nav(const struct pocketui_nav *nav)
+{
+    if (nav) {
+        nav_state = *nav;
+    } else {
+        memset(&nav_state, 0, sizeof(nav_state));
+    }
+}
+
+const struct pocketui_nav *pocketui_nav(void)
+{
+    return &nav_state;
+}
+
+int32_t pocketui_nav_circle_shift(int32_t x, int32_t y, int32_t d)
+{
+    int32_t r = d / 2;
+    int32_t reach = r + POCKETUI_NAV_CORNER_GAP; /* centre to the box, at least */
+    int32_t cx = x + r;
+    int32_t cy = y + r;
+    int32_t dy;
+    int32_t need;
+
+    if (nav_state.corner_w <= 0 || nav_state.corner_h <= 0 || d <= 0) {
+        return 0;
+    }
+    /* The box is the body's top-left: the nearest point of it to a centre
+     * below its foot is on the foot, straight above or at the foot's end. */
+    dy = cy > nav_state.corner_h ? cy - nav_state.corner_h : 0;
+    if (dy >= reach) {
+        return 0;
+    }
+    /* The least horizontal distance from the box's right edge: the other
+     * side of the right triangle, rounded up. */
+    need = 0;
+    while (need * need + dy * dy < reach * reach) {
+        need++;
+    }
+    return cx - nav_state.corner_w >= need ? 0 : nav_state.corner_w + need - cx;
+}
+
+static int32_t max3(int32_t a, int32_t b, int32_t c)
+{
+    int32_t m = a > b ? a : b;
+
+    return m > c ? m : c;
+}
+
+void pocketui_immersive_insets(struct pos_insets *out)
+{
+    const struct pos_display_geometry *g = &geometry;
+    int32_t m = POCKETUI_IMMERSIVE_MARGIN;
+
+    if (g->width >= g->height) {
+        out->left = max3(POCKETUI_PAD, g->edges.left, LV_MAX(g->corners.top_left, g->corners.bottom_left));
+        out->right = max3(POCKETUI_PAD, g->edges.right, LV_MAX(g->corners.top_right, g->corners.bottom_right));
+        out->top = LV_MAX(m, g->edges.top);
+        out->bottom = LV_MAX(m, g->edges.bottom);
+    } else {
+        out->left = LV_MAX(POCKETUI_PAD, g->edges.left);
+        out->right = LV_MAX(POCKETUI_PAD, g->edges.right);
+        out->top = max3(m, g->edges.top, LV_MAX(g->corners.top_left, g->corners.top_right));
+        out->bottom = max3(m, g->edges.bottom, LV_MAX(g->corners.bottom_left, g->corners.bottom_right));
+    }
+}
+
 void pocketui_apply_bar_insets(lv_obj_t *bar, enum pos_edge edge)
 {
     struct pos_insets in = pos_display_bar_insets(&geometry, edge);
@@ -183,6 +253,15 @@ bool pocketui_layout_begin(struct pocketui_layout_guard *guard, lv_obj_t *frame,
         return false;
     }
     in = pos_display_rect_insets(pocketui_display_geometry(), box.x1, box.y1, box.x2, box.y2);
+    /* An immersive app's frame that is the whole display (DS §68.4): the
+     * rule for a box in a column would take the corner squares off its top
+     * and foot, the short axis in landscape; the one box that is the screen
+     * steps in along its long axis instead. Decided here, so no app works
+     * it out for itself. */
+    if (nav_state.corner_w > 0 && box.x1 <= 0 && box.y1 <= 0 && box.x2 >= geometry.width - 1 &&
+        box.y2 >= geometry.height - 1) {
+        pocketui_immersive_insets(&in);
+    }
     /* Nothing the layout is chosen from has changed, so there is nothing to
      * do - and a pass that ran anyway would be the whole cost of the app's
      * layout repeated on every one. */

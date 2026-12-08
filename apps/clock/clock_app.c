@@ -85,6 +85,7 @@ enum clock_screen {
 #define ADD_CONTROLS_H (3 * POCKETUI_TOUCH_MIN + 2 * POCKETUI_PAD)
 
 struct clock_app {
+    lv_obj_t *slot_tabs; /* the tab row when it is in the header (DS §68.3), else NULL */
     lv_obj_t *frame;      /* the app's own box in the body: the three screens */
     /* What the layout in force was chosen from, and the one place that
      * decides whether a pass is needed at all (pocketui.h). */
@@ -994,6 +995,10 @@ static void show_screen(struct clock_app *a, enum clock_screen which)
     for (i = 0; i < SCREEN_COUNT; i++) {
         set_hidden(a->screen[i], i != (int)which);
     }
+    /* Tabs in the header belong to the main screen all the same. */
+    if (a->slot_tabs) {
+        set_hidden(a->slot_tabs, which != SCREEN_MAIN);
+    }
     a->screen_id = (uint8_t)which;
 }
 
@@ -1323,11 +1328,21 @@ static void build_main(struct clock_app *a)
     static const char *const names[TAB_COUNT] = { "Clock", "Alarm", "Watch",
                                                   "Timer" };
     lv_obj_t *screen = a->screen[SCREEN_MAIN];
-    lv_obj_t *tabs = lv_obj_create(screen);
+    /* Integrated navigation (landscape, DS §68.3): the tabs go in the
+     * header row, beside the shell's back corner, and the panes have the
+     * row the tabs took. Anywhere else they are the main screen's first
+     * row, as they always were. */
+    lv_obj_t *slot = pocketui_nav()->slot;
+    lv_obj_t *tabs = lv_obj_create(slot ? slot : screen);
     int i;
 
     lv_obj_remove_style_all(tabs);
-    lv_obj_set_width(tabs, LV_PCT(100));
+    if (slot) {
+        lv_obj_set_flex_grow(tabs, 1);
+        a->slot_tabs = tabs;
+    } else {
+        lv_obj_set_width(tabs, LV_PCT(100));
+    }
     lv_obj_set_height(tabs, POCKETUI_TOUCH_MIN);
     lv_obj_set_flex_flow(tabs, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_column(tabs, 8, 0);
@@ -1724,4 +1739,6 @@ const struct pocketos_app app_clock = {
     .create = clock_create,
     .tick = NULL,
     .destroy = clock_destroy,
+    /* The tabs are the header in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_INTEGRATED_LANDSCAPE,
 };

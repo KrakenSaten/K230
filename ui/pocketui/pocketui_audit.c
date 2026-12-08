@@ -6,6 +6,8 @@
  */
 #include "pocketui_audit.h"
 
+#include "pocketui.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -290,6 +292,11 @@ static void visit(struct walk *w, lv_obj_t *obj, char *path, size_t plen, int de
     }
 }
 
+static bool nav_pair(lv_obj_t *over, lv_obj_t *under)
+{
+    return pocketui_nav_overlay(over) && pocketui_under_nav(under) && !label_text(over) && !label_text(under);
+}
+
 static void check_overlaps(struct walk *w)
 {
     unsigned i;
@@ -315,6 +322,13 @@ static void check_overlaps(struct walk *w)
                 continue;
             }
             if (lv_area_get_width(&x) <= AUDIT_SLACK || lv_area_get_height(&x) <= AUDIT_SLACK) {
+                continue;
+            }
+            /* A navigation overlay over a surface that says it runs under
+             * one (pocketui.h): the shell's back corner over a scope's empty
+             * corner. Both must say so, and neither may be text - a label
+             * under the way back is exactly what this audit is for. */
+            if (nav_pair(a->obj, b->obj) || nav_pair(b->obj, a->obj)) {
                 continue;
             }
             /* A control lying wholly under or over a smaller thing is the

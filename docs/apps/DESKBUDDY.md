@@ -818,3 +818,13 @@ under `pos-supervise`; meshcored and radiod the same processes throughout; no
 radio use. Rollback (shell `b5936ccd` and the four state files from their
 backups): `ssh root@172.16.5.198 /root/pr121-6dad57e9/RESTORE.sh`. The run's
 evidence stays in `/root/pr121-6dad57e9/run/` on the unit.
+
+## Navigation in landscape (DS §68, proposed)
+
+Immersive: no header row and no body padding. The root pads itself clear of the panel's
+corners; Pip's scene is 544 px where it was 452, centred as before. The shell's back corner
+floats over the top-left as its chevron alone. The face - the ground Pip stands on - runs
+under that corner's box and says so to the layout audit (`POCKETUI_FLAG_UNDER_NAV`); a touch
+there is the way out's, and Pip's disc is kept clear of it by `pocketui_nav_circle_shift()`
+(no move on this panel). The settings panel's heading starts under the corner.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

@@ -61,12 +61,21 @@ controls() { field '["launcher"]["controls"]'; }
 tap() { call shell.tap x="$1" y="$2"; sleep 0.35; }
 no_fault() { ! grep -qE ' ERROR |assert' "$POCKETOS_LOG_DIR/shell.log" "$POCKETOS_LOG_DIR/run.log"; }
 # The header's geometry: "<pad_left> <y> <h> <body_y>", the slab at
-# (pad_left, y + 8), 72 x 56 (shell.c app_open, DS §7).
+# (pad_left, y + 8), 72 x 56 (shell.c app_open, DS §7). An immersive app
+# (DS §68.4) has no header row and the same corner floating over its body:
+# the slab is where a header would have put it, and "the body's first row"
+# is the first row under the corner.
 header() {
     info | python3 -c "
 import json, sys
 h = json.load(sys.stdin)['chrome']['header']
-print(int(h['pad_left']), int(h['y']), int(h['h']), int(h['body_y'])) if h['present'] else print('')" 2>/dev/null
+k = h.get('corner')
+if h['present']:
+    print(int(h['pad_left']), int(h['y']), int(h['h']), int(h['body_y']))
+elif k and k.get('floating'):
+    print(int(k['w']) - 72, 0, int(k['h']), int(k['h']))
+else:
+    print('')" 2>/dev/null
 }
 open_app() { "$POS" app start "$1" >/dev/null 2>&1; sleep 0.4; } # a string id: "2048" too
 

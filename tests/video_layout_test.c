@@ -12,6 +12,7 @@
 #include "video_proto.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 
 #define TOUCH_MIN 64 /* POCKETUI_TOUCH_MIN */
@@ -106,6 +107,44 @@ int main(void)
               l.btn_stop.y < l.btn_full.y);
     check("landscape: a 16:9 picture fitted in the frame fits a slot",
           (int64_t)l.box.w * (l.box.w * 9 / 16) <= VIDEO_VIEW_MAX_PIXELS || l.box.h * 16 / 9 <= l.box.w);
+    {
+        /* The landscape list on the reference panel: the body is the display,
+         * 50 px squares in its top corners, 30 px in its bottom ones (the
+         * guard hands a box top 50, foot 30). As a box the title row started
+         * under the corners; as a bar it starts one gap under the edge and
+         * steps in at its ends, and the list has the rows that gives back. */
+        struct video_layout box;
+        struct video_layout before;
+
+        video_layout_compute(&l, 1232, 568, 0, 50, 0, 30, 1, 0);
+        box = l;
+        before = l;
+        check("landscape list as a box: the title row starts under the corners", box.back.y >= 50);
+        video_layout_list_bar(&l, 1232, 50, 50, 50);
+        check("landscape list as a bar: the title row starts one gap under the top edge",
+              l.back.y == VIDEO_LAYOUT_GAP && l.title.y == l.back.y && l.rescan.y == l.back.y);
+        check("its ends are clear of the corner squares",
+              l.back.x >= 50 && l.rescan.x + l.rescan.w <= 1232 - 50);
+        check("its controls are full touch targets",
+              l.back.w >= TOUCH_MIN && l.back.h >= TOUCH_MIN && l.rescan.w >= TOUCH_MIN && l.rescan.h >= TOUCH_MIN);
+        check("the title lies between the back slab and RESCAN",
+              l.title.x >= l.back.x + l.back.w && l.title.x + l.title.w <= l.rescan.x && l.title.w > 300);
+        check("the list starts under the row and below the corners' reach",
+              l.list.y >= l.title.y + l.title.h && l.list.y >= 50);
+        check("the list keeps its foot and its sides",
+              l.list.y + l.list.h == box.list.y + box.list.h && l.list.x == box.list.x && l.list.w == box.list.w);
+        check("and is 50 px taller than it was", l.list.h - box.list.h == 50);
+        l.back = before.back;
+        l.title = before.title;
+        l.rescan = before.rescan;
+        l.list = before.list;
+        check("nothing of the player moved: the picture is the size it was", memcmp(&l, &before, sizeof(l)) == 0);
+
+        video_layout_compute(&l, 568, 1160, 0, 0, 0, 0, 0, 0);
+        before = l;
+        video_layout_list_bar(&l, 568, 0, 30, 30);
+        check("portrait: the bar rule changes nothing", memcmp(&l, &before, sizeof(l)) == 0);
+    }
     video_layout_compute(&l, 568, 1160, 0, 0, 0, 0, 0, 0);
     check("portrait: four buttons in one row under the bar",
           l.btn_back.y == l.btn_stop.y && l.btn_stop.y == l.btn_play.y &&
