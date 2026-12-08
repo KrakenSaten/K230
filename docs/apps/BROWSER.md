@@ -557,7 +557,11 @@ archive (`tests/library_shell_test.sh`: this host has neither libzim nor a
 
 ## 13. Hardware acceptance still owed
 
-Nothing of 2.0 has been on a unit. Before it is accepted, on a unit with the
+The owner's first Unit A run (build d48b8758, 2026-12-08) did not accept it:
+NRK and VG looked poor and DuckDuckGo search did not work. The causes, the
+fixes (test build 7e60dfa0) and a measured layout-engine study are in
+[browser/COMPATIBILITY_AND_ENGINE_2026-12-08.md](browser/COMPATIBILITY_AND_ENGINE_2026-12-08.md).
+Before it is accepted, on a unit with the
 keyboard base and without:
 
 1. Both orientations: the row beside the back corner clear of the panel's
