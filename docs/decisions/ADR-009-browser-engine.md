@@ -397,3 +397,159 @@ Evidence:
   - anything judged by finger or eye on the panel, and portrait.
 
   See docs/apps/RIFT.md, "What needs hardware".
+
+## Amendment 3 (PROPOSED 2026-12-08): Browser 2.0 - the engine looked at again, and what 2.0 adds
+
+Status: **Proposed** on branch `claude/doors-browser-2-0-5522af` with the
+Browser 2.0 pull request. Not accepted: the product owner decides each row of
+"To be decided" below. Parts A and B are built on the branch; part C is a
+finding and a recommendation, and nothing of it is built.
+
+Context: the owner asked for Browser to be modernised into "a genuinely
+useful, premium handheld web browser rather than a basic HTML document
+viewer", for the existing renderer to be evaluated against lightweight
+alternatives "including NetSurf core, CSS support and JavaScript
+feasibility" without keeping the present architecture merely because it
+exists and without bringing in a heavyweight engine on no evidence, and for
+DuckDuckGo to be the one integrated search provider. Major architectural
+changes and dependencies were to be proposed, not made.
+
+### A. Within the accepted architecture (built)
+
+None of this changes a decision above: the helper is still the only program
+that fetches a page, http and https are still the only schemes, TLS
+verification is still always on, everything is still bounded, and the shell
+still links nothing that reads a byte a server sent.
+
+- **The reader reads more** (core/web/web_html.c): tables as grids, GET forms
+  that are a link in disguise, anchors, bold, `srcset`. The document gains
+  rows, forms and anchors (web_doc.h) and the protocol carries them
+  (protocol 2, web_proto.h), each checked by the shell's reader as strictly
+  as what was there. Limits: 6 forms, 240 anchors, 8 columns, a form's fixed
+  fields 767 bytes.
+- **Tabs** (apps/browser/browser_tabs.c): eight, one helper, one load at a
+  time; tabs not on screen keep their document and sleep (docs/apps/
+  BROWSER.md §6). Decision 4's bounds become: 32 back/forward entries *per
+  tab*, 24 bookmarks, 12 recent pages, 300 visits.
+- **Decision 5 grows by three files** beside `state`, which keeps its format:
+  `history`, `prefs`, `tabs` (core/web/web_places.h, browser_tabs.c) - the
+  same permissions, the same atomic write, the same checking of every address
+  read back. Still no cookies, passwords, form data or page content.
+- **The screen** is Design System §70 (PROPOSED).
+
+### B. Decisions that are the owner's (built, proposed)
+
+1. **DuckDuckGo as the one built-in search.** Browser 1 had none "on purpose"
+   (docs/apps/BROWSER.md §5 as it was). 2.0 sends words typed in the address
+   field to `https://html.duckduckgo.com/html/?q=`, and nowhere else. There
+   is no provider setting, no suggestion fetched while typing, nothing in the
+   background. On DuckDuckGo's own pages the reader takes a result's address
+   out of DuckDuckGo's redirector (`/l/?uddg=`), so a tap opens the site and
+   nothing else, and leaves sponsored results out. The address is fixed in
+   `core/web/web_url.h`.
+   - *The HTML interface, not Lite*: both were fetched through the real
+     fetcher on 2026-12-08 and both answered; HTML's results are headings
+     with excerpts, Lite's a layout table.
+   - *It is not an API and may refuse.* DuckDuckGo documents both as its
+     "non-JavaScript versions" and says nothing of automated use; it answers
+     some clients with a puzzle (HTTP 202, a `challenge-form`). A
+     command-line client got that on 2026-12-08 from the same address the
+     helper got results from. Browser recognises the answer and says so; it
+     does not, and must not, try to answer or avoid it.
+   - *The User-Agent is unchanged*: `Mozilla/5.0 (Linux; riscv64)
+     DoorsBrowser/<version> (text; no JavaScript)`. It says what Browser is.
+     Imitating a desktop browser to be let in more often is not proposed.
+2. **Private tabs get a second fetcher in the helper.** `open` with the `p`
+   flag is fetched by a fetcher of its own (cookies, connections, TLS
+   sessions); `forget`, sent when the last private tab closes, destroys it.
+   The host of a private page is not logged. Nothing of a private tab is
+   written to the state directory; across a restart in place its address is
+   in the runtime directory (memory) and nowhere else.
+3. **Two small shared pieces in ui/pocketui.** `pos_input_set_shortcuts()`:
+   a key pressed with Ctrl or Alt is offered to the open app before delivery
+   (never a plain key; never while the Terminal's raw target or an alert has
+   the keys). `pos_clipboard`: one piece of plain text, 4 KB, in the shell's
+   memory. Both are general; Browser is their first user. The Terminal's own
+   clipboard is untouched.
+4. **WebP, by a switch that is off.** `BROWSER_WEBP=1` builds the helper's
+   existing WebP decoder (the Library's) and links libwebp, which is in the
+   image (`BR2_PACKAGE_WEBP=y`, 1.5.0) but is not a dependency of the Doors
+   package. Proposed: add `webp` to the package's dependencies and the switch
+   to `pocketos.mk`. Not done on the branch.
+
+### C. The engine, looked at again (not built)
+
+Sources are given; a claim marked *recalled* was not re-read for this
+amendment and should be confirmed before it is relied on.
+
+| | What it would bring | What it costs here | Verdict |
+| --- | --- | --- | --- |
+| **WPE WebKit / cog** (Buildroot has 2.44.4 / 0.18.4) | the web as it is, JavaScript included | `libwpewebkit-2.0-1` on riscv64 is 94.7 MB installed, the library alone ([Debian](https://packages.debian.org/sid/libwpewebkit-2.0-1)), against about 120 MB free; then glib, ICU, libsoup3, GStreamer, harfbuzz, fontconfig, and EGL/GBM or software GL; a second graphics stack beside LVGL on DRM | does not fit; as option A above |
+| **NetSurf** | real CSS 2 layout in about 3.6 MB ([Debian netsurf-fb, riscv64](https://packages.debian.org/sid/netsurf-fb)) | its parser, DOM and CSS libraries are MIT and separate, but the box model, layout and redraw are in the core, which is **GPL version 2 only** ([licence](https://www.netsurf-browser.org/about/licence)) and is reached only through a NetSurf frontend. Buildroot 2025.02.1 packages **3.10** (the current release is 3.11, December 2023) and offers GTK or a framebuffer frontend on **SDL 1.2**; the image has neither, and libnsfb has no DRM surface ([sources](https://github.com/netsurf-browser/libnsfb/tree/master/src/surface)). Used as a helper it would be a separate GPL program (aggregation; its source and build to be offered), drawing pixels through libnsfb's memory surface with its own fonts | not proposed: a GPL-2.0-only core carried for layout alone, an old packaged version, and the same pixels-not-text trade as below with less control |
+| **NetSurf's JavaScript** | - | Duktape, off by default (`enable_javascript false`); the project's own page rates JavaScript and the DOM "Just started" and says NetSurf "currently lacks support for dynamic content" ([progress](https://www.netsurf-browser.org/documentation/progress.html)) | not a way to run sites |
+| **litehtml** | HTML and CSS 2 with much of CSS 3 laid out by a library that calls the host to draw text, borders and pictures; BSD-3, bundled gumbo Apache-2.0 ([repository](https://github.com/litehtml/litehtml)) | C++; about 1 MB (*recalled*, not measured); no tagged releases, not in Buildroot, and its authors do not recommend it as a full browser engine. Text must be measured and drawn in the helper: FreeType (in the image) and TrueType fonts as files (not in the image: the faces are compiled-in bitmaps). The page reaches the shell as pixels | the only candidate; see below |
+| **Dillo, Links2** (Buildroot has 3.0.5 / 2.30) | a small browser | applications with their own toolkits (FLTK and X11; fbdev or DirectFB), GPL-3 and GPL-2+ | as option B above |
+| **lexbor, gumbo** | a conforming HTML5 parser (lexbor also CSS parsing); Apache-2.0 | a dependency to replace a one-pass reader that survives its fuzz rounds; no layout | no gain for a reader |
+| **QuickJS, Duktape, MuJS** | a JavaScript engine in 200-400 KB, MIT/ISC ([QuickJS](https://bellard.org/quickjs/)) | none has a DOM, events, timers, fetch, or a layout to re-run when a script changes the page. Those are most of a browser engine | JavaScript is not feasible here |
+
+What follows from it:
+
+- **Keep the reader as the engine.** It is the only option in which a page is
+  text: reflowed for either orientation at no cost, drawn in the theme, at
+  the page's four sizes, searchable and copyable, eight tabs of it in under a
+  megabyte. Its compatibility has a ceiling - no CSS layout, no scripts - and
+  2.0 has moved it close to that ceiling.
+- **JavaScript: no.** Not with any engine this unit can carry, and not by
+  bolting a script engine onto the reader.
+- **CSS layout: one honest route, litehtml in the helper, and it is a
+  different browser.** Proposed as a *spike to be measured*, behind the same
+  helper and the same protocol's picture path, before anyone decides for it:
+  1. build litehtml and a FreeType text backend for riscv64; measure the
+     helper's size and RSS;
+  2. lay out and draw ten real pages (Wikipedia mobile, a news front page, a
+     documentation site, a router's admin page) at 568 and 1232 px wide on a
+     unit; measure time to first pixels and memory for a 568 x 8000 page in
+     RGB565 (9 MB if held whole);
+  3. decide what becomes of text size, theme, find, copy and rotation when a
+     page is pixels.
+  Only numbers from a unit can answer whether pages that look like their
+  authors meant are worth pages that are slower, heavier and no longer
+  text. Until then nothing is added.
+
+### To be decided by the owner
+
+| Decision | Proposed |
+| --- | --- |
+| DuckDuckGo's HTML interface as the one built-in search, with its results' links unwrapped and its check reported, never worked round | accept (B.1) |
+| The Browser's own User-Agent kept, even where it means a refused search | accept |
+| Private tabs with a second fetcher, and their addresses in the runtime directory across a restart in place | accept (B.2) |
+| `pos_input_set_shortcuts` and `pos_clipboard` in ui/pocketui | accept (B.3) |
+| libwebp as a dependency of the Doors package, `BROWSER_WEBP=1` in `pocketos.mk` | decide (B.4); off until then |
+| A litehtml spike on a unit | decide (C); nothing built |
+| NetSurf, WebKit, any JavaScript engine | not proposed |
+
+### Evidence
+
+- VERIFIED (host, 2026-12-08): the suites of docs/apps/BROWSER.md §11 - 14
+  unit suites, 0 failures - `-Werror`-clean and under
+  ASan/UBSan; the lint (38 checks) holding the layering, with `web_places`
+  the one file added to what the shell links; the simulator in both
+  orientations.
+- VERIFIED (cross, 2026-12-08): doors-shell and pos-browser for riscv64 with
+  the pinned Xuantie gcc 14 against the 0.6.0 SDK sysroot. pos-browser is
+  168 KB (it was 110 KB).
+- VERIFIED (host, live, 2026-12-08): one search each of
+  `html.duckduckgo.com` and `lite.duckduckgo.com` through the helper's own
+  fetcher, answered with results; the challenge page from a command-line
+  client the same day.
+- CONFIRMED (the 0.6.0 build tree, 2026-12-08): `BR2_PACKAGE_NETSURF`,
+  `BR2_PACKAGE_SDL`, `BR2_PACKAGE_SDL2` and `BR2_PACKAGE_DIRECTFB` not set;
+  `package/netsurf` at 3.10 with gtk2, gtk3 and sdl frontends; no libcss,
+  libdom, hubbub or litehtml package; `BR2_PACKAGE_WEBP=y` with
+  `libwebp.so.7.1.10` in the sysroot; no giflib; `LV_USE_SNAPSHOT 0`,
+  `LV_USE_SPAN 1`, `LV_USE_FREETYPE 1` in the sysroot's `lv_conf.h`.
+- DOCUMENTED: the sizes, licences and project statements linked in the table.
+- Not verified: anything of 2.0 on a unit (docs/apps/BROWSER.md §13);
+  litehtml's size and behaviour (not built); the libcurl suite
+  (`tests/browser_http_test.sh` needs libcurl's headers, which this host
+  lacks).

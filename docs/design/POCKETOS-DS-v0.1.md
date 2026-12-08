@@ -7575,3 +7575,258 @@ reviewed. The study itself is kept as a record in
 [launcher/identity/](launcher/identity/); the code that drew B and C is
 commit `223aef69` in the pull request's history.
 
+## 70. Amendment BA — Browser 2.0 [PROPOSED]
+
+**Proposed 2026-12-08** on branch `claude/doors-browser-2-0-5522af`, from
+the simulator. Nothing in this section has been seen on a panel or pressed
+with a finger: 70.11 is what the hardware gate owes. The app is
+docs/apps/BROWSER.md; the engine and the dependencies are ADR-009
+Amendment 3 (PROPOSED). The Library (docs/apps/LIBRARY.md) is the same
+screen and takes this section with it.
+
+It replaces Browser's rows in §68.6's table (INTEGRATED in landscape) and
+supersedes "Browser has no page zoom yet" in §46.4. It changes no token, no
+theme and no other app. The launcher's door for Browser (§69) is untouched.
+
+### 70.1 Why, and what it is
+
+Browser 1 was a document viewer with an address row: in portrait the shell's
+header, an address field and GO, a status line, the page in a frame, and
+five buttons - about 240 px of the 1232 round a page set in 16 px type.
+Browser 2.0 is a browser: the page is the screen, and what is round it is
+one row and, in portrait, one more at the foot.
+
+- **Immersive in both orientations** (`POCKETOS_HEADER_IMMERSIVE`, §68.2).
+  The body is the display; the shell's back corner floats over its top-left
+  and leaves the app, as on every screen. Browser builds its row beside that
+  corner and keeps everything of its own out of the corner's box.
+- **The page takes the width.** No frame round it, no status line above it:
+  20 px at each side (more where the panel's corners ask) and the page.
+- **AMOLED first.** The ground is the theme's `bg` and stays it; the pill,
+  the cards and the sheets are `surface` with a hairline. Nothing is a
+  photograph, nothing glows. Night, Outdoor and every theme apply as they do
+  to any app.
+
+### 70.2 The row and the foot
+
+| | Portrait 568 x 1232 | Landscape 1232 x 568 |
+| --- | --- | --- |
+| The row, 72 px, from the back corner's right edge | the address pill | BACK, FORWARD, the pill, the star, TABS, MENU |
+| The loading line, 3 px | full width, under the row | the same |
+| The page | 1085 px (it was 946) | 493 px (it was 433 integrated, 353 before §68) |
+| The foot, 72 px | BACK, FORWARD, the star, TABS, MENU, spaced evenly | none |
+
+- A key is a 64 x 64 target with a 32 px glyph and nothing drawn at rest;
+  held, a round `surface_raised` plate. A key that can do nothing is drawn in
+  `text_secondary` and takes no press.
+- **Neither orientation is the other's leftover.** Portrait puts the keys
+  where a thumb is, under the page; landscape, where the keyboard base is
+  attached and height is what there is least of, puts them all in the one row
+  and gives the page everything else. The same five keys, the same order.
+- The foot gives way to the touch keyboard, to full screen and to the find
+  bar, which takes its place.
+- In landscape with the touch keyboard up only the row is left (§17.3, as
+  before).
+
+### 70.3 Glyphs
+
+Thirty-two first-party glyphs, 32 px A8 masks, drawn in the DOORS glyph line
+language (docs/design/doors-glyphs/README.md: a 48-unit canvas, round caps
+and joins) by `tools/design/gen_browser_glyphs.py`, which is also their
+source; SVG copies are in `docs/design/browser/glyphs/`. Their stroke is 3
+units - 2 px - where the system glyphs' is 2: they are pressed, not read
+beside a word (§46.7 makes the same choice for the launcher's).
+
+- BACK and FORWARD are **arrows**. The shell's way back, a few pixels to
+  their left in landscape, is a chevron and leaves the app; these go through
+  a tab's pages. Two different things are not drawn alike.
+- The star is an outline on a page not kept and filled, in `accent_primary`,
+  on one that is. Off a page it is the bookmarks glyph and opens the list.
+- TABS is a rounded square with the count in it (`POS_STYLE_WEB_BADGE`).
+- No glyph is the only thing that says something that matters: the pill's
+  mark has words behind a tap (70.4), a card's mark has its host beside it.
+
+### 70.4 The pill
+
+56 px high in the 72 px row, fully round, `surface` with a hairline
+(`POS_STYLE_WEB_PILL`); its touch target is the row's 64.
+
+- **At rest** it says where the page is from: the host without `www.`, in
+  landscape with the title after it; on a page of search results, the words
+  that were searched for. Not the address: that is one tap away, and most of
+  it is noise.
+- **Its left end is how the page came**: a padlock in `status_ok` (HTTPS,
+  certificate verified), a warning triangle in `status_warn` (plain HTTP),
+  an alert in `status_error`, a mask in `accent_primary` in a private tab, a
+  globe while loading, a magnifier on the start page. A tap on it opens a
+  sheet that says the same in words, and no more than is known (§2: colour
+  never carries meaning alone).
+- **Its right end** reloads, and stops while a page or its pictures load.
+- **A tap on it** is the address field: the pill takes the 2 px focus line
+  (`POS_STYLE_WEB_PILL_FOCUSED`), shows the whole address in the row-title
+  face, and its right end clears. Under it, over the page, a sheet lists what
+  the typing could mean: first what Enter will do - "Go to" an address or
+  "Search DuckDuckGo" for words, its glyph in the accent - then bookmarks and
+  history that match, each with its host. Six rows in portrait, four in
+  landscape. They come from this unit only.
+- A private tab's pill carries a 2 px `accent_secondary` line all the time.
+
+### 70.5 The start page
+
+`Where to?` in hero-40, one line under it saying the pill takes a search or
+an address, then:
+
+- **CONTINUE** - only when the tab on screen is asleep from the last run: a
+  card with the page's title and host. Nothing is fetched until it is tapped.
+- **BOOKMARKS** as tiles: `surface`, radius 14, 116 px high; the place's
+  first letter in sans 28 semibold in an identity accent chosen by its host
+  (§37: the same place keeps the same colour), its name under it. Four across
+  in portrait (two rows), five in landscape (one); ALL opens the list when
+  there are more.
+- **RECENT** as rows: title and host, 64 px.
+- one muted line saying what a search and a certificate are here.
+
+In landscape the tiles are the left three fifths and RECENT the right two,
+so neither is below the fold. There is no second search box on the page: the
+pill is the search box, and one is enough.
+
+A private tab's start page is its own: the mask and `Private tab`, and two
+sentences on what it keeps from whom.
+
+### 70.6 The page's type
+
+A page's text is the page's (§46.4): it does not follow the system's text
+size. Browser gives it four sizes of its own, chosen in MENU and kept:
+
+| Size | Body | Bold | h1 / h2 / h3 | Code | Small |
+| --- | --- | --- | --- | --- | --- |
+| Compact | sans 16 | (drawn plain) | 28 / 24 / 20 semibold | mono 14 | mono 14 |
+| **Standard** | **sans 20** | sans 20 semibold | 32 / 28 / 24 | mono 17 | sans 16 |
+| Large | sans 24 | sans 24 semibold | 40 / 32 / 28 | mono 20 | sans 19 |
+| Larger | sans 28 | sans 28 semibold | 48 / 40 / 32 | mono 24 | sans 22 |
+
+- Standard is 20 px, not the Design System's 16 px body: this is the one
+  screen made of paragraphs, 20 is where the faces have a bold, and on a
+  4.1 in panel of 568 px it is the size of a printed paperback's text. Every
+  font is one the binary already carries (`pos_style_web_text`); none is
+  added.
+- Body text has 0.3 em between its lines; a heading sits tight.
+- In Outdoor, Compact draws as Standard (§6: no body text under 20 px).
+- Links are `accent_primary`, underlined; a link Browser does not open is
+  `text_muted`, underlined. Code is the value role in the mono face.
+- A quotation has a 3 px `accent_secondary` rule down its left and is
+  `text_secondary`. Preformatted text and Browser's own notes sit on a
+  `surface` plate, radius 8.
+- **A table** is a frame with a hairline, radius 8: a header row on
+  `surface` in `text_secondary`, a hairline between rows, cells padded
+  12 x 10. Wider than the page, the frame scrolls sideways by itself and the
+  page does not.
+- **A form** is the system's text field (§17.1) and a GO button; a form with
+  no field is one secondary button with the page's own words.
+- A picture is as wide as the page allows, with its words under it in Small.
+
+### 70.7 Cards, sheets and panels
+
+- **TABS** takes the page's place: `Tabs`, the count of eight, and a card for
+  each - two across in portrait, four in landscape, 208 px high. A card is
+  `surface`, radius 14: its mark and host, a close key, the title in two
+  lines, and the page's first words in three. The tab on screen has a 2 px
+  `accent_primary` frame; a private tab an `accent_secondary` one and the
+  mask; a tab asleep a crescent and "loads when you open it". NEW TAB
+  (primary) and PRIVATE TAB at the foot. A card is words, not a picture of the
+  page: the image's LVGL has no snapshot, and the words are what is searched
+  for anyway.
+- **MENU** is a sheet (`POS_STYLE_WEB_SHEET`: `surface`, hairline, radius
+  20) over the page behind a 60 % scrim of the ground: from the foot in
+  portrait, down the right side, 460 px wide, in landscape. Rows of 64 px, a
+  glyph and words: New tab, New private tab, Bookmarks, History, Find in
+  page, Full screen, Reload or Stop, Text size (its value and a key at each
+  end), Pictures (its value), Copy address, Paste, and Keyboard where there is
+  no physical one. A row that cannot apply is not there.
+- **Bookmarks and History** are one panel in the page's place: two segments,
+  a field that searches the list as it is typed in, rows of title and host
+  (and the time, in History) with a key to remove each; a bookmark also has
+  keys to rename it and to move it up. In landscape the segments and the
+  field share one row.
+- **Holding a paragraph or a link** opens a small sheet: open in a new tab,
+  in a private tab, copy the link's address, copy the text.
+- **Find** is a row in the foot's place: the field, "3 OF 12", previous,
+  next, close. The block with the current place is marked
+  (`POS_STYLE_WEB_MARK`: the accent at 22 % with a 2 px line) and brought
+  into view.
+- A sheet and the suggestions lie over the page on purpose; the layout audit
+  reports them as overlaps of the page beneath and they are the only ones. A
+  panel that takes the page's place hides the page.
+
+### 70.8 Loading, errors, full screen
+
+- **Loading** is the 3 px line in `accent_primary`, moving a quarter of the
+  way to its mark each tick so that it neither jumps nor stalls: connected,
+  then by the bytes that have come, then by the blocks drawn, then full for
+  one tick and gone. With reduced motion it is the same line: it shows where
+  a load is, it does not perform.
+- **An error page** is the failure's glyph on a 96 px round plate, a title,
+  one sentence, the technical line in the caption face, and TRY AGAIN; beside
+  it, only where §5's rule allows it, OPEN WITH HTTP:// (NOT SECURE). In
+  landscape the plate is at the left and the words run beside it.
+- **Full screen** leaves the page alone on the display - no row, no foot, no
+  back corner (`pocketos_shell_set_fullscreen`) - with one round key at the
+  bottom right to come back, 64 px, `surface` with a hairline. Esc and the
+  Back action leave it too.
+- A short word of confirmation ("Bookmarked", "Address copied") is a pill at
+  the foot of the page for 1.8 s.
+
+### 70.9 The keyboard
+
+§17.2-§17.4 hold. In addition:
+
+- With the page focused, a printable key starts an address with that
+  character; Up and Down scroll 120 px, Left, Right and Space four fifths of
+  the page; Backspace goes back; Esc steps out of whatever is open, innermost
+  first, and then stops a load.
+- Chords (Ctrl or Alt held) are offered to the open app before they are
+  delivered (`pos_input_set_shortcuts`), so a shortcut types nothing. The set
+  is docs/apps/BROWSER.md §9. The function row stays the shell's.
+- Where the keyboard base is attached a tap on a field focuses it and shows
+  no touch keyboard; where it is not, the tap shows one.
+
+### 70.10 Validation on the host
+
+The simulator, 2026-12-08, both orientations, the fake network: every screen
+of docs/apps/BROWSER.md §9 captured (`docs/apps/browser/`); the layout audit
+clean on the start page, a page, a page of tables, of forms, an error, the
+find bar, bookmarks and history; with a sheet or the suggestions open, or the
+full-screen key over a page, it reports the overlaps of 70.7 and nothing
+else; on the tab cards, the excerpt that is cut at three lines on purpose;
+`tests/style_lint.sh` clean (Browser names no colour and no font);
+`tests/browser_shell_test.sh` 23 of 23. Not checked: any contrast by eye, any
+size under a finger, any motion.
+
+### 70.11 Gate (open)
+
+On a unit, in both orientations, with and without the keyboard base:
+
+1. The row beside the back corner: nothing under the panel's top-left
+   corner, the pill's right end clear of the top-right one; the foot clear of
+   the bottom corners.
+2. Every key and the pill under a finger; the 56 px pill in particular.
+3. A page at Standard read at arm's length; Compact and Larger; a table wider
+   than the page scrolled sideways with the page still.
+4. The padlock, the warning and the private line told apart at a glance, in
+   Night and in Outdoor.
+5. The suggestions above the touch keyboard in portrait.
+6. The loading line seen on a real load over Wi-Fi.
+7. Full screen and its one key; the sheet over a dimmed page.
+8. Scrolling a long page at 20 px type: no dropped frames that Browser 1 did
+   not have.
+
+### 70.12 To be decided by the owner
+
+| Decision | Proposed here |
+| --- | --- |
+| Immersive in both orientations, replacing §68.6's INTEGRATED for Browser and the Library | yes |
+| Standard page text at 20 px | yes |
+| Page-back as arrows, distinct from the shell's chevron | yes |
+| The star doubling as the bookmarks key off a page | yes |
+| Tab cards as words, not page pictures | yes (the image's LVGL has no snapshot) |
+| The shared clipboard and shortcut hook in ui/pocketui | yes (ADR-009 Amendment 3) |

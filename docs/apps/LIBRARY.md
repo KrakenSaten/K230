@@ -217,3 +217,14 @@ rollback is `/root/rollback-library-7474d752/RESTORE.sh` on the unit
 Library is Browser's screen, so it has Browser's navigation: in landscape the search bar is
 built in the header row, beside the shell's back corner, and the article has the row it took.
 Portrait keeps the shell's header. Simulator only (a `-DPOCKETOS_WITH_LIBRARY=ON` build).
+
+## The Browser 2.0 screen (DS §70, proposed 2026-12-08)
+
+Library is Browser's screen, so it takes Browser 2.0's (docs/apps/BROWSER.md §9): immersive in
+both orientations, the search pill beside the shell's back corner, the star, MENU (bookmarks,
+find in page, full screen, text size) and the page drawn by `browser_page.c` - tables as grids,
+bold, anchors within an article. It keeps one tab, has no private tabs, no history panel and
+none of the network's features, and its helper and what it reads are unchanged. The section
+above is superseded by this one if §70 is accepted. Checked for 2.0 only by its view suite
+(`tests/library_view_test.c`, 26 checks): the Library build (`-DPOCKETOS_WITH_LIBRARY=ON`) and
+its shell test were not run.
