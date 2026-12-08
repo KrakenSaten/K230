@@ -101,6 +101,7 @@ struct parser {
     int cell_pad;           /* empty cells owed after this one (colspan) */
     bool th;
     bool ddg;               /* a DuckDuckGo page: its result links are unwrapped */
+    int noscript;           /* open <noscript> elements */
     struct form_state form;
     bool in_head;
     bool space_pending;
@@ -749,13 +750,57 @@ static bool contains_ci(const char *hay, const char *needle)
     return false;
 }
 
+/* True when the space-separated class list holds exactly the word. */
+static bool class_word(const char *cls, const char *word)
+{
+    size_t n = strlen(word);
+    const char *s = cls;
+
+    while (*s) {
+        size_t k = 0;
+
+        while (*s && is_space((unsigned char)*s)) {
+            s++;
+        }
+        while (s[k] && !is_space((unsigned char)s[k])) {
+            k++;
+        }
+        if (k == n && strncmp(s, word, n) == 0) {
+            return true;
+        }
+        s += k;
+    }
+    return false;
+}
+
+/* Text a page keeps for screen readers only, by the class names the common
+ * frameworks give it (Bootstrap, WordPress, Tailwind, NRK's own). A seeing
+ * reader never sees it; read here it duplicates what is drawn beside it. */
+static bool screen_reader_only(const char *cls)
+{
+    static const char *const names[] = { "sr-only", "visually-hidden", "visuallyhidden", "screen-reader-text",
+                                         "screen-reader-only", "a11y-hidden", "kur-sr", NULL };
+    size_t i;
+
+    for (i = 0; names[i]; i++) {
+        if (class_word(cls, names[i])) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool hidden_element(const struct parser *p)
 {
     char style[ATTR_SHORT_MAX];
     size_t i;
     size_t o = 0;
 
-    if (p->a.hidden || strcmp(p->a.aria_hidden, "true") == 0) {
+    /* aria-hidden="true" is not here: it hides from screen readers only, and
+     * a browser draws it. Pages put their visible headline in it beside an
+     * aria-label (NRK's and VG's front pages, 2026-12-08), and hiding it lost
+     * every headline. */
+    if (p->a.hidden || screen_reader_only(p->a.cls)) {
         return true;
     }
     for (i = 0; p->a.style[i] && o + 1 < sizeof(style); i++) {
@@ -931,6 +976,69 @@ static bool image_src_usable(const char *src)
     return true;
 }
 
+/* The width a page's picture is asked for: the panel's long side is 1232 px
+ * and pictures are scaled to the page width, so a candidate of at least this
+ * many pixels is sharp in portrait and fair in landscape, without fetching a
+ * desktop original. */
+#define SRCSET_WANT_W 640
+
+/* From a srcset with width descriptors ("a.jpg 320w, b.jpg 640w"), the
+ * smallest candidate at least SRCSET_WANT_W wide, else the widest. Only a
+ * candidate with a whole "<digits>w" descriptor counts, so one cut short by
+ * the attribute limit is never taken. Leaves out alone when there is none. */
+static void srcset_pick(const char *set, char *out, size_t cap)
+{
+    const char *s = set;
+    const char *best = NULL;
+    size_t best_n = 0;
+    long best_w = 0;
+
+    while (*s) {
+        const char *u;
+        size_t un;
+        long w = 0;
+        int digits = 0;
+
+        while (*s && (is_space((unsigned char)*s) || *s == ',')) {
+            s++;
+        }
+        u = s;
+        while (*s && !is_space((unsigned char)*s)) {
+            s++;
+        }
+        un = (size_t)(s - u);
+        /* A URL that ends in a comma had no descriptor. */
+        if (un > 0 && u[un - 1] == ',') {
+            continue;
+        }
+        while (*s && is_space((unsigned char)*s)) {
+            s++;
+        }
+        while (*s >= '0' && *s <= '9' && digits < 6) {
+            w = w * 10 + (*s++ - '0');
+            digits++;
+        }
+        if (digits && *s == 'w' && (s[1] == '\0' || s[1] == ',' || is_space((unsigned char)s[1])) && un > 0 &&
+            un < cap) {
+            bool better = !best || (best_w < SRCSET_WANT_W ? w > best_w : w >= SRCSET_WANT_W && w < best_w);
+
+            if (better) {
+                best = u;
+                best_n = un;
+                best_w = w;
+            }
+            s++;
+        }
+        while (*s && *s != ',') {
+            s++;
+        }
+    }
+    if (best) {
+        memcpy(out, best, best_n);
+        out[best_n] = '\0';
+    }
+}
+
 static void image(struct parser *p)
 {
     char src[ATTR_URL_MAX];
@@ -943,6 +1051,14 @@ static void image(struct parser *p)
 
     decode_attr(p, p->a.src[0] && strncmp(p->a.src, "data:", 5) != 0 ? p->a.src : p->a.data_src,
                 src, sizeof(src));
+    if (p->a.srcset[0]) {
+        char set[ATTR_URL_MAX];
+
+        /* A set with widths wins over src, as in a browser: src is often a
+         * thumbnail or a placeholder for the set (VG's src is 40 px wide). */
+        decode_attr(p, p->a.srcset, set, sizeof(set));
+        srcset_pick(set, src, sizeof(src));
+    }
     if (!src[0] && p->a.srcset[0]) {
         /* No src at all: the first candidate of the set. */
         size_t k;
@@ -955,6 +1071,17 @@ static void image(struct parser *p)
     decode_attr(p, p->a.alt, alt, sizeof(alt));
     if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) {
         return; /* a tracking pixel */
+    }
+    /* A second picture straight after one in the same link, with nothing
+     * between, is the same picture again: a lazy-loading img and its
+     * <noscript> copy (NRK's teasers, 2026-12-08). Kept once. */
+    if ((p->link >= 0 || p->noscript > 0) && p->d->nblocks > 0) {
+        const struct web_block *last = &p->d->blocks[p->d->nblocks - 1];
+
+        if (last->type == WEB_BLOCK_IMAGE && last->image >= 0 && (size_t)last->image < p->d->nimages &&
+            (p->noscript > 0 || p->d->images[last->image].link == p->link)) {
+            return;
+        }
     }
     usable = image_src_usable(src) && web_url_resolve(&p->base, src, &u) == WEB_URL_OK &&
              u.scheme != WEB_SCHEME_ABOUT && web_url_format(&u, abs, sizeof(abs)) > 0;
@@ -1494,6 +1621,9 @@ static void start_tag(struct parser *p)
         !tag_is(p, "noscript") && !tag_is(p, "template")) {
         p->in_head = false; /* content: the head has ended, whether it said so or not */
     }
+    if (tag_is(p, "noscript") && !p->self_closing) {
+        p->noscript++;
+    }
     if (tag_is(p, "head")) {
         p->in_head = true;
     } else if (tag_is(p, "body")) {
@@ -1612,6 +1742,9 @@ static void end_tag(struct parser *p)
             p->skip_depth--;
         }
         return;
+    }
+    if (tag_is(p, "noscript") && p->noscript > 0) {
+        p->noscript--;
     }
     if (tag_is(p, "head")) {
         p->in_head = false;

@@ -103,6 +103,8 @@ struct browser_app {
     bool strip;                 /* landscape with the touch keyboard up: the row only */
     bool editing;               /* the address field is open */
     bool setting_field;
+    bool fresh;                 /* the field shows the page's address untouched: the first key replaces it */
+    int64_t edit_ms;            /* when the field was opened */
     bool fullscreen;
     bool finding;
     int64_t saved_ms;
@@ -767,6 +769,12 @@ static void begin_edit(struct browser_app *a, const char *text)
     a->setting_field = true;
     lv_textarea_set_text(a->field, text ? text : a->v->loading ? a->v->loading_url : a->v->field);
     a->setting_field = false;
+    /* Opened on the page's own address (Ctrl+L, a tap on the address): as in
+     * any browser, what is typed first replaces it rather than being added
+     * to its end, which made "https://site/" + words an address that is no
+     * search (owner's Unit A run, 2026-12-08). */
+    a->fresh = !text && lv_textarea_get_text(a->field)[0] != '\0';
+    a->edit_ms = now_ms();
     paint_pill(a);
     pos_input_focus(a->field);
     fill_suggestions(a);
@@ -778,6 +786,7 @@ static void end_edit(struct browser_app *a)
         return;
     }
     a->editing = false;
+    a->fresh = false;
     hide_keyboard(a);
     paint_pill(a);
     fill_suggestions(a);
@@ -799,6 +808,10 @@ static void on_field_clicked(lv_event_t *e)
     struct browser_app *a = lv_event_get_user_data(e);
     lv_indev_t *src = lv_indev_active();
 
+    /* A second tap in the open field places the cursor: edit in place. */
+    if (src && lv_indev_get_type(src) == LV_INDEV_TYPE_POINTER && a->editing && now_ms() - a->edit_ms > 400) {
+        a->fresh = false;
+    }
     /* A finger only: Enter reaches the focused field as a click too, after
      * going put the keyboard away, and must not bring it back (Wave). */
     if (src && lv_indev_get_type(src) == LV_INDEV_TYPE_POINTER) {
@@ -822,6 +835,38 @@ static void on_field_ready(lv_event_t *e)
 
     if (a->editing) {
         do_go(a, lv_textarea_get_text(a->field));
+    }
+}
+
+/* The first key after the field opened on the page's address replaces it:
+ * a character starts a new address, Backspace or Delete empties the field. */
+static void on_field_insert(lv_event_t *e)
+{
+    struct browser_app *a = lv_event_get_user_data(e);
+    const char *txt = lv_event_get_param(e);
+
+    if (!a->fresh || a->setting_field || !a->editing) {
+        return;
+    }
+    a->fresh = false;
+    a->setting_field = true;
+    lv_textarea_set_text(a->field, "");
+    a->setting_field = false;
+    if (txt && (txt[0] == LV_KEY_BACKSPACE || txt[0] == LV_KEY_DEL) && txt[1] == '\0') {
+        lv_textarea_set_insert_replace(a->field, "");
+        fill_suggestions(a);
+        paint_pill(a);
+    }
+}
+
+/* Moving the cursor keeps the address to edit it in place. */
+static void on_field_key(lv_event_t *e)
+{
+    struct browser_app *a = lv_event_get_user_data(e);
+    uint32_t k = lv_event_get_key(e);
+
+    if (k == LV_KEY_LEFT || k == LV_KEY_RIGHT || k == LV_KEY_HOME || k == LV_KEY_END) {
+        a->fresh = false;
     }
 }
 
@@ -2986,6 +3031,8 @@ static void build(struct browser_app *a, lv_obj_t *root)
     lv_textarea_set_max_length(a->field, WEB_URL_MAX - 1);
     lv_obj_add_event_cb(a->field, on_field_clicked, LV_EVENT_CLICKED, a);
     lv_obj_add_event_cb(a->field, on_field_changed, LV_EVENT_VALUE_CHANGED, a);
+    lv_obj_add_event_cb(a->field, on_field_insert, LV_EVENT_INSERT, a);
+    lv_obj_add_event_cb(a->field, on_field_key, LV_EVENT_KEY, a);
     lv_obj_add_event_cb(a->field, on_field_ready, LV_EVENT_READY, a);
     lv_obj_add_event_cb(a->field, on_field_cancel, LV_EVENT_CANCEL, a);
     a->pill_key = glyph_key(a->pill, &browser_glyph_reload, on_pill_key, a, &a->pill_key_img);

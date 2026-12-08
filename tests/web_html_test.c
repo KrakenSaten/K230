@@ -223,6 +223,12 @@ static uint32_t rnd(void)
     return rng;
 }
 
+static bool img_is(const struct web_doc *d, size_t i, const char *url)
+{
+    return i < d->nimages && d->images[i].src_len == strlen(url) &&
+           memcmp(d->text + d->images[i].src_off, url, d->images[i].src_len) == 0;
+}
+
 int main(void)
 {
     struct web_doc d;
@@ -355,10 +361,14 @@ int main(void)
            "P0:shown\nP0:ok\n");
     expect("a script cannot end itself early with a string",
            "<script>var s = \"<p>no</p>\";</script><p>ok</p>", "P0:ok\n");
-    expect("hidden, aria-hidden, display:none",
-           "<div hidden><p>a</p></div><span aria-hidden=\"true\">b</span>"
+    expect("hidden, a screen-reader-only class, display:none",
+           "<div hidden><p>a</p></div><span class=\"x sr-only\">b</span><span class=visually-hidden>b2</span>"
            "<div style=\"color: red; display : none\"><div>c</div></div><p>d</p>",
            "P0:d\n");
+    expect("aria-hidden is drawn: it hides from screen readers only (NRK, VG headlines)",
+           "<h2 aria-label=\"Viking reddet\"><span aria-hidden=\"true\">Viking reddet</span></h2>"
+           "<p class=\"not-sr-only\">e</p>",
+           "H2:Viking reddet\nP0:e\n");
     expect("svg, video, select, button are skipped",
            "<svg><text>s</text><svg>t</svg></svg><video>v</video><select><option>o</select>"
            "<button>b</button><p>ok</p>",
@@ -615,8 +625,35 @@ int main(void)
     contains("the same link on any other page is left as it is",
              "<a href=\"https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F\">x</a>", NULL,
              "{x|https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F}");
+    expect("a lazy picture and its noscript copy in one link are one picture; two links keep two",
+           "<a href=/a><img src=/1.jpg alt=A><noscript><img src=/1b.jpg alt=A></noscript></a>"
+           "<a href=/b><img src=/2.jpg alt=B></a><a href=/c><img src=/3.jpg alt=C></a>"
+           "<figure><img src=/4.jpg alt=D><noscript><img src=/4b.jpg alt=D></noscript></figure>"
+           "<p>x</p><noscript><img src=/5.jpg alt=E></noscript>",
+           "<img A>\n<img B>\n<img C>\n<img D>\nP0:x\n<img E>\n");
     expect("a picture with only a srcset takes its first candidate",
            "<img srcset=\"/a.jpg 1x, /b.jpg 2x\" alt=A width=200>", "<img A>\n");
+    {
+        struct web_doc d;
+        struct web_url page;
+
+        web_url_parse("https://example.org/", &page);
+        web_doc_init(&d);
+        web_html_parse("<img src=\"/thumb?w=40\" alt=A srcset=\"/i?w=40 40w, /i?w=480 480w, /i?w=720 720w, "
+                       "/i?w=1440 1440w\"><img src=\"/s.jpg\" alt=B srcset=\"/b?w=200 200w, /b?w=320 320w\">"
+                       "<img src=\"/c.jpg\" alt=C srcset=\"/c?w=900 900w, /c?w=1600 16\">",
+                       strlen("<img src=\"/thumb?w=40\" alt=A srcset=\"/i?w=40 40w, /i?w=480 480w, /i?w=720 720w, "
+                              "/i?w=1440 1440w\"><img src=\"/s.jpg\" alt=B srcset=\"/b?w=200 200w, /b?w=320 320w\">"
+                              "<img src=\"/c.jpg\" alt=C srcset=\"/c?w=900 900w, /c?w=1600 16\">"),
+                       &page, NULL, &d, NULL);
+        check("a srcset with widths wins over src: the smallest of at least 640 px",
+              d.nimages == 3 && img_is(&d, 0, "https://example.org/i?w=720"));
+        check("a srcset of small candidates gives its widest",
+              d.nimages == 3 && img_is(&d, 1, "https://example.org/b?w=320"));
+        check("a candidate cut short (no whole w descriptor) is never taken",
+              d.nimages == 3 && img_is(&d, 2, "https://example.org/c?w=900"));
+        web_doc_free(&d);
+    }
 
     printf("web_html_test: %d check(s), %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;

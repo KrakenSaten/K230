@@ -700,7 +700,7 @@ const char *web_url_err_text(enum web_url_err e)
     case WEB_URL_USERINFO:
         return "Addresses with a user name or password are not supported";
     case WEB_URL_SPACE:
-        return "Not an address. There is no built-in search: type an address like example.com";
+        return "That address has a space in it. To search, type just the words";
     case WEB_URL_CHAR:
         return "That address contains a control character";
     case WEB_URL_ABOUT:
