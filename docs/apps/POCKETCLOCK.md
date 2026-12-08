@@ -594,3 +594,10 @@ machinery appears under `apps/clock/`.
 Setting the clock is out of scope for this milestone. The image's boot-time
 NTP sets it when the board has a network; otherwise `date -s` over SSH is the
 way, and the app is explicit that until then it does not know the time.
+
+## Navigation in landscape (DS §68, proposed)
+
+Integrated: the four tabs are built in the header row, beside the shell's back corner
+(`pocketui_nav()->slot`), and are hidden with the main screen; the face and the panes have the
+row the tabs took (460 px tall where they were 368). A storage hint keeps the row's right end.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

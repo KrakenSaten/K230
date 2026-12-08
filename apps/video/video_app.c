@@ -600,6 +600,16 @@ static void layout(struct video_app *a)
         LOG_WARN("video: body %dx%d is too small for the player", (int)lv_area_get_width(area),
                  (int)lv_area_get_height(area));
     }
+    /* The list's title row is a bar along the top edge (video_layout.h);
+     * the player's rects, and so the picture's size, are compute()'s. */
+    {
+        struct pos_insets bar = pos_display_bar_insets(pocketui_display_geometry(), POS_EDGE_TOP);
+
+        if (area->y1 <= 0) {
+            video_layout_list_bar(&a->lay, lv_area_get_width(area), in.top, bar.left - area->x1,
+                                  bar.right - (pocketui_display_geometry()->width - 1 - area->x2));
+        }
+    }
     a->laid_out = true;
     place(a->list_back, &a->lay.back);
     place(a->list_title, &a->lay.title);

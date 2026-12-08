@@ -35,6 +35,27 @@ static void list_layout(struct video_layout *l, int32_t w, int32_t h, int32_t il
                    h - ib - P - (top + VIDEO_LAYOUT_BTN_H + G));
 }
 
+void video_layout_list_bar(struct video_layout *l, int32_t w, int32_t it, int32_t bar_left, int32_t bar_right)
+{
+    int32_t top = G;
+    int32_t left = bar_left > P ? bar_left : P;
+    int32_t right = w - (bar_right > P ? bar_right : P);
+    int32_t foot = l->list.y + l->list.h;
+    int32_t list_y = top + VIDEO_LAYOUT_BTN_H + G;
+
+    if (!l->landscape) {
+        return;
+    }
+    if (list_y < it) {
+        list_y = it; /* the list runs corner to corner: it starts below them */
+    }
+    l->back = rect(left, top, VIDEO_LAYOUT_BACK_W, VIDEO_LAYOUT_BTN_H);
+    left += VIDEO_LAYOUT_BACK_W + 16;
+    l->rescan = rect(right - VIDEO_LAYOUT_RESCAN_W, top, VIDEO_LAYOUT_RESCAN_W, VIDEO_LAYOUT_BTN_H);
+    l->title = rect(left, top, l->rescan.x - G - left, VIDEO_LAYOUT_BTN_H);
+    l->list = rect(l->list.x, list_y, l->list.w, foot - list_y);
+}
+
 int video_layout_compute(struct video_layout *l, int32_t w, int32_t h, int32_t il, int32_t it,
                          int32_t ir, int32_t ib, bool landscape, bool fullscreen)
 {

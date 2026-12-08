@@ -712,6 +712,9 @@ lv_obj_t *radar_screen_scan_create(struct radar_app *app, lv_obj_t *parent)
     ui->hud = build_hud(ui, ui->cards);
 
     ui->scope = radar_scope_create(ui->cards, RADAR_SCOPE_TALL);
+    /* A square round a circle: its corner may lie under the shell's back
+     * corner in the immersive shape, the circle never (radar_app_layout). */
+    lv_obj_add_flag(ui->scope, POCKETUI_FLAG_UNDER_NAV);
     radar_scope_bind(ui->scope, &app->run);
     radar_scope_set_motion(ui->scope, !app->reduced_motion);
     radar_scope_set_tap(ui->scope, scan_tap_cb, app);

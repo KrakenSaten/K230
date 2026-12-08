@@ -23,6 +23,7 @@
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
  */
+#include "pocketui.h"
 #include "pocketui_audit.h"
 #include "pos_styles.h"
 
@@ -373,6 +374,80 @@ static void test_audit(void)
     label_at(s, "On the board", 40, 40);
     f = audit(s);
     check("audit: a label lying on a larger control is not an overlap", total(&f) == 0);
+
+    /* A navigation overlay (pocketui.h, DS §68.4). The shell's floating
+     * back corner lies over an immersive app on purpose; an app may mark a
+     * control as a surface that runs under it. That pair, and only that
+     * pair, is not an overlap. */
+    {
+        lv_obj_t *over;
+        lv_obj_t *under;
+        lv_obj_t *other;
+
+        s = fresh_screen();
+        under = box(s, 50, 12, 520, 520);
+        lv_obj_add_flag(under, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(under, noop, LV_EVENT_CLICKED, NULL);
+        over = box(s, 0, 0, 122, 72);
+        lv_obj_add_flag(over, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(over, noop, LV_EVENT_CLICKED, NULL);
+        f = audit(s);
+        check("audit: a control under another control is an overlap, whatever either is for",
+              f.n[POCKETUI_AUDIT_OVERLAP] == 1 && total(&f) == 1);
+
+        lv_obj_add_flag(over, LV_OBJ_FLAG_FLOATING);
+        lv_obj_add_flag(over, POCKETUI_FLAG_NAV_OVERLAY);
+        check("the shell's mark on a floating control is a navigation overlay",
+              pocketui_nav_overlay(over) && !pocketui_under_nav(over));
+        f = audit(s);
+        check("audit: an overlay over a control that has not said it runs under one is still an overlap",
+              f.n[POCKETUI_AUDIT_OVERLAP] == 1 && total(&f) == 1);
+
+        lv_obj_add_flag(under, POCKETUI_FLAG_UNDER_NAV);
+        check("an app's mark on a control in the layout is a surface under navigation",
+              pocketui_under_nav(under) && !pocketui_nav_overlay(under));
+        f = audit(s);
+        check("audit: the overlay over a surface that says it runs under one is not an overlap", total(&f) == 0);
+
+        /* What the surface holds is not excused with it. */
+        o = label_at(s, "Under the way back", 60, 20);
+        f = audit(s);
+        check("audit: text under the overlay is an overlap all the same",
+              f.n[POCKETUI_AUDIT_OVERLAP] == 1 && total(&f) == 1);
+        lv_obj_delete(o);
+        other = box(under, 10, 10, 80, 64);
+        lv_obj_add_flag(other, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(other, noop, LV_EVENT_CLICKED, NULL);
+        f = audit(s);
+        check("audit: so is a control of the surface's own that lies under the overlay",
+              f.n[POCKETUI_AUDIT_OVERLAP] == 1 && total(&f) == 1);
+        lv_obj_delete(other);
+
+        /* The mark excuses nothing between two things of the app's own. */
+        other = box(s, 300, 400, 200, 300);
+        lv_obj_add_flag(other, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(other, noop, LV_EVENT_CLICKED, NULL);
+        f = audit(s);
+        check("audit: a marked surface over another control of the app is an overlap",
+              f.n[POCKETUI_AUDIT_OVERLAP] == 1 && total(&f) == 1);
+        lv_obj_add_flag(other, POCKETUI_FLAG_UNDER_NAV);
+        f = audit(s);
+        check("audit: and two marked surfaces over each other are an overlap too",
+              f.n[POCKETUI_AUDIT_OVERLAP] == 1 && total(&f) == 1);
+        lv_obj_delete(other);
+
+        /* An overlay that is text is never excused. */
+        s = fresh_screen();
+        under = box(s, 50, 12, 520, 520);
+        lv_obj_add_flag(under, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(under, noop, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_flag(under, POCKETUI_FLAG_UNDER_NAV);
+        o = label_at(s, "A floating caption that is wider than the surface it is over", 10, 20);
+        lv_obj_add_flag(o, LV_OBJ_FLAG_FLOATING);
+        lv_obj_add_flag(o, POCKETUI_FLAG_NAV_OVERLAY);
+        f = audit(s);
+        check("audit: floating text marked as an overlay is still an overlap", f.n[POCKETUI_AUDIT_OVERLAP] == 1);
+    }
 
     /* No size at all. */
     s = fresh_screen();
