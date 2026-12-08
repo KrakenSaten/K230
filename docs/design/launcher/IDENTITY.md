@@ -1,9 +1,17 @@
-# Launcher 2.0 - identity refinement
+# Launcher 2.0 - identity study
 
-Status: **study, awaiting the owner's choice.** Nothing here is final. The
-launcher this branch builds by default is still Launcher 2.0 exactly as
-[README.md](README.md) and DS §69.1-§69.12 describe it; the two heritage
-directions are in the same build behind a study-only switch (below).
+Status: **closed 2026-12-08. The owner chose A, Modern AMOLED** - Launcher
+2.0 as [README.md](README.md) and DS §69.1-§69.12 describe it. On the
+photograph the launcher read as cluttered; the wall on its own ground is the
+cleaner and more cohesive of the three. The home photograph stays the lock's
+and Controls' ground.
+
+This file is kept as the record of the study. Sections 1-8 are as they were
+written for the owner's review, before the choice: they describe a build
+that drew all three directions behind a study-only switch, and they
+recommend C. That build is commit `223aef69` in the history of PR 222. The
+switch and the code of B and C were removed after the choice; nothing of
+them is in the launcher. Section 9 is the outcome.
 
 The concern this answers: Launcher 2.0 took the home photograph off the
 launcher and with it much of what made the screen DOORS. The pictures, the
@@ -210,3 +218,20 @@ shell already loads for Controls.
   panel in C; the layout is the same (`home_layout_test`), so the
   difference is in what is drawn, and it is not found yet.
 - The bench figures move by about 0.05 ms from run to run.
+
+## 9. Outcome
+
+- **Chosen: A.** The recommendation of section 5 (C) was not taken. The
+  questions of section 6 fall away with it: Lock and Controls stay at the
+  foot in portrait, the captions stay, and no theme needs to stand for pure
+  black because every theme's launcher is on its own ground.
+- **Removed:** `DOORS_LAUNCHER_STUDY`, `pos_launch_scene()`,
+  `pos_launch_photograph()`, `pos_tile_radius()`, the
+  `POS_STYLE_LAUNCH_ROOM` role, the `doorway` layout and its tests, and the
+  tile's `open_ground`. The launcher's sources are byte for byte those of
+  `50fb0d01`, the launcher the owner reviewed.
+- **Kept:** this file and the captures in `identity/`, as the record.
+- **Unchanged throughout:** `bg-home-*` and the lock's photographs, and the
+  shell's use of them for the lock and Controls.
+- The open finding of section 8 (`display_geometry_shell_test` against C in
+  landscape) concerned only C's drawing and went with it.

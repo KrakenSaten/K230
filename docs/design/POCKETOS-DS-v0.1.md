@@ -6798,7 +6798,7 @@ The alert hardware), and the alert says only what it can observe
 - **Not done:** the full `make test`; frame rate, CPU and redraw-cost
   measurements; Unit B.
 
-## 69. Amendment AZ — Launcher 2.0: the door wall [PROPOSED]
+## 69. Amendment AZ — Launcher 2.0: the door wall [PROPOSED — direction approved, gate open]
 
 **Proposed 2026-12-07** on branch `claude/doors-launcher-redesign-2c4120`.
 Not accepted, not merged, not on a unit: the owner's review of the rendered
@@ -6806,10 +6806,13 @@ launcher is the acceptance, and the gate of 69.11 has not been run. The
 number 68 is left for the adaptive-navigation amendment of PR 221, which is
 also proposed and not merged; the two do not depend on each other.
 
-**Owner review 2026-12-08:** the pictures and the tile sizes are welcome; the
-launcher's identity is not settled. §69.13 proposes how the home photograph
-comes back and waits for the owner's choice; until then §69.2-§69.6 describe
-the default build.
+**Creative direction approved by the owner 2026-12-08.** After a study of
+two alternatives that brought the home photograph back onto the launcher
+(§69.13), the owner chose the launcher of §69.2-§69.6 as it stands: the wall
+on its own ground. The visual direction is closed. What is still open is the
+gate of §69.11 - nothing here has been on a unit - and the engineering
+review of the pull request; the amendment becomes ACCEPTED when the gate has
+been run.
 
 The launcher of §31.3, §39, §42 and §47 - 96 px portal icons in glass panels
 over the home photograph - is redrawn as a wall of **door tiles**: every
@@ -7224,96 +7227,48 @@ owner's to keep or reverse:
 | The picker on one screen in portrait | it scrolls | doors three times the size |
 | A folder cell says nothing of its size | it shows its count | there is room, and it is true |
 
-### 69.13 Identity refinement: the photograph and the doorway [PROPOSED — awaiting the owner's choice]
+### 69.13 Identity study: the photograph on the launcher [CLOSED — the wall of §69.2 chosen]
 
-Owner review of §69 (2026-12-08): the pictures and the tile sizes are right,
-but taking the home photograph off the launcher took DOORS' identity with
-it. This section proposes how to bring it back. **It changes nothing in
-§69.1-§69.12 until the owner chooses**: the default build is still the
-launcher those sections describe. The study, the captures and the scoring
-are in `docs/design/launcher/IDENTITY.md` and
-`docs/design/launcher/identity/`.
-
-**Why the wall cannot simply stand on the photograph.** Ten 220 px tiles
-and their gaps are 64 % of the panel; with the header, the buttons and the
-cluster nothing is left over. Behind the whole wall the photograph shows in
-12 px seams only. The tiles are not to shrink, and a translucent picture
-over a photograph is neither. The photograph is seen only if the
-composition gives it one place.
-
-**Three directions**, rendered by one build:
+A record, not a contract. Owner review of §69 on 2026-12-08 asked whether
+taking the home photograph off the launcher had taken DOORS' identity with
+it. Three directions were rendered by one build in the simulator, in both
+orientations, and compared:
 
 | | A. Modern AMOLED | B. Heritage Hybrid | C. Heritage Reimagined |
 | --- | --- | --- | --- |
 | Ground | the theme's `bg` (§69.2) | the home photograph | the home photograph |
-| Composition | the wall whole | parted round an opening | parted round an opening |
-| Tiles | radius 14 | radius 14, cut out of the picture | square; a 1 px hairline frame (the environment's stroke, 42 %) and a 1 px dark line outside it |
-| Lock, Controls | theme surface | glass (§31), radius 14 | glass, square |
+| Composition | the wall whole | parted round one opening, the time in it | the same opening |
+| Tiles | radius 14 | radius 14, cut out of the picture | square, in a hairline frame |
+| Lock, Controls | theme surface, at the foot in portrait | glass, in the top row | square glass, in the top row |
 
-**The doorway composition** (B and C):
+**The owner chose A** (2026-12-08): on the photograph the launcher read as
+cluttered; the wall on its own ground is the cleaner and more cohesive of
+the three. §69.2-§69.6 and §69.12 therefore stand as written, and the
+departure in §69.12's first row - the launcher off the photograph - is
+confirmed.
 
-| | Portrait | Landscape |
-| --- | --- | --- |
-| Top row, y 6, 64 px | Lock at x 30, Controls at 192, 150 px each; the status cluster | Lock at x 50, Controls at 212; the status cluster |
-| Heroes | two across from 20,80 | two across from 12,80 |
-| The opening | the whole width, y 532 to 748 (216 px): the photograph's mountains and lake | x 540 to 692 (152 px), top to bottom: the photograph's doorway |
-| Time, date | the 64 px digits and the date, centred in the opening | sans 40 semibold at y 138, the day over the date under it |
-| Folders, favorites | three across from y 748 and y 980, ending 32 px over the foot | three across from x 692, the two rows beside the heroes |
-| Captions | none | none |
+What the study established, for whoever asks the question again:
 
-Every tile keeps its size, its picture and its place in the order (§69.2);
-nothing scrolls. Where an opening of at least 180 px (132 px wide in
-landscape) cannot be had - a shorter area, more groups - the layout is the
-whole wall of §69.2. Folder walls and the picker keep the solid ground and
-are unchanged: a folder is a room behind a door.
+- Ten 220 px tiles and their gaps are 64 % of the panel. Behind the whole
+  wall the photograph shows in the 12 px seams only; it is seen only if the
+  wall is parted round one opening (216 px across in portrait, 152 px from
+  top to bottom in landscape), which costs the portrait footer row and the
+  captions.
+- On the build host the launcher's page drew in 0.94 / 1.14 ms (A), 1.35 /
+  1.49 ms (B) and 1.18 / 1.27 ms (C), portrait / landscape; none of this was
+  measured on the K230 and nothing was seen on the panel.
 
-**Themes.** No new setting. One function decides whether the launcher's
-ground is the photograph or the theme's `bg`, and the launcher's style
-roles follow it live:
+**The photograph stays DOORS'.** It is the lock's and Controls' ground, as
+§31.4 and §31.5 have it and as §69 never changed: `bg-home-*` and the lock's
+photographs are shipped and loaded as before, and no asset was added,
+changed or removed by the study.
 
-| Theme | Ground |
-| --- | --- |
-| Doors, Ice, Brass, Olive, Slate | the photograph; ink and glass are the environment's fixed ones (§31.1), Night dims the photograph (§31), Outdoor lifts the ink and thickens the glass |
-| Carbon | the theme's `bg`: **the pure-black presentation**; door frames in the theme's `line` |
-| Neon | its own night and family rims (§58.4) |
+**Nothing of B or C is in the build.** The study's code - a scene switch
+read from an environment variable, the parted layout, the photograph ground
+and its style role, the square and clipped tiles - was removed when the
+choice was made; the launcher's sources are those of the launcher the owner
+reviewed. The study itself is kept as a record in
+[launcher/IDENTITY.md](launcher/IDENTITY.md) with its captures in
+[launcher/identity/](launcher/identity/); the code that drew B and C is
+commit `223aef69` in the pull request's history.
 
-The composition is the same in every theme, so a theme switch rebuilds
-nothing.
-
-**Recommendation: C.** The photograph's room is rectilinear and so are the
-doors in it; B's rounded tiles in the same room read as two designs, and
-cost more to draw (a rounded tile on a picture is clipped, a square one is
-copied).
-
-**Measured on the build host** (`launcher_render_bench`, 300 whole frames;
-not the K230):
-
-| | A | B | C | master |
-| --- | --- | --- | --- | --- |
-| The launcher's page, portrait / landscape | 0.94 / 1.14 ms | 1.35 / 1.49 ms | 1.18 / 1.27 ms | 2.26 / 2.10 ms |
-| Objects, portrait | 47 | 45 | 45 | 91 |
-| Art held at home | 2,297,152 B | the same | the same | 1,676,032 B |
-
-No asset is added or changed: the photograph is `bg-home-*` (§31.6), which
-the shell already holds for Controls.
-
-**Not done.** Nothing was seen on the panel; whether the dusk photograph
-shows enough in the opening on the AMOLED is what a unit must answer before
-this is accepted (it joins the gate of §69.11). The LVGL-level launcher
-tests and the shell suites still describe §69.2; the doorway has layout
-tests (`tests/home_layout_test.c`) and simulator captures.
-
-**For the owner to decide:**
-
-| Question | Proposed |
-| --- | --- |
-| The direction | C |
-| The pure-black theme | Carbon (the alternative: Night mode in every theme) |
-| Lock and Controls in the top row in portrait, 150 x 64, instead of 258 x 64 at the foot | accept: it is what pays for the opening; Controls has its own Lock |
-| No captions on the launcher's page | accept |
-| Folder walls and the picker on the solid ground | keep |
-
-**Study switch (to be removed).** The scene is read once from
-`DOORS_LAUNCHER_STUDY` (`overlay`, `hybrid`, `doorway`); unset, the launcher
-is §69.2's. On the owner's choice the variable and the scenes not chosen go,
-and §69.2-§69.6 and §69.12 are rewritten to the choice.

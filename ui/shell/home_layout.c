@@ -21,7 +21,6 @@
 #define BLOCK_GAP 24            /* between the heroes and the doors, landscape */
 #define HEADER_CLEAR 16         /* between what the header holds and the status cluster */
 #define HEADER_CORNER 30        /* the panel's top corner square in portrait (DS §21.1) */
-#define HEADER_CORNER_LANDSCAPE 50
 #define BUTTON_Y_COMPACT 6
 /* Under the footer: clear of a 30 px rounded corner with 12 px to spare, and
  * the same on a rectangular panel, so the launcher above it does not move
@@ -260,171 +259,6 @@ static bool side_by_side(const struct home_layout_in *in, struct home_layout *ou
     return true;
 }
 
-/* ---- the doorway (DS §69.13) ------------------------------------------------ *
- *
- * The same tiles, parted so the photograph behind the launcher is seen
- * through an opening, and the time stands in the opening.
- *
- *   portrait   Lock and Controls in a row at the top, beside the status
- *              cluster; the first group drawn (the heroes); the opening,
- *              the whole width; the other groups to the foot. On the panel
- *              the opening is over the photograph's lake.
- *   landscape  Lock and Controls in the same row; the heroes at the left
- *              edge, the other groups at the right edge, and the opening
- *              between them from top to bottom, where the photograph's
- *              doorway is.
- *
- * No captions: the opening is the room they took. False, with nothing
- * placed, when the opening would be smaller than HOME_WINDOW_MIN_*.
- */
-#define DOORWAY_MARGIN_SIDE 12  /* landscape: the leaves out to the edges, the opening as wide as it can be */
-#define DOORWAY_FOOT 32         /* under the last row: the floor; the bottom corners' 30 px square and the
-                                 * line outside a door's frame clear of it */
-#define DOORWAY_CLOCK_GAP 8     /* between the time and the date */
-#define DOORWAY_DATE_H2 60      /* the date on two lines */
-#define DOORWAY_CLOCK_H_COMPACT 48
-#define DOORWAY_CLOCK_Y_COMPACT 138 /* the time in a narrow opening: over the photograph's mountains */
-
-static int32_t rows_h(int n, int cols)
-{
-    int rows = (n + cols - 1) / cols;
-
-    return rows * HOME_TILE_H + (rows - 1) * HOME_GAP;
-}
-
-/* Lock and Controls from the left edge, clear of the top corner's square:
- * the panel's own at least (DS §21.1: 30 px in portrait, 50 in landscape),
- * so they are in the same place on a rectangular panel (header_left). */
-static bool doorway_buttons(const struct home_layout_in *in, struct home_layout *out)
-{
-    int32_t corner = max32(in->inset_top, in->landscape ? HEADER_CORNER_LANDSCAPE : HEADER_CORNER);
-    int32_t x = max32(HOME_MARGIN, corner);
-    int32_t right = header_right(in, in->width - HOME_MARGIN, BUTTON_Y_COMPACT, HOME_BUTTON_H_COMPACT);
-
-    out->lock_button = rect(x, BUTTON_Y_COMPACT, HOME_BUTTON_W_COMPACT, HOME_BUTTON_H_COMPACT);
-    out->controls_button = rect(x + HOME_BUTTON_W_COMPACT + HOME_GAP, BUTTON_Y_COMPACT, HOME_BUTTON_W_COMPACT,
-                                HOME_BUTTON_H_COMPACT);
-    return out->controls_button.x + out->controls_button.w <= right;
-}
-
-static bool doorway_stacked(const struct home_layout_in *in, struct home_layout *out)
-{
-    int32_t room = in->width - 2 * HOME_MARGIN;
-    int cols = columns(room, HOME_TILE_W, HOME_TILE_COLUMNS);
-    int hcols = columns(room, HOME_HERO_W, HOME_HERO_COLUMNS);
-    int32_t wall = max32(span(cols, HOME_TILE_W), span(hcols, HOME_HERO_W));
-    int32_t x0 = (in->width - wall) / 2;
-    int32_t foot = max32(DOORWAY_FOOT, in->inset_bottom);
-    int32_t below = 0;
-    int32_t y = WALL_Y_COMPACT;
-    int32_t top;
-    int32_t wh;
-    int first = -1;
-    int k;
-    int g;
-
-    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
-        bool hero = in->hero == g + 1;
-
-        if (!in->count[g]) {
-            continue;
-        }
-        if (first < 0) {
-            first = g;
-            y += rows_h(in->count[g], hero ? hcols : cols);
-        } else {
-            below += (below ? HOME_GAP : 0) + rows_h(in->count[g], hero ? hcols : cols);
-        }
-    }
-    if (first < 0 || !below) {
-        return false;
-    }
-    top = y;
-    wh = in->height - foot - below - top;
-    if (wh < HOME_WINDOW_MIN_H || !doorway_buttons(in, out)) {
-        return false;
-    }
-    y = WALL_Y_COMPACT;
-    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
-        bool hero = in->hero == g + 1;
-        int c = hero ? hcols : cols;
-        int32_t w = hero ? HOME_HERO_W : HOME_TILE_W;
-
-        if (!in->count[g]) {
-            continue;
-        }
-        y = place_group(in, out, g, c, w, x0 + (wall - span(c, w)) / 2, y);
-        y += g == first ? wh : HOME_GAP;
-    }
-    out->window = rect(0, top, in->width, wh);
-    y = top + (wh - (CLOCK_H + DOORWAY_CLOCK_GAP + DATE_H)) / 2;
-    out->header = rect(x0, y, wall, CLOCK_H);
-    out->date = rect(x0, y + CLOCK_H + DOORWAY_CLOCK_GAP, wall, DATE_H);
-    out->centred = true;
-    out->date_lines = 1;
-    out->content_h = in->height;
-    out->compact = false;
-    return true;
-}
-
-static bool doorway_side_by_side(const struct home_layout_in *in, struct home_layout *out)
-{
-    int32_t left = span(HOME_HERO_COLUMNS, HOME_HERO_W);
-    int32_t right = span(HOME_TILE_COLUMNS, HOME_TILE_W);
-    int32_t xr = in->width - DOORWAY_MARGIN_SIDE - right;
-    int32_t ww = xr - (DOORWAY_MARGIN_SIDE + left);
-    int32_t end = WALL_Y_COMPACT;
-    int32_t y = WALL_Y_COMPACT;
-    bool heroes = false;
-    bool doors = false;
-    int k;
-    int g;
-
-    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
-        if (in->count[g]) {
-            if (in->hero == g + 1) {
-                heroes = true;
-            } else {
-                doors = true;
-            }
-        }
-    }
-    if (!heroes || !doors || ww < HOME_WINDOW_MIN_W || !doorway_buttons(in, out)) {
-        return false;
-    }
-    for (k = 0; (g = drawn(in, k)) >= 0; k++) {
-        if (!in->count[g]) {
-            continue;
-        }
-        if (in->hero == g + 1) {
-            end = max32(end, place_group(in, out, g, HOME_HERO_COLUMNS, HOME_HERO_W, DOORWAY_MARGIN_SIDE, WALL_Y_COMPACT));
-        } else {
-            y = place_group(in, out, g, HOME_TILE_COLUMNS, HOME_TILE_W, xr, y);
-            end = max32(end, y);
-            y += HOME_GAP;
-        }
-    }
-    if (end + max32(DOORWAY_FOOT, 0) > in->height) {
-        return false;
-    }
-    out->window = rect(DOORWAY_MARGIN_SIDE + left, 0, ww, in->height);
-    out->header = rect(out->window.x, DOORWAY_CLOCK_Y_COMPACT, ww, DOORWAY_CLOCK_H_COMPACT);
-    out->date = rect(out->window.x + 4, DOORWAY_CLOCK_Y_COMPACT + DOORWAY_CLOCK_H_COMPACT + DOORWAY_CLOCK_GAP, ww - 8,
-                     DOORWAY_DATE_H2);
-    out->centred = true;
-    out->date_lines = 2;
-    out->content_h = in->height;
-    out->compact = true;
-    return true;
-}
-
-static void blank(struct home_layout *out, int total)
-{
-    memset(out, 0, sizeof(*out));
-    out->cell_w = HOME_TILE_W;
-    out->napps = (uint16_t)total;
-}
-
 int home_layout_compute(const struct home_layout_in *in, struct home_layout *out)
 {
     int total = 0;
@@ -440,17 +274,15 @@ int home_layout_compute(const struct home_layout_in *in, struct home_layout *out
     if (total > HOME_MAX_APPS) {
         return -1;
     }
-    blank(out, total);
-    if (in->doorway) {
-        if (in->landscape ? doorway_side_by_side(in, out) : doorway_stacked(in, out)) {
-            return 0;
-        }
-        blank(out, total);
-    }
+    memset(out, 0, sizeof(*out));
+    out->cell_w = HOME_TILE_W;
+    out->napps = (uint16_t)total;
     if (!in->landscape) {
         stacked(in, out, false);
     } else if (!side_by_side(in, out)) {
-        blank(out, total);
+        memset(out, 0, sizeof(*out));
+        out->cell_w = HOME_TILE_W;
+        out->napps = (uint16_t)total;
         stacked(in, out, true);
     }
     return 0;

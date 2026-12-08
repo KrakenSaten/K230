@@ -52,10 +52,6 @@ struct tile_spec {
     const char *symbol;         /* or an LV_SYMBOL_* when there is none */
     enum pos_env_hue hue;       /* the app's family: Neon's rim */
     bool dim;                   /* a place rather than an app (an empty favorite, Clear) */
-    /* The tile stands on a picture, not on the launcher's ground colour: a
-     * rounded tile's corners are then cut out of its own picture (slower
-     * than painting the ground over them, so only where it is needed). */
-    bool open_ground;
 };
 
 struct tile {

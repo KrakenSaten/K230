@@ -46,7 +46,7 @@ static void on_draw_post(lv_event_t *e)
     d.border_opa = LV_OPA_COVER;
     d.border_width = EAR_W;
     d.border_side = LV_BORDER_SIDE_FULL;
-    d.radius = pos_tile_radius() + EAR_W;
+    d.radius = POS_TILE_RADIUS + EAR_W;
     lv_draw_rect(layer, &d, &a);
 }
 
@@ -119,16 +119,11 @@ void tile_create(lv_obj_t *parent, const struct tile_spec *spec, struct tile *ou
     /* The same frame for the keys' focus and a held finger. */
     pos_style_add(out->obj, POS_STYLE_TILE_FRAME, LV_STATE_FOCUSED);
     pos_style_add(out->obj, POS_STYLE_TILE_FRAME, LV_STATE_PRESSED);
-    if (pos_tile_radius() > 0 && !spec->open_ground) {
-        lv_obj_add_event_cb(out->obj, on_draw_post, LV_EVENT_DRAW_POST, NULL);
-    }
+    lv_obj_add_event_cb(out->obj, on_draw_post, LV_EVENT_DRAW_POST, NULL);
 
     if (out->art) {
         o = lv_image_create(out->obj);
         lv_obj_remove_style_all(o);
-        if (spec->open_ground) {
-            lv_obj_set_style_radius(o, pos_tile_radius(), 0);
-        }
         pos_style_add(o, POS_STYLE_TILE_ART, 0);
         pos_style_add(o, POS_STYLE_TILE_ART_PRESSED, LV_STATE_PRESSED);
         lv_image_set_src(o, out->art);

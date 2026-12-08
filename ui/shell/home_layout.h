@@ -57,8 +57,6 @@
 #define HOME_BUTTON_H_COMPACT 64 /* in the landscape header row: the same target */
 #define HOME_BUTTON_W_COMPACT 150
 #define HOME_HEADER_H_COMPACT 72 /* the landscape header row */
-#define HOME_WINDOW_MIN_H 180   /* the least a doorway's opening may be, portrait: the time, the date, air */
-#define HOME_WINDOW_MIN_W 132   /* and landscape: the time in sans 40 */
 
 struct home_rect {
     int32_t x;
@@ -94,11 +92,6 @@ struct home_layout_in {
      * group indices. norder == 0: cell order. */
     uint8_t norder;
     uint8_t order[HOME_MAX_GROUPS];
-    /* The doorway composition (DS §69.13): the wall parts round an opening
-     * the home photograph shows through, and the time stands in it. Where
-     * the opening would be too small the wall is laid out whole, as without
-     * it. */
-    bool doorway;
 };
 
 struct home_layout {
@@ -110,12 +103,6 @@ struct home_layout {
     struct home_rect lock_button;
     struct home_rect controls_button;
     bool compact;                            /* the one-row header (landscape) */
-    /* The doorway's opening, clear of every tile and button; w == 0: the
-     * wall is whole. The time and the date are centred in it (`centred`),
-     * the date on two lines when the opening is a narrow one (`date_lines`). */
-    struct home_rect window;
-    bool centred;
-    uint8_t date_lines;
     int32_t cell_w;                          /* a door's width */
     int32_t content_h;                       /* > height: the launcher scrolls */
     uint16_t napps;

@@ -1,6 +1,6 @@
 # Launcher 2.0 - the door wall
 
-The design study behind DS §69 (Amendment AZ, PROPOSED): what the launcher
+The design study behind DS §69 (Amendment AZ; direction approved 2026-12-08, hardware gate open): what the launcher
 was, the three directions that were drawn, why one was chosen, how it was
 refined, and where everything is. The Design System section is the
 contract; this is the reasoning and the pictures.
@@ -13,7 +13,7 @@ contract; this is the reasoning and the pictures.
 | Provenance and licence | [ASSETS.md](ASSETS.md) |
 | The three studies | [mockups/](mockups/), drawn by [tools/mock_directions.py](tools/mock_directions.py) |
 | Art pipeline | `tools/design/gen_launcher_art.py`, then `tools/design/gen_doors_ui.py` |
-| Identity refinement (open) | [IDENTITY.md](IDENTITY.md): the home photograph back on the launcher, three directions in [identity/](identity/), DS §69.13 - awaiting the owner's choice |
+| Identity study (closed) | [IDENTITY.md](IDENTITY.md): the home photograph back on the launcher, three directions compared in [identity/](identity/), DS §69.13. The owner chose this launcher as it is (2026-12-08) |
 
 ## 1. What was there
 

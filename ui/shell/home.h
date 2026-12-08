@@ -23,8 +23,6 @@
  * The ground is the launcher's own, opaque, in the theme's bg (pos_styles.h
  * POS_STYLE_LAUNCH_BG): the shell's home photograph stays behind it, for
  * Controls, which the shell shows in the launcher's place (shell.c).
- * The identity study (DS §69.13, proposed) can stand the page on that
- * photograph instead: pos_styles.h, pos_launch_scene().
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
