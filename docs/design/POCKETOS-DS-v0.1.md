@@ -7083,21 +7083,26 @@ written to a spare card, read back identical, and run on Unit A.
    and Clock's INTEGRATED face is already 460 px tall. It stays unbuilt unless
    the owner asks for it.
 
-## 69. Amendment AZ — Launcher 2.0: the door wall [PROPOSED — direction approved, gate open]
+## 69. Amendment AZ — Launcher 2.0: the door wall [ACCEPTED]
+
+**Accepted 2026-12-08.** The product owner tested the combined hardware
+acceptance image e67f20ca (this section's pull request together with
+Adaptive navigation, §68, on master 39d37076) on Unit A, reported that
+everything looks good, and approved it for merge. The launcher accepted is
+Modern AMOLED: the wall of §69.2-§69.6 on its own ground (§69.13). What the
+unit evaluation covered, and what it did not, is 69.11.
 
 **Proposed 2026-12-07** on branch `claude/doors-launcher-redesign-2c4120`.
-Not accepted, not merged, not on a unit: the owner's review of the rendered
-launcher is the acceptance, and the gate of 69.11 has not been run. The
-number 68 is left for the adaptive-navigation amendment of PR 221, which is
-also proposed and not merged; the two do not depend on each other.
+It was proposed from the simulator; the unit acceptance is 69.11. The
+adaptive-navigation amendment of PR 221 is §68, before this one; the two do
+not depend on each other.
 
 **Creative direction approved by the owner 2026-12-08.** After a study of
 two alternatives that brought the home photograph back onto the launcher
 (§69.13), the owner chose the launcher of §69.2-§69.6 as it stands: the wall
-on its own ground. The visual direction is closed. What is still open is the
-gate of §69.11 - nothing here has been on a unit - and the engineering
-review of the pull request; the amendment becomes ACCEPTED when the gate has
-been run.
+on its own ground. The visual direction is closed. The engineering review
+and the Unit A evaluation of §69.11 followed, and the amendment was
+accepted on 2026-12-08.
 
 The launcher of §31.3, §39, §42 and §47 - 96 px portal icons in glass panels
 over the home photograph - is redrawn as a wall of **door tiles**: every
@@ -7184,10 +7189,10 @@ blocks side by side stacks them under the one-row header; a wider one
 (1920 x 1080) centres the same wall; MORE (§31.2), when it holds anything,
 is a group of doors under its caption between the folders and the favorites.
 
-**Adaptive navigation.** The landscape header is PR 221's *integrated* idea
+**Adaptive navigation.** The landscape header is §68's INTEGRATED mode
 applied to the shell's own page: the two actions that had a 64 px footer of
 their own share one row with the time, so the wall has 452 of the 568 px.
-This amendment uses none of that PR's code and touches none of its files.
+This amendment uses none of §68's code and touches none of its files.
 
 ### 69.3 The door tile
 
@@ -7472,11 +7477,10 @@ one picture alone; favorites, the picker, rotation restarts).
 Compared against untouched master `39d37076` on the same host: see the pull
 request for the suite-by-suite results.
 
-### 69.11 Gate (before acceptance) — not performed
+### 69.11 Gate, and Unit A (2026-12-08)
 
-Nothing in this amendment has been on a unit. On unit A or B, both
-orientations, by finger and by the keyboard base, with the installed
-production build:
+The gate as proposed, on unit A or B, both orientations, by finger and by
+the keyboard base, with the installed production build:
 
 1. The look on the AMOLED: the pictures' colours and dark grounds, banding
    in the dithered gradients, the corner ears against the ground, the names
@@ -7495,10 +7499,24 @@ production build:
 8. Rotation with a folder and with the picker open.
 9. Controls from both orientations, and back.
 
-### 69.12 For the owner to decide
+**Unit A, 2026-12-08.** The combined image e67f20ca (`integ/221-222`: master
+39d37076, §68's pull request at 016f159d and this amendment at e8d81d5e; raw
+image sha256 13360c50...c1c0, built with the Doors 0.6.0 SDK, image gate
+PASS) was written to a spare card, read back identical, and run on Unit A.
+Unit B was not used.
 
-Meaningful departures from what was accepted before, each of which is the
-owner's to keep or reverse:
+- **Done by the owner:** a hands-on evaluation on Unit A, reported as
+  "everything looks good", and approval for merge. Its individual checks
+  were not reported item by item, so none of the nine items above is
+  claimed here as passed on its own.
+- **Not measured:** start time (item 2) and memory by RssAnon (item 3). No
+  figure for either is recorded on the K230; the figures in 69.10 are the
+  build host's.
+
+### 69.12 Decided by the owner (2026-12-08: all kept)
+
+Meaningful departures from what was accepted before, each kept by the owner
+with Launcher 2.0 as it stands:
 
 | Was | Is | Why |
 | --- | --- | --- |
