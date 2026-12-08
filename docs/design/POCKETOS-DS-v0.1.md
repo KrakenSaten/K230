@@ -7106,13 +7106,13 @@ These compare the two launchers; they are not the K230's frame times:
 
 | Whole-screen redraw | Before | Launcher 2.0 |
 | --- | --- | --- |
-| The launcher's page, portrait / landscape | 2.26 / 2.08 ms | 0.98 / 1.18 ms |
-| Apps open | 1.74 / 1.76 ms | 0.73 / 0.86 ms |
-| The picker | 3.74 / 4.34 ms | 1.23 / 1.31 ms |
-| The picker, scrolled | 4.11 / 4.62 ms | 1.08 / 1.21 ms |
+| The launcher's page, portrait / landscape | 2.26 / 2.10 ms | 0.95 / 1.14 ms |
+| Apps open | 1.71 / 1.80 ms | 0.70 / 0.91 ms |
+| The picker | 3.77 / 4.20 ms | 1.07 / 1.26 ms |
+| The picker, scrolled | 3.95 / 4.51 ms | 1.11 / 1.15 ms |
 | Objects: the launcher's page | 91 | 47 |
 | Objects: the picker | 297 | 137 |
-| Time to build the launcher | 1.7 ms | 1.2 ms |
+| Time to build the launcher | 1.6 - 2.0 ms | 1.2 - 1.7 ms |
 
 It is cheaper because it does less per pixel: an opaque ground instead of a
 photograph under translucent glass, opaque RGB565 pictures instead of

@@ -151,6 +151,9 @@ changed after looking at real captures, not at mock-ups.
 - A landscape folder wall scrolled by 6 px for no reason: the bottom corner
   clearance is now only asked of a wall that starts inside the corner.
 - A folder's count was too faint to read at arm's length; mono 16 medium.
+- In portrait the time started 20 px from the edge, inside the 30 px square
+  the panel's top-left corner may cut (DS §21.1, learned on unit A). The
+  full shell regression run found it; the time and the date start 30 px in.
 
 ![the launcher, landscape](captures/home-landscape.png)
 
