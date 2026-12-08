@@ -2636,7 +2636,7 @@ BROWSER_IMAGE_CFLAGS ?=
 BROWSER_IMAGE_LIBS ?= -ljpeg -lpng
 WEB_DIR := core/web
 WEB_APP_OBJS := $(WEB_DIR)/web_url.o $(WEB_DIR)/web_doc.o $(WEB_DIR)/web_proto.o \
-                $(WEB_DIR)/web_history.o $(WEB_DIR)/web_store.o
+                $(WEB_DIR)/web_history.o $(WEB_DIR)/web_store.o $(WEB_DIR)/web_places.o
 WEB_LIBS := -lm
 # The fetcher and the decoders are each one source built two ways, under two
 # object names, so a tree built both ways can never link the wrong one.
@@ -2647,9 +2647,18 @@ WEB_LIBS += $(BROWSER_CURL_LIBS)
 else
 WEB_FETCH_OBJ := $(WEB_DIR)/web_fetch_none.o
 endif
+# BROWSER_WEBP=1 (with BROWSER_IMAGES=1) also decodes WebP pictures, with
+# libwebp - in the K230 image, not yet a dependency of the Doors package:
+# off until ADR-009 Amendment 3 is accepted and pocketos.mk says so.
+BROWSER_WEBP ?= 0
+BROWSER_WEBP_DEFS :=
 ifeq ($(BROWSER_IMAGES),1)
 WEB_IMAGE_OBJ := $(WEB_DIR)/web_image_dec.o
 WEB_LIBS += $(BROWSER_IMAGE_LIBS)
+ifeq ($(BROWSER_WEBP),1)
+BROWSER_WEBP_DEFS := -DBROWSER_HAVE_WEBP
+WEB_LIBS += -lwebp
+endif
 else
 WEB_IMAGE_OBJ := $(WEB_DIR)/web_image_none.o
 endif
@@ -2663,14 +2672,14 @@ $(WEB_DIR)/web_fetch_none.o: $(WEB_DIR)/web_fetch_curl.c
 $(WEB_DIR)/web_image_none.o: $(WEB_DIR)/web_image.c
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 $(WEB_DIR)/web_image_dec.o: $(WEB_DIR)/web_image.c
-	$(CC) $(ALL_CFLAGS) -DBROWSER_HAVE_JPEG -DBROWSER_HAVE_PNG $(BROWSER_IMAGE_CFLAGS) -c -o $@ $<
+	$(CC) $(ALL_CFLAGS) -DBROWSER_HAVE_JPEG -DBROWSER_HAVE_PNG $(BROWSER_WEBP_DEFS) $(BROWSER_IMAGE_CFLAGS) -c -o $@ $<
 
 BROWSER_DIR := apps/browser
-BROWSER_OBJS := $(BROWSER_DIR)/browser_session.o $(BROWSER_DIR)/browser_view.o
+BROWSER_OBJS := $(BROWSER_DIR)/browser_session.o $(BROWSER_DIR)/browser_view.o $(BROWSER_DIR)/browser_tabs.o
 POS_BROWSER_OBJS := tools/browser/pos_browser.o tools/browser/pos_browser_tiles.o $(WEB_HELPER_OBJS) $(PATHS_OBJS) \
                     $(LOG_OBJS)
 BROWSER_TESTS := tests/web_url_test tests/web_html_test tests/web_proto_test tests/web_history_test \
-                 tests/web_store_test tests/web_fetch_test tests/web_image_test tests/web_tiles_test \
+                 tests/web_store_test tests/web_places_test tests/browser_tabs_test tests/web_fetch_test tests/web_image_test tests/web_tiles_test \
                  tests/web_atp_test \
                  tests/browser_view_test \
                  tests/browser_session_test
@@ -2722,8 +2731,17 @@ tests/web_image_test.o: tests/web_image_test.c
 tests/web_image_test: tests/web_image_test.o $(WEB_IMAGE_OBJ)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(if $(filter 1,$(BROWSER_IMAGES)),$(BROWSER_IMAGE_LIBS)) -lm
 
-tests/browser_view_test: tests/browser_view_test.o $(BROWSER_DIR)/browser_view.o $(WEB_APP_OBJS) $(WEB_DIR)/web_html.o \
+tests/browser_view_test: tests/browser_view_test.o $(BROWSER_DIR)/browser_view.o $(BROWSER_DIR)/browser_tabs.o $(WEB_APP_OBJS) $(WEB_DIR)/web_html.o \
                          $(PATHS_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
+
+# Browser 2.0: the history and settings files, and the tabs.
+tests/web_places_test: tests/web_places_test.o $(WEB_DIR)/web_places.o $(WEB_DIR)/web_store.o $(WEB_DIR)/web_url.o \
+                       $(WEB_DIR)/web_doc.o $(PATHS_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
+
+tests/browser_tabs_test: tests/browser_tabs_test.o $(BROWSER_DIR)/browser_view.o $(BROWSER_DIR)/browser_tabs.o \
+                         $(WEB_APP_OBJS) $(WEB_DIR)/web_html.o $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 tests/browser_session_test: tests/browser_session_test.o $(BROWSER_OBJS) $(WEB_APP_OBJS) $(PATHS_OBJS)
@@ -2736,16 +2754,17 @@ BROWSER_SAN_DIR := out/browser-san
 browser-san-test:
 	rm -rf $(BROWSER_SAN_DIR) && mkdir -p $(BROWSER_SAN_DIR)
 	git ls-files --cached --others --exclude-standard core apps/browser tools/browser tests/web_* tests/browser_* \
-	    Makefile VERSION | tar -cf - -T - | tar -xf - -C $(BROWSER_SAN_DIR)
+	    tests/atp_fixture.h Makefile VERSION | tar -cf - -T - | tar -xf - -C $(BROWSER_SAN_DIR)
 	$(MAKE) -C $(BROWSER_SAN_DIR) CC="$(CC)" POCKETOS_BUILD_ID=$(POCKETOS_BUILD_ID) \
 	    BROWSER_CURL=$(BROWSER_CURL) BROWSER_CURL_CFLAGS="$(BROWSER_CURL_CFLAGS)" BROWSER_CURL_LIBS="$(BROWSER_CURL_LIBS)" \
 	    BROWSER_IMAGES=$(BROWSER_IMAGES) \
 	    CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all" \
 	    LDFLAGS="-fsanitize=address,undefined" $(BROWSER_TESTS) tools/browser/pos-browser
 	cd $(BROWSER_SAN_DIR) && ./tests/web_url_test && ./tests/web_html_test && ./tests/web_proto_test && \
-	    ./tests/web_history_test && ./tests/web_store_test && ./tests/web_fetch_test && ./tests/web_image_test && \
-	    ./tests/web_tiles_test && ./tests/web_atp_test && \
-	    ./tests/browser_view_test && ./tests/browser_session_test tools/browser/pos-browser
+	    ./tests/web_history_test && ./tests/web_store_test && ./tests/web_places_test && ./tests/web_fetch_test && \
+	    ./tests/web_image_test && ./tests/web_tiles_test && ./tests/web_atp_test && \
+	    ./tests/browser_view_test && ./tests/browser_tabs_test && \
+	    ./tests/browser_session_test tools/browser/pos-browser
 
 # Library (docs/apps/LIBRARY.md), a feasibility prototype: an offline Kiwix
 # .zim collection read through Browser's screen in Library mode. The view's
@@ -2776,7 +2795,7 @@ tools/library/pos-library: $(POS_LIBRARY_OBJS)
 tests/library_view_test.o: tests/library_view_test.c
 	$(CC) $(ALL_CFLAGS) -I$(BROWSER_DIR) -c -o $@ $<
 
-tests/library_view_test: tests/library_view_test.o $(BROWSER_DIR)/browser_view.o $(WEB_APP_OBJS) $(PATHS_OBJS)
+tests/library_view_test: tests/library_view_test.o $(BROWSER_DIR)/browser_view.o $(BROWSER_DIR)/browser_tabs.o $(WEB_APP_OBJS) $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 .PHONY: library library-test
@@ -2950,11 +2969,13 @@ test: all $(TEST_BINS)
 	./tests/web_proto_test
 	./tests/web_history_test
 	./tests/web_store_test
+	./tests/web_places_test
 	./tests/web_fetch_test
 	./tests/web_image_test
 	./tests/web_tiles_test
 	./tests/web_atp_test
 	./tests/browser_view_test
+	./tests/browser_tabs_test
 	./tests/library_view_test
 	./tests/browser_session_test tools/browser/pos-browser
 	bash tests/browser_http_test.sh

@@ -12,14 +12,15 @@ H=tools/browser/pos_browser.c
 APP=$A/browser_app.c
 
 # ---- layering ------------------------------------------------------------------
-hits=$(grep -lE 'lvgl|lv_obj|lv_label|lv_timer' $C/*.[ch] $H $A/browser_session.[ch] $A/browser_view.[ch] 2>/dev/null)
+hits=$(grep -lE 'lvgl|lv_obj|lv_label|lv_timer' $C/*.[ch] $H $A/browser_session.[ch] $A/browser_view.[ch] $A/browser_tabs.c 2>/dev/null)
 check "the reader, the helper, the session and the view are free of LVGL" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits"
-# The shell links the address rules, the document, the protocol, the list and
+# The shell links the address rules, the document, the protocol, the list, the
+# history and settings files and
 # the remembered state - nothing that reads a byte a web server sent.
 hits=$(grep -oE 'core/web/[a-z_]+\.c' ui/shell/CMakeLists.txt | sort -u | tr '\n' ' ')
-check "the shell links only web_doc, web_history, web_proto, web_store and web_url of core/web ($hits)" \
-    "$([ "$hits" = "core/web/web_doc.c core/web/web_history.c core/web/web_proto.c core/web/web_store.c core/web/web_url.c " ] &&
+check "the shell links only web_doc, web_history, web_places, web_proto, web_store and web_url of core/web ($hits)" \
+    "$([ "$hits" = "core/web/web_doc.c core/web/web_history.c core/web/web_places.c core/web/web_proto.c core/web/web_store.c core/web/web_url.c " ] &&
        echo 1 || echo 0)"
 hits=$(code $A/*.c $A/*.h | grep -nE 'curl|openssl|png\.h|jpeglib|web_html\.h|web_fetch\.h|web_image\.h')
 check "the app never includes HTML parsing, fetching, TLS or picture decoding" "$([ -z "$hits" ] && echo 1 || echo 0)"
@@ -82,7 +83,7 @@ check "the helper leaves with the shell (PR_SET_PDEATHSIG) and holds none of its
        grep -q 'CHILD_FD_SCAN_MAX' $A/browser_session.c && echo 1 || echo 0)"
 check "leaving the app abandons the helper and frees the page's pictures before their objects could draw" \
     "$(sed -n '/^void browser_app_destroy/,/^}/p' $APP | grep -q 'browser_session_abandon' &&
-       sed -n '/^void browser_app_destroy/,/^}/p' $APP | grep -n 'clear_page\|browser_view_free' | head -1 | grep -q clear_page &&
+       sed -n '/^void browser_app_destroy/,/^}/p' $APP | grep -n 'browser_page_clear\|browser_view_free' | head -1 | grep -q browser_page_clear &&
        echo 1 || echo 0)"
 check "the timer only polls: no blocking read on the LVGL thread" \
     "$(code $A/browser_session.c | grep -E '\brecv\(' | grep -qv MSG_DONTWAIT && echo 0 || echo 1)"

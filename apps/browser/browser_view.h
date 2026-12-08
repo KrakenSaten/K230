@@ -17,7 +17,24 @@
  * PICTURES belong to the page on screen and nothing else: at most
  * BROWSER_IMAGE_BYTES in all, freed with the page.
  *
- * Pure C: tests/browser_view_test.c.
+ * TABS (Browser 2.0, browser_tabs.c). Up to BROWSER_TABS_MAX, each with its
+ * own back/forward list, page, pictures and reading position. The tab on
+ * screen lives in the view's own fields, as the one page always did; the
+ * others are parked (struct browser_tab) and change places with it. There is
+ * one helper and it loads one page at a time, so only the tab on screen
+ * loads: a tab left while loading, a link opened in a background tab and a
+ * tab restored from the last run are ASLEEP - they hold the address to load
+ * (resume) and load it when they are next shown. Memory is bounded by the
+ * tabs' own limits: a parked tab keeps its document (about 340 KB at worst)
+ * and its pictures only while all parked pictures fit BROWSER_PARKED_IMAGE_BYTES;
+ * past that the tabs longest unseen give theirs up.
+ *
+ * A PRIVATE tab leaves nothing behind: its pages are not put in the history
+ * or the recent list, it is never written to the tab file, and the helper
+ * gives it a session of its own (cookies, connections) that is ended when
+ * the last private tab closes.
+ *
+ * Pure C: tests/browser_view_test.c, tests/browser_tabs_test.c.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -28,6 +45,7 @@
 #include "web/web_doc.h"
 #include "web/web_history.h"
 #include "web/web_library.h"
+#include "web/web_places.h"
 #include "web/web_proto.h"
 #include "web/web_store.h"
 #include "web/web_url.h"
@@ -53,6 +71,17 @@
 /* The helper was ended because it did not answer a STOP while a newer page
  * was already asked for: start a new one and send browser_view_resend(). */
 #define BROWSER_CHANGED_RESTART 0x40
+#define BROWSER_CHANGED_SCROLL 0x80   /* go to scroll_block (a #fragment on this page) */
+#define BROWSER_CHANGED_TABS 0x100    /* the set of tabs, or which one is shown */
+#define BROWSER_CHANGED_RENDER 0x200  /* the page is drawn again as it is (text size) */
+
+#define BROWSER_TABS_MAX 8
+/* The pictures of all the tabs not on screen together. */
+#define BROWSER_PARKED_IMAGE_BYTES (6u * 1024u * 1024u)
+#define BROWSER_FIND_MAX 64
+#define BROWSER_FIND_HITS_MAX 200
+#define BROWSER_SUGGEST_MAX 6
+#define BROWSER_FRAG_MAX (WEB_ANCHOR_MAX * 3 + 4)
 
 enum browser_state {
     BROWSER_START = 0,
@@ -102,6 +131,8 @@ struct browser_cmd {
     int seq;
     int max_width;
     bool images;
+    bool private_tab;               /* OPEN: fetch in the private session */
+    bool forget;                    /* with any kind, NONE too: end the private session */
     char url[WEB_URL_MAX];
 };
 
@@ -113,6 +144,68 @@ struct browser_error {
     char detail[WEB_FAIL_TEXT_MAX];
     char url[WEB_URL_MAX];
     char alt_url[WEB_URL_MAX];      /* "try http:// (not secure)", only when asked for by the person */
+};
+
+/* A tab that is not the one on screen: what the view holds for the one that
+ * is, set aside. */
+struct browser_tab {
+    struct web_history hist;
+    enum browser_state state;
+    struct web_doc doc;
+    char doc_url[WEB_URL_MAX];
+    unsigned doc_flags;
+    int doc_http;
+    int doc_seq;
+    struct browser_image img[WEB_DOC_IMAGE_MAX];
+    size_t img_bytes;
+    bool images_loading;
+    struct browser_error err;
+    bool nav_auto_https;
+    bool private_tab;
+    char resume[WEB_URL_MAX];       /* asleep: the address to load when shown */
+    bool resume_reload;             /* ... in place of the current entry, not after it */
+    int scroll;                     /* how far down the page was read */
+    unsigned id;                    /* stable while the app is open */
+    unsigned seen;                  /* a counter: larger is more recently shown */
+};
+
+/* One place a search of the page found its words. */
+struct browser_find_hit {
+    uint32_t block;
+    uint32_t off;                   /* bytes into the block's text */
+};
+
+struct browser_find {
+    char q[BROWSER_FIND_MAX];
+    struct browser_find_hit hit[BROWSER_FIND_HITS_MAX];
+    int count;
+    int current;                    /* -1 when there is none */
+};
+
+enum browser_suggest_kind {
+    BROWSER_SUGGEST_GO = 0,         /* what was typed, as an address */
+    BROWSER_SUGGEST_SEARCH,         /* what was typed, as a search */
+    BROWSER_SUGGEST_BOOKMARK,
+    BROWSER_SUGGEST_HISTORY
+};
+
+struct browser_suggestion {
+    enum browser_suggest_kind kind;
+    char title[WEB_TITLE_MAX];
+    char url[WEB_STORE_URL_MAX];
+};
+
+/* What the tab strip and the tab cards say of one tab. */
+struct browser_tab_info {
+    char title[WEB_TITLE_MAX];
+    char host[WEB_HOST_MAX];
+    enum browser_state state;
+    bool active;
+    bool private_tab;
+    bool asleep;
+    bool loading;
+    bool secure;
+    const struct web_doc *doc;      /* its page, or NULL */
 };
 
 struct browser_view {
@@ -163,6 +256,30 @@ struct browser_view {
     char status[BROWSER_STATUS_MAX];
     const char *hint;               /* the header hint: a literal */
     char note[BROWSER_STATUS_MAX];  /* a one-off word in the status line ("mailto: links ...") */
+
+    /* ---- Browser 2.0 ---- */
+    struct browser_tab *tab[BROWSER_TABS_MAX];  /* parked tabs; NULL at `active` */
+    int ntabs;                      /* at least 1 */
+    int active;
+    bool private_tab;               /* the tab on screen */
+    char resume[WEB_URL_MAX];       /* the tab on screen is asleep on this address */
+    bool resume_reload;
+    int scroll;                     /* the app's: how far down the page is read */
+    unsigned tab_id;
+    unsigned next_tab_id;
+    unsigned seen_counter;
+    int helper_proto;               /* what the helper's hello said */
+    bool forget_due;                /* the private session is to be ended with the next command */
+    struct web_visits visits;
+    char visits_path[512];          /* "" : web_visits_path() */
+    struct web_prefs prefs;
+    char prefs_path[512];           /* "" : web_prefs_path() */
+    bool prefs_dirty;
+    bool images_once;               /* the next load fetches pictures whatever the setting */
+    int64_t wall;                   /* unix seconds from the app, 0 when the clock is not set */
+    char frag[BROWSER_FRAG_MAX];    /* the #name the load in flight was asked with */
+    int scroll_block;               /* BROWSER_CHANGED_SCROLL: the block to show */
+    int restore_scroll;             /* a reading position to return to when the page in flight is drawn, or -1 */
 };
 
 /* Load the remembered state (store_path NULL: the default file) and show the
@@ -207,6 +324,79 @@ unsigned browser_view_helper_stopped(struct browser_view *v, enum browser_exit w
 void browser_view_resend(const struct browser_view *v, struct browser_cmd *cmd);
 /* Whether the helper may be (re)started for the next page. */
 bool browser_view_may_start_helper(const struct browser_view *v, int64_t now);
+
+/* ---- tabs (browser_tabs.c) ------------------------------------------------------- */
+
+int browser_view_tab_count(const struct browser_view *v);
+void browser_view_tab_info(const struct browser_view *v, int index, struct browser_tab_info *out);
+/* A new tab on the start page, shown at once. 0 when there are
+ * BROWSER_TABS_MAX already (a note says so). Library mode has one tab. */
+unsigned browser_view_tab_new(struct browser_view *v, bool private_tab, int64_t now, struct browser_cmd *cmd);
+/* Show tab index; a tab that is asleep starts loading. */
+unsigned browser_view_tab_select(struct browser_view *v, int index, int64_t now, struct browser_cmd *cmd);
+/* Close tab index. The last tab closed leaves one new tab on the start page. */
+unsigned browser_view_tab_close(struct browser_view *v, int index, int64_t now, struct browser_cmd *cmd);
+/* A link (of the page on screen) or an address in a tab of its own: shown at
+ * once, or - background - left asleep behind this one. */
+unsigned browser_view_open_in_tab(struct browser_view *v, const char *url, bool private_tab, bool background,
+                                  int64_t now, struct browser_cmd *cmd);
+/* The tab on screen is asleep (restored from the last run): load its page. */
+unsigned browser_view_resume(struct browser_view *v, int64_t now, struct browser_cmd *cmd);
+bool browser_view_any_private(const struct browser_view *v);
+
+/* The tabs as a file: their back/forward lists, which is shown, how far each
+ * was read. with_private also writes private tabs: only ever to the runtime
+ * directory (memory), for a restart in place. 0, or -1 with errno. */
+int browser_view_session_save(const struct browser_view *v, const char *path, bool with_private);
+/* Replace the tabs by those of the file, every one asleep. Returns how many
+ * came (0: nothing changed). once: the file is removed, read or not - the
+ * runtime directory's, which is for one restart only. */
+int browser_view_session_load(struct browser_view *v, const char *path, bool once);
+
+/* ---- the address field ------------------------------------------------------------ */
+
+/* What typing `typed` could mean: first what Enter does (go or search), then
+ * bookmarks and history that match. Local only: nothing is asked of any
+ * server. Returns how many, at most max and BROWSER_SUGGEST_MAX. */
+int browser_view_suggest(const struct browser_view *v, const char *typed, struct browser_suggestion *out, int max);
+
+/* ---- the page --------------------------------------------------------------------- */
+
+/* Send form `index` of the page on screen with `text` in its field. */
+unsigned browser_view_submit(struct browser_view *v, int index, const char *text, int64_t now,
+                             struct browser_cmd *cmd);
+/* Every place q is in the page's text (letters without case). */
+void browser_find_run(struct browser_find *f, const struct web_doc *d, const char *q);
+/* Step to the next (dir > 0) or previous hit, round the ends. Returns the
+ * hit, or NULL when there is none. */
+const struct browser_find_hit *browser_find_step(struct browser_find *f, int dir);
+/* The block a link's "#fragment" (without the '#', as the link keeps it)
+ * names in d, or -1. */
+int browser_view_anchor_block(const struct web_doc *d, const char *frag);
+/* A block's text as one string (malloc'd), for copying. NULL when empty. */
+char *browser_block_text(const struct web_doc *d, size_t block);
+
+/* ---- settings, bookmarks, history ------------------------------------------------- */
+
+unsigned browser_view_set_text_size(struct browser_view *v, int size);
+unsigned browser_view_set_images(struct browser_view *v, bool on);
+/* Load this page again with its pictures, whatever the setting. */
+unsigned browser_view_load_images(struct browser_view *v, int64_t now, struct browser_cmd *cmd);
+unsigned browser_view_bookmark_remove(struct browser_view *v, int index);
+unsigned browser_view_bookmark_rename(struct browser_view *v, int index, const char *title);
+unsigned browser_view_bookmark_move(struct browser_view *v, int from, int to);
+unsigned browser_view_history_remove(struct browser_view *v, int index);
+unsigned browser_view_history_clear(struct browser_view *v);
+
+/* ---- shared with browser_tabs.c --------------------------------------------------- */
+
+unsigned browser_view_priv_start(struct browser_view *v, const char *url, bool reload, int64_t now,
+                                 struct browser_cmd *cmd);
+unsigned browser_view_priv_show_start(struct browser_view *v);
+void browser_view_priv_drop_page(struct browser_view *v);
+unsigned browser_view_priv_status(struct browser_view *v);
+void browser_view_priv_note(struct browser_view *v, const char *text);
+void browser_view_priv_field(struct browser_view *v);
 
 /* Save the remembered state if it changed. 0, or -1 (logged by the caller).
  * A file that could not be read at init is never written over: the changes

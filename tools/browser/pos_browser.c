@@ -23,6 +23,18 @@
  * reader and the image decoders. The shell gets a bounded document and
  * pixels, never the page's bytes (ADR-009, like ADR-007 for Zabbix).
  *
+ * PRIVATE TABS. A page asked for with the 'p' flag is fetched by a second
+ * fetcher: its own cookies, its own connections and TLS sessions, sharing
+ * nothing with the first. It is made with the first private page and ended by
+ * `forget`, which the app sends when the last private tab closes - so what a
+ * private tab was given by a site is gone from memory at that moment, and
+ * nothing of either fetcher is ever written anywhere.
+ *
+ * DUCKDUCKGO, the one search provider, sometimes answers a search with a
+ * check that a person is asking (a picture puzzle). Browser cannot show or
+ * answer it and does not try: such an answer is reported as what it is
+ * (searchblocked), never shown as an empty page of results.
+ *
  * One page at a time. While a page or its pictures load, the commands the
  * shell sends are read between blocks of the transfer: `stop` abandons the
  * page, a new `open` replaces it, `quit` leaves. Name resolution is the one
@@ -63,6 +75,7 @@
 #define PROGRESS_MS 300
 #define ACCEPT_PAGE "text/html,application/xhtml+xml,text/plain;q=0.9,image/png;q=0.5,image/jpeg;q=0.5,*/*;q=0.1"
 #define ACCEPT_IMAGE "image/png,image/jpeg;q=0.9,*/*;q=0.1"
+#define ACCEPT_IMAGE_WEBP "image/webp,image/png,image/jpeg;q=0.9,*/*;q=0.1"
 
 static volatile sig_atomic_t term;
 
@@ -84,6 +97,8 @@ static int64_t mono_ms(void)
 
 struct helper {
     struct web_fetcher f;
+    struct web_fetcher fp;      /* the private tabs' own, while there is one */
+    bool fp_open;
     bool fake;
     bool session;
     const char *img_dir;
@@ -94,6 +109,7 @@ struct helper {
     bool in_over;
     bool quit;
 
+    bool forget;                /* end the private session before the next page */
     bool have_open;             /* an open is waiting */
     int open_seq;
     int open_maxw;
@@ -207,6 +223,8 @@ static void command(struct helper *h, char *line)
         if (h->have_open && seq == h->open_seq) {
             h->have_open = false;
         }
+    } else if (strcmp(f[0], "forget") == 0) {
+        h->forget = true;
     } else if (strcmp(f[0], "open") == 0 && n == 5) {
         h->have_open = true;
         h->open_seq = atoi(f[1]);
@@ -327,7 +345,8 @@ static bool make_doc(const struct web_fetch_resp *r, const struct web_url *final
         web_html_parse(r->body, r->len, final, r->charset[0] ? r->charset : NULL, d, NULL);
     } else if (strncmp(r->type, "text/", 5) == 0) {
         web_text_parse(r->body, r->len, r->charset[0] ? r->charset : NULL, d);
-    } else if (strcmp(r->type, "image/jpeg") == 0 || strcmp(r->type, "image/png") == 0) {
+    } else if (strcmp(r->type, "image/jpeg") == 0 || strcmp(r->type, "image/png") == 0 ||
+               (strcmp(r->type, "image/webp") == 0 && strstr(web_image_formats(), "webp"))) {
         char name[WEB_ALT_MAX];
 
         snprintf(name, sizeof(name), "%.*s", (int)strcspn(base_name(r->final_url), "?"),
@@ -377,7 +396,7 @@ static int write_pixels(const char *dir, int seq, int id, const struct web_pixel
     return close(fd);
 }
 
-static void images(struct helper *h, const struct web_doc *d, int maxw)
+static void images(struct helper *h, struct web_fetcher *f, const struct web_doc *d, int maxw)
 {
     size_t budget = PAGE_PIXELS_MAX;
     size_t i;
@@ -403,12 +422,12 @@ static void images(struct helper *h, const struct web_doc *d, int maxw)
         req.url = url;
         req.max_bytes = WEB_IMAGE_BYTES_MAX;
         req.keep_cut = false;
-        req.accept = ACCEPT_IMAGE;
+        req.accept = strstr(web_image_formats(), "webp") ? ACCEPT_IMAGE_WEBP : ACCEPT_IMAGE;
         req.ca_file = h->ca_file;
         req.abort_cb = abort_cb;
         req.progress_cb = progress_cb;
         req.ctx = h;
-        if (web_fetch(&h->f, &req, &r) != 0) {
+        if (web_fetch(f, &req, &r) != 0) {
             if (r.fail == WEB_FAIL_STOPPED) {
                 web_fetch_resp_free(&r);
                 break;
@@ -440,8 +459,57 @@ static void images(struct helper *h, const struct web_doc *d, int maxw)
     }
 }
 
+/* The private fetcher, made when first wanted. NULL when it cannot be. */
+static struct web_fetcher *private_fetcher(struct helper *h)
+{
+    char err[160];
+
+    if (!h->fp_open) {
+        if (h->fake) {
+            web_fetcher_fake(&h->fp);
+        } else if (web_fetcher_curl(&h->fp, err, sizeof(err)) != 0) {
+            return NULL;
+        }
+        h->fp_open = true;
+        LOG_INFO("browser: private session start");
+    }
+    return &h->fp;
+}
+
+static void forget_private(struct helper *h)
+{
+    h->forget = false;
+    if (h->fp_open) {
+        if (h->fp.close) {
+            h->fp.close(&h->fp);
+        }
+        memset(&h->fp, 0, sizeof(h->fp));
+        h->fp_open = false;
+        LOG_INFO("browser: private session ended");
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
+    }
+}
+
+/* DuckDuckGo's check that a person is asking: its challenge form, on one of
+ * its own hosts. */
+static bool search_challenge(const struct web_url *u, const struct web_fetch_resp *r)
+{
+    size_t n = strlen(u->host);
+    static const char d[] = "duckduckgo.com";
+    size_t dn = sizeof(d) - 1;
+
+    if (n < dn || strcmp(u->host + n - dn, d) != 0 || (n > dn && u->host[n - dn - 1] != '.') || !r->body) {
+        return false;
+    }
+    return r->status == 202 || strstr(r->body, "anomaly-modal") != NULL ||
+           strstr(r->body, "id=\"challenge-form\"") != NULL;
+}
+
 static void open_page(struct helper *h, int seq, int maxw, const char *flags, const char *url)
 {
+    struct web_fetcher *f = &h->f;
     struct web_fetch_req req;
     struct web_fetch_resp r;
     struct web_url u;
@@ -463,7 +531,16 @@ static void open_page(struct helper *h, int seq, int maxw, const char *flags, co
         say_fail(seq, WEB_FAIL_URL, 0, url, "not an address Browser can open");
         goto done;
     }
-    log_origin("open", url);
+    if (strchr(flags, 'p')) {
+        f = private_fetcher(h);
+        if (!f) {
+            say_fail(seq, WEB_FAIL_INTERNAL, 0, url, "the private session could not be started");
+            goto done;
+        }
+        /* A private page's host is not logged either. */
+    } else {
+        log_origin("open", url);
+    }
     say("progress\t%d\tconnect\t0", seq);
     memset(&req, 0, sizeof(req));
     req.url = url;
@@ -474,7 +551,7 @@ static void open_page(struct helper *h, int seq, int maxw, const char *flags, co
     req.abort_cb = abort_cb;
     req.progress_cb = progress_cb;
     req.ctx = h;
-    if (web_fetch(&h->f, &req, &r) != 0) {
+    if (web_fetch(f, &req, &r) != 0) {
         if ((r.fail == WEB_FAIL_DNS || r.fail == WEB_FAIL_CONNECT || r.fail == WEB_FAIL_TIMEOUT) && !h->fake &&
             !web_net_has_route()) {
             r.fail = WEB_FAIL_OFFLINE;
@@ -488,7 +565,11 @@ static void open_page(struct helper *h, int seq, int maxw, const char *flags, co
         final = u;
     }
     web_doc_init(&d);
-    if (!make_doc(&r, &final, &d, &fail, text, sizeof(text))) {
+    if (search_challenge(&final, &r)) {
+        LOG_INFO("browser: the search provider asked for a check");
+        say_fail(seq, WEB_FAIL_SEARCH_BLOCKED, r.status, r.final_url,
+                 "DuckDuckGo answered with a check that a person is searching");
+    } else if (!make_doc(&r, &final, &d, &fail, text, sizeof(text))) {
         say_fail(seq, fail, r.status, r.final_url, text);
     } else {
         unsigned pflags = (final.scheme == WEB_SCHEME_HTTPS ? WEB_PAGE_SECURE : 0) |
@@ -498,7 +579,7 @@ static void open_page(struct helper *h, int seq, int maxw, const char *flags, co
                            r.final_url, &d);
         web_fetch_resp_free(&r);
         if (pflags & WEB_PAGE_IMAGES) {
-            images(h, &d, maxw);
+            images(h, f, &d, maxw);
         }
     }
     web_fetch_resp_free(&r);
@@ -543,12 +624,17 @@ static int session(struct helper *h)
     bool no_net = false;
 
     h->session = true;
+    web_html_accept_images((strstr(web_image_formats(), "webp") ? WEB_HTML_IMAGE_WEBP : 0) |
+                           (strstr(web_image_formats(), "gif") ? WEB_HTML_IMAGE_GIF : 0));
     if (start_fetcher(h) != 0) {
         no_net = true; /* every open is answered with no-network-build */
     }
     LOG_INFO("browser: session start, %s", features(h->fake));
     say("hello\t%d\t%s", WEB_PROTO_VERSION, no_net ? "none" : features(h->fake));
     while (!term && !h->quit) {
+        if (h->forget) {
+            forget_private(h);
+        }
         if (!h->have_open) {
             read_commands(h, -1);
             continue;
@@ -571,6 +657,7 @@ static int session(struct helper *h)
             open_page(h, seq, maxw, flags, url);
         }
     }
+    forget_private(h);
     if (!no_net && h->f.close) {
         h->f.close(&h->f);
     }
@@ -595,11 +682,23 @@ static void print_doc(const struct web_doc *d, const char *url)
             printf("[picture: %s]\n\n", d->images[b->image].alt[0] ? d->images[b->image].alt : "no description");
             continue;
         }
-        printf("%*s%s", b->type == WEB_BLOCK_HEADING ? 0 : b->level * 2, "",
-               b->type == WEB_BLOCK_HEADING ? "# " : b->type == WEB_BLOCK_QUOTE ? "> " : "");
+        if (b->type == WEB_BLOCK_FORM) {
+            const struct web_form *f = &d->forms[b->image];
+
+            printf("[form: %s%s%s%s -> link %d%s%s]\n\n", f->has_field ? "field " : "button", f->has_field ? f->name : "",
+                   f->label[0] ? ", " : "", f->label, f->action + 1, f->hidden[0] ? ", with " : "", f->hidden);
+            continue;
+        }
+        printf("%*s%s", b->type == WEB_BLOCK_HEADING || b->type == WEB_BLOCK_ROW ? 0 : b->level * 2, "",
+               b->type == WEB_BLOCK_HEADING ? "# " : b->type == WEB_BLOCK_QUOTE ? "> " :
+               b->type == WEB_BLOCK_ROW ? "| " : "");
         for (r = b->run_first; r < b->run_first + b->run_count; r++) {
             size_t n;
             const char *t = web_doc_run_text(d, r, &n);
+
+            if ((d->runs[r].flags & WEB_RUN_CELL) && r != b->run_first) {
+                printf(" | ");
+            }
 
             printf("%.*s", (int)n, t);
             if (d->runs[r].link >= 0 && (r + 1 == b->run_first + b->run_count ||
@@ -639,6 +738,8 @@ static int dump(struct helper *h, const char *url)
         fprintf(stderr, "pos-browser: %s\n", web_url_err_text(web_url_from_input(url, &u)));
         return 2;
     }
+    web_html_accept_images((strstr(web_image_formats(), "webp") ? WEB_HTML_IMAGE_WEBP : 0) |
+                           (strstr(web_image_formats(), "gif") ? WEB_HTML_IMAGE_GIF : 0));
     if (h->fake) {
         web_fetcher_fake(&h->f);
     } else if (web_fetcher_curl(&h->f, err, sizeof(err)) != 0) {
@@ -671,7 +772,10 @@ static int dump(struct helper *h, const char *url)
         final = u;
     }
     web_doc_init(&d);
-    if (make_doc(&r, &final, &d, &fail, text, sizeof(text))) {
+    if (search_challenge(&final, &r)) {
+        fprintf(stderr, "pos-browser: %s: DuckDuckGo answered with a check that a person is searching\n",
+                web_fail_name(WEB_FAIL_SEARCH_BLOCKED));
+    } else if (make_doc(&r, &final, &d, &fail, text, sizeof(text))) {
         printf("HTTP %ld, %s, %zu bytes%s\n", r.status, r.type[0] ? r.type : "no type", r.len,
                r.cut ? " (cut)" : "");
         print_doc(&d, r.final_url);

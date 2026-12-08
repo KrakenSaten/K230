@@ -177,16 +177,23 @@ int browser_session_send(struct browser_session *s, const struct browser_cmd *cm
                 return -1;
             }
         }
-        return send_line(s, "open\t%d\t%d\t%s\t%s", cmd->seq, cmd->max_width, cmd->images ? "i" : "-",
-                         cmd->url);
+        /* The private session ends before a page that is not of it starts. */
+        if (cmd->forget && send_line(s, "forget") != 0) {
+            return -1;
+        }
+        return send_line(s, "open\t%d\t%d\t%s%s\t%s", cmd->seq, cmd->max_width, cmd->images ? "i" : "-",
+                         cmd->private_tab ? "p" : "", cmd->url);
     case BROWSER_CMD_STOP:
         if (send_line(s, "stop\t%d", cmd->seq) != 0) {
             return -1;
         }
         s->stop_seq = cmd->seq;
         s->stop_by = now_ms + BROWSER_STOP_GRACE_MS;
-        return 0;
+        return cmd->forget ? send_line(s, "forget") : 0;
     case BROWSER_CMD_NONE:
+        if (cmd->forget) {
+            return send_line(s, "forget");
+        }
         break;
     }
     return 0;
@@ -319,7 +326,10 @@ static unsigned line_in(struct browser_session *s, struct browser_view *v, int64
     k = web_rx_line(&s->rx, s->line, m);
     if (k == WEB_RX_HELLO) {
         s->hello_by = 0;
-        if (m->proto != WEB_PROTO_VERSION) {
+        /* 1 is a helper from before forms, anchors and private tabs: it
+         * sends none of them, and the view sends it none of the newer
+         * commands (browser_view.c keeps what the helper said). */
+        if (m->proto < 1 || m->proto > WEB_PROTO_VERSION) {
             kill_helper(s, BROWSER_EXIT_PROTOCOL);
             free(m);
             return 0;

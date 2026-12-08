@@ -22,7 +22,19 @@
  *   https://doors.test/hang        never answers and cannot be stopped
  *                                  (a helper stuck in the kernel)
  *   https://doors.test/crash       the helper crashes
+ *   https://doors.test/article     an article: headings, bold, a table, a
+ *                                  picture, a contents list of #anchors
+ *   https://doors.test/table       data tables, a wide one, a layout table
+ *   https://doors.test/forms       a search form (GET), a button form, a
+ *                                  login form Browser does not send
+ *   https://doors.test/search?q=   what the search form leads to
  *   https://doors.test/img/<w>x<h>.jpg   a picture of that size
+ *   https://html.duckduckgo.com/html/?q=<words>
+ *                                  a page of search results as DuckDuckGo's
+ *                                  HTML interface writes them (its own
+ *                                  redirector round each result, a sponsored
+ *                                  result, its search form); q=blocked is
+ *                                  its check that a person is asking
  *   http://doors.test/...          redirects to https
  *   https://tls.doors.test/        certificate refused
  *   https://clock.doors.test/      certificate refused, clock unset
@@ -77,6 +89,171 @@ static const char about[] =
     "<html><head><title>About</title></head><body><h2>About</h2><p>This page came from the fake "
     "network: nothing left the device.</p><p><a href=\"/\">Back to the demo</a></p></body></html>";
 
+static const char article[] =
+    "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>The lighthouse at Lindesnes</title></head><body>"
+    "<nav><a href=\"/\">Home</a> <a href=\"/table\">Tables</a> <a href=\"/forms\">Forms</a></nav>"
+    "<h1 id=\"top\">The lighthouse at Lindesnes</h1>"
+    "<p><b>Lindesnes</b> is the southernmost point of mainland Norway, and its lighthouse the oldest "
+    "station in the country: a fire was first lit here in <b>1656</b>. The tower that stands today is "
+    "cast iron, from 1915, and still a working light.</p>"
+    "<ul><li><a href=\"#history\">History</a></li><li><a href=\"#light\">The light</a></li>"
+    "<li><a href=\"#visit\">Visiting</a></li></ul>"
+    "<p><img src=\"/img/520x292.jpg\" alt=\"The lighthouse on its headland\" width=\"520\" height=\"292\"></p>"
+    "<h2 id=\"history\">History</h2>"
+    "<p>The first light was thirty candles behind lead glass, paid for by a toll on ships passing the "
+    "cape. It burned for one season. Coal fires in open grates followed in 1725, <em>two</em> of them, so "
+    "that the cape could not be mistaken for Skagen across the water.</p>"
+    "<blockquote>Two fires for Lindesnes, one for the Skaw: a sailor who counted knew which coast he had "
+    "found.</blockquote>"
+    "<h2 id=\"light\">The light</h2>"
+    "<p>The lens is a first-order Fresnel, turning once every twenty seconds.</p>"
+    "<table><tr><th>Year</th><th>Light</th><th>Range</th></tr>"
+    "<tr><td>1656</td><td>Candles</td><td>2 nmi</td></tr>"
+    "<tr><td>1725</td><td>Coal, two grates</td><td>8 nmi</td></tr>"
+    "<tr><td>1854</td><td>Oil lamp, Fresnel lens</td><td>14 nmi</td></tr>"
+    "<tr><td>1915</td><td>Incandescent, cast-iron tower</td><td>17 nmi</td></tr></table>"
+    "<p>The character is written <code>Fl W 20s</code> on the chart: one white flash every twenty "
+    "seconds.</p>"
+    "<h2 id=\"visit\">Visiting</h2>"
+    "<p>The station is open all year. The <a href=\"/about\">museum</a> is cut into the rock below the "
+    "tower; the path to the gallery is steep and has no rail on the seaward side.</p>"
+    "<pre>58\xc2\xb0 59' N   7\xc2\xb0 03' E\nFl W 20s 50m 17M</pre>"
+    "<hr><p><a href=\"#top\">Back to the top</a></p></body></html>";
+
+static const char tables[] =
+    "<html><head><title>Tables</title></head><body><h1>Tables</h1>"
+    "<h2>Three columns</h2>"
+    "<table><tr><th>Unit</th><th>Address</th><th>State</th></tr>"
+    "<tr><td>Unit A</td><td>192.168.1.40</td><td>up</td></tr>"
+    "<tr><td>Unit B</td><td>192.168.1.41</td><td>up</td></tr>"
+    "<tr><td>Gateway</td><td><a href=\"/about\">192.168.1.1</a></td><td></td></tr></table>"
+    "<h2>Wider than the page</h2>"
+    "<table><tr><th>Port</th><th>Name</th><th>Speed</th><th>Duplex</th><th>VLAN</th><th>PoE</th><th>RX</th>"
+    "<th>TX</th></tr>"
+    "<tr><td>1</td><td>uplink</td><td>1000</td><td>full</td><td>1</td><td>off</td><td>81 GB</td><td>12 GB</td></tr>"
+    "<tr><td>2</td><td>camera-north</td><td>100</td><td>full</td><td>20</td><td>7.2 W</td><td>3 GB</td>"
+    "<td>410 GB</td></tr>"
+    "<tr><td>3</td><td>ap-workshop</td><td>1000</td><td>full</td><td>10</td><td>11.0 W</td><td>40 GB</td>"
+    "<td>96 GB</td></tr></table>"
+    "<h2>A table that only places things</h2>"
+    "<table><tr><td><ul><li><a href=\"/\">Home</a></li><li><a href=\"/about\">About</a></li></ul></td>"
+    "<td><h3>News</h3><p>The layout table's cells are read one after another.</p></td></tr></table>"
+    "</body></html>";
+
+static const char forms[] =
+    "<html><head><title>Forms</title></head><body><h1>Forms</h1>"
+    "<p>A search form, which Browser sends:</p>"
+    "<form action=\"/search\" method=\"get\"><input type=\"hidden\" name=\"lang\" value=\"en\">"
+    "<input type=\"search\" name=\"q\" placeholder=\"Search this site\"><input type=\"submit\" value=\"Search\">"
+    "</form>"
+    "<p>A button alone:</p>"
+    "<form action=\"/search\"><input type=\"hidden\" name=\"q\" value=\"lighthouse\">"
+    "<input type=\"hidden\" name=\"page\" value=\"2\"><input type=\"submit\" value=\"Next page\"></form>"
+    "<p>A login form, which it does not:</p>"
+    "<form action=\"/login\" method=\"post\"><input name=\"user\"><input type=\"password\" name=\"pw\">"
+    "</form></body></html>";
+
+/* The query of a path ("...?a=1&q=words"), percent-decoded into out. */
+static void query_param(const char *path, const char *name, char *out, size_t cap)
+{
+    const char *q = strchr(path, '?');
+    size_t nl = strlen(name);
+    size_t o = 0;
+
+    out[0] = '\0';
+    while (q && *q) {
+        q++;
+        if (strncmp(q, name, nl) == 0 && q[nl] == '=') {
+            for (q += nl + 1; *q && *q != '&' && o + 1 < cap; q++) {
+                unsigned v;
+
+                if (*q == '%' && sscanf(q + 1, "%2x", &v) == 1) {
+                    out[o++] = (char)(v == '<' || v == '>' || v == '&' || v < 0x20 ? ' ' : v);
+                    q += 2;
+                } else {
+                    out[o++] = *q == '+' ? ' ' : *q == '<' || *q == '>' ? ' ' : *q;
+                }
+            }
+            out[o] = '\0';
+            return;
+        }
+        q = strchr(q, '&');
+    }
+}
+
+static void body(struct web_hop *h, long status, const char *type, const char *text, size_t n);
+static void failure(struct web_hop *h, enum web_fail f, const char *text);
+
+/* https://html.duckduckgo.com/html/?q=...: results in DuckDuckGo's own
+ * markup, each link through its redirector, to pages of the fake network. */
+static void search_results(struct web_hop *h, const char *path)
+{
+    static const struct {
+        const char *url;    /* percent-encoded, as uddg= carries it */
+        const char *shown;
+        const char *title;
+        const char *snippet;
+    } hits[] = {
+        { "https%3A%2F%2Fdoors.test%2Farticle", "doors.test/article", "The lighthouse at Lindesnes",
+          "is the southernmost point of mainland Norway, and its lighthouse the oldest station in the country." },
+        { "https%3A%2F%2Fdoors.test%2Ftable", "doors.test/table", "Tables - the fake network",
+          "Data tables, a table wider than the page, and a table that only places things." },
+        { "https%3A%2F%2Fdoors.test%2Fforms", "doors.test/forms", "Forms - the fake network",
+          "A search form, which Browser sends, and a login form, which it does not." },
+        { "https%3A%2F%2Fdoors.test%2Flong", "doors.test/long", "A long page",
+          "Three hundred paragraphs, so there is something to scroll." },
+        { "https%3A%2F%2Fdoors.test%2Fabout", "doors.test/about", "About the fake network",
+          "This page came from the fake network: nothing left the device." },
+    };
+    char q[256];
+    char *b;
+    size_t n = 0;
+    size_t i;
+
+    if (strncmp(path, "/html/", 6) != 0) {
+        body(h, 404, "text/html", "<title>Not Found</title><p>No such page.</p>", 44);
+        return;
+    }
+    query_param(path, "q", q, sizeof(q));
+    if (strcmp(q, "blocked") == 0) {
+        static const char t[] =
+            "<html><head><title>DuckDuckGo</title></head><body><form id=\"challenge-form\" "
+            "action=\"//duckduckgo.com/anomaly.js\" method=\"POST\"><div class=\"anomaly-modal__title\">"
+            "Unfortunately, bots use DuckDuckGo too.</div></form></body></html>";
+
+        body(h, 202, "text/html; charset=utf-8", t, sizeof(t) - 1);
+        return;
+    }
+    b = malloc(8192);
+    if (!b) {
+        failure(h, WEB_FAIL_INTERNAL, "out of memory");
+        return;
+    }
+    n += (size_t)snprintf(b + n, 8192 - n,
+                          "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>%s at DuckDuckGo</title></head>"
+                          "<body><form action=\"/html/\" method=\"post\"><input name=\"q\" value=\"%s\">"
+                          "<input type=\"submit\" value=\"S\"></form>"
+                          "<div class=\"result results_links results_links_deep result--ad\"><h2>"
+                          "<a class=\"result__a\" href=\"//duckduckgo.com/y.js?ad_provider=x\">A sponsored result</a>"
+                          "</h2></div>",
+                          q, q);
+    for (i = 0; i < sizeof(hits) / sizeof(hits[0]); i++) {
+        n += (size_t)snprintf(b + n, 8192 - n,
+                              "<div class=\"result results_links results_links_deep web-result\">"
+                              "<div class=\"links_main links_deep result__body\"><h2 class=\"result__title\">"
+                              "<a rel=\"nofollow\" class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=%s&amp;rut=0%zu\">"
+                              "%s</a></h2><div class=\"result__extras\"><a class=\"result__url\" "
+                              "href=\"//duckduckgo.com/l/?uddg=%s&amp;rut=0%zu\">%s</a></div>"
+                              "<a class=\"result__snippet\" href=\"//duckduckgo.com/l/?uddg=%s&amp;rut=0%zu\">"
+                              "<b>%s</b> %s</a></div></div>",
+                              hits[i].url, i, hits[i].title, hits[i].url, i, hits[i].shown, hits[i].url, i,
+                              i == 0 ? "Lindesnes" : "The fake network:", hits[i].snippet);
+    }
+    n += (size_t)snprintf(b + n, 8192 - n, "</body></html>");
+    body(h, 200, "text/html; charset=utf-8", b, n);
+    free(b);
+}
+
 static void body(struct web_hop *h, long status, const char *type, const char *text, size_t n)
 {
     h->status = status;
@@ -128,6 +305,24 @@ static void page(struct web_hop *h, const struct web_fetch_req *req, const char 
         body(h, 200, "text/html; charset=utf-8", demo, sizeof(demo) - 1);
     } else if (strcmp(path, "/about") == 0) {
         body(h, 200, "text/html", about, sizeof(about) - 1);
+    } else if (strcmp(path, "/article") == 0) {
+        body(h, 200, "text/html; charset=utf-8", article, sizeof(article) - 1);
+    } else if (strcmp(path, "/table") == 0) {
+        body(h, 200, "text/html", tables, sizeof(tables) - 1);
+    } else if (strcmp(path, "/forms") == 0) {
+        body(h, 200, "text/html", forms, sizeof(forms) - 1);
+    } else if (strncmp(path, "/search?", 8) == 0) {
+        char q[128];
+        char pg[16];
+        char b[512];
+        int n;
+
+        query_param(path, "q", q, sizeof(q));
+        query_param(path, "page", pg, sizeof(pg));
+        n = snprintf(b, sizeof(b), "<title>Search: %s</title><h1>Results for \xe2\x80\x9c%s\xe2\x80\x9d</h1>"
+                                   "<p>Page %s. The form sent: <code>%s</code></p><p><a href=\"/forms\">Back</a></p>",
+                     q, q, pg[0] ? pg : "1", path + 8);
+        body(h, 200, "text/html; charset=utf-8", b, (size_t)(n < (int)sizeof(b) ? n : (int)sizeof(b) - 1));
     } else if (strcmp(path, "/long") == 0 || strcmp(path, "/big") == 0) {
         bool big = strcmp(path, "/big") == 0;
         size_t cap = big ? 3u * 1024u * 1024u : 64u * 1024u;
@@ -283,6 +478,11 @@ static int fake_hop(struct web_fetcher *f, const struct web_fetch_req *req, cons
         failure(h, WEB_FAIL_CONNECT, "Failed to connect to refused.doors.test port 443: Connection refused");
     } else if (strcmp(u.host, "offline.doors.test") == 0) {
         failure(h, WEB_FAIL_OFFLINE, "no network");
+    } else if (strcmp(u.host, "html.duckduckgo.com") == 0 && u.scheme == WEB_SCHEME_HTTPS) {
+        if (req->progress_cb) {
+            req->progress_cb(req->ctx, 0);
+        }
+        search_results(h, u.path);
     } else if (strcmp(u.host, "doors.test") != 0) {
         char t[WEB_HOST_MAX + 40];
 

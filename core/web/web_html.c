@@ -19,6 +19,17 @@
 #define CHUNK 4096
 #define CHUNK_OUT (CHUNK * 3 + 16)
 #define LIST_MAX 8
+/* How far a table is read ahead to decide how to show it. */
+#define TABLE_SCAN_MAX (256u * 1024u)
+/* The longest cell a grid may hold; a table with more in one cell is prose
+ * laid out with a table, and is shown as prose. */
+#define GRID_CELL_TEXT_MAX 320
+
+enum table_mode {
+    TABLE_LINEAR = 0,   /* one block a row, cells joined by " | " */
+    TABLE_LAYOUT,       /* a table used to place things: each cell its own block */
+    TABLE_GRID          /* rows and columns: WEB_BLOCK_ROW */
+};
 
 struct attrs {
     char href[ATTR_URL_MAX];
@@ -32,8 +43,30 @@ struct attrs {
     char http_equiv[32];
     char style[ATTR_SHORT_MAX];
     char aria_hidden[8];
+    char srcset[ATTR_URL_MAX];
+    char action[ATTR_URL_MAX];
+    char id[ATTR_SHORT_MAX];
+    char name[ATTR_SHORT_MAX];
+    char value[ATTR_SHORT_MAX];
+    char placeholder[ATTR_SHORT_MAX];
+    char cls[ATTR_SHORT_MAX];
+    char type[16];
+    char method[8];
+    char role[16];
+    char colspan[8];
     bool hidden;
     bool has_href;
+    bool has_action;
+    bool checked;
+};
+
+/* The form being read, until its end tag. */
+struct form_state {
+    bool open;
+    bool bad;                   /* not one Browser sends: POST, a password, two fields ... */
+    int text_fields;
+    char action[WEB_URL_MAX];   /* resolved, without a query */
+    struct web_form f;
 };
 
 struct parser {
@@ -59,6 +92,16 @@ struct parser {
     int counter[LIST_MAX];
     int heading;            /* the open h1..h6, 0 when none */
     int cells;              /* table cells so far in this row */
+    int table_depth;
+    enum table_mode table;  /* how the open table is shown */
+    int grid_cols;
+    bool grid_first;        /* the next row is its table's first */
+    bool in_cell;
+    bool cell_pending;      /* the cell has no run yet */
+    int cell_pad;           /* empty cells owed after this one (colspan) */
+    bool th;
+    bool ddg;               /* a DuckDuckGo page: its result links are unwrapped */
+    struct form_state form;
     bool in_head;
     bool space_pending;
     bool line_start;
@@ -469,12 +512,30 @@ static int indent(const struct parser *p)
 
 static unsigned flags(const struct parser *p)
 {
-    return (p->code > 0 ? WEB_RUN_CODE : 0) | (p->strong > 0 ? WEB_RUN_STRONG : 0) |
+    return (p->code > 0 ? WEB_RUN_CODE : 0) | (p->strong > 0 || p->th ? WEB_RUN_STRONG : 0) |
            (p->em > 0 ? WEB_RUN_EM : 0);
+}
+
+static bool in_grid_cell(const struct parser *p)
+{
+    return p->table == TABLE_GRID && p->table_depth > 0 && p->in_cell;
+}
+
+/* End the open block whatever it is: a row's end, a table's. */
+static void hard_break(struct parser *p)
+{
+    web_doc_end_block(p->d);
+    p->space_pending = false;
+    p->line_start = true;
 }
 
 static void block_break(struct parser *p)
 {
+    if (in_grid_cell(p)) {
+        /* Inside a cell a paragraph is a pause, not a new row. */
+        p->space_pending = !p->line_start;
+        return;
+    }
     web_doc_end_block(p->d);
     p->space_pending = false;
     p->line_start = true;
@@ -482,6 +543,10 @@ static void block_break(struct parser *p)
 
 static void begin(struct parser *p, enum web_block_type type, int level)
 {
+    if (in_grid_cell(p) && type != WEB_BLOCK_ROW && p->d->open_block) {
+        p->space_pending = !p->line_start;
+        return;
+    }
     web_doc_begin_block(p->d, type, level);
     p->space_pending = false;
     p->line_start = true;
@@ -506,8 +571,14 @@ static void ensure_block(struct parser *p)
 
 static void add(struct parser *p, const char *s, size_t n, int link)
 {
+    unsigned f = flags(p);
+
     ensure_block(p);
-    web_doc_add_text(p->d, s, n, flags(p), link);
+    if (in_grid_cell(p) && p->cell_pending && n > 0) {
+        f |= WEB_RUN_CELL;
+        p->cell_pending = false;
+    }
+    web_doc_add_text(p->d, s, n, f, link);
 }
 
 /* Decoded text, whitespace collapsed unless in pre, into the document. */
@@ -543,7 +614,9 @@ static void text_utf8(struct parser *p, const char *s, size_t n)
             if (o == 0) {
                 /* The space between two pieces belongs to neither: plain,
                  * so a link's underline does not start with it. */
-                web_doc_add_text(p->d, " ", 1, 0, -1);
+                if (!(in_grid_cell(p) && p->cell_pending)) {
+                    web_doc_add_text(p->d, " ", 1, 0, -1);
+                }
             } else {
                 p->col[o++] = ' ';
             }
@@ -700,6 +773,85 @@ static void start_skip(struct parser *p)
     p->skip_depth = 1;
 }
 
+static int hexval(int c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                                                                      : -1;
+}
+
+static bool ddg_host(const char *host)
+{
+    size_t n = strlen(host);
+    static const char d[] = "duckduckgo.com";
+    size_t dn = sizeof(d) - 1;
+
+    return n >= dn && strcmp(host + n - dn, d) == 0 && (n == dn || host[n - dn - 1] == '.');
+}
+
+/* DuckDuckGo's result links go through its own redirector,
+ * //duckduckgo.com/l/?uddg=<the address>&rut=...: on a DuckDuckGo page the
+ * address itself is the link, so a result opens the site and nothing else.
+ * Only an http(s) address is taken; anything else stays as it was. */
+static bool ddg_unwrap(const struct web_url *u, struct web_url *out)
+{
+    const char *q;
+    char target[WEB_URL_MAX];
+    size_t o = 0;
+
+    if (strcmp(u->host, "duckduckgo.com") != 0 || strncmp(u->path, "/l/?", 4) != 0) {
+        return false;
+    }
+    q = u->path + 3;
+    for (;;) {
+        if (strncmp(q + 1, "uddg=", 5) == 0) {
+            q += 6;
+            break;
+        }
+        q = strchr(q + 1, '&');
+        if (!q) {
+            return false;
+        }
+    }
+    for (; *q && *q != '&' && o + 1 < sizeof(target); q++) {
+        if (*q == '%' && hexval((unsigned char)q[1]) >= 0 && hexval((unsigned char)q[2]) >= 0) {
+            target[o++] = (char)(hexval((unsigned char)q[1]) * 16 + hexval((unsigned char)q[2]));
+            q += 2;
+        } else {
+            target[o++] = *q == '+' ? ' ' : *q;
+        }
+    }
+    target[o] = '\0';
+    return web_url_parse(target, out) == WEB_URL_OK &&
+           (out->scheme == WEB_SCHEME_HTTP || out->scheme == WEB_SCHEME_HTTPS);
+}
+
+/* "#name" of a reference, as a link keeps it: printable ASCII as written,
+ * everything else percent-encoded. Nothing when there is none. */
+static void fragment_of(const char *ref, char *out, size_t cap)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const char *h = strchr(ref, '#');
+    size_t o = 0;
+
+    out[0] = '\0';
+    if (!h || !h[1] || cap < 8) {
+        return;
+    }
+    out[o++] = '#';
+    for (h++; *h && o + 4 < cap && o < WEB_ANCHOR_MAX * 3; h++) {
+        unsigned char c = (unsigned char)*h;
+
+        if (c > 0x20 && c < 0x7f && c != '"' && c != '<' && c != '>' && c != '\\' && c != '#') {
+            out[o++] = (char)c;
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        }
+    }
+    out[o] = '\0';
+}
+
 static void open_link(struct parser *p)
 {
     char href[ATTR_URL_MAX];
@@ -710,15 +862,30 @@ static void open_link(struct parser *p)
     if (!p->a.has_href) {
         return;
     }
+    /* On DuckDuckGo's results the title is the link; the address line and
+     * the excerpt under it lead to the same place, and are read as text. */
+    if (p->ddg && (contains_ci(p->a.cls, "result__snippet") || contains_ci(p->a.cls, "result__url"))) {
+        return;
+    }
     decode_attr(p, p->a.href, href, sizeof(href));
     e = web_url_resolve(&p->base, href, &u);
     if (e == WEB_URL_OK) {
-        char abs[WEB_URL_MAX];
+        char abs[WEB_URL_MAX + WEB_ANCHOR_MAX * 3 + 8];
+        struct web_url real;
+        int n;
 
+        if (p->ddg && ddg_unwrap(&u, &real)) {
+            u = real;
+            href[0] = '\0'; /* the redirector's own fragment means nothing */
+        }
         if (u.scheme == WEB_SCHEME_ABOUT) {
             /* A page cannot point into the Browser's own pages. */
             p->link = web_doc_add_link(p->d, "about:", false);
-        } else if (web_url_format(&u, abs, sizeof(abs)) > 0) {
+        } else if ((n = web_url_format(&u, abs, WEB_URL_MAX)) > 0) {
+            fragment_of(href, abs + n, sizeof(abs) - (size_t)n);
+            if (strlen(abs) >= WEB_URL_MAX) {
+                abs[n] = '\0';
+            }
             p->link = web_doc_add_link(p->d, abs, true);
         }
     } else if (href[0] && href[0] != '#') {
@@ -737,6 +904,13 @@ static void open_link(struct parser *p)
     }
 }
 
+static unsigned image_formats;
+
+void web_html_accept_images(unsigned formats)
+{
+    image_formats = formats;
+}
+
 static bool image_src_usable(const char *src)
 {
     size_t n = strlen(src);
@@ -747,10 +921,11 @@ static bool image_src_usable(const char *src)
         return false;
     }
     /* Formats the helper cannot decode: say so in words, fetch nothing. */
-    if (pn >= 4 && (contains_ci(src + pn - 4, ".svg") || contains_ci(src + pn - 4, ".gif"))) {
+    if (pn >= 4 && (contains_ci(src + pn - 4, ".svg") ||
+                    (contains_ci(src + pn - 4, ".gif") && !(image_formats & WEB_HTML_IMAGE_GIF)))) {
         return false;
     }
-    if (pn >= 5 && contains_ci(src + pn - 5, ".webp")) {
+    if (pn >= 5 && contains_ci(src + pn - 5, ".webp") && !(image_formats & WEB_HTML_IMAGE_WEBP)) {
         return false;
     }
     return true;
@@ -768,6 +943,15 @@ static void image(struct parser *p)
 
     decode_attr(p, p->a.src[0] && strncmp(p->a.src, "data:", 5) != 0 ? p->a.src : p->a.data_src,
                 src, sizeof(src));
+    if (!src[0] && p->a.srcset[0]) {
+        /* No src at all: the first candidate of the set. */
+        size_t k;
+
+        decode_attr(p, p->a.srcset, src, sizeof(src));
+        for (k = 0; src[k] && !is_space((unsigned char)src[k]) && src[k] != ','; k++) {
+        }
+        src[k] = '\0';
+    }
     decode_attr(p, p->a.alt, alt, sizeof(alt));
     if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) {
         return; /* a tracking pixel */
@@ -862,6 +1046,416 @@ static void list_item(struct parser *p)
     p->line_start = true;
 }
 
+/* ---- anchors -------------------------------------------------------------------- */
+
+static void anchor(struct parser *p, const char *raw)
+{
+    char name[ATTR_SHORT_MAX];
+    size_t k;
+
+    if (!raw[0]) {
+        return;
+    }
+    decode_attr(p, raw, name, sizeof(name));
+    for (k = 0; name[k]; k++) {
+        if ((unsigned char)name[k] <= 0x20 || name[k] == 0x7f) {
+            return;
+        }
+    }
+    web_doc_add_anchor(p->d, name);
+}
+
+/* ---- tables --------------------------------------------------------------------- *
+ *
+ * A table is read ahead once, from its start tag to its end tag, to decide
+ * how it is shown: a GRID when it is rows of short cells (data), a LAYOUT
+ * when it only places things on the page (nested tables, lists, headings,
+ * pictures, long prose in a cell), and LINEAR - the cells of a row joined -
+ * for what is in between. The scan costs one pass over the table's bytes and
+ * only the outermost table is scanned: a table inside a table is layout. */
+
+static bool name_at(const struct parser *p, size_t i, const char *name)
+{
+    size_t k;
+
+    for (k = 0; name[k]; k++) {
+        if (i + k >= p->n || lower((unsigned char)p->s[i + k]) != name[k]) {
+            return false;
+        }
+    }
+    return i + k >= p->n || !is_alnum((unsigned char)p->s[i + k]);
+}
+
+static enum table_mode table_scan(const struct parser *p, int *cols_out)
+{
+    static const char *const no_grid[] = { "table", "ul", "ol", "dl", "h1", "h2", "h3", "h4", "h5", "h6", "pre",
+                                           "blockquote", "form", "img", "hr", "iframe", "input", "textarea",
+                                           "select", NULL };
+    size_t i = p->i;
+    size_t end = p->n - p->i > TABLE_SCAN_MAX ? p->i + TABLE_SCAN_MAX : p->n;
+    int rows = 0;
+    int cols = 0;
+    int max_cols = 0;
+    size_t cell_text = 0;
+    size_t max_text = 0;
+    bool layout = false;
+    bool rowspan = false;
+    bool closed = false;
+
+    *cols_out = 0;
+    while (i < end) {
+        const char *lt = memchr(p->s + i, '<', end - i);
+        size_t t;
+        bool closing;
+        size_t k;
+
+        if (!lt) {
+            cell_text += end - i;
+            break;
+        }
+        t = (size_t)(lt - p->s);
+        cell_text += t - i;
+        i = t + 1;
+        if (i + 2 < end && p->s[i] == '!' && p->s[i + 1] == '-' && p->s[i + 2] == '-') {
+            const char *e = NULL;
+
+            for (k = i + 3; k + 2 < end; k++) {
+                if (p->s[k] == '-' && p->s[k + 1] == '-' && p->s[k + 2] == '>') {
+                    e = p->s + k;
+                    break;
+                }
+            }
+            i = e ? (size_t)(e - p->s) + 3 : end;
+            continue;
+        }
+        closing = i < end && p->s[i] == '/';
+        if (closing) {
+            i++;
+        }
+        if (i >= end || !is_alpha((unsigned char)p->s[i])) {
+            continue;
+        }
+        if (closing && name_at(p, i, "table")) {
+            closed = true;
+            break;
+        }
+        if (!closing) {
+            if (name_at(p, i, "tr")) {
+                rows++;
+                if (cols > max_cols) {
+                    max_cols = cols;
+                }
+                cols = 0;
+            } else if (name_at(p, i, "td") || name_at(p, i, "th")) {
+                const char *gt = memchr(p->s + i, '>', end - i);
+                size_t tn = gt ? (size_t)(gt - (p->s + i)) : end - i;
+                char tag[160];
+                const char *cs;
+
+                if (tn >= sizeof(tag)) {
+                    tn = sizeof(tag) - 1;
+                }
+                memcpy(tag, p->s + i, tn);
+                tag[tn] = '\0';
+                if (contains_ci(tag, "rowspan")) {
+                    rowspan = true;
+                }
+                cols++;
+                for (cs = tag; *cs; cs++) {
+                    if (lower((unsigned char)cs[0]) == 'c' && contains_ci(cs, "colspan") &&
+                        lower((unsigned char)cs[1]) == 'o' && lower((unsigned char)cs[2]) == 'l' &&
+                        lower((unsigned char)cs[3]) == 's') {
+                        int span;
+
+                        cs += 7;
+                        while (*cs && (*cs < '0' || *cs > '9')) {
+                            cs++;
+                        }
+                        span = number(cs);
+                        if (span > 1) {
+                            cols += span > WEB_TABLE_COLS_MAX ? WEB_TABLE_COLS_MAX : span - 1;
+                        }
+                        break;
+                    }
+                }
+                if (cell_text > max_text && rows > 0 && cols > 1) {
+                    max_text = cell_text;
+                }
+                cell_text = 0;
+            } else {
+                for (k = 0; no_grid[k]; k++) {
+                    if (name_at(p, i, no_grid[k])) {
+                        layout = true;
+                        break;
+                    }
+                }
+            }
+        } else if (name_at(p, i, "td") || name_at(p, i, "th")) {
+            if (cell_text > max_text) {
+                max_text = cell_text;
+            }
+            cell_text = 0;
+        }
+        {
+            const char *gt = memchr(p->s + i, '>', end - i);
+
+            i = gt ? (size_t)(gt - p->s) + 1 : end;
+        }
+    }
+    if (cols > max_cols) {
+        max_cols = cols;
+    }
+    if (layout || !closed || max_text > GRID_CELL_TEXT_MAX || strcmp(p->a.role, "presentation") == 0 ||
+        strcmp(p->a.role, "none") == 0 || max_cols < 2) {
+        return TABLE_LAYOUT;
+    }
+    if (rowspan || rows < 2 || max_cols > WEB_TABLE_COLS_MAX) {
+        return TABLE_LINEAR;
+    }
+    *cols_out = max_cols;
+    return TABLE_GRID;
+}
+
+/* The cell that was open takes no more: one that got no text still counts. */
+static void grid_cell_end(struct parser *p)
+{
+    if (p->table != TABLE_GRID || !p->in_cell) {
+        return;
+    }
+    if (p->cell_pending && p->d->open_block) {
+        web_doc_add_text(p->d, " ", 1, WEB_RUN_CELL, -1);
+    }
+    while (p->cell_pad > 0 && p->d->open_block && p->cells < p->grid_cols) {
+        web_doc_add_text(p->d, " ", 1, WEB_RUN_CELL, -1);
+        p->cell_pad--;
+        p->cells++;
+    }
+    p->cell_pad = 0;
+    p->cell_pending = false;
+    p->in_cell = false;
+    p->th = false;
+}
+
+static void table_cell(struct parser *p)
+{
+    if (p->table == TABLE_GRID) {
+        int span = number(p->a.colspan);
+
+        grid_cell_end(p);
+        if (p->cells >= p->grid_cols) {
+            /* More cells than the scan counted: they join the last one. */
+            p->in_cell = true;
+            p->space_pending = !p->line_start;
+            return;
+        }
+        if (!p->d->open_block || p->d->blocks[p->d->nblocks - 1].type != WEB_BLOCK_ROW) {
+            web_doc_begin_block(p->d, WEB_BLOCK_ROW, p->grid_cols | (p->grid_first ? WEB_ROW_FIRST : 0));
+            p->grid_first = false;
+        }
+        p->cells++;
+        p->in_cell = true;
+        p->cell_pending = true;
+        p->cell_pad = span > 1 ? span - 1 : 0;
+        p->th = tag_is(p, "th");
+        p->space_pending = false;
+        p->line_start = true;
+    } else if (p->table == TABLE_LAYOUT) {
+        block_break(p);
+    } else if (p->cells++ > 0 && p->d->open_block) {
+        add(p, " | ", 3, -1);
+        p->line_start = true;
+    }
+}
+
+static void table_row_end(struct parser *p)
+{
+    grid_cell_end(p);
+    hard_break(p);
+    p->cells = 0;
+}
+
+/* ---- forms ---------------------------------------------------------------------- *
+ *
+ * A form is sent only when sending it is the same as following a link: the
+ * GET method, to an http(s) address that is not a step down from https, one
+ * line of text at most, no password, no file, no long text. Everything else
+ * is said once and left alone (docs/apps/BROWSER.md). */
+
+/* application/x-www-form-urlencoded: appended to out (cap bytes in all).
+ * False when it does not fit. */
+static bool form_encode(char *out, size_t cap, const char *s)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = strlen(out);
+
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+
+        if (o + 4 >= cap) {
+            return false;
+        }
+        if (is_alnum(c) || c == '-' || c == '.' || c == '_' || c == '~' || c == '*') {
+            out[o++] = (char)c;
+        } else if (c == ' ') {
+            out[o++] = '+';
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        }
+    }
+    out[o] = '\0';
+    return true;
+}
+
+static void form_pair(struct parser *p, const char *name, const char *value)
+{
+    struct form_state *fs = &p->form;
+    size_t at = strlen(fs->f.hidden);
+
+    if (!name[0]) {
+        return;
+    }
+    if (at + 2 >= sizeof(fs->f.hidden)) {
+        fs->bad = true;
+        return;
+    }
+    if (at) {
+        fs->f.hidden[at++] = '&';
+        fs->f.hidden[at] = '\0';
+    }
+    if (!form_encode(fs->f.hidden, sizeof(fs->f.hidden), name)) {
+        fs->bad = true;
+        return;
+    }
+    at = strlen(fs->f.hidden);
+    if (at + 2 >= sizeof(fs->f.hidden)) {
+        fs->bad = true;
+        return;
+    }
+    fs->f.hidden[at++] = '=';
+    fs->f.hidden[at] = '\0';
+    if (!form_encode(fs->f.hidden, sizeof(fs->f.hidden), value)) {
+        fs->bad = true;
+    }
+}
+
+static void form_end(struct parser *p)
+{
+    struct form_state *fs = &p->form;
+    bool was_cell = p->in_cell;
+
+    if (!fs->open) {
+        return;
+    }
+    fs->open = false;
+    if (!fs->bad && fs->text_fields <= 1 && fs->action[0] &&
+        (fs->text_fields == 1 || fs->f.hidden[0] || fs->f.label[0])) {
+        int link = web_doc_add_link(p->d, fs->action, true);
+
+        if (link >= 0) {
+            fs->f.action = (int16_t)link;
+            fs->f.has_field = fs->text_fields == 1;
+            p->in_cell = false; /* a form is a block of its own, wherever it is */
+            hard_break(p);
+            if (web_doc_add_form(p->d, &fs->f) >= 0) {
+                p->in_cell = was_cell;
+                return;
+            }
+            p->in_cell = was_cell;
+        }
+    }
+    /* Said once, where the first such form is: a note per form is noise on
+     * a page with a search box in every corner. Never on DuckDuckGo's own
+     * pages: the address field is the search box there. */
+    if (p->info->forms++ == 0 && !p->ddg) {
+        note(p, "This page has a form Browser cannot send: Browser sends simple search forms only, never a "
+                "password or a form that posts data.", NULL);
+    }
+}
+
+static void form_start(struct parser *p)
+{
+    struct form_state *fs = &p->form;
+    char action[ATTR_URL_MAX];
+    struct web_url u;
+    char *q;
+
+    form_end(p); /* a form in a form: the first ends here */
+    memset(fs, 0, sizeof(*fs));
+    fs->open = true;
+    fs->f.action = -1;
+    if (p->a.method[0] && lower((unsigned char)p->a.method[0]) != 'g') {
+        fs->bad = true;
+    }
+    decode_attr(p, p->a.action, action, sizeof(action));
+    if (web_url_resolve(&p->base, action, &u) != WEB_URL_OK ||
+        (u.scheme != WEB_SCHEME_HTTP && u.scheme != WEB_SCHEME_HTTPS) ||
+        (p->page.scheme == WEB_SCHEME_HTTPS && u.scheme != WEB_SCHEME_HTTPS) ||
+        web_url_format(&u, fs->action, sizeof(fs->action)) < 0) {
+        fs->bad = true;
+        fs->action[0] = '\0';
+        return;
+    }
+    q = strchr(fs->action, '?'); /* a GET form's fields replace the query */
+    if (q) {
+        *q = '\0';
+    }
+}
+
+static void form_input(struct parser *p)
+{
+    struct form_state *fs = &p->form;
+    char type[16];
+    char name[ATTR_SHORT_MAX];
+    char value[ATTR_SHORT_MAX];
+    size_t k;
+
+    if (!fs->open || fs->bad) {
+        return;
+    }
+    for (k = 0; p->a.type[k] && k < sizeof(type) - 1; k++) {
+        type[k] = (char)lower((unsigned char)p->a.type[k]);
+    }
+    type[k] = '\0';
+    decode_attr(p, p->a.name, name, sizeof(name));
+    decode_attr(p, p->a.value, value, sizeof(value));
+    if (strcmp(type, "hidden") == 0) {
+        form_pair(p, name, value);
+    } else if (strcmp(type, "checkbox") == 0 || strcmp(type, "radio") == 0) {
+        if (p->a.checked) {
+            form_pair(p, name, value[0] ? value : "on");
+        }
+    } else if (strcmp(type, "submit") == 0) {
+        if (!fs->f.label[0] && value[0]) {
+            web_copy(fs->f.label, sizeof(fs->f.label), value);
+        }
+    } else if (strcmp(type, "password") == 0 || strcmp(type, "file") == 0) {
+        fs->bad = true;
+    } else if (strcmp(type, "button") == 0 || strcmp(type, "reset") == 0 || strcmp(type, "image") == 0) {
+        /* nothing to send */
+    } else if (!type[0] || strcmp(type, "text") == 0 || strcmp(type, "search") == 0 || strcmp(type, "url") == 0 ||
+               strcmp(type, "email") == 0 || strcmp(type, "tel") == 0 || strcmp(type, "number") == 0) {
+        char enc[WEB_FORM_NAME_MAX * 3] = "";
+
+        if (fs->text_fields++ > 0 || !name[0] || !form_encode(enc, sizeof(enc), name) ||
+            strlen(enc) >= sizeof(fs->f.name)) {
+            fs->bad = true; /* a second field, or one with no usable name */
+            return;
+        }
+        web_copy(fs->f.name, sizeof(fs->f.name), enc);
+        web_copy(fs->f.value, sizeof(fs->f.value), value);
+        if (p->a.placeholder[0]) {
+            char hint[ATTR_SHORT_MAX];
+
+            decode_attr(p, p->a.placeholder, hint, sizeof(hint));
+            web_copy(fs->f.label, sizeof(fs->f.label), hint);
+        }
+    } else {
+        fs->bad = true; /* a date, a colour, a range: not something a line of text says */
+    }
+}
+
 static void start_tag(struct parser *p)
 {
     static const char *const code_tags[] = { "code", "kbd", "samp", "tt", "var", NULL };
@@ -875,10 +1469,25 @@ static void start_tag(struct parser *p)
         return;
     }
     if (hidden_element(p)) {
+        if (tag_is(p, "input")) {
+            form_input(p); /* a hidden field is still sent */
+        }
         if (!tag_in(p, void_tags) && !p->self_closing) {
             start_skip(p);
         }
         return;
+    }
+    /* DuckDuckGo's results: the sponsored ones go through a tracker of its
+     * advertiser, so they are left out, whole. */
+    if (p->ddg && contains_ci(p->a.cls, "result--ad") && !tag_in(p, void_tags) && !p->self_closing) {
+        start_skip(p);
+        return;
+    }
+    if (!p->in_head) {
+        anchor(p, p->a.id);
+        if (tag_is(p, "a")) {
+            anchor(p, p->a.name);
+        }
     }
     if (p->in_head && !tag_is(p, "title") && !tag_is(p, "meta") && !tag_is(p, "link") &&
         !tag_is(p, "base") && !tag_is(p, "style") && !tag_is(p, "script") &&
@@ -947,19 +1556,32 @@ static void start_tag(struct parser *p)
             p->quote++;
         }
         begin(p, WEB_BLOCK_QUOTE, indent(p));
-    } else if (tag_is(p, "tr")) {
-        block_break(p);
-        p->cells = 0;
-    } else if (tag_is(p, "td") || tag_is(p, "th")) {
-        if (p->cells++ > 0 && p->d->open_block) {
-            add(p, " | ", 3, -1);
-            p->line_start = true;
+    } else if (tag_is(p, "table")) {
+        if (p->table_depth == 0) {
+            p->table = table_scan(p, &p->grid_cols);
+            p->grid_first = true;
+        } else if (p->table_depth < 64) {
+            /* A table in a table places things; so does the one round it. */
+            grid_cell_end(p);
+            p->table = TABLE_LAYOUT;
         }
+        if (p->table_depth < 64) {
+            p->table_depth++;
+        }
+        hard_break(p);
+        p->cells = 0;
+        p->in_cell = false;
+    } else if (tag_is(p, "tr")) {
+        table_row_end(p);
+    } else if (tag_is(p, "td") || tag_is(p, "th")) {
+        table_cell(p);
     } else if (tag_is(p, "form")) {
-        /* Said once, where the first form is: a note per form is noise on a
-         * page with a search box in every corner. */
-        if (p->info->forms++ == 0) {
-            note(p, "This page has forms. Forms are not supported in this version of Browser.", NULL);
+        form_start(p);
+    } else if (tag_is(p, "input")) {
+        form_input(p);
+    } else if (tag_is(p, "textarea")) {
+        if (p->form.open) {
+            p->form.bad = true;
         }
     } else if (tag_is(p, "iframe") || tag_is(p, "frame")) {
         char src[ATTR_URL_MAX];
@@ -1003,7 +1625,19 @@ static void end_tag(struct parser *p)
         if (p->list > 0) {
             p->list--;
         }
-    } else if (tag_is(p, "li") || tag_is(p, "dd") || tag_is(p, "tr")) {
+    } else if (tag_is(p, "tr")) {
+        table_row_end(p);
+    } else if (tag_is(p, "td") || tag_is(p, "th")) {
+        grid_cell_end(p);
+    } else if (tag_is(p, "table")) {
+        table_row_end(p);
+        if (p->table_depth > 0 && --p->table_depth == 0) {
+            p->table = TABLE_LINEAR;
+        }
+    } else if (tag_is(p, "form")) {
+        form_end(p);
+        block_break(p);
+    } else if (tag_is(p, "li") || tag_is(p, "dd")) {
         block_break(p);
     } else if (tag_is(p, "pre") || tag_is(p, "listing") || tag_is(p, "xmp")) {
         if (p->pre > 0) {
@@ -1021,7 +1655,7 @@ static void end_tag(struct parser *p)
         p->strong -= p->strong > 0;
     } else if (tag_in(p, em_tags)) {
         p->em -= p->em > 0;
-    } else if (tag_in(p, block_tags) || tag_is(p, "form")) {
+    } else if (tag_in(p, block_tags)) {
         block_break(p);
     }
 }
@@ -1066,6 +1700,33 @@ static void keep_attr(struct parser *p, const char *name, const char *v, size_t 
         copy_attr(a->aria_hidden, sizeof(a->aria_hidden), v, n);
     } else if (strcmp(name, "hidden") == 0) {
         a->hidden = true;
+    } else if (strcmp(name, "srcset") == 0 || strcmp(name, "data-srcset") == 0) {
+        if (!a->srcset[0]) {
+            copy_attr(a->srcset, sizeof(a->srcset), v, n);
+        }
+    } else if (strcmp(name, "action") == 0) {
+        copy_attr(a->action, sizeof(a->action), v, n);
+        a->has_action = true;
+    } else if (strcmp(name, "id") == 0) {
+        copy_attr(a->id, sizeof(a->id), v, n);
+    } else if (strcmp(name, "name") == 0) {
+        copy_attr(a->name, sizeof(a->name), v, n);
+    } else if (strcmp(name, "value") == 0) {
+        copy_attr(a->value, sizeof(a->value), v, n);
+    } else if (strcmp(name, "placeholder") == 0) {
+        copy_attr(a->placeholder, sizeof(a->placeholder), v, n);
+    } else if (strcmp(name, "class") == 0) {
+        copy_attr(a->cls, sizeof(a->cls), v, n);
+    } else if (strcmp(name, "type") == 0) {
+        copy_attr(a->type, sizeof(a->type), v, n);
+    } else if (strcmp(name, "method") == 0) {
+        copy_attr(a->method, sizeof(a->method), v, n);
+    } else if (strcmp(name, "role") == 0) {
+        copy_attr(a->role, sizeof(a->role), v, n);
+    } else if (strcmp(name, "colspan") == 0) {
+        copy_attr(a->colspan, sizeof(a->colspan), v, n);
+    } else if (strcmp(name, "checked") == 0) {
+        a->checked = true;
     }
 }
 
@@ -1074,8 +1735,12 @@ static void clear_attrs(struct attrs *a)
     a->href[0] = a->src[0] = a->data_src[0] = a->content[0] = a->alt[0] = '\0';
     a->width[0] = a->height[0] = a->charset[0] = a->http_equiv[0] = '\0';
     a->style[0] = a->aria_hidden[0] = '\0';
+    a->srcset[0] = a->action[0] = a->id[0] = a->name[0] = a->value[0] = a->placeholder[0] = '\0';
+    a->cls[0] = a->type[0] = a->method[0] = a->role[0] = a->colspan[0] = '\0';
     a->hidden = false;
     a->has_href = false;
+    a->has_action = false;
+    a->checked = false;
 }
 
 /* The tag name at s[*i]; *i moves past it. */
@@ -1305,6 +1970,7 @@ void web_html_parse(const char *body, size_t len, const struct web_url *page,
     p->base = *page;
     p->link = -1;
     p->line_start = true;
+    p->ddg = ddg_host(page->host);
     choose_charset(p, header_charset);
     info->charset = p->cs;
     if (p->cs == WEB_CHARSET_UNSUPPORTED) {
@@ -1328,7 +1994,9 @@ void web_html_parse(const char *body, size_t len, const struct web_url *page,
         p->i = lt ? (size_t)(lt - p->s) : p->n;
         text_raw(p, p->s + start, p->i - start);
     }
+    form_end(p);
     web_doc_end_block(out);
+    web_doc_close_anchors(out);
     free(p);
 }
 

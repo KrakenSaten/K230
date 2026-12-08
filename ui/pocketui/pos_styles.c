@@ -720,6 +720,227 @@ static void fill_size_samples(void)
     }
 }
 
+/* ---- Browser 2.0 (DS §70) ------------------------------------------------ */
+
+static lv_style_t web_text_styles[POS_WEB_TEXT_COUNT][POS_WEB_SIZE_COUNT];
+
+/* Each kind's face and pixel size at the four page sizes. Every one is a
+ * font the binary already carries (tests/browser_style_test.c holds that). */
+static const struct {
+    const lv_font_t *font;
+    int px;
+} web_fonts[POS_WEB_TEXT_COUNT][POS_WEB_SIZE_COUNT] = {
+    [POS_WEB_BODY] = { { &pos_font_sans_16, 16 }, { &pos_font_sans_20, 20 }, { &pos_font_sans_24, 24 },
+                       { &pos_font_sans_28, 28 } },
+    [POS_WEB_STRONG] = { { &pos_font_sans_16, 16 }, { &pos_font_sans_20_semibold, 20 },
+                         { &pos_font_sans_24_semibold, 24 }, { &pos_font_sans_28_semibold, 28 } },
+    [POS_WEB_H1] = { { &pos_font_sans_28_semibold, 28 }, { &pos_font_sans_32_semibold, 32 },
+                     { &pos_font_sans_40_semibold, 40 }, { &pos_font_sans_48_semibold, 48 } },
+    [POS_WEB_H2] = { { &pos_font_sans_24_semibold, 24 }, { &pos_font_sans_28_semibold, 28 },
+                     { &pos_font_sans_32_semibold, 32 }, { &pos_font_sans_40_semibold, 40 } },
+    [POS_WEB_H3] = { { &pos_font_sans_20_semibold, 20 }, { &pos_font_sans_24_semibold, 24 },
+                     { &pos_font_sans_28_semibold, 28 }, { &pos_font_sans_32_semibold, 32 } },
+    [POS_WEB_MONO] = { { &pos_font_mono_14, 14 }, { &pos_font_mono_17, 17 }, { &pos_font_mono_20, 20 },
+                       { &pos_font_mono_24, 24 } },
+    [POS_WEB_SMALL] = { { &pos_font_mono_14, 14 }, { &pos_font_sans_16, 16 }, { &pos_font_sans_19, 19 },
+                        { &pos_font_sans_22, 22 } },
+};
+
+static int web_size(int size)
+{
+    if (size < 0) {
+        size = 0;
+    }
+    if (size >= POS_WEB_SIZE_COUNT) {
+        size = POS_WEB_SIZE_COUNT - 1;
+    }
+    /* Outdoor (DS §6): no body text under 20 px. */
+    if (size == 0 && pos_theme_current_mode() == POS_MODE_OUTDOOR) {
+        size = 1;
+    }
+    return size;
+}
+
+lv_style_t *pos_style_web_text(enum pos_web_text kind, int size)
+{
+    if (kind < 0 || kind >= POS_WEB_TEXT_COUNT) {
+        kind = POS_WEB_BODY;
+    }
+    if (size < 0) {
+        size = 0;
+    }
+    if (size >= POS_WEB_SIZE_COUNT) {
+        size = POS_WEB_SIZE_COUNT - 1;
+    }
+    return &web_text_styles[kind][size];
+}
+
+int pos_web_text_px(enum pos_web_text kind, int size)
+{
+    if (kind < 0 || kind >= POS_WEB_TEXT_COUNT) {
+        kind = POS_WEB_BODY;
+    }
+    return web_fonts[kind][web_size(size)].px;
+}
+
+static void web_glyph(enum pos_style_role role, enum pos_color_token token)
+{
+    lv_style_t *s = &styles[role];
+
+    reset(s);
+    lv_style_set_image_recolor(s, tok(token));
+    lv_style_set_image_recolor_opa(s, LV_OPA_COVER);
+}
+
+static void web_fill(enum pos_style_role role, enum pos_color_token token, int32_t radius)
+{
+    lv_style_t *s = &styles[role];
+
+    reset(s);
+    lv_style_set_bg_color(s, tok(token));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_radius(s, radius);
+}
+
+static void web_frame(enum pos_style_role role, enum pos_color_token token, int32_t width)
+{
+    lv_style_t *s = &styles[role];
+
+    reset(s);
+    lv_style_set_border_color(s, tok(token));
+    lv_style_set_border_width(s, width);
+    lv_style_set_border_opa(s, LV_OPA_COVER);
+    lv_style_set_border_post(s, true);
+}
+
+static void fill_web_styles(void)
+{
+    int hair = pos_theme_current()->hairline_px;
+    lv_style_t *s;
+    int k;
+    int z;
+
+    for (k = 0; k < POS_WEB_TEXT_COUNT; k++) {
+        for (z = 0; z < POS_WEB_SIZE_COUNT; z++) {
+            int px = web_fonts[k][web_size(z)].px;
+
+            s = &web_text_styles[k][z];
+            reset(s);
+            lv_style_set_text_font(s, web_fonts[k][web_size(z)].font);
+            /* Reading text gets air between its lines; a heading sits tight. */
+            lv_style_set_text_line_space(s, k == POS_WEB_BODY || k == POS_WEB_STRONG ? px * 3 / 10
+                                            : k == POS_WEB_MONO || k == POS_WEB_SMALL ? px / 5 : px / 10);
+        }
+    }
+
+    web_fill(POS_STYLE_WEB_GROUND, POS_COLOR_BG, 0);
+
+    s = &styles[POS_STYLE_WEB_PILL];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, hair);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_PRIMARY));
+    lv_style_set_text_font(s, role_font(POS_TYPE_LABEL));
+    s = &styles[POS_STYLE_WEB_PILL_FOCUSED];
+    reset(s);
+    lv_style_set_border_color(s, tok(POS_COLOR_FOCUS));
+    lv_style_set_border_width(s, POS_FOCUS_OUTLINE);
+
+    s = &styles[POS_STYLE_WEB_KEY];
+    reset(s);
+    lv_style_set_bg_opa(s, LV_OPA_TRANSP);
+    lv_style_set_radius(s, LV_RADIUS_CIRCLE);
+    lv_style_set_border_width(s, 0);
+    lv_style_set_pad_all(s, 0);
+    web_fill(POS_STYLE_WEB_KEY_PRESSED, POS_COLOR_SURFACE_RAISED, LV_RADIUS_CIRCLE);
+    web_fill(POS_STYLE_WEB_KEY_ON, POS_COLOR_SURFACE, LV_RADIUS_CIRCLE);
+
+    web_glyph(POS_STYLE_WEB_GLYPH, POS_COLOR_TEXT_PRIMARY);
+    web_glyph(POS_STYLE_WEB_GLYPH_DIM, POS_COLOR_TEXT_SECONDARY);
+    web_glyph(POS_STYLE_WEB_GLYPH_ACCENT, POS_COLOR_ACCENT_PRIMARY);
+    web_glyph(POS_STYLE_WEB_GLYPH_OK, POS_COLOR_STATUS_OK);
+    web_glyph(POS_STYLE_WEB_GLYPH_WARN, POS_COLOR_STATUS_WARN);
+    web_glyph(POS_STYLE_WEB_GLYPH_ERROR, POS_COLOR_STATUS_ERROR);
+    web_glyph(POS_STYLE_WEB_GLYPH_ON_ACCENT, POS_COLOR_TEXT_ON_ACCENT);
+
+    web_fill(POS_STYLE_WEB_PROGRESS, POS_COLOR_ACCENT_PRIMARY, 2);
+    web_fill(POS_STYLE_WEB_PROGRESS_TRACK, POS_COLOR_SURFACE_RAISED, 2);
+
+    s = &styles[POS_STYLE_WEB_CARD];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, hair);
+    lv_style_set_radius(s, POS_TILE_RADIUS);
+    web_fill(POS_STYLE_WEB_CARD_PRESSED, POS_COLOR_SURFACE_RAISED, POS_TILE_RADIUS);
+    web_frame(POS_STYLE_WEB_CARD_ACTIVE, POS_COLOR_ACCENT_PRIMARY, 2);
+    web_frame(POS_STYLE_WEB_CARD_PRIVATE, POS_COLOR_ACCENT_SECONDARY, 2);
+
+    s = &styles[POS_STYLE_WEB_SHEET];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, hair);
+    lv_style_set_radius(s, 20);
+    s = &styles[POS_STYLE_WEB_SCRIM];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_BG));
+    lv_style_set_bg_opa(s, 153);
+
+    s = &styles[POS_STYLE_WEB_BADGE];
+    reset(s);
+    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_PRIMARY));
+    lv_style_set_text_font(s, &pos_font_mono_16_medium);
+
+    s = &styles[POS_STYLE_WEB_MARK];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_ACCENT_PRIMARY));
+    lv_style_set_bg_opa(s, 56);
+    lv_style_set_radius(s, 4);
+    lv_style_set_outline_color(s, tok(POS_COLOR_ACCENT_PRIMARY));
+    lv_style_set_outline_width(s, 2);
+    lv_style_set_outline_pad(s, 4);
+
+    s = &styles[POS_STYLE_WEB_QUOTE];
+    reset(s);
+    lv_style_set_border_color(s, tok(POS_COLOR_ACCENT_SECONDARY));
+    lv_style_set_border_width(s, 3);
+    lv_style_set_border_side(s, LV_BORDER_SIDE_LEFT);
+    lv_style_set_pad_left(s, 16);
+    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_SECONDARY));
+
+    s = &styles[POS_STYLE_WEB_PRE];
+    reset(s);
+    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
+    lv_style_set_radius(s, 8);
+    lv_style_set_pad_all(s, 12);
+    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_PRIMARY));
+
+    s = &styles[POS_STYLE_WEB_TABLE];
+    reset(s);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, hair);
+    lv_style_set_radius(s, 8);
+    lv_style_set_clip_corner(s, true);
+    web_fill(POS_STYLE_WEB_TABLE_HEAD, POS_COLOR_SURFACE, 0);
+    s = &styles[POS_STYLE_WEB_TABLE_ROW];
+    reset(s);
+    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    lv_style_set_border_width(s, hair);
+    lv_style_set_border_side(s, LV_BORDER_SIDE_TOP);
+
+    s = &styles[POS_STYLE_WEB_MONOGRAM];
+    reset(s);
+    lv_style_set_text_color(s, tok(POS_COLOR_TEXT_PRIMARY));
+    lv_style_set_text_font(s, &pos_font_sans_28_semibold);
+}
+
 static void env_text(lv_style_t *s, uint32_t rgb, const lv_font_t *font)
 {
     reset(s);
@@ -1917,6 +2138,7 @@ static void fill_styles(void)
     fill_family_styles();
     fill_size_samples();
     fill_fixed_styles();
+    fill_web_styles();
     fill_held_styles();
 }
 
