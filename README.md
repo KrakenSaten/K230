@@ -10,7 +10,7 @@ on-device AI, network analysis, music and games on a pocket RISC-V computer.**
 · [Install guide](docs/GETTING_STARTED.md)
 · [Release notes](docs/releases/v0.6.0.md)
 
-![The DOORS launcher in landscape, Carbon theme: clock and date, Favorites (Vision, PacketShark, DeskBuddy), Essentials (Terminal, RIFT, Browser, Settings) and the Apps, Utilities and Games folders](docs/images/launcher-landscape-carbon.png)
+![The DOORS launcher in landscape, Carbon theme: the time, date, Lock and Controls in one row over a wall of picture tiles - Terminal, RIFT, Browser and Settings as large tiles, the Apps, Utilities and Games folders, and Vision, PacketShark and DeskBuddy as favorites](docs/images/launcher-landscape-carbon.png)
 
 ## New in 0.6.0
 
@@ -86,7 +86,7 @@ who comes by. [Guide](docs/apps/DESKBUDDY.md)
 
 **Themes** · seven, from the quiet Carbon to the arcade Neon.
 
-![The DOORS launcher in landscape, Neon theme: yellow clock, magenta headings, violet frames and brightly coloured app tiles](docs/images/launcher-landscape-neon.png)
+![The DOORS launcher in landscape, Neon theme: a yellow clock, a magenta date, and each picture tile framed in its app family's colour](docs/images/launcher-landscape-neon.png)
 
 <sub>SDL simulator captures, except RotorTerror (LVGL host test). RIFT and PacketShark run on synthetic test traffic.</sub>
 
