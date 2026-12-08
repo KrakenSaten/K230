@@ -1148,7 +1148,7 @@ verified hardware operation and nothing in this amendment asks for it.
   scrolling: six columns and two rows for eleven apps on 1232x512. Only the
   column count and so the tile width (182 px) differ from portrait.
 - How an app is navigated in landscape - the header, the app's own row in
-  the header, or no row at all - is §68 (proposed).
+  the header, or no row at all - is §68 (accepted 2026-12-08).
 - App bodies are not re-laid out: fixed-width content stays at its portrait
   width and the body scrolls vertically. An app that needs a landscape layout
   gets one in its own amendment. Calculator: §22. Notes: §23. Settings: §24.
@@ -6800,7 +6800,13 @@ The alert hardware), and the alert says only what it can observe
 - **Not done:** the full `make test`; frame rate, CPU and redraw-cost
   measurements; Unit B.
 
-## 68. Amendment AY — Adaptive navigation [PROPOSED]
+## 68. Amendment AY — Adaptive navigation [ACCEPTED]
+
+**Accepted 2026-12-08.** The product owner tested the combined hardware
+acceptance image e67f20ca (this section's pull request together with
+Launcher 2.0, §69, on master 39d37076) on Unit A, reported that everything
+looks good, and approved it for merge. What that covered, and what it did
+not, is 68.9.
 
 **Proposed 2026-12-07** on branch `claude/doors-adaptive-nav-landscape-3af009`.
 How an app is navigated becomes a declaration with three answers instead of
@@ -6810,8 +6816,8 @@ component. It amends §7 (the header is one of three ways to the same back
 corner), §21.3 (landscape), §30.2 (where the hint is shown) and §37.2 (the
 app-drawn top row is kept for the apps that have one, and is no longer the
 way a new app does it); §48's back corner is unchanged and becomes the one
-way back in every mode. Nothing in §1-§67 is renumbered. Simulator only:
-nothing here has run on a unit (§68.9).
+way back in every mode. Nothing in §1-§67 is renumbered. It was proposed from
+the simulator; the unit acceptance is §68.9.
 
 ### 68.1 Why
 
@@ -7021,10 +7027,10 @@ reports the mode, the corner and the slot), `ui/pocketui/pocketui.[ch]`
   pixel by pixel: no app that kept STANDARD changed outside the cluster's
   clock digits, and no portrait screen changed at all.
 
-### 68.9 Gate (before acceptance) — not performed
+### 68.9 Gate, and Unit A (2026-12-08)
 
-Nothing in this amendment has run on a unit. To be checked on unit A, in
-landscape with the keyboard base and in forced landscape without it:
+The gate as proposed, to be checked on unit A in landscape with the keyboard
+base and in forced landscape without it:
 
 1. The floating corner under the glass's rounded corner on each immersive
    app: its chevron seen at rest in Normal, Night and Outdoor - over
@@ -7047,7 +7053,20 @@ landscape with the keyboard base and in forced landscape without it:
 8. Rotation while one of the eight is open: it comes back in the other
    orientation's mode with its state.
 
-### 68.10 For the owner to decide
+**Unit A, 2026-12-08.** The combined image e67f20ca (`integ/221-222`: master
+39d37076, this amendment at 016f159d and Launcher 2.0 at e8d81d5e; raw image
+sha256 13360c50...c1c0, built with the Doors 0.6.0 SDK, image gate PASS) was
+written to a spare card, read back identical, and run on Unit A.
+
+- **Done by the owner:** a hands-on evaluation on Unit A, reported as
+  "everything looks good", and approval for merge. Its individual checks
+  were not reported item by item, so none of the eight items above is
+  claimed here as passed on its own.
+- **Not measured:** Radar's frame rate and CPU (item 4) and RetroAmp's
+  visualiser frame rate and underruns (item 5). No figure for either is
+  recorded.
+
+### 68.10 Decided by the owner (2026-12-08: approved as implemented)
 
 1. **The floating corner's look at rest**: the chevron alone (§68.4), as
    implemented. The alternative is the header's slab, which is more visible
@@ -7061,4 +7080,5 @@ landscape with the keyboard base and in forced landscape without it:
    for MIC ON.
 4. **A full-screen desk-clock state** for Clock - the face alone, the tabs
    back on a tap - is not built: it is a new feature and a hidden control,
-   and Clock's INTEGRATED face is already 460 px tall. Say if it is wanted.
+   and Clock's INTEGRATED face is already 460 px tall. It stays unbuilt unless
+   the owner asks for it.
