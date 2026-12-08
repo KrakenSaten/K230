@@ -4,8 +4,9 @@
 # real taps through the simulator's own pointer (shell.tap, test hooks only).
 #
 #   1. the launcher, portrait and landscape, at Small, Medium and Large: the
-#      three favorites, then Terminal, RIFT, Browser and Settings and no other
-#      app, then the Apps, Utilities and Games cells; Apps, Utilities and Games
+#      wall of DS §69 - Terminal, RIFT, Browser and Settings as 258 x 220
+#      heroes and no other app, the Apps, Utilities and Games doors, then the
+#      three favorites, each a whole 168 x 220 door; Apps, Utilities and Games
 #      hold exactly their apps; no app is in two places and every registered
 #      app but System is in one; nothing scrolls; the layout audit finds
 #      nothing clipped, overlapping or sizeless on the launcher's page, in any
@@ -116,7 +117,7 @@ for o in portrait landscape; do
         start_shell --rotation "$o" --no-lock --text-size "$z"
         tag="$o $z"
         check "$tag: the shell is at $z" "$([ "$(field '["text_size"]')" = "\"$z\"" ] && echo 1 || echo 0)"
-        check "$tag: three favorite slots first" \
+        check "$tag: three favorite slots" \
             "$([ "$(field '["launcher"]["favorite_cells"]')" = 3 ] && echo 1 || echo 0)"
         root=$(cells)
         check "$tag: Terminal, RIFT, Browser and Settings are the launcher's only app cells ($root)" \
@@ -133,20 +134,27 @@ seq = [('fav', s) for s in fav] + [(i, c.get(i)) for i in ('terminal', 'rift', '
 ok = all(b is not None and 'x' in b for _, b in seq)
 if ok:
     land = d['display']['width'] > d['display']['height']
+    favs, heroes, doors = seq[0:3], seq[3:7], seq[7:10]
+    row = lambda r: len({b['y'] for _, b in r}) == 1 and all(r[k][1]['x'] < r[k + 1][1]['x'] for k in range(len(r) - 1))
+    # DS §69.2. The heroes two across in two rows; the folders' row; the
+    # favorites' row last.
+    ok = row(heroes[0:2]) and row(heroes[2:4]) and heroes[0][1]['y'] < heroes[2][1]['y'] and \
+         heroes[0][1]['x'] == heroes[2][1]['x'] and row(doors) and row(favs) and doors[0][1]['y'] < favs[0][1]['y'] and \
+         doors[0][1]['x'] == favs[0][1]['x']
     if land:
-        # one row, left to right
-        ok = len({b['y'] for _, b in seq}) == 1 and all(seq[k][1]['x'] < seq[k + 1][1]['x'] for k in range(len(seq) - 1))
+        # beside the heroes, row for row
+        ok = ok and doors[0][1]['y'] == heroes[0][1]['y'] and favs[0][1]['y'] == heroes[2][1]['y'] and \
+             doors[0][1]['x'] > heroes[1][1]['x'] + heroes[1][1]['w']
     else:
-        # three rows: the favorites, the four apps, the three folders
-        rows = [seq[0:3], seq[3:7], seq[7:10]]
-        ok = all(len({b['y'] for _, b in r}) == 1 and all(r[k][1]['x'] < r[k + 1][1]['x'] for k in range(len(r) - 1))
-                 for r in rows) and rows[0][0][1]['y'] < rows[1][0][1]['y'] < rows[2][0][1]['y']
+        # under them
+        ok = ok and doors[0][1]['y'] > heroes[2][1]['y'] + heroes[2][1]['h'] and doors[0][1]['x'] == heroes[0][1]['x']
     dw, dh = d['display']['width'], d['display']['height']
-    ok = ok and all(0 <= b['x'] and b['x'] + b['w'] <= dw and 0 <= b['y'] and b['y'] + b['h'] <= dh and
-                    b['w'] >= 64 and b['h'] >= 64 for _, b in seq)
+    ok = ok and all(0 <= b['x'] and b['x'] + b['w'] <= dw and 0 <= b['y'] and b['y'] + b['h'] <= dh for _, b in seq)
+    ok = ok and all((b['w'], b['h']) == (258, 220) for _, b in heroes) and \
+         all((b['w'], b['h']) == (168, 220) for _, b in doors + favs)
 print(1 if ok else 0, json.dumps(l['scrolls']), l['home_cells'], l['folder_cells'])")
         set -- $order
-        check "$tag: favorites, Terminal, RIFT, Browser, Settings, Apps, Utilities, Games in that order, each on screen and a touch target" "${1:-0}"
+        check "$tag: the wall - Terminal, RIFT, Browser, Settings as heroes, the Apps, Utilities, Games doors, then the favorites, each whole and on screen" "${1:-0}"
         check "$tag: seven places, three of them folders, and no scroll" \
             "$([ "${2:-}" = false ] && [ "${3:-}" = 7 ] && [ "${4:-}" = 3 ] && echo 1 || echo 0)"
         check "$tag: the launcher's page: nothing clipped, overlapping or sizeless" "$(yes_if clean)"

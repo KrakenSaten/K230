@@ -66,10 +66,11 @@ f = d["launcher"]["favorites"]
 c = d["launcher"]["cells"]
 dw, dh = d["display"]["width"], d["display"]["height"]
 ok = all("x" in s for s in f) and len({s["y"] for s in f}) == 1
-ok = ok and f[0]["x"] < f[1]["x"] < f[2]["x"] and all(s["w"] >= 64 and s["h"] >= 64 for s in f)
+ok = ok and f[0]["x"] < f[1]["x"] < f[2]["x"] and all((s["w"], s["h"]) == (168, 220) for s in f)
 ok = ok and all(0 <= s["x"] and s["x"] + s["w"] <= dw and 0 <= s["y"] and s["y"] + s["h"] <= dh for s in f)
 y = f[0]["y"]
-ok = ok and all(a["y"] > y or (a["y"] == y and a["x"] > f[2]["x"]) for a in c)
+c = c + [x for x in d["launcher"]["folders"] if "x" in x]
+ok = ok and len(c) == 7 and all(a["y"] < y or (a["y"] == y and a["x"] < f[0]["x"]) for a in c)
 print(1 if ok else 0)' 2>/dev/null
 }
 
@@ -79,7 +80,7 @@ start_shell --rotation portrait --no-lock
 check "three favorite slots, all empty" \
     "$([ "$(field '["launcher"]["favorite_cells"]')" = 3 ] && [ "$(favs)" = "- - -" ] &&
        [ "$(field '["launcher"]["favorites_set"]')" = 0 ] && echo 1 || echo 0)"
-check "the first row of the launcher, above every app" "$(first_row)"
+check "the wall's last row, three whole doors, under or after every app and folder (DS §69.2)" "$(first_row)"
 check "seven cells after them, three of them folders (DS §47)" \
     "$([ "$(field '["launcher"]["home_cells"]')" = 7 ] && [ "$(field '["launcher"]["folder_cells"]')" = 3 ] &&
        echo 1 || echo 0)"
@@ -122,8 +123,10 @@ check "the picker for slot 3 opens at home" \
     "$(printf '%s' "$reply" | grep -q '"picker":[[:space:]]*3' && [ "$(field '["launcher"]["picker"]')" = 3 ] &&
        [ "$(field '["launcher"]["folder"]')" = null ] && echo 1 || echo 0)"
 picked=$(cells)
-check "offering the twenty-four apps slots 1 and 2 do not hold, never System (Settings' page, DS §47)" \
-    "$([ "$(echo "$picked" | wc -w)" = 24 ] &&
+# Every registered app but System and the two the other slots hold.
+offered=$(( $(field '["launcher"]["apps"]') - 3 ))
+check "offering the $offered apps slots 1 and 2 do not hold, never System (Settings' page, DS §47)" \
+    "$([ "$(echo "$picked" | wc -w)" = "$offered" ] && [ "$offered" -ge 24 ] &&
        case " $picked " in *" vision "*|*" zabbix "*|*" system "*) false ;; *) true ;; esac &&
        case " $picked " in *" calculator "*) true ;; *) false ;; esac && echo 1 || echo 0)"
 shot "$OUT/p-picker.png"
@@ -150,11 +153,11 @@ stop_shell
 # ---- 3. kept ---------------------------------------------------------------------------
 start_shell --rotation portrait --no-lock
 check "a shell restart has the same three" "$([ "$(favs)" = "vision zabbix clock" ] && echo 1 || echo 0)"
-check "still the first row" "$(first_row)"
+check "still the wall's last row" "$(first_row)"
 stop_shell
 start_shell --rotation landscape --no-lock
 check "landscape: the same three" "$([ "$(favs)" = "vision zabbix clock" ] && echo 1 || echo 0)"
-check "landscape: the first three places, at the head of the first line" "$(first_row)"
+check "landscape: the three favorites, the row under the folders" "$(first_row)"
 check "landscape: the rest as in portrait" \
     "$([ "$(field '["launcher"]["home_cells"]')" = 7 ] && [ "$(field '["launcher"]["folder_cells"]')" = 3 ] &&
        echo 1 || echo 0)"

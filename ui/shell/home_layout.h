@@ -1,26 +1,34 @@
 /*
- * The DOORS launcher's geometry (DS §31.3), as a pure function of the
- * content area and the group sizes. No LVGL, so the host suite can hold the
- * layout to its rules in every orientation and for app sets that do not
- * exist yet.
+ * The DOORS launcher's geometry (DS §69, Launcher 2.0), as a pure function
+ * of the content area and the group sizes. No LVGL, so the host suite can
+ * hold the layout to its rules in every orientation and for app sets that
+ * do not exist yet.
  *
- * The launcher is a header (the time and the date) above one glass panel
- * per group, each holding its apps' portal icons, and a footer with the two
- * shell actions (Lock, Controls).
+ * The launcher is a wall of door tiles (tile.h): every place is a picture
+ * 220 px tall - a door 168 px wide, or a hero 258 px wide for the group
+ * that leads the page (the essentials). The tiles are never scaled; the two
+ * orientations arrange the same tiles differently:
  *
- *   portrait   panels stacked, four cells across, a group wraps to more
- *              rows when it holds more than four apps
- *   landscape  panels side by side in one row, each exactly as wide as its
- *              apps, the row centred; when the row would squeeze a cell
- *              below HOME_CELL_MIN_W the panels wrap onto more lines instead
+ *   portrait   the time and the date at the top left; the heroes two
+ *              across; then each other group under its caption, three doors
+ *              across; Lock and Controls at the foot
+ *   landscape  one header row - the time, the date, Lock and Controls -
+ *              and under it the heroes two across at the left and the other
+ *              groups three across at the right, row for row, the whole
+ *              centred; no captions: there is no line for them
+ *
+ * The groups are drawn in `order` (home_layout_groups: the essentials, the
+ * folders, MORE, then the favorites nearest the thumb), which is not the
+ * order of the cells: cells 0 .. HOME_FAVORITES-1 stay the favorites, as
+ * everything that names a cell by number expects.
  *
  * Nothing is shortened to fit: when the whole does not fit the content area
  * the layout grows past it (content_h > height) and the launcher scrolls.
  * With today's ten places (three favorites, four apps, three folders, DS
- * §47) neither orientation scrolls and landscape keeps one row.
+ * §47) neither orientation scrolls on the panel.
  *
- * A folder (an app group, "the folders" below) is one cell on this page
- * that stands for several apps; opening it shows a page of its own, laid
+ * A folder (an app group, "the folders" below) is one tile on this page
+ * that stands for several apps; opening it shows a wall of its own, laid
  * out by home_folder_layout_compute().
  *
  * Copyright (c) 2026 PocketOS authors.
@@ -35,17 +43,20 @@
 #define HOME_MAX_GROUPS 8
 #define HOME_MAX_APPS 48
 
-#define HOME_ICON 96            /* the portal icon's canvas (tools/design/gen_doors_ui.py) */
-#define HOME_CELL_H 128         /* icon, 4 px, a 28 px label line */
-#define HOME_CELL_W_PORTRAIT 124
-#define HOME_CELL_MIN_W 84      /* below this a landscape row wraps */
-#define HOME_CELL_WRAP_W 104    /* cell width once it has wrapped */
-#define HOME_PORTRAIT_COLUMNS 4
-#define HOME_PANEL_HEAD 40      /* the group's name, then a rule */
-#define HOME_PANEL_PAD 8        /* inside a panel, left, right and between rows */
-#define HOME_PANEL_BOTTOM 10
-#define HOME_PANEL_GAP 14
+#define HOME_TILE_W 168         /* a door (tile.h TILE_W; home.c asserts the two agree) */
+#define HOME_TILE_H 220
+#define HOME_HERO_W 258         /* a hero: (3 doors and their gaps - one gap) / 2 */
+#define HOME_GAP 12             /* between tiles */
+#define HOME_TILE_COLUMNS 3     /* doors across a wall on the panel in portrait */
+#define HOME_HERO_COLUMNS 2
+#define HOME_WALL_W (HOME_TILE_COLUMNS * HOME_TILE_W + (HOME_TILE_COLUMNS - 1) * HOME_GAP) /* 528 */
+#define HOME_MARGIN 20          /* the wall's side margin on the 568 px panel */
+#define HOME_CAPTION_H 26       /* a group's caption line */
+#define HOME_GROUP_GAP 14       /* between a group and the next caption */
 #define HOME_BUTTON_H 64        /* POCKETUI_TOUCH_MIN */
+#define HOME_BUTTON_H_COMPACT 64 /* in the landscape header row: the same target */
+#define HOME_BUTTON_W_COMPACT 150
+#define HOME_HEADER_H_COMPACT 72 /* the landscape header row */
 
 struct home_rect {
     int32_t x;
@@ -63,31 +74,42 @@ struct home_layout_in {
     int32_t inset_left;
     int32_t inset_right;
     int32_t inset_bottom;
+    /* The side of the square the panel's top-left corner may cut (DS §21.1:
+     * 30 px in portrait, 50 in landscape). The time and the date start to
+     * its right when the wall's margin would put them inside it: on unit A
+     * the corner cut text 20 px from the edge. Taken as 30 px at least, so a
+     * rectangular panel (0) lays out as the T-Display's does. */
+    int32_t inset_top;
     /* The status cluster's widest box, in content coordinates (DS §36): the
-     * header band narrows, symmetrically so the time stays centred, until
-     * it is clear of it; the date below it is lower than the cluster and
-     * keeps the whole row. w == 0: no cluster. */
+     * time, the date's row in landscape, and the landscape buttons keep to
+     * its left. w == 0: no cluster. */
     struct home_rect keepout;
     uint8_t ngroups;
-    uint8_t count[HOME_MAX_GROUPS]; /* apps in each group, in order; 0 = group absent */
+    uint8_t count[HOME_MAX_GROUPS]; /* places in each group, in cell order; 0 = group absent */
+    /* The group drawn as heroes, counted from 1; 0: none. */
+    uint8_t hero;
+    /* The order the groups are drawn in, nearest the top first: norder
+     * group indices. norder == 0: cell order. */
+    uint8_t norder;
+    uint8_t order[HOME_MAX_GROUPS];
 };
 
 struct home_layout {
     struct home_rect header;                 /* the time, clear of the status cluster */
-    struct home_rect date;                   /* the date under it, across the whole row */
-    struct home_rect panel[HOME_MAX_GROUPS];
-    struct home_rect cell[HOME_MAX_APPS];    /* every app, group by group, in content coordinates */
+    struct home_rect date;                   /* the date: under it in portrait, beside it in landscape */
+    struct home_rect caption[HOME_MAX_GROUPS]; /* a group's caption line; w == 0: it has none here */
+    struct home_rect panel[HOME_MAX_GROUPS]; /* the box of a group's tiles; w == 0: group absent */
+    struct home_rect cell[HOME_MAX_APPS];    /* every place, group by group in cell order, in content coordinates */
     struct home_rect lock_button;
     struct home_rect controls_button;
-    int32_t cell_w;                          /* the landscape row's cell width (portrait: the fixed one) */
-    bool small_labels;                       /* cells too narrow for the 20 px label font */
-    bool wrapped;                            /* landscape panels did not fit one row */
+    bool compact;                            /* the one-row header (landscape) */
+    int32_t cell_w;                          /* a door's width */
     int32_t content_h;                       /* > height: the launcher scrolls */
     uint16_t napps;
 };
 
 /* 0, or -1 when the input cannot be laid out (too many groups or apps, or
- * an area too small for one cell). */
+ * an area too small for one tile). */
 int home_layout_compute(const struct home_layout_in *in, struct home_layout *out);
 
 /* ---- the groups (DS §31.2) ------------------------------------------------ *
@@ -140,8 +162,8 @@ enum home_hue {
  *
  * APPS, UTILITIES and GAMES exist, their cells in that order in FOLDERS
  * (DS §47). Another folder is one more enum value, one more row in the
- * folder table (home_layout.c), a portal icon for its cell
- * (tools/design/gen_doors_ui.py) and its apps' `folder` set - nothing in
+ * folder table (home_layout.c), a door tile for it
+ * (tools/design/gen_launcher_art.py) and its apps' `folder` set - nothing in
  * the launcher itself changes.
  */
 enum home_folder {
@@ -153,9 +175,9 @@ enum home_folder {
 };
 
 struct home_folder_def {
-    const char *id;        /* stable: its art is icon-<id>, and shell.folder and shell.info name it */
-    const char *name;      /* the cell's label and the folder page's title */
-    enum home_hue hue;     /* the colour of its cell's focus mark and its portal icon */
+    const char *id;        /* stable: its art is tile-<id>, and shell.folder and shell.info name it */
+    const char *name;      /* the tile's name and the folder wall's title */
+    enum home_hue hue;     /* its family colour: Neon's rim round its tile */
 };
 
 struct home_entry {
@@ -236,21 +258,25 @@ int home_favorite_check(const char *const *ids, int n, const char *const stored[
  * app (HOME_GROUP_NONE: System). Returns how many. */
 int home_favorite_candidates(const char *const *ids, int n, const char *const stored[HOME_FAVORITES], int slot,
                              uint8_t order[HOME_MAX_APPS]);
-/* The launcher page's groups for home_layout_compute: the favorites' panel
- * first (HOME_FAVORITES cells, so they are cells 0 .. HOME_FAVORITES-1 and
- * panel 0), then count[g] for each group g as panel g + 1. */
+/* The launcher page's groups for home_layout_compute: the favorites first
+ * (HOME_FAVORITES cells, so they are cells 0 .. HOME_FAVORITES-1 and group
+ * 0), then count[g] for each group g as group g + 1; the essentials as the
+ * heroes; drawn essentials, folders, MORE, favorites. */
 void home_layout_groups(struct home_layout_in *in, const uint8_t count[HOME_GROUP_COUNT]);
 
-/* ---- a folder's page ------------------------------------------------------- *
+/* ---- a folder's wall -------------------------------------------------------- *
  *
  * A way back and the folder's name at the top, clear of the status cluster,
- * then one glass panel holding the apps' cells, like a group's on the
- * launcher: four across in portrait; in landscape as many as fit a row,
- * the panel as wide as its cells and centred. A folder with more apps than
- * fit the screen grows past it and the page scrolls, as the launcher does.
+ * a line that counts what is on the wall, then the apps' doors: three
+ * across in portrait; in landscape up to six across, in rows as even as the
+ * count allows (nine are five and four, not six and three), the wall
+ * centred. A folder with more apps than fit the screen grows past it and
+ * the page scrolls, as the launcher does. The favorites' picker is the same
+ * wall.
  */
 #define HOME_BACK_W 72          /* the back slab, as the app header's (DS §7) */
 #define HOME_BACK_H 56
+#define HOME_FOLDER_COLUMNS_MAX 6
 
 struct home_folder_layout_in {
     int32_t width;
@@ -264,18 +290,17 @@ struct home_folder_layout_in {
 struct home_folder_layout {
     struct home_rect back;
     struct home_rect title;
-    struct home_rect panel;
+    struct home_rect meta;    /* the count line: under the header row in portrait, in it in landscape */
+    struct home_rect panel;   /* the box of the doors */
     struct home_rect cell[HOME_MAX_APPS];
     int cols;
     int32_t cell_w;
-    bool small_labels;
     int32_t content_h; /* > height: the page scrolls */
     uint16_t napps;
 };
 
 /* 0, or -1 when the input cannot be laid out (too many apps, or an area too
- * small for one cell). An empty folder lays out as a panel one row tall,
- * for a line that says so. */
+ * small for one tile). An empty folder lays out as a wall one row tall. */
 int home_folder_layout_compute(const struct home_folder_layout_in *in, struct home_folder_layout *out);
 
 #endif

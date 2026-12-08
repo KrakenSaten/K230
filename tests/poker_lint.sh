@@ -23,9 +23,10 @@ grep -q 'bj_draw_face' apps/poker/ui/poker_table.c
 grep -q 'cg_scene_build' apps/poker/poker_app.c
 grep -q '&app_poker' ui/shell/shell.c
 grep -qE '"poker".*HOME_FOLDER_GAMES' ui/shell/home_layout.c
-# Its own launcher icon: the mask on the tile and the portal art the shell loads.
+# Its own launcher icon: the mask (the tile's fallback) and the door tile's
+# picture the shell loads (DS §69).
 grep -q 'icon_mask = &pos_app_icon_poker,' apps/poker/poker_app.c
 grep -q 'pos_app_icon_poker = {' ui/pocketui/pos_app_icons.c
-grep -q '  ui/assets/doors/icon-poker.bin  ' ui/assets/doors/MANIFEST.txt
-test -s ui/assets/doors/icon-poker.bin
+grep -q '  ui/assets/doors/tile-poker.bin  ' ui/assets/doors/MANIFEST.txt
+test -s ui/assets/doors/tile-poker.bin
 echo 'poker_lint: layering, reuse, lifecycle, launcher and icon checks passed'

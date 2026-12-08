@@ -17,8 +17,15 @@
  *   - thirty-three games (thirty more rows through home_layout.c's test
  *     seam): the folder's page scrolls and the keys bring the focus into
  *     view;
- *   - landscape: one row of ten cells, the folders opened again as a
- *     rotation restart does;
+ *   - landscape: the heroes at the left, the folders' and the favorites'
+ *     rows at the right, the folders opened again as a rotation restart
+ *     does;
+ *   - the door tiles (tile.h, DS §69): every place is a 168 x 220 door or a
+ *     258 x 220 hero and the whole of it is the touch target, the gap
+ *     between two is nobody's; exactly the pictures on the screen are held;
+ *     a picture that is missing, damaged or the wrong size is a drawn tile
+ *     that still opens its app; a theme or a display-mode change redraws
+ *     the wall in place, with no object made or lost and no art read;
  *   - favorites kept from before the apps moved into folders, and one
  *     holding System: each still opens its app directly;
  *   - favorites: a tap on an empty slot or a long press opens the picker,
@@ -51,6 +58,9 @@
 #include "home_layout.h"
 #include "pocketui.h"
 #include "pos_input.h"
+#include "pos_styles.h"
+#include "pos_theme.h"
+#include "tile.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -376,11 +386,44 @@ static int tap_back(void)
     return 1;
 }
 
+/* A wall longer than the screen (the picker, a large folder): drag it up
+ * with the finger, as a hand would, until id's door is whole on the screen. */
+static int bring_up(const char *id)
+{
+    int32_t h = lv_display_get_vertical_resolution(disp);
+    int32_t w = lv_display_get_horizontal_resolution(disp);
+    lv_area_t a;
+    int tries;
+    int k;
+
+    for (tries = 0; tries < 30; tries++) {
+        if (!home_cell_area(id, &a)) {
+            return 0;
+        }
+        if (a.y2 < h - 8) {
+            return 1;
+        }
+        /* From the gap between two columns, so no door is pressed. */
+        finger_point.x = w / 2 + (TILE_W + TILE_GAP) / 2;
+        finger_point.y = h - 60;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(30);
+        for (k = 0; k < 12; k++) {
+            finger_point.y -= 20;
+            pump(10);
+        }
+        pump(60); /* still: no throw when it lifts */
+        lift();
+        pump(200);
+    }
+    return 0;
+}
+
 static int tap_app(const char *id)
 {
     lv_area_t a;
 
-    if (!home_cell_area(id, &a)) {
+    if (!bring_up(id) || !home_cell_area(id, &a)) {
         return 0;
     }
     tap_area(&a);
@@ -426,13 +469,22 @@ static void test_today(void)
               hi.favorites == 3 && hi.favorites_set == 0);
     check("today: Terminal, RIFT, Browser and Settings are on the launcher's page",
           on_page("terminal") && on_page("rift") && on_page("browser") && on_page("settings"));
-    check("today: in that order, on one row, under the favorites",
-          home_cell_area("terminal", &t) && home_cell_area("settings", &a) && home_favorite_area(0, &f) &&
-              t.y1 == a.y1 && t.x2 < a.x1 && f.y2 < t.y1);
-    check("today: the Apps, Utilities and Games cells, in that order, on the row under them",
+    {
+        lv_area_t r;
+        lv_area_t b;
+
+        check("today: in that order, two to a row, at the top of the wall",
+              home_cell_area("terminal", &t) && home_cell_area("rift", &r) && home_cell_area("browser", &b) &&
+                  home_cell_area("settings", &a) && home_favorite_area(0, &f) && t.y1 == r.y1 && t.x2 < r.x1 &&
+                  b.y1 == a.y1 && b.x2 < a.x1 && b.y1 > t.y2 && b.x1 == t.x1 && t.y1 < f.y1);
+        check("today: each a hero, 258 x 220", lv_area_get_width(&t) == TILE_HERO_W && lv_area_get_height(&t) == TILE_H &&
+                                                   lv_area_get_width(&a) == TILE_HERO_W);
+        t = a; /* the heroes' last row */
+    }
+    check("today: the Apps, Utilities and Games doors, in that order, on the row under them",
           home_folder_area("apps", &f) && home_folder_area("games", &a) && f.y1 == a.y1 && f.x2 < a.x1 &&
-              f.y1 > t.y2 && lv_area_get_width(&f) >= 64 && home_folder_area("utilities", &t) && t.x1 > f.x2 &&
-              t.x2 < a.x1);
+              f.y1 > t.y2 && lv_area_get_width(&f) == TILE_W && lv_area_get_height(&f) == TILE_H &&
+              home_folder_area("utilities", &t) && t.x1 > f.x2 && t.x2 < a.x1);
     ok = !on_page("system");
     for (k = 0; k < (int)(sizeof(apps_folder) / sizeof(apps_folder[0])); k++) {
         ok = ok && !on_page(apps_folder[k]);
@@ -448,9 +500,9 @@ static void test_today(void)
           home_folder_size("apps") == 8 && home_folder_size("utilities") == 7 && home_folder_size("games") == 6 &&
               home_folder_size("nope") == -1);
     check("today: the launcher has the keys", pos_input_focused() != NULL);
-    check("today: three empty favorites, above Terminal", home_favorite_area(0, &f) && home_cell_area("terminal", &a) &&
-                                                              f.y2 < a.y1 && fav_is(0, NULL) && fav_is(1, NULL) &&
-                                                              fav_is(2, NULL) && !home_favorite_stored(0));
+    check("today: three empty favorites, the last row, under the folders",
+          home_favorite_area(0, &f) && home_folder_area("apps", &a) && f.y1 > a.y2 && lv_area_get_width(&f) == TILE_W &&
+              fav_is(0, NULL) && fav_is(1, NULL) && fav_is(2, NULL) && !home_favorite_stored(0));
 
     /* A finger. */
     check("a tap on Games", tap_folder());
@@ -492,9 +544,11 @@ static void test_today(void)
 
         home_cell_area("deskbuddy", &first);
         home_cell_area("zabbix", &last);
-        check("in their order: DeskBuddy first, Zabbix last, four to a row in two rows",
-              first.y1 < last.y1 && home_cell_area("radio", &a) && a.y1 == first.y1 && a.x1 > first.x1 &&
-                  home_cell_area("video", &a) && a.y1 == last.y1 && a.x1 == first.x1);
+        check("in their order: DeskBuddy first, Zabbix last, three to a row in three rows",
+              first.y1 < last.y1 && home_cell_area("photo", &a) && a.y1 == first.y1 && a.x1 > first.x1 &&
+                  home_cell_area("radio", &a) && a.y1 > first.y1 && a.x1 == first.x1 && a.y1 < last.y1 &&
+                  home_cell_area("wave", &a) && a.y1 == last.y1 && a.x1 == first.x1 &&
+                  lv_area_get_width(&first) == TILE_W && lv_area_get_height(&first) == TILE_H);
     }
     check("an app opens from it", tap_app("photo") && opens == 3 && strcmp(opened->id, "photo") == 0);
     tap_back();
@@ -507,8 +561,11 @@ static void test_today(void)
     key(LV_KEY_RIGHT);
     check("Right, Right: Utilities, then Games", focus_is("games"));
     key(LV_KEY_RIGHT);
+    check("Right at the row's end runs on to the row under it: the first favorite", focus_is("favorite-1"));
     key(LV_KEY_DOWN);
-    check("Right and Down at the last cell of the last row stay", focus_is("games"));
+    check("Down at the last row stays", focus_is("favorite-1"));
+    key(LV_KEY_LEFT);
+    check("Left at a row's start runs back to the row above: Games", focus_is("games"));
     key(LV_KEY_ENTER);
     check("Enter on Games opens it", home_folder_current() != NULL);
     check("with the focus on its first game", focus_is("fleet") && shown());
@@ -520,7 +577,8 @@ static void test_today(void)
     }
     check("Right walks the games in order and stops at the last, 2048", focus_is("2048"));
     key(LV_KEY_UP);
-    check("Up: the row above, nearest in x - Radar", focus_is("radar"));
+    check("Up: the door above it - Timber", focus_is("timber"));
+    key(LV_KEY_LEFT);
     key(LV_KEY_ENTER);
     check("Enter opens the focused game", opens == 4 && opened && strcmp(opened->id, "radar") == 0);
     key(LV_KEY_ESC);
@@ -529,25 +587,39 @@ static void test_today(void)
     key(LV_KEY_BACKSPACE);
     check("and so does Backspace", home_folder_current() == NULL && focus_is("games"));
     key(LV_KEY_UP);
-    check("Up from Games: the row above, nearest in x - Browser", focus_is("browser"));
+    check("Up from Games: the hero over it - Settings", focus_is("settings"));
     key(LV_KEY_DOWN);
-    check("Down: Games again", focus_is("games"));
+    check("Down: Games again, the door most under it", focus_is("games"));
+    key(LV_KEY_LEFT);
+    key(LV_KEY_LEFT);
+    key(LV_KEY_UP);
+    check("Up from Apps: Browser; a hero spans two doors", focus_is("browser"));
+    key(LV_KEY_DOWN);
+    check("Down from Browser: Apps, under its left edge", focus_is("apps"));
+    key(LV_KEY_RIGHT);
+    key(LV_KEY_UP);
+    check("Up from Utilities, between two heroes: the nearer edge - Settings", focus_is("settings"));
     for (k = 0; k < 12; k++) {
         key(LV_KEY_UP);
     }
-    check("Up and Up stop at the top row, the favorite nearest in x", focus_is("favorite-3"));
+    check("Up and Up stop at the top row", focus_is("rift"));
     key(LV_KEY_LEFT);
     key(LV_KEY_LEFT);
     key(LV_KEY_LEFT);
-    check("Left at the first cell stays", focus_is("favorite-1"));
+    check("Left at the first cell stays", focus_is("terminal"));
     key(LV_KEY_RIGHT);
     key(LV_KEY_RIGHT);
-    check("Right: the favorites in order", focus_is("favorite-3"));
-    key(LV_KEY_RIGHT);
-    check("then Terminal, the first app", focus_is("terminal"));
+    check("Right: RIFT, then on to Browser on the next row", focus_is("browser"));
+    for (k = 0; k < 6; k++) {
+        key(LV_KEY_DOWN);
+    }
+    check("Down, Down: Apps, then the favorite under it, and there it stops", focus_is("favorite-1"));
     key(LV_KEY_ESC);
-    check("Esc at the launcher's page does nothing", home_folder_current() == NULL && focus_is("terminal") &&
+    check("Esc at the launcher's page does nothing", home_folder_current() == NULL && focus_is("favorite-1") &&
                                                          opens == 4);
+    key(LV_KEY_UP);
+    key(LV_KEY_UP);
+    key(LV_KEY_UP);
     key(LV_KEY_ENTER);
     check("Enter on an app opens it", opens == 5 && opened && strcmp(opened->id, "terminal") == 0);
     check("nothing asked for Lock or Controls", locks == 0 && controls == 0);
@@ -607,7 +679,8 @@ static void test_rounds(void)
     check("with exactly the objects it started with", objects(lv_screen_active()) == before_objects);
     check("and exactly the art", art_bytes_held() == before_art);
     home_folder_open("games");
-    check("opening holds the folder's icons", art_bytes_held() > before_art);
+    check("opening holds the folder's six pictures, and only those",
+          art_bytes_held() == before_art + 6 * (size_t)(TILE_W * TILE_H * 2));
     home_folder_open("games");
     check("opening the open folder again changes nothing", home_folder_current() != NULL);
     home_folder_close();
@@ -731,22 +804,40 @@ static void test_landscape(void)
     build(make_registry(NULL, 0), true);
     check("landscape: the Games cell", home_folder_area("games", &a));
     {
-        /* DS §47: the favorites, the four apps and the three folders fit one
-         * row, left to right, and the launcher does not scroll. */
+        /* DS §69.2: the four heroes two across at the left; beside them the
+         * folders' row over the favorites' row; nothing scrolls. */
         struct home_info hi;
         lv_area_t f;
         lv_area_t t;
+        lv_area_t r;
+        lv_area_t b;
         lv_area_t s;
         lv_area_t p;
 
         home_info(&hi);
-        home_favorite_area(2, &f);
+        home_favorite_area(0, &f);
         home_cell_area("terminal", &t);
+        home_cell_area("rift", &r);
+        home_cell_area("browser", &b);
         home_cell_area("settings", &s);
         home_folder_area("apps", &p);
-        check("landscape: ten cells on one row - favorites, Terminal .. Settings, Apps .. Games",
-              f.y1 == t.y1 && t.y1 == s.y1 && s.y1 == p.y1 && p.y1 == a.y1 && f.x2 < t.x1 && t.x2 < s.x1 &&
-                  s.x2 < p.x1 && p.x2 < a.x1 && a.x2 < PANEL_H && !hi.wrapped && !hi.scrolls);
+        check("landscape: the heroes two across at the left, the folders' row beside them, the favorites' under it",
+              t.y1 == r.y1 && t.x2 < r.x1 && b.y1 == s.y1 && b.y1 > t.y2 && b.x1 == t.x1 && p.y1 == t.y1 &&
+                  p.x1 > r.x2 && a.y1 == p.y1 && a.x1 > p.x2 && f.y1 == b.y1 && f.x1 == p.x1 && a.x2 < PANEL_H &&
+                  s.y2 < PANEL_W && !hi.wrapped && !hi.scrolls);
+        check("landscape: the same tiles as portrait - 258 x 220 heroes, 168 x 220 doors",
+              lv_area_get_width(&t) == TILE_HERO_W && lv_area_get_height(&t) == TILE_H &&
+                  lv_area_get_width(&p) == TILE_W && lv_area_get_height(&f) == TILE_H);
+        key(LV_KEY_DOWN);
+        check("landscape: the first key shows the focus on Terminal, where the wall is read from", focus_is("terminal"));
+        key(LV_KEY_RIGHT);
+        key(LV_KEY_RIGHT);
+        check("landscape: Right crosses from the heroes to the folders - RIFT, Apps", focus_is("apps"));
+        key(LV_KEY_DOWN);
+        check("landscape: Down from Apps is the first favorite", focus_is("favorite-1"));
+        key(LV_KEY_LEFT);
+        check("landscape: Left from it is Settings, the hero beside it", focus_is("settings"));
+        home_folder_area("games", &a);
     }
     /* What a rotation restart does: the shell comes back and opens the
      * folder that was open (shell.c, DOORS_LAUNCHER_FOLDER). */
@@ -763,15 +854,17 @@ static void test_landscape(void)
     key(LV_KEY_RIGHT);
     key(LV_KEY_RIGHT);
     key(LV_KEY_RIGHT);
-    check("landscape: the keys walk the row, the first key showing where the focus is", focus_is("timber"));
+    check("landscape: the keys walk the row - Radar, Timber, Solitaire", focus_is("solitaire"));
     tap_back();
     check("landscape: back on the launcher's page", home_folder_current() == NULL && home_folder_area("games", &a));
-    check("landscape: Utilities opens, its seven tools on one row",
-          home_folder_open("utilities") && home_cell_area("clock", &a) && home_cell_area("camera", &b) &&
-              a.y1 == b.y1 && a.x2 < b.x1 && b.x2 < PANEL_H);
-    check("landscape: Apps opens, its eight apps on one row",
-          home_folder_open("apps") && home_cell_area("deskbuddy", &a) && home_cell_area("zabbix", &b) &&
-              a.y1 == b.y1 && a.x2 < b.x1 && b.x2 < PANEL_H);
+    check("landscape: Utilities opens, its seven tools four and three, on one screen",
+          home_folder_open("utilities") && home_cell_area("clock", &a) && home_cell_area("notes", &b) &&
+              home_cell_area("files", &c) && a.y1 == b.y1 && a.x2 < b.x1 && c.y1 > a.y2 && c.x1 == a.x1 &&
+              home_cell_area("camera", &b) && b.y1 == c.y1 && b.y2 < PANEL_W);
+    check("landscape: Apps opens, its eight apps four and four",
+          home_folder_open("apps") && home_cell_area("deskbuddy", &a) && home_cell_area("radio", &b) &&
+              home_cell_area("video", &c) && a.y1 == b.y1 && a.x2 < b.x1 && c.y1 > a.y2 && c.x1 == a.x1 &&
+              home_cell_area("zabbix", &b) && b.y1 == c.y1 && b.x2 < PANEL_H && b.y2 < PANEL_W);
     check("landscape: and Games, its six", home_folder_open("games") && home_cell_area("fleet", &a) &&
                                                home_cell_area("2048", &b) && a.y1 == b.y1 && b.x2 < PANEL_H);
     home_folder_close();
@@ -864,8 +957,9 @@ static void test_favorites(void)
     check("gives the slot RIFT and closes the picker, opening nothing",
           fav_is(0, "rift") && home_favorite_picking() < 0 && opens == 0 && on_page("terminal"));
     check("and keeps it", saves == 1 && strcmp(kept[0], "rift") == 0);
-    check("RIFT keeps its own cell too", on_page("rift") && home_favorite_area(0, &a) && home_cell_area("rift", &b) &&
-                                             a.y1 < b.y1);
+    check("RIFT keeps its own cell too: the hero at the top, the favorite a door in the last row",
+          on_page("rift") && home_favorite_area(0, &a) && home_cell_area("rift", &b) && a.y1 > b.y2 &&
+              lv_area_get_width(&a) == TILE_W && lv_area_get_width(&b) == TILE_HERO_W);
     home_info(&hi);
     check("shell.info's count: one set", hi.favorites_set == 1 && hi.icons_art == 7);
     check("a tap on the slot opens RIFT", tap_fav(0) && opens == 1 && opened && strcmp(opened->id, "rift") == 0);
@@ -935,10 +1029,12 @@ static void test_favorites(void)
     check("E on a set slot opens its picker", home_favorite_picking() == 1 && focus_is("clock"));
     key(LV_KEY_BACKSPACE);
     check("Backspace leaves it", home_favorite_picking() < 0 && fav_is(1, "clock"));
-    key(LV_KEY_RIGHT);
-    key(LV_KEY_RIGHT);
+    key(LV_KEY_UP);
     key('e');
-    check("E on an app's cell does nothing", focus_is("terminal") && home_favorite_picking() < 0);
+    check("E on a folder's cell does nothing", focus_is("utilities") && home_favorite_picking() < 0);
+    key(LV_KEY_UP);
+    key('e');
+    check("nor on an app's", focus_is("settings") && home_favorite_picking() < 0);
     home_folder_open("games");
     key('e');
     check("nor in a folder", home_favorite_picking() < 0 && home_folder_current() != NULL);
@@ -951,7 +1047,7 @@ static void test_favorites(void)
      * be - where the drag does scroll it. */
     teardown();
     use_display(false);
-    lv_obj_set_height(content, 700);
+    lv_obj_set_height(content, 1100); /* the favorites' row still on it, the buttons under the edge */
     home_create(content, registry, make_registry(NULL, 0), false, NULL, &actions);
     home_keys_attach();
     pump(60);
@@ -981,9 +1077,9 @@ static void test_favorites(void)
 
         home_cell_area("rift", &r);
         home_cell_area("settings", &s);
-        check("landscape: the three slots lead the one line, left to right",
-              a.y1 == b.y1 && a.x2 < b.x1 && b.x2 < r.x1 && r.y1 == a.y1 && s.y1 == a.y1 && s.x1 > r.x2 &&
-                  lv_area_get_width(&a) >= 64);
+        check("landscape: the three slots are the row beside the second row of heroes, left to right",
+              a.y1 == b.y1 && a.x2 < b.x1 && a.x1 > s.x2 && s.y1 == a.y1 && r.y2 < a.y1 && s.x1 == r.x1 &&
+                  lv_area_get_width(&a) == TILE_W && b.x2 < PANEL_H && b.y2 < PANEL_W);
     }
     check("landscape: a long press opens the picker, whose release chooses nothing",
           hold_fav(2, 600) && home_favorite_picking() == 2 && fav_is(2, NULL));
@@ -1296,10 +1392,13 @@ static void test_hub(void)
             check("hub: (a copy of the art, one poster short)", system(cmd) == 0);
             setenv("POCKETOS_ART_DIR", dir, 1);
             build(make_hub_registry(NULL), false);
+            before_art = art_bytes_held();
             check("hub: with a poster missing Games is the folder page, all nine in it",
                   tap_folder() && !home_hub_showing() && home_folder_current() && nine_on_page() == 9);
-            check("hub: holding only the page's icons, none of the wall's art", art_bytes_held() < 1000000);
+            check("hub: holding only the page's nine doors, none of the wall's art",
+                  art_bytes_held() == before_art + 9 * (size_t)(TILE_W * TILE_H * 2));
             check("hub: and a game opens from it", tap_app("poker") && opened_is("poker"));
+            check("hub: the last of the nine too", tap_app("2048") && opened_is("2048"));
             teardown();
             build(make_hub_registry(NULL), true);
             check("hub: landscape still has its wall (its ten posters are there)",
@@ -1313,6 +1412,287 @@ static void test_hub(void)
         }
     }
     check("hub: nothing is held at the end", art_bytes_held() == 0);
+}
+
+/* ---- the door tiles (tile.h, DS §69) ----------------------------------------- */
+
+#define TILE_BYTES ((size_t)(TILE_W * TILE_H * 2))
+#define HERO_BYTES ((size_t)(TILE_HERO_W * TILE_H * 2))
+
+static int tap_at(int32_t x, int32_t y)
+{
+    lv_area_t a = { x, y, x, y };
+    int before = opens;
+
+    tap_area(&a);
+    return opens - before;
+}
+
+static void test_tiles(void)
+{
+    static const char *const heroes[] = { "terminal", "rift", "browser", "settings" };
+    struct home_info hi;
+    lv_area_t a;
+    lv_area_t b;
+    char why[96];
+    int before_objects;
+    size_t before_art;
+    unsigned before_loads;
+    int o;
+    int k;
+
+    for (o = 0; o < 2; o++) {
+        const char *where = o ? "landscape" : "portrait";
+        char what[160];
+        int ok = 1;
+
+        forget_favorites();
+        snprintf(kept[0], sizeof(kept[0]), "%s", "terminal");
+        build(make_registry(NULL, 0), o == 1);
+        home_info(&hi);
+        for (k = 0; k < 4; k++) {
+            ok = ok && home_cell_area(heroes[k], &a) && lv_area_get_width(&a) == TILE_HERO_W &&
+                 lv_area_get_height(&a) == TILE_H;
+        }
+        snprintf(what, sizeof(what), "tiles, %s: the four essentials are heroes, 258 x 220", where);
+        check(what, ok);
+        ok = home_folder_area("apps", &a) && lv_area_get_width(&a) == TILE_W && lv_area_get_height(&a) == TILE_H;
+        for (k = 0; k < HOME_FAVORITES; k++) {
+            ok = ok && home_favorite_area(k, &a) && lv_area_get_width(&a) == TILE_W && lv_area_get_height(&a) == TILE_H;
+        }
+        snprintf(what, sizeof(what), "tiles, %s: the folders and the favorites are doors, 168 x 220", where);
+        check(what, ok);
+        snprintf(what, sizeof(what), "tiles, %s: every place has its picture, none is drawn", where);
+        check(what, hi.icons_art == 7 && hi.icons_fallback == 0 && hi.cell_w == TILE_W && !hi.scrolls);
+        /* Four heroes, three folders, the favorite's Terminal as a door and
+         * two empty slots: exactly these are in memory. */
+        snprintf(what, sizeof(what), "tiles, %s: the wall holds its ten pictures and nothing else (%u bytes)", where,
+                 (unsigned)art_bytes_held());
+        check(what, art_bytes_held() == 4 * HERO_BYTES + 6 * TILE_BYTES);
+        snprintf(what, sizeof(what), "tiles, %s: an essential kept as a favorite is a door there, a hero in its place",
+                 where);
+        check(what, fav_is(0, "terminal") && home_favorite_area(0, &a) && home_cell_area("terminal", &b) &&
+                        lv_area_get_width(&a) == TILE_W && lv_area_get_width(&b) == TILE_HERO_W);
+
+        /* The whole tile is the target; the gap between two is not. */
+        home_cell_area("rift", &a);
+        opens = 0;
+        snprintf(what, sizeof(what), "tiles, %s: a hero opens from each of its corners", where);
+        check(what, tap_at(a.x1 + 3, a.y1 + 3) == 1 && tap_at(a.x2 - 3, a.y1 + 3) == 1 && tap_at(a.x1 + 3, a.y2 - 3) == 1 &&
+                        tap_at(a.x2 - 3, a.y2 - 3) == 1 && opened && strcmp(opened->id, "rift") == 0);
+        home_cell_area("terminal", &b);
+        snprintf(what, sizeof(what), "tiles, %s: the %d px between two tiles opens neither", where, TILE_GAP);
+        check(what, a.x1 - b.x2 - 1 == TILE_GAP && tap_at(b.x2 + 1 + TILE_GAP / 2, a.y1 + 40) == 0 &&
+                        tap_at(a.x1 + 40, a.y2 + 1 + TILE_GAP / 2) == 0 && home_folder_current() == NULL);
+        /* The frame is drawn for the focused or pressed state: a tile that
+         * was tapped must be in neither once the finger is up (its app
+         * closes onto this page), and the keys' tile in the first. */
+        {
+            lv_point_t at;
+            lv_obj_t *tile;
+
+            home_cell_area("rift", &a);
+            at.x = a.x1 + 30;
+            at.y = a.y1 + 30;
+            tile = lv_indev_search_obj(lv_screen_active(), &at);
+            snprintf(what, sizeof(what), "tiles, %s: a tapped tile keeps no frame: neither focused nor pressed after the tap",
+                     where);
+            check(what, tile && lv_obj_get_width(tile) == TILE_HERO_W && !lv_obj_has_state(tile, LV_STATE_FOCUSED) &&
+                            !lv_obj_has_state(tile, LV_STATE_PRESSED));
+            finger_at(&a);
+            finger_state = LV_INDEV_STATE_PRESSED;
+            pump(60);
+            snprintf(what, sizeof(what), "tiles, %s: while the finger is down it is pressed", where);
+            check(what, tile && lv_obj_has_state(tile, LV_STATE_PRESSED));
+            lift();
+            key(LV_KEY_UP);
+            snprintf(what, sizeof(what), "tiles, %s: a key gives the frame to the keys' tile, and only while keys are in use",
+                     where);
+            check(what, tile && shown() && focus_is("rift") && lv_obj_has_state(tile, LV_STATE_FOCUSED));
+            home_cell_area("browser", &b);
+            tap_area(&b);
+            snprintf(what, sizeof(what), "tiles, %s: a finger takes it away again, from every tile", where);
+            at.x = b.x1 + 30;
+            at.y = b.y1 + 30;
+            check(what, !shown() && !lv_obj_has_state(tile, LV_STATE_FOCUSED) &&
+                            !lv_obj_has_state(lv_indev_search_obj(lv_screen_active(), &at), LV_STATE_FOCUSED));
+            home_cell_area("terminal", &b);
+        }
+        home_folder_area("utilities", &a);
+        snprintf(what, sizeof(what), "tiles, %s: a door's foot, where its name is, opens it like its picture", where);
+        check(what, tap_at(a.x1 + 20, a.y2 - 12) == 0 && home_folder_current() &&
+                        strcmp(home_folder_current(), "utilities") == 0);
+        home_folder_close();
+        snprintf(what, sizeof(what), "tiles, %s: Lock and Controls answer, once each", where);
+        locks = controls = 0;
+        /* Their places are the layout's (home_layout_test); here, that they are wired. */
+        {
+            struct home_layout_in in;
+            static struct home_layout l;
+            uint8_t count[HOME_GROUP_COUNT] = { 4, 3, 0 };
+
+            memset(&in, 0, sizeof(in));
+            in.width = o ? PANEL_H : PANEL_W;
+            in.height = o ? PANEL_W : PANEL_H;
+            in.landscape = o == 1;
+            in.inset_bottom = 30;
+            in.keepout.x = in.width - (o ? 50 : 30) - 113;
+            in.keepout.y = 14;
+            in.keepout.w = 113;
+            in.keepout.h = 44;
+            home_layout_groups(&in, count);
+            home_layout_compute(&in, &l);
+            tap_at(l.lock_button.x + l.lock_button.w / 2, l.lock_button.y + l.lock_button.h / 2);
+            tap_at(l.controls_button.x + 4, l.controls_button.y + 4);
+            check(what, locks == 1 && controls == 1);
+            /* And the model's rectangles are where the tiles are. */
+            home_cell_area("terminal", &a);
+            home_favorite_area(2, &b);
+            snprintf(what, sizeof(what), "tiles, %s: the tiles are where home_layout puts them", where);
+            check(what, a.x1 == l.cell[3].x && a.y1 == l.cell[3].y && b.x1 == l.cell[2].x && b.y1 == l.cell[2].y);
+        }
+        teardown();
+        snprintf(what, sizeof(what), "tiles, %s: torn down, nothing is held", where);
+        check(what, art_bytes_held() == 0);
+    }
+
+    /* A theme or a display-mode change (DS §8): the styles change under the
+     * wall; nothing is rebuilt, nothing is read, and the ground the corners
+     * are rounded against is the new theme's. */
+    forget_favorites();
+    build(make_registry(NULL, 0), false);
+    before_objects = objects(lv_screen_active());
+    before_art = art_bytes_held();
+    before_loads = art_loads();
+    {
+        static const char *const themes[] = { "ice", "brass", "olive", "slate", "carbon", "neon", "doors" };
+        static const char *const modes[] = { "normal", "night", "outdoor" };
+        int ok = 1;
+        int ground = 1;
+        size_t t;
+        size_t m;
+
+        for (t = 0; t < sizeof(themes) / sizeof(themes[0]); t++) {
+            for (m = 0; m < sizeof(modes) / sizeof(modes[0]); m++) {
+                if (pos_theme_select(themes[t], modes[m], why, sizeof(why)) != 0) {
+                    printf("     %s/%s: %s\n", themes[t], modes[m], why);
+                    ok = 0;
+                    continue;
+                }
+                pump(40);
+                ok = ok && objects(lv_screen_active()) == before_objects && art_bytes_held() == before_art &&
+                     art_loads() == before_loads && on_page("terminal") && home_folder_current() == NULL;
+                ground = ground && lv_color_to_u32(pos_launch_ground()) ==
+                                       lv_color_to_u32(lv_color_hex(pos_theme_rgb(POS_COLOR_BG)));
+                if (m > 0) {
+                    /* Night and Outdoor: true black, in every theme. */
+                    ground = ground && pos_theme_rgb(POS_COLOR_BG) == 0x000000;
+                }
+            }
+        }
+        check("themes: all seven, in Normal, Night and Outdoor, restyle the wall in place - no object, no art read", ok);
+        check("themes: the wall's ground is the theme's bg, true black in Night and Outdoor", ground);
+        pos_theme_select("doors", "normal", why, sizeof(why));
+        pump(40);
+        check("themes: a tile still opens after twenty-one changes", tap_app("browser") && opened &&
+                                                                         strcmp(opened->id, "browser") == 0);
+    }
+    teardown();
+
+    /* Missing and unusable pictures (tile.h): a drawn tile, never an error. */
+    {
+        char dir[] = "/tmp/tile-art-XXXXXX";
+        char cmd[768];
+
+        if (mkdtemp(dir)) {
+            /* No hero for RIFT, no door for Apps or Clock, no empty slot; a
+             * hero where Calendar's door should be (the wrong size); Notes'
+             * cut short (damaged). */
+            snprintf(cmd, sizeof(cmd),
+                     "cp %s/*.bin %s/ && rm %s/hero-rift.bin %s/tile-apps.bin %s/tile-clock.bin %s/tile-slot.bin && "
+                     "cp %s/hero-terminal.bin %s/tile-calendar.bin && head -c 5000 %s/tile-files.bin > %s/tile-notes.bin",
+                     art_dir(), dir, dir, dir, dir, dir, dir, dir, dir, dir);
+            check("tiles: (a copy of the art with pictures missing, one the wrong size, one cut short)", system(cmd) == 0);
+            setenv("POCKETOS_ART_DIR", dir, 1);
+            forget_favorites();
+            build(make_registry(NULL, 0), false);
+            home_info(&hi);
+            check("tiles: the launcher is built all the same, two of its seven places drawn",
+                  hi.cells == 7 && hi.icons_art == 5 && hi.icons_fallback == 2);
+            check("tiles: only the pictures that were read are held", art_bytes_held() == 3 * HERO_BYTES + 2 * TILE_BYTES);
+            check("tiles: a drawn hero is where and as large as its picture would be",
+                  home_cell_area("rift", &a) && lv_area_get_width(&a) == TILE_HERO_W && lv_area_get_height(&a) == TILE_H);
+            opens = 0;
+            check("tiles: and opens its app", tap_app("rift") && opens == 1 && strcmp(opened->id, "rift") == 0);
+            check("tiles: a drawn folder opens too", tap_folder_id("apps") && home_folder_current() &&
+                                                         strcmp(home_folder_current(), "apps") == 0);
+            tap_back();
+            check("tiles: an empty favorite with no picture still opens its picker", tap_fav(1) &&
+                                                                                         home_favorite_picking() == 1);
+            tap_back();
+            before_art = art_bytes_held();
+            home_folder_open("utilities");
+            check("tiles: Utilities with three of seven pictures unusable holds the other four",
+                  home_folder_current() && on_page("clock") && on_page("calendar") && on_page("notes") &&
+                      art_bytes_held() == before_art + 4 * TILE_BYTES);
+            check("tiles: the missing one opens", tap_app("clock") && strcmp(opened->id, "clock") == 0);
+            check("tiles: the wrong-sized one opens", tap_app("calendar") && strcmp(opened->id, "calendar") == 0);
+            check("tiles: the damaged one opens", tap_app("notes") && strcmp(opened->id, "notes") == 0);
+            home_folder_close();
+            teardown();
+            check("tiles: and nothing is held after", art_bytes_held() == 0);
+
+            /* No art at all: every tile drawn, the launcher whole. */
+            snprintf(cmd, sizeof(cmd), "rm -f %s/*.bin", dir);
+            check("tiles: (the art removed)", system(cmd) == 0);
+            for (o = 0; o < 2; o++) {
+                build(make_registry(NULL, 0), o == 1);
+                home_info(&hi);
+                check(o ? "tiles: landscape with no art at all - seven drawn places, nothing held"
+                        : "tiles: portrait with no art at all - seven drawn places, nothing held",
+                      hi.cells == 7 && hi.icons_art == 0 && hi.icons_fallback == 7 && art_bytes_held() == 0);
+                opens = 0;
+                check(o ? "tiles: landscape with no art: an app, a folder and its app still open"
+                        : "tiles: portrait with no art: an app, a folder and its app still open",
+                      tap_app("settings") && opens == 1 && tap_folder_id("utilities") && tap_app("recorder") &&
+                          opens == 2 && strcmp(opened->id, "recorder") == 0);
+                teardown();
+            }
+            unsetenv("POCKETOS_ART_DIR");
+            snprintf(cmd, sizeof(cmd), "rm -rf %s", dir);
+            check("tiles: (the copy removed)", system(cmd) == 0);
+        } else {
+            check("tiles: a temporary art directory", 0);
+        }
+    }
+
+    /* Every app this registry holds has a picture of its own. */
+    {
+        char name[48];
+        int ok = 1;
+
+        for (k = 0; k < NTODAY; k++) {
+            lv_image_dsc_t *img;
+
+            if (tile_art_name(today[k], false, name, sizeof(name)) != 0) {
+                ok = 0;
+                continue;
+            }
+            img = art_load(name);
+            if (!img || img->header.w != TILE_W || img->header.h != TILE_H || img->header.cf != LV_COLOR_FORMAT_RGB565) {
+                printf("     %s has no %d x %d RGB565 picture\n", today[k], TILE_W, TILE_H);
+                ok = 0;
+            }
+            art_free(img);
+        }
+        check("tiles: every app of the registry has its own 168 x 220 picture", ok);
+        check("tiles: an art name is tile-<id> or hero-<id>, and none for no id",
+              tile_art_name("rift", true, name, sizeof(name)) == 0 && strcmp(name, "hero-rift") == 0 &&
+                  tile_art_name("2048", false, name, sizeof(name)) == 0 && strcmp(name, "tile-2048") == 0 &&
+                  tile_art_name("", false, name, sizeof(name)) < 0 && tile_art_name(NULL, false, name, sizeof(name)) < 0 &&
+                  tile_art_name("rift", false, name, 6) < 0);
+    }
+    check("tiles: nothing is held at the end", art_bytes_held() == 0);
 }
 
 int main(void)
@@ -1341,6 +1721,7 @@ int main(void)
     test_favorites_moved();
     test_restarts();
     test_hub();
+    test_tiles();
 
     printf("home_folder_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;

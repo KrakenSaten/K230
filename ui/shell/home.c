@@ -14,6 +14,7 @@
 #include "pocketui.h"
 #include "pos_glyphs.h"
 #include "pos_input.h"
+#include "tile.h"
 
 #include <ctype.h>
 #include <string.h>
@@ -25,28 +26,16 @@ _Static_assert((int)HOME_HUE_RADIO == (int)POS_HUE_RADIO && (int)HOME_HUE_MESH =
                    (int)HOME_HUE_FILES == (int)POS_HUE_FILES && (int)HOME_HUE_APPS == (int)POS_HUE_APPS,
                "home_layout.h hues are pos_styles.h's");
 
-/* The portal frame inside the 96 px icon canvas (the package's frame, 22..106
- * x 9..119 of 128, at 0.75): where the press mark sits. */
-#define FRAME_TOP 7
-#define MARK_ARM 16
-#define MARK_W 3 /* 2 until DS §46.7: the press and focus mark read at arm's length */
-#define UNDERLINE_W 96
-/* An app with no portal icon: its own 32 px mask centred in the empty
- * frame's inner panel. */
-#define MASK_X 32
-#define MASK_Y 31
+_Static_assert(HOME_TILE_W == TILE_W && HOME_TILE_H == TILE_H && HOME_HERO_W == TILE_HERO_W && HOME_GAP == TILE_GAP,
+               "home_layout.h lays out tile.h's tiles");
 
-/* A folder's cell with no portal icon file: a symbol on the empty frame, as
- * an app without a mask gets its text icon. */
+/* A folder's tile with no picture: a symbol on the drawn tile, as an app
+ * without a mask gets its text icon. */
 static const char *const folder_symbol[HOME_FOLDER_COUNT] = {
     [HOME_FOLDER_GAMES] = LV_SYMBOL_PLAY,
     [HOME_FOLDER_UTILITIES] = LV_SYMBOL_SETTINGS,
     [HOME_FOLDER_APPS] = LV_SYMBOL_LIST,
 };
-
-/* An empty favorite's slot, and the picker's Clear: the empty portal and
- * the symbol, dimmed, so they read as places rather than apps. */
-#define PLACEHOLDER_OPA LV_OPA_60
 
 struct cell {
     const struct pocketos_app *app; /* NULL: a folder's cell, an empty favorite, the picker's Clear */
@@ -56,13 +45,18 @@ struct cell {
     enum pos_env_hue hue;
     lv_obj_t *obj;
     lv_obj_t *label;
-    lv_image_dsc_t *icon; /* owned; NULL when drawn on the shared frame */
+    lv_image_dsc_t *icon; /* its picture, owned; NULL for a drawn tile */
 };
 
 /* One page of cells: the launcher's own, or the open folder's (or the
  * favorite picker's, which is built the same way). */
 struct page {
     lv_obj_t *root;
+    /* What scrolls when the page is longer than the screen: the launcher's
+     * own page as a whole; on a folder's wall the doors only, under a header
+     * that stays - the way back is always there, and no door passes under
+     * it or under the status cluster. */
+    lv_obj_t *scroller;
     struct cell cells[HOME_MAX_APPS];
     int ncells;
     int focus; /* the cell the keys act on, or -1 */
@@ -94,10 +88,8 @@ static struct {
     /* The favorites: what each slot holds ("" = empty), and where its cell is. */
     char fav[HOME_FAVORITES][HOME_FAVORITE_ID_MAX];
     struct home_rect fav_rect[HOME_FAVORITES];
-    bool small_labels;
     lv_obj_t *clock;
     lv_obj_t *date;
-    lv_image_dsc_t *frame; /* the empty portal, loaded on first need */
     struct home_actions actions;
     struct home_info info;
     /* What building a folder's page needs later. */
@@ -280,58 +272,6 @@ static void on_cell_long_pressed(lv_event_t *e)
     }
 }
 
-/* The package's focus mark - a bracket over the frame's top corners and a
- * rule under the name, in the app's colour - shown while the cell is held,
- * and on the cell the keys are on once a key has been used. Drawn, not
- * built from objects, so a cell is three objects however it is marked, and
- * the mark can never catch a touch. */
-static void on_cell_draw_post(lv_event_t *e)
-{
-    struct cell *c = lv_event_get_user_data(e);
-    lv_obj_t *obj = lv_event_get_target(e);
-    lv_layer_t *layer = lv_event_get_layer(e);
-    const struct page *p = showing();
-    lv_draw_rect_dsc_t d;
-    lv_area_t a;
-    lv_area_t r;
-    int32_t ix;
-    int32_t rx;
-    int32_t ly;
-    bool focused = home.keys_shown && p->focus >= 0 && index_of(p, c) == p->focus;
-
-    if (!lv_obj_has_state(obj, LV_STATE_PRESSED) && !focused) {
-        return;
-    }
-    lv_obj_get_coords(obj, &a);
-    /* Over the icon's box, but never outside the cell: a landscape cell is
-     * narrower than the icon's transparent canvas, and a mark outside the
-     * cell would be clipped to half a bracket. */
-    ix = a.x1 + (lv_area_get_width(&a) - HOME_ICON) / 2;
-    if (ix < a.x1) {
-        ix = a.x1;
-    }
-    lv_draw_rect_dsc_init(&d);
-    d.bg_color = pos_env_hue(c->hue);
-    d.bg_opa = LV_OPA_COVER;
-    d.radius = 0;
-    /* top-left bracket */
-    r = (lv_area_t){ ix, a.y1 + FRAME_TOP - 4, ix + MARK_ARM - 1, a.y1 + FRAME_TOP - 4 + MARK_W - 1 };
-    lv_draw_rect(layer, &d, &r);
-    r = (lv_area_t){ ix, a.y1 + FRAME_TOP - 4, ix + MARK_W - 1, a.y1 + FRAME_TOP - 4 + MARK_ARM - 1 };
-    lv_draw_rect(layer, &d, &r);
-    /* top-right bracket */
-    rx = LV_MIN(ix + HOME_ICON - 1, a.x2);
-    r = (lv_area_t){ rx - MARK_ARM + 1, a.y1 + FRAME_TOP - 4, rx, a.y1 + FRAME_TOP - 4 + MARK_W - 1 };
-    lv_draw_rect(layer, &d, &r);
-    r = (lv_area_t){ rx - MARK_W + 1, a.y1 + FRAME_TOP - 4, rx, a.y1 + FRAME_TOP - 4 + MARK_ARM - 1 };
-    lv_draw_rect(layer, &d, &r);
-    /* the rule under the name */
-    ly = a.y2 - 1;
-    r = (lv_area_t){ a.x1 + (lv_area_get_width(&a) - UNDERLINE_W) / 2, ly,
-                     a.x1 + (lv_area_get_width(&a) + UNDERLINE_W) / 2 - 1, ly + 1 }; /* 2 px, DS §46.7 */
-    lv_draw_rect(layer, &d, &r);
-}
-
 static const char *cell_id(const struct cell *c)
 {
     const struct home_folder_def *def = home_folder_get(c->folder);
@@ -350,161 +290,61 @@ static const char *cell_name(const struct cell *c)
     return (c->pick && !c->app) ? "clear" : cell_id(c);
 }
 
-static void cell_icon(struct cell *c, int32_t ix, struct home_info *count)
+/* One place as a door tile (tile.h): an app's or a folder's picture with
+ * its name on the foot; a folder's also says how many apps it holds. A hero
+ * is the same tile at the hero's width, with the hero's picture. */
+static void cell_create(lv_obj_t *parent, struct cell *c, const struct home_rect *r, struct home_info *count)
 {
-    lv_obj_t *legacy = plain(c->obj);
-    lv_obj_set_size(legacy, LV_PCT(100), LV_PCT(100));
-    lv_obj_remove_flag(legacy, LV_OBJ_FLAG_CLICKABLE);
-    pos_style_add(legacy, POS_STYLE_ENV_LEGACY_ICON, 0);
-    char name[48];
-    lv_obj_t *img;
-    const char *id = cell_id(c);
-    bool place = !c->app && c->folder == HOME_FOLDER_NONE; /* an empty favorite, the picker's Clear */
-
-    lv_snprintf(name, sizeof(name), "icon-%s", id);
-    c->icon = (c->folder != HOME_FOLDER_NONE || (c->app && home_entry_find(id))) ? art_load(name) : NULL;
-    if (c->icon) {
-        img = lv_image_create(legacy);
-        pos_style_add(img, POS_STYLE_ENV_ICON, 0);
-        lv_image_set_src(img, c->icon);
-        lv_obj_set_pos(img, ix, 0);
-        lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-        if (count) {
-            count->icons_art++;
-        }
-        return;
-    }
-    /* No portal icon for this cell: the empty portal, with the app's own
-     * mask - or its text icon, or the folder's symbol - where the glyph
-     * would be. */
-    if (count) {
-        count->icons_fallback++;
-    }
-    if (!home.frame) {
-        home.frame = art_load("icon-frame");
-    }
-    if (home.frame) {
-        img = lv_image_create(legacy);
-        pos_style_add(img, POS_STYLE_ENV_ICON, 0);
-        lv_image_set_src(img, home.frame);
-        lv_obj_set_pos(img, ix, 0);
-    } else {
-        img = plain(legacy);
-        pos_style_add(img, POS_STYLE_ENV_PANEL, 0);
-        lv_obj_set_pos(img, ix + 16, FRAME_TOP);
-        lv_obj_set_size(img, 64, 83);
-    }
-    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-    if (place) {
-        lv_obj_set_style_opa(img, PLACEHOLDER_OPA, 0);
-    }
-    if (c->app && c->app->icon_mask) {
-        img = lv_image_create(legacy);
-        lv_obj_remove_style_all(img);
-        pos_style_add(img, POS_STYLE_ENV_GLYPH, 0);
-        lv_image_set_src(img, c->app->icon_mask);
-        lv_obj_set_pos(img, ix + MASK_X, MASK_Y);
-    } else {
-        const char *text = c->app ? c->app->icon
-                           : !place ? folder_symbol[c->folder]
-                           : c->pick ? LV_SYMBOL_CLOSE
-                                     : LV_SYMBOL_PLUS;
-
-        img = lv_label_create(legacy);
-        lv_label_set_text(img, text ? text : "");
-        /* The colour of the environment, the font of the symbols (an
-         * LV_SYMBOL_* is not in the text fonts). */
-        pos_style_add(img, POS_STYLE_ENV_TEXT, 0);
-        pos_style_add(img, POS_STYLE_SYMBOL, 0);
-        lv_obj_set_pos(img, ix + MASK_X + 4, MASK_Y + 5);
-        if (place) {
-            lv_obj_set_style_opa(img, PLACEHOLDER_OPA, 0);
-        }
-    }
-    lv_obj_remove_flag(img, LV_OBJ_FLAG_CLICKABLE);
-}
-
-static void cell_create(lv_obj_t *parent, struct cell *c, const struct home_rect *r, bool small,
-                        struct home_info *count)
-{
-    int32_t ix = (r->w - HOME_ICON) / 2;
     const struct home_folder_def *def = home_folder_get(c->folder);
+    bool place = !c->app && !def; /* an empty favorite, the picker's Clear */
+    bool hero = r->w >= HOME_HERO_W;
+    struct tile_spec spec;
+    struct tile t;
+    char art[48];
+    char n[8];
 
-    c->obj = plain(parent);
-    place(c->obj, r);
-    lv_obj_add_flag(c->obj, LV_OBJ_FLAG_CLICKABLE);
+    memset(&spec, 0, sizeof(spec));
+    spec.x = r->x;
+    spec.y = r->y;
+    spec.w = r->w;
+    spec.h = r->h;
+    spec.hue = c->hue;
+    spec.dim = place;
+    if (place) {
+        /* The empty door for a favorite to be put in; Clear is drawn. */
+        spec.art = c->pick ? NULL : "tile-slot";
+        spec.symbol = c->pick ? LV_SYMBOL_CLOSE : LV_SYMBOL_PLUS;
+        spec.name = c->pick ? "Clear" : "Add";
+    } else {
+        if (tile_art_name(cell_id(c), hero, art, sizeof(art)) == 0) {
+            spec.art = art;
+        }
+        spec.name = c->app ? c->app->name : def->name;
+        if (c->app) {
+            spec.mask = c->app->icon_mask;
+            spec.symbol = c->app->icon;
+        } else {
+            spec.symbol = folder_symbol[c->folder];
+            lv_snprintf(n, sizeof(n), "%d", home_folder_size(def->id));
+            spec.count = n;
+        }
+    }
+    tile_create(parent, &spec, &t);
+    c->obj = t.obj;
+    c->label = t.label;
+    c->icon = t.art;
+    if (count) {
+        if (t.art) {
+            count->icons_art++;
+        } else {
+            count->icons_fallback++;
+        }
+    }
     lv_obj_add_event_cb(c->obj, on_cell_pressed, LV_EVENT_PRESSED, c);
     lv_obj_add_event_cb(c->obj, on_cell_clicked, LV_EVENT_CLICKED, c);
-    lv_obj_add_event_cb(c->obj, on_cell_draw_post, LV_EVENT_DRAW_POST, c);
     if (c->fav >= 0) {
         lv_obj_add_event_cb(c->obj, on_cell_long_pressed, LV_EVENT_LONG_PRESSED, c);
     }
-    /* The mark is drawn just outside the icon's box; let it be. */
-    lv_obj_set_style_pad_all(c->obj, 0, 0);
-    lv_obj_set_ext_click_area(c->obj, 0);
-    cell_icon(c, ix, count);
-    /* A theme-controlled symbol presentation shares the existing hit box.
-     * Both presentations exist so live theme changes need no rebuild or
-     * callback. The shared styles show one and hide the other. */
-    lv_obj_add_flag(c->obj, LV_OBJ_FLAG_STATE_TRICKLE);
-    lv_obj_t *well = plain(c->obj);
-    lv_obj_set_pos(well, 8, 4);
-    lv_obj_set_size(well, r->w - 16, 88);
-    lv_obj_remove_flag(well, LV_OBJ_FLAG_CLICKABLE);
-    pos_style_add(well, POS_STYLE_ENV_TILE, 0);
-    lv_obj_add_style(well, pos_style_env_tile_family(c->hue), 0);
-    /* Separate selectors: either keyboard focus or a held touch selects it. */
-    pos_style_add(well, POS_STYLE_ENV_TILE_SELECTED, LV_STATE_FOCUSED);
-    pos_style_add(well, POS_STYLE_ENV_TILE_SELECTED, LV_STATE_PRESSED);
-    const lv_image_dsc_t *mask = c->app ? c->app->icon_mask : NULL;
-    if (!mask && c->app) {
-        mask = c->hue == POS_HUE_MESH ? &pos_glyph_mesh :
-               c->hue == POS_HUE_NETWORK ? &pos_glyph_network :
-               c->hue == POS_HUE_SETTINGS || c->hue == POS_HUE_TOOLS ? &pos_glyph_settings :
-               &pos_glyph_apps;
-    }
-    if (!mask && c->folder == HOME_FOLDER_APPS) {
-        mask = &pos_glyph_apps;
-    }
-    lv_obj_t *symbol;
-    if (mask) {
-        symbol = lv_image_create(well);
-        lv_image_set_src(symbol, mask);
-        lv_image_set_scale(symbol, 512); /* existing 32 px A8 mask, crisp 64 px symbol */
-    } else {
-        symbol = lv_label_create(well);
-        lv_label_set_text(symbol, def ? folder_symbol[c->folder] :
-                                      c->pick ? LV_SYMBOL_CLOSE : LV_SYMBOL_PLUS);
-        pos_style_add(symbol, POS_STYLE_SYMBOL_LARGE, 0);
-    }
-    pos_style_add(symbol, POS_STYLE_ENV_TILE_SYMBOL, 0);
-    lv_obj_remove_flag(symbol, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_center(symbol);
-    lv_obj_t *focus = plain(c->obj);
-    lv_obj_set_pos(focus, 4, 0);
-    lv_obj_set_size(focus, r->w - 8, 96);
-    lv_obj_remove_flag(focus, LV_OBJ_FLAG_CLICKABLE);
-    pos_style_add(focus, POS_STYLE_ENV_TILE_FOCUS, LV_STATE_FOCUSED);
-
-    c->label = lv_label_create(c->obj);
-    pos_style_add(c->label, small ? POS_STYLE_ENV_TEXT_SMALL : POS_STYLE_ENV_TEXT, 0);
-    lv_label_set_text(c->label, c->app ? c->app->name
-                                : def  ? def->name
-                                : c->pick ? "Clear"
-                                : c->fav >= 0 ? "Add"
-                                              : "");
-    if (!c->app && !def) {
-        lv_obj_set_style_opa(c->label, PLACEHOLDER_OPA, 0);
-    }
-    lv_label_set_long_mode(c->label, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_width(c->label, r->w);
-    /* One line, so a name wider than its cell ends in "..." on that line
-     * instead of wrapping below the cell, which clips it mid-word (the text
-     * sizes make that possible, DS §46.4). The line the font draws: at Small
-     * exactly the height the label had. */
-    lv_obj_set_height(c->label, lv_font_get_line_height(lv_obj_get_style_text_font(c->label, LV_PART_MAIN)));
-    lv_obj_set_style_text_align(c->label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(c->label, 0, HOME_ICON + (small ? 6 : 2));
 }
 
 /* The art a page's cells hold. Called after the objects that drew it are
@@ -521,24 +361,22 @@ static void cells_release(struct page *p)
     p->focus = -1;
 }
 
-/* ---- panels, header, footer ---------------------------------------------- */
+/* ---- captions, header, buttons ------------------------------------------- */
 
-static void panel_create(lv_obj_t *parent, const struct home_rect *r, const char *name)
+/* A group's name over its doors, or a wall's count line. */
+static lv_obj_t *caption_create(lv_obj_t *parent, const struct home_rect *r, const char *text, lv_text_align_t align)
 {
-    lv_obj_t *p = plain(parent);
-    lv_obj_t *caption;
-    lv_obj_t *rule;
+    lv_obj_t *o = lv_label_create(parent);
+    int32_t lh;
 
-    pos_style_add(p, POS_STYLE_ENV_PANEL, 0);
-    place(p, r);
-    caption = lv_label_create(p);
-    pos_style_add(caption, POS_STYLE_ENV_CAPTION, 0);
-    lv_label_set_text(caption, name);
-    lv_obj_set_pos(caption, 17, 11);
-    rule = plain(p);
-    pos_style_add(rule, POS_STYLE_ENV_DIVIDER, 0);
-    lv_obj_set_pos(rule, 0, HOME_PANEL_HEAD);
-    lv_obj_set_size(rule, r->w - 2, 1);
+    pos_style_add(o, POS_STYLE_LAUNCH_CAPTION, 0);
+    lv_label_set_text(o, text);
+    lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_DOTS);
+    lh = lv_font_get_line_height(lv_obj_get_style_text_font(o, LV_PART_MAIN));
+    lv_obj_set_size(o, r->w, lh);
+    lv_obj_set_style_text_align(o, align, 0);
+    lv_obj_set_pos(o, r->x, r->y + (r->h - lh) / 2);
+    return o;
 }
 
 static void on_action(lv_event_t *e)
@@ -556,43 +394,45 @@ static lv_obj_t *action_button(const struct home_rect *r, const lv_image_dsc_t *
     lv_obj_t *b = plain(home.root.root);
     lv_obj_t *o;
 
-    pos_style_add(b, POS_STYLE_ENV_PANEL, 0);
-    pos_style_add(b, POS_STYLE_ENV_PANEL_PRESSED, LV_STATE_PRESSED);
+    pos_style_add(b, POS_STYLE_LAUNCH_BUTTON, 0);
+    pos_style_add(b, POS_STYLE_LAUNCH_BUTTON_PRESSED, LV_STATE_PRESSED);
     place(b, r);
     lv_obj_add_flag(b, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(b, 12, 0);
+    lv_obj_set_style_pad_column(b, 10, 0);
     lv_obj_add_event_cb(b, on_action, LV_EVENT_CLICKED, (void *)fn);
     o = lv_image_create(b);
     lv_obj_remove_style_all(o);
-    pos_style_add(o, POS_STYLE_ENV_GLYPH, 0);
+    pos_style_add(o, POS_STYLE_LAUNCH_GLYPH, 0);
     lv_image_set_src(o, glyph);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     o = lv_label_create(b);
-    pos_style_add(o, POS_STYLE_ENV_TEXT, 0);
+    pos_style_add(o, POS_STYLE_LAUNCH_TEXT, 0);
     lv_label_set_text(o, text);
     return b;
 }
 
-/* The time in its band, which keeps clear of the status cluster (DS §36),
- * and the date in its own row under it, which is lower than the cluster and
- * so has the whole width. Both centred on the panels' centre line. */
-static void header_create(const struct home_rect *band, const struct home_rect *date_row)
+/* The time at the wall's left edge, clear of the status cluster (DS §36),
+ * and the date: on its own line under the time, or - in the one-row header
+ * of landscape - beside it, on the time's centre line. */
+static void header_create(const struct home_rect *band, const struct home_rect *date_row, bool compact)
 {
     lv_obj_t *h = plain(home.root.root);
+    int32_t lh;
 
     place(h, band);
     home.clock = lv_label_create(h);
-    pos_style_add(home.clock, POS_STYLE_ENV_CLOCK, 0);
+    pos_style_add(home.clock, compact ? POS_STYLE_LAUNCH_CLOCK_COMPACT : POS_STYLE_LAUNCH_CLOCK, 0);
     lv_label_set_text(home.clock, "--:--");
-    lv_obj_align(home.clock, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_align(home.clock, compact ? LV_ALIGN_LEFT_MID : LV_ALIGN_TOP_LEFT, 0, 0);
     home.date = lv_label_create(home.root.root);
-    pos_style_add(home.date, POS_STYLE_ENV_TEXT_SECONDARY, 0);
+    pos_style_add(home.date, POS_STYLE_LAUNCH_DATE, 0);
     lv_label_set_text(home.date, "");
     lv_label_set_long_mode(home.date, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_style_text_align(home.date, LV_TEXT_ALIGN_CENTER, 0);
-    place(home.date, date_row);
+    lh = lv_font_get_line_height(lv_obj_get_style_text_font(home.date, LV_PART_MAIN));
+    lv_obj_set_pos(home.date, date_row->x, compact ? date_row->y + (date_row->h - lh) / 2 + 2 : date_row->y);
+    lv_obj_set_size(home.date, date_row->w, lh);
 }
 
 /* The one call that changes the label only when the text does: a clock that
@@ -615,6 +455,32 @@ void home_set_time(const char *hm, const char *date)
 
 /* Move the keys' focus to cell k of page p and bring it into view. Moving
  * the mark is redrawing two cells; no LVGL focus changes hands. */
+/* Whether b comes after a as the page is read: row by row from the top,
+ * left to right. */
+static bool reads_after(const lv_area_t *a, const lv_area_t *b)
+{
+    return b->y1 > a->y1 || (b->y1 == a->y1 && b->x1 > a->x1);
+}
+
+/* The cell the page is read from: its top row's leftmost. */
+static int first_cell(const struct page *p)
+{
+    int best = 0;
+    int k;
+
+    for (k = 1; k < p->ncells; k++) {
+        lv_area_t a;
+        lv_area_t b;
+
+        lv_obj_get_coords(p->cells[best].obj, &a);
+        lv_obj_get_coords(p->cells[k].obj, &b);
+        if (reads_after(&b, &a)) {
+            best = k;
+        }
+    }
+    return best;
+}
+
 static void show_focus(struct page *p, int k)
 {
     if (p->focus >= 0 && p->focus < p->ncells) {
@@ -627,60 +493,104 @@ static void show_focus(struct page *p, int k)
         lv_obj_invalidate(p->cells[k].obj);
         /* In the first row, the whole top of the page - the time, or the
          * way back and the name - comes back into view with it. */
-        if (lv_obj_get_y(p->cells[k].obj) <= lv_obj_get_y(p->cells[0].obj)) {
-            lv_obj_scroll_to_y(p->root, 0, LV_ANIM_OFF);
+        if (lv_obj_get_y(p->cells[k].obj) <= lv_obj_get_y(p->cells[first_cell(p)].obj)) {
+            lv_obj_scroll_to_y(p->scroller ? p->scroller : p->root, 0, LV_ANIM_OFF);
         } else {
             lv_obj_scroll_to_view(p->cells[k].obj, LV_ANIM_OFF);
         }
     }
 }
 
-static void centre(const struct cell *c, int32_t *x, int32_t *y)
-{
-    lv_area_t a;
-
-    lv_obj_get_coords(c->obj, &a);
-    *x = a.x1 + lv_area_get_width(&a) / 2;
-    *y = a.y1 + lv_area_get_height(&a) / 2;
-}
-
-/* The next cell from `from` for key: Left and Right step through the page's
- * order (the panels' order, row by row) and stop at its ends; Up and Down
- * go to the nearest row above or below and, in it, the cell nearest in x,
- * so they cross from panel to panel as the eye does. Nothing moves past an
- * edge: the focus stays where it is. */
+/* The next cell from `from` for key, by where the tiles are (the wall is
+ * not a list: the favorites are its first cells and its last row). An arrow
+ * goes to the nearest tile in its direction that lies beside the focused
+ * one; of several equally near, to the one most beside it (Down from a hero
+ * is the door wholly under it, not the one that only reaches under), and of
+ * those the one whose edge starts closest. Where no tile lies beside:
+ * Up and Down take the nearest row and, in it, the tile nearest in x; Left
+ * and Right step to the tile read before or after this one, so they run on
+ * from the end of a row to the start of the next. Nothing moves past the
+ * wall's edge: the focus stays where it is. */
 static int neighbour(const struct page *p, int from, uint32_t key)
 {
-    int32_t fx;
-    int32_t fy;
+    bool horizontal = key == LV_KEY_LEFT || key == LV_KEY_RIGHT;
+    bool forward = key == LV_KEY_RIGHT || key == LV_KEY_DOWN;
+    lv_area_t f;
     int best = -1;
-    int32_t best_dy = 0;
-    int32_t best_dx = 0;
+    int32_t best_d = 0;
+    int32_t best_shared = 0;
+    int32_t best_o = 0;
     int k;
 
-    if (key == LV_KEY_LEFT) {
-        return from > 0 ? from - 1 : from;
-    }
-    if (key == LV_KEY_RIGHT) {
-        return from + 1 < p->ncells ? from + 1 : from;
-    }
-    centre(&p->cells[from], &fx, &fy);
+    lv_obj_get_coords(p->cells[from].obj, &f);
     for (k = 0; k < p->ncells; k++) {
-        int32_t x;
-        int32_t y;
-        int32_t dy;
-        int32_t dx;
+        lv_area_t a;
+        int32_t d;
+        int32_t shared;
+        int32_t o;
+        bool beside;
 
-        centre(&p->cells[k], &x, &y);
-        dy = key == LV_KEY_UP ? fy - y : y - fy;
-        dx = x > fx ? x - fx : fx - x;
-        if (dy <= HOME_CELL_H / 2) {
-            continue; /* the same row, or the wrong way */
+        if (k == from) {
+            continue;
         }
-        if (best < 0 || dy < best_dy - HOME_CELL_H / 2 || (dy <= best_dy + HOME_CELL_H / 2 && dx < best_dx)) {
+        lv_obj_get_coords(p->cells[k].obj, &a);
+        if (horizontal) {
+            d = forward ? a.x1 - f.x2 : f.x1 - a.x2;
+            beside = a.y1 <= f.y2 && f.y1 <= a.y2;
+            shared = LV_MIN(a.y2, f.y2) - LV_MAX(a.y1, f.y1);
+            o = a.y1 > f.y1 ? a.y1 - f.y1 : f.y1 - a.y1;
+        } else {
+            d = forward ? a.y1 - f.y2 : f.y1 - a.y2;
+            beside = a.x1 <= f.x2 && f.x1 <= a.x2;
+            shared = LV_MIN(a.x2, f.x2) - LV_MAX(a.x1, f.x1);
+            o = a.x1 > f.x1 ? a.x1 - f.x1 : f.x1 - a.x1;
+        }
+        if (d < 0 || !beside) {
+            continue;
+        }
+        if (best < 0 || d < best_d || (d == best_d && (shared > best_shared || (shared == best_shared && o < best_o)))) {
             best = k;
-            best_dy = dy;
-            best_dx = dx;
+            best_d = d;
+            best_shared = shared;
+            best_o = o;
+        }
+    }
+    if (best >= 0) {
+        return best;
+    }
+    for (k = 0; k < p->ncells; k++) {
+        lv_area_t a;
+        lv_area_t b;
+
+        if (k == from) {
+            continue;
+        }
+        lv_obj_get_coords(p->cells[k].obj, &a);
+        if (horizontal) {
+            /* The tile read next (or before): the nearest in reading order. */
+            if (forward ? !reads_after(&f, &a) : !reads_after(&a, &f)) {
+                continue;
+            }
+            if (best >= 0) {
+                lv_obj_get_coords(p->cells[best].obj, &b);
+                if (forward ? !reads_after(&a, &b) : !reads_after(&b, &a)) {
+                    continue;
+                }
+            }
+            best = k;
+        } else {
+            int32_t d = forward ? a.y1 - f.y2 : f.y1 - a.y2;
+            int32_t o = (a.x1 + a.x2) / 2 - (f.x1 + f.x2) / 2;
+
+            o = o < 0 ? -o : o;
+            if (d < 0) {
+                continue;
+            }
+            if (best < 0 || d < best_d || (d == best_d && o < best_o)) {
+                best = k;
+                best_d = d;
+                best_o = o;
+            }
         }
     }
     return best >= 0 ? best : from;
@@ -705,7 +615,7 @@ static void on_key(lv_event_t *e)
         if (!home.keys_shown || p->focus < 0 || p->focus >= p->ncells) {
             /* The first key shows where the focus is rather than moving it. */
             home.keys_shown = true;
-            show_focus(p, p->focus >= 0 && p->focus < p->ncells ? p->focus : 0);
+            show_focus(p, p->focus >= 0 && p->focus < p->ncells ? p->focus : first_cell(p));
             break;
         }
         if (home.hub && p == &home.folder) {
@@ -797,9 +707,10 @@ int home_folder_size(const char *folder_id)
     return home_folder_order(ids, (int)home.napps, f, order);
 }
 
-/* The folder page's top row: the way back, the app header's slab (DS §7) in
- * the launcher's glass, and the folder's name beside it. */
-static void folder_header(const struct home_folder_layout *lay, const char *name)
+/* A wall's top row: the way back, the app header's slab (DS §7) on the
+ * launcher's surface, the name beside it, and the line that says what the
+ * wall holds. */
+static void folder_header(const struct home_folder_layout *lay, const char *name, const char *meta)
 {
     lv_obj_t *back = plain(home.folder.root);
     lv_obj_t *o;
@@ -810,19 +721,22 @@ static void folder_header(const struct home_folder_layout *lay, const char *name
     lv_obj_add_event_cb(back, on_folder_back, LV_EVENT_CLICKED, NULL);
     o = lv_label_create(back);
     lv_label_set_text(o, LV_SYMBOL_LEFT);
-    pos_style_add(o, POS_STYLE_ENV_TEXT, 0);
+    pos_style_add(o, POS_STYLE_LAUNCH_TEXT, 0);
     pos_style_add(o, POS_STYLE_SYMBOL, 0);
     lv_obj_center(o);
-    /* The screen's top-left corner in the launcher's glass, as the app
-     * header's (DS §48); the page starts at the top edge. */
-    pocketui_back_corner(back, lay->back.x, lay->back.y, POS_STYLE_ENV_PANEL, POS_STYLE_ENV_PANEL_PRESSED);
+    /* The screen's top-left corner, as the app header's (DS §48); the page
+     * starts at the top edge. */
+    pocketui_back_corner(back, lay->back.x, lay->back.y, POS_STYLE_LAUNCH_BACK, POS_STYLE_LAUNCH_BACK_PRESSED);
     o = lv_label_create(home.folder.root);
-    pos_style_add(o, POS_STYLE_ENV_TITLE, 0);
+    pos_style_add(o, home.landscape ? POS_STYLE_LAUNCH_TITLE_COMPACT : POS_STYLE_LAUNCH_TITLE, 0);
     lv_label_set_text(o, name);
     lv_label_set_long_mode(o, LV_LABEL_LONG_MODE_DOTS);
     lv_obj_set_width(o, lay->title.w);
     lv_obj_set_pos(o, lay->title.x,
                    lay->title.y + (lay->title.h - lv_font_get_line_height(lv_obj_get_style_text_font(o, 0))) / 2);
+    if (lay->meta.w > 0 && meta && meta[0]) {
+        caption_create(home.folder.root, &lay->meta, meta, LV_TEXT_ALIGN_RIGHT);
+    }
 }
 
 static enum pos_env_hue hue_of(const char *id)
@@ -833,13 +747,15 @@ static enum pos_env_hue hue_of(const char *id)
 }
 
 /* The second page - a folder's, or the favorite picker's - over the
- * launcher's: the way back, the name, one panel captioned `caption` holding
+ * launcher's: the way back, the name, the line `caption`, and a wall of
  * home.folder.cells[0..n-1], which the caller has filled in. Nothing may be
  * open (page_close first). False when it cannot be laid out. */
 static bool page_build(const char *what, const char *name, const char *caption, int n)
 {
     struct home_folder_layout_in in;
     static struct home_folder_layout lay;
+    lv_obj_t *wall;
+    int32_t top;
     int k;
 
     memset(&in, 0, sizeof(in));
@@ -855,15 +771,29 @@ static bool page_build(const char *what, const char *name, const char *caption, 
     }
     home.folder.root = plain(home.container);
     lv_obj_set_size(home.folder.root, LV_PCT(100), LV_PCT(100));
+    pos_style_add(home.folder.root, POS_STYLE_LAUNCH_BG, 0);
+    /* Opaque and whole: a touch between two doors is the wall's. */
+    lv_obj_add_flag(home.folder.root, LV_OBJ_FLAG_CLICKABLE);
+    folder_header(&lay, name, caption);
+    /* The doors' own window, from just over the first row to the foot: a
+     * wall longer than the screen scrolls inside it, under the header. */
+    top = lay.panel.y - HOME_GAP;
+    wall = plain(home.folder.root);
+    lv_obj_set_pos(wall, 0, top);
+    lv_obj_set_size(wall, in.width, in.height - top);
     if (lay.content_h > in.height) {
-        lv_obj_add_flag(home.folder.root, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_scroll_dir(home.folder.root, LV_DIR_VER);
+        lv_obj_add_flag(wall, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scroll_dir(wall, LV_DIR_VER);
+        /* What the layout leaves under the last row. */
+        lv_obj_set_style_pad_bottom(wall, lay.content_h - (lay.panel.y + lay.panel.h), 0);
     }
-    folder_header(&lay, name);
-    panel_create(home.folder.root, &lay.panel, caption);
+    home.folder.scroller = wall;
     home.folder.ncells = n;
     for (k = 0; k < n; k++) {
-        cell_create(home.folder.root, &home.folder.cells[k], &lay.cell[k], lay.small_labels, NULL);
+        struct home_rect r = lay.cell[k];
+
+        r.y -= top;
+        cell_create(wall, &home.folder.cells[k], &r, NULL);
     }
     home.folder.focus = 0;
     lv_obj_add_flag(home.root.root, LV_OBJ_FLAG_HIDDEN);
@@ -874,7 +804,7 @@ static bool page_build(const char *what, const char *name, const char *caption, 
     if (home.keys_shown) {
         show_focus(&home.folder, 0);
     }
-    LOG_INFO("launcher: %s open, %d app(s) in %d column(s)%s, art %u bytes held", what, n, lay.cols,
+    LOG_INFO("launcher: %s open, %d door(s) in %d column(s)%s, art %u bytes held", what, n, lay.cols,
              lay.content_h > in.height ? ", scrolls" : "", (unsigned)art_bytes_held());
     return true;
 }
@@ -887,6 +817,7 @@ static void page_close(void)
     }
     lv_obj_delete(home.folder.root);
     home.folder.root = NULL;
+    home.folder.scroller = NULL;
     home.back = NULL;
     cells_release(&home.folder);
     art_free(home.hub_lobby_art);
@@ -949,6 +880,7 @@ static bool hub_page_build(const uint8_t *order, int n)
     }
     hub_build(home.container, &home.hub_lay, art, &view);
     home.folder.root = view.root;
+    home.folder.scroller = NULL; /* the hub's wall never scrolls */
     home.back = view.back;
     lv_obj_add_event_cb(view.back, on_folder_back, LV_EVENT_CLICKED, NULL);
     for (t = 0; t < HUB_GAMES; t++) {
@@ -993,6 +925,7 @@ bool home_folder_open(const char *id)
     char what[48];
     int n;
     int k;
+    int i;
 
     if (!def || !home.container) {
         return false;
@@ -1026,9 +959,10 @@ bool home_folder_open(const char *id)
         c->fav = -1;
         c->hue = hue_of(c->app->id);
     }
-    /* The panel, captioned in the package's capitals as a group's is. */
-    for (k = 0; def->name[k] && k < (int)sizeof(caption) - 1; k++) {
-        caption[k] = (char)toupper((unsigned char)def->name[k]);
+    /* The count line, in capitals as a group's caption is: "9 APPS". */
+    lv_snprintf(caption, sizeof(caption), "%d ", n);
+    for (k = (int)strlen(caption), i = 0; def->name[i] && k < (int)sizeof(caption) - 1; k++, i++) {
+        caption[k] = (char)toupper((unsigned char)def->name[i]);
     }
     caption[k] = '\0';
     lv_snprintf(what, sizeof(what), "folder %s", def->id);
@@ -1128,7 +1062,7 @@ static void fav_cell_build(int slot)
     c->folder = HOME_FOLDER_NONE;
     c->app = fav_app(slot);
     c->hue = c->app ? hue_of(c->app->id) : POS_HUE_APPS;
-    cell_create(home.root.root, c, &home.fav_rect[slot], home.small_labels, NULL);
+    cell_create(home.root.root, c, &home.fav_rect[slot], NULL);
 }
 
 int home_favorite_set(int slot, const char *id)
@@ -1327,6 +1261,7 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
     in.inset_left = ins.left;
     in.inset_right = ins.right;
     in.inset_bottom = ins.bottom;
+    in.inset_top = g->corners.top_left;
     if (keepout) {
         in.keepout = rect_of(keepout);
     }
@@ -1350,21 +1285,30 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
     lv_obj_add_event_cb(home.container, on_key, LV_EVENT_KEY, NULL);
     home.root.root = plain(home.container);
     lv_obj_set_size(home.root.root, LV_PCT(100), LV_PCT(100));
+    /* The wall's own ground, over the shell's photograph (which Controls
+     * still shows): opaque, and a touch between two doors is the wall's. */
+    pos_style_add(home.root.root, POS_STYLE_LAUNCH_BG, 0);
+    lv_obj_add_flag(home.root.root, LV_OBJ_FLAG_CLICKABLE);
     if (lay.content_h > in.height) {
         lv_obj_add_flag(home.root.root, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_set_scroll_dir(home.root.root, LV_DIR_VER);
     }
-    header_create(&lay.header, &lay.date);
-    panel_create(home.root.root, &lay.panel[0], "FAVORITES");
+    home.root.scroller = home.root.root;
+    header_create(&lay.header, &lay.date, lay.compact);
+    if (lay.caption[0].w > 0) {
+        caption_create(home.root.root, &lay.caption[0], "FAVORITES", LV_TEXT_ALIGN_LEFT);
+    }
     for (grp = 0; grp < HOME_GROUP_COUNT; grp++) {
         if (count[grp]) {
-            panel_create(home.root.root, &lay.panel[grp + 1], home_group_name((enum home_group)grp));
+            if (lay.caption[grp + 1].w > 0) {
+                caption_create(home.root.root, &lay.caption[grp + 1], home_group_name((enum home_group)grp),
+                               LV_TEXT_ALIGN_LEFT);
+            }
             home.info.groups++;
         }
     }
     /* Cells 0 .. HOME_FAVORITES-1 are the favorites; the apps and folders
      * follow, as home_root_order placed them. */
-    home.small_labels = lay.small_labels;
     for (k = 0; k < HOME_FAVORITES; k++) {
         home.fav_rect[k] = lay.cell[k];
         home.root.cells[k].obj = NULL;
@@ -1385,7 +1329,7 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
             c->app = apps[items[k].index];
             c->hue = hue_of(c->app->id);
         }
-        cell_create(home.root.root, c, &lay.cell[HOME_FAVORITES + k], lay.small_labels, &home.info);
+        cell_create(home.root.root, c, &lay.cell[HOME_FAVORITES + k], &home.info);
     }
     action_button(&lay.lock_button, &pos_glyph_lock, "Lock", actions->lock);
     action_button(&lay.controls_button, &pos_glyph_settings, "Controls", actions->controls);
@@ -1393,12 +1337,12 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
     home.info.cells = placed;
     home.info.favorites = HOME_FAVORITES;
     home.info.scrolls = lay.content_h > in.height;
-    home.info.wrapped = lay.wrapped;
+    home.info.wrapped = false;
     home.info.cell_w = lay.cell_w;
-    LOG_INFO("launcher: %d group(s), %d app(s), %s, %d px cells%s, icons %d drawn + %d fallback%s; %d cell(s), "
+    LOG_INFO("launcher: %d group(s), %d app(s), %s, %d px doors, tiles %d pictured + %d drawn%s; %d cell(s), "
              "%d of them folder(s); %d favorite(s), %d set",
              home.info.groups, (int)napps, landscape ? "landscape" : "portrait", (int)lay.cell_w,
-             lay.wrapped ? " (wrapped)" : "", home.info.icons_art, home.info.icons_fallback,
+             home.info.icons_art, home.info.icons_fallback,
              home.info.scrolls ? ", scrolls" : "", placed, home.info.folders, HOME_FAVORITES, favorites_set());
     return home.container;
 }
@@ -1415,8 +1359,10 @@ void home_destroy(void)
     lv_obj_delete(home.container);
     home.container = NULL;
     home.folder.root = NULL;
+    home.folder.scroller = NULL;
     home.back = NULL;
     home.root.root = NULL;
+    home.root.scroller = NULL;
     cells_release(&home.folder);
     art_free(home.hub_lobby_art);
     home.hub_lobby_art = NULL;
@@ -1424,8 +1370,6 @@ void home_destroy(void)
     home.hub = false;
     cells_release(&home.root);
     memset(home.root.cells, 0, sizeof(home.root.cells));
-    art_free(home.frame);
-    home.frame = NULL;
     home.clock = NULL;
     home.date = NULL;
     home.open = HOME_FOLDER_NONE;
