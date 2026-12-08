@@ -7068,8 +7068,8 @@ landscape with the keyboard base and in forced landscape without it:
 **Proposed 2026-12-07** on branch `claude/doors-launcher-redesign-2c4120`.
 Not accepted, not merged, not on a unit: the owner's review of the rendered
 launcher is the acceptance, and the gate of 69.11 has not been run. The
-number 68 is left for the adaptive-navigation amendment of PR 221, which is
-also proposed and not merged; the two do not depend on each other.
+adaptive-navigation amendment of PR 221 is §68, before this one; the two do
+not depend on each other.
 
 **Creative direction approved by the owner 2026-12-08.** After a study of
 two alternatives that brought the home photograph back onto the launcher
