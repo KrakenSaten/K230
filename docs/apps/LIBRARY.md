@@ -225,6 +225,12 @@ both orientations, the search pill beside the shell's back corner, the star, MEN
 find in page, full screen, text size) and the page drawn by `browser_page.c` - tables as grids,
 bold, anchors within an article. It keeps one tab, has no private tabs, no history panel and
 none of the network's features, and its helper and what it reads are unchanged. The section
-above is superseded by this one if §70 is accepted. Checked for 2.0 only by its view suite
-(`tests/library_view_test.c`, 26 checks): the Library build (`-DPOCKETOS_WITH_LIBRARY=ON`) and
-its shell test were not run.
+above is superseded by this one (§70's direction was approved 2026-12-08; its hardware gate is
+open). Checked for 2.0: the shell builds with `-DPOCKETOS_WITH_LIBRARY=ON` without a warning;
+`tests/library_lint.sh` 15 of 15; `tests/library_view_test.c` 26 of 26; and
+`tests/library_compat_test.sh` (new, 19 of 19) runs the Library on the new screen in both
+orientations against a stand-in helper that still speaks protocol 1 - a search, a result, a
+link, a bookmark kept in the Library's own store, no history or tab file written, and no 2.0
+command ever sent to it. Not run: `tests/library_shell_test.sh`, which needs pos-library
+(libzim) and a .zim archive, neither of which the build host has; pos-library itself was not
+rebuilt against the changed headers.

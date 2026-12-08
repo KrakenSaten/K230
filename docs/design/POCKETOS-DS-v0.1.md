@@ -7575,14 +7575,20 @@ reviewed. The study itself is kept as a record in
 [launcher/identity/](launcher/identity/); the code that drew B and C is
 commit `223aef69` in the pull request's history.
 
-## 70. Amendment BA — Browser 2.0 [PROPOSED]
+## 70. Amendment BA — Browser 2.0 [PROPOSED — direction approved, gate open]
+
+**Direction approved by the owner 2026-12-08.** The owner approved Browser
+2.0 to go on to hardware acceptance, and with it this section's decisions:
+immersive navigation in both orientations, and 20 px as the default page
+text **subject to hardware acceptance** (70.12). No redesign is open: what
+is left is the gate of 70.11, which no one has yet run.
 
 **Proposed 2026-12-08** on branch `claude/doors-browser-2-0-5522af`, from
 the simulator. Nothing in this section has been seen on a panel or pressed
 with a finger: 70.11 is what the hardware gate owes. The app is
 docs/apps/BROWSER.md; the engine and the dependencies are ADR-009
-Amendment 3 (PROPOSED). The Library (docs/apps/LIBRARY.md) is the same
-screen and takes this section with it.
+Amendment 3 (ACCEPTED 2026-12-08). The Library (docs/apps/LIBRARY.md) is the
+same screen and takes this section with it.
 
 It replaces Browser's rows in §68.6's table (INTEGRATED in landscape) and
 supersedes "Browser has no page zoom yet" in §46.4. It changes no token, no
@@ -7789,6 +7795,11 @@ size. Browser gives it four sizes of its own, chosen in MENU and kept:
   is docs/apps/BROWSER.md §9. The function row stays the shell's.
 - Where the keyboard base is attached a tap on a field focuses it and shows
   no touch keyboard; where it is not, the tap shows one.
+- **Attaching or detaching the base turns the display**, which restarts the
+  shell in place and puts it on the launcher (§21, for every app). Browser,
+  opened again, is where it was: its tabs, the page that was on screen and
+  the block it was read to, in the other orientation's layout. That is the
+  whole of what a rotation costs a reader - one tap on Browser's door.
 
 ### 70.10 Validation on the host
 
@@ -7799,8 +7810,12 @@ find bar, bookmarks and history; with a sheet or the suggestions open, or the
 full-screen key over a page, it reports the overlaps of 70.7 and nothing
 else; on the tab cards, the excerpt that is cut at three lines on purpose;
 `tests/style_lint.sh` clean (Browser names no colour and no font);
-`tests/browser_shell_test.sh` 23 of 23. Not checked: any contrast by eye, any
-size under a finger, any motion.
+`tests/browser_shell_test.sh` 23 of 23; `tests/browser_rotation_shell_test.sh`
+30 of 30 (portrait to landscape and back with three tabs, one private, a
+page read part-way: the tabs and the reading block back each time);
+`tests/library_compat_test.sh` 19 of 19 (the Library on this screen in both
+orientations). Not checked: any contrast by eye, any size under a finger,
+any motion.
 
 ### 70.11 Gate (open)
 
@@ -7819,14 +7834,19 @@ On a unit, in both orientations, with and without the keyboard base:
 7. Full screen and its one key; the sheet over a dimmed page.
 8. Scrolling a long page at 20 px type: no dropped frames that Browser 1 did
    not have.
+9. 20 px as the default page text, judged on the panel at reading distance
+   in both orientations: the approval of 70.12 is subject to this.
+10. Attaching and detaching the keyboard base with tabs open and a page read
+    part-way: Browser, opened again, at the same place in the other layout.
 
-### 70.12 To be decided by the owner
+### 70.12 Decided by the owner (2026-12-08)
 
-| Decision | Proposed here |
+| Decision | Outcome |
 | --- | --- |
-| Immersive in both orientations, replacing §68.6's INTEGRATED for Browser and the Library | yes |
-| Standard page text at 20 px | yes |
-| Page-back as arrows, distinct from the shell's chevron | yes |
-| The star doubling as the bookmarks key off a page | yes |
-| Tab cards as words, not page pictures | yes (the image's LVGL has no snapshot) |
-| The shared clipboard and shortcut hook in ui/pocketui | yes (ADR-009 Amendment 3) |
+| Immersive in both orientations, replacing §68.6's INTEGRATED for Browser and the Library | **approved** |
+| Standard page text at 20 px | **approved, subject to hardware acceptance** (70.11 item 9) |
+| The shared clipboard and shortcut hook in ui/pocketui | **approved** (ADR-009 Amendment 3) |
+| Page-back as arrows, distinct from the shell's chevron | kept as designed: the design is to be preserved, and no redesign is open |
+| The star doubling as the bookmarks key off a page | kept as designed |
+| Tab cards as words, not page pictures | kept as designed (the image's LVGL has no snapshot) |
+| The hardware gate of 70.11 | **open**: not run |

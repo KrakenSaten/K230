@@ -398,12 +398,19 @@ Evidence:
 
   See docs/apps/RIFT.md, "What needs hardware".
 
-## Amendment 3 (PROPOSED 2026-12-08): Browser 2.0 - the engine looked at again, and what 2.0 adds
+## Amendment 3 (ACCEPTED 2026-12-08): Browser 2.0 - the engine looked at again, and what 2.0 adds
 
-Status: **Proposed** on branch `claude/doors-browser-2-0-5522af` with the
-Browser 2.0 pull request. Not accepted: the product owner decides each row of
-"To be decided" below. Parts A and B are built on the branch; part C is a
-finding and a recommendation, and nothing of it is built.
+Status: **Accepted** (product owner, 2026-12-08) for parts A and B, with the
+Browser 2.0 pull request (PR 224, branch `claude/doors-browser-2-0-5522af`):
+the owner approved the implementation to go on to hardware acceptance and
+approved DuckDuckGo as the exclusive integrated search provider, isolated
+private browsing sessions, the shared clipboard and keyboard-shortcut
+infrastructure, and WebP using the libwebp the SDK image already carries.
+Part C stays a finding: the litehtml spike is **deferred until after Browser
+2.0's hardware acceptance**, and nothing of it is built. Hardware acceptance
+itself is pending (docs/apps/BROWSER.md §13); this acceptance is of the
+decisions, not of a unit run. It was proposed the same day on the same
+branch.
 
 Context: the owner asked for Browser to be modernised into "a genuinely
 useful, premium handheld web browser rather than a basic HTML document
@@ -435,9 +442,9 @@ still links nothing that reads a byte a server sent.
   `history`, `prefs`, `tabs` (core/web/web_places.h, browser_tabs.c) - the
   same permissions, the same atomic write, the same checking of every address
   read back. Still no cookies, passwords, form data or page content.
-- **The screen** is Design System §70 (PROPOSED).
+- **The screen** is Design System §70 (PROPOSED; direction approved 2026-12-08, hardware gate open).
 
-### B. Decisions that are the owner's (built, proposed)
+### B. Decisions that were the owner's (built; accepted 2026-12-08)
 
 1. **DuckDuckGo as the one built-in search.** Browser 1 had none "on purpose"
    (docs/apps/BROWSER.md §5 as it was). 2.0 sends words typed in the address
@@ -464,18 +471,37 @@ still links nothing that reads a byte a server sent.
    sessions); `forget`, sent when the last private tab closes, destroys it.
    The host of a private page is not logged. Nothing of a private tab is
    written to the state directory; across a restart in place its address is
-   in the runtime directory (memory) and nowhere else.
+   in the runtime directory (memory) and nowhere else: one file, 0600 in a
+   0700 directory of its own, written only when the shell is about to
+   restart, removed when Browser next reads it, and not read at all after
+   fifteen minutes. (The shell comes back on the launcher after a restart in
+   place, for every app, so "next" is when the person opens Browser again;
+   the limit is what keeps a private tab from waiting there for a later day.)
+   Text copied in a private tab is dropped from the clipboard when the last
+   private tab closes.
 3. **Two small shared pieces in ui/pocketui.** `pos_input_set_shortcuts()`:
    a key pressed with Ctrl or Alt is offered to the open app before delivery
    (never a plain key; never while the Terminal's raw target or an alert has
    the keys). `pos_clipboard`: one piece of plain text, 4 KB, in the shell's
-   memory. Both are general; Browser is their first user. The Terminal's own
-   clipboard is untouched.
-4. **WebP, by a switch that is off.** `BROWSER_WEBP=1` builds the helper's
-   existing WebP decoder (the Library's) and links libwebp, which is in the
-   image (`BR2_PACKAGE_WEBP=y`, 1.5.0) but is not a dependency of the Doors
-   package. Proposed: add `webp` to the package's dependencies and the switch
-   to `pocketos.mk`. Not done on the branch.
+   memory - never written, logged or readable over a socket, a new copy
+   leaving no byte of the old one, and with a mark for text copied where
+   nothing is to be left behind (`pos_clipboard_set_private`,
+   `pos_clipboard_drop_private`). Both are general; Browser is their first
+   user. The Terminal's own clipboard is untouched.
+4. **WebP, with the image's libwebp.** `pocketos.mk` builds the helper with
+   `BROWSER_WEBP=1`; `webp` is a dependency of the Doors package and
+   `Config.in` selects it. No package is added: libwebp 1.5.0 was in the
+   image already (`BR2_PACKAGE_WEBP=y`). The decoder is the one the Library's
+   helper had, with one thing added before it was given the web's pictures: a
+   bound on the *source*. libwebp scales as it decodes, so the result was
+   always bounded, but a lossless picture is held whole while it is decoded
+   (4 bytes a pixel) and a lossy one's transparency plane is too - 16384 x
+   16384 of either is a gigabyte. Such a source is refused past 4 megapixels,
+   as a PNG is; a plain lossy one, decoded a row of blocks at a time, past
+   16. An animated WebP is refused as a format. Held by
+   `tests/web_image_test.c` (29 checks with WebP in, 6000 mutated files, also
+   under ASan/UBSan) and, over a real connection, by
+   `tests/browser_http_test.sh`.
 
 ### C. The engine, looked at again (not built)
 
@@ -514,19 +540,21 @@ What follows from it:
      page is pixels.
   Only numbers from a unit can answer whether pages that look like their
   authors meant are worth pages that are slower, heavier and no longer
-  text. Until then nothing is added.
+  text. Until then nothing is added. **Deferred by the owner (2026-12-08)
+  until after Browser 2.0's hardware acceptance.**
 
-### To be decided by the owner
+### Decided by the owner (2026-12-08)
 
-| Decision | Proposed |
+| Decision | Outcome |
 | --- | --- |
-| DuckDuckGo's HTML interface as the one built-in search, with its results' links unwrapped and its check reported, never worked round | accept (B.1) |
-| The Browser's own User-Agent kept, even where it means a refused search | accept |
-| Private tabs with a second fetcher, and their addresses in the runtime directory across a restart in place | accept (B.2) |
-| `pos_input_set_shortcuts` and `pos_clipboard` in ui/pocketui | accept (B.3) |
-| libwebp as a dependency of the Doors package, `BROWSER_WEBP=1` in `pocketos.mk` | decide (B.4); off until then |
-| A litehtml spike on a unit | decide (C); nothing built |
+| DuckDuckGo's HTML interface as the one built-in search, with its results' links unwrapped and its check reported, never worked round | **accepted** (B.1): the exclusive integrated provider |
+| The Browser's own User-Agent kept, even where it means a refused search | kept as built; not raised by the owner |
+| Private tabs with a second fetcher, and their addresses in the runtime directory across a restart in place | **accepted** (B.2): isolated private sessions |
+| `pos_input_set_shortcuts` and `pos_clipboard` in ui/pocketui | **accepted** (B.3) |
+| libwebp as a dependency of the Doors package, `BROWSER_WEBP=1` in `pocketos.mk` | **accepted** (B.4), and done |
+| A litehtml spike on a unit | **deferred** until after Browser 2.0's hardware acceptance (C); nothing built |
 | NetSurf, WebKit, any JavaScript engine | not proposed |
+| Hardware acceptance of Browser 2.0 | **pending** (docs/apps/BROWSER.md §13, DS §70.11) |
 
 ### Evidence
 
@@ -536,8 +564,21 @@ What follows from it:
   the one file added to what the shell links; the simulator in both
   orientations.
 - VERIFIED (cross, 2026-12-08): doors-shell and pos-browser for riscv64 with
-  the pinned Xuantie gcc 14 against the 0.6.0 SDK sysroot. pos-browser is
-  168 KB (it was 110 KB).
+  the pinned Xuantie gcc 14 against the 0.6.0 SDK sysroot. pos-browser was
+  168 KB (110 KB in Browser 1) before WebP was linked in; in the image
+  below it is 150 KB stripped and asks for libwebp.so.7.
+- VERIFIED (host, 2026-12-08, after the acceptance): the real fetcher against
+  local HTTP and HTTPS servers, 50 checks - redirects and their rules,
+  certificates, WebP over HTTP, and a private session whose cookies a real
+  server never saw from an ordinary tab and no longer saw after `forget`;
+  the WebP decoder, 29 checks; the clipboard, 14; a rotation both ways in the
+  simulator with three tabs, one private, 30; the Library on the new screen
+  against a protocol-1 helper, 19. The helper for the first of these was
+  linked with the host's own libcurl, libpng and libwebp.
+- VERIFIED (image, 2026-12-08): a complete T-Display K230 image built from
+  the branch with the release sequence (`apply_to_sdk.sh`, `build_image.sh`,
+  `verify_image.sh`); its identity, size and checksum are in the pull
+  request. Not flashed and not run.
 - VERIFIED (host, live, 2026-12-08): one search each of
   `html.duckduckgo.com` and `lite.duckduckgo.com` through the helper's own
   fetcher, answered with results; the challenge page from a command-line
@@ -550,6 +591,5 @@ What follows from it:
   `LV_USE_SPAN 1`, `LV_USE_FREETYPE 1` in the sysroot's `lv_conf.h`.
 - DOCUMENTED: the sizes, licences and project statements linked in the table.
 - Not verified: anything of 2.0 on a unit (docs/apps/BROWSER.md §13);
-  litehtml's size and behaviour (not built); the libcurl suite
-  (`tests/browser_http_test.sh` needs libcurl's headers, which this host
-  lacks).
+  litehtml's size and behaviour (not built); the Library's real helper and a
+  real archive (no libzim and no .zim file on the build host).

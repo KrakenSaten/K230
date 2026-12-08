@@ -1,13 +1,19 @@
 # Browser: the web on the unit
 
-**Status: Browser 2.0 PROPOSED** (2026-12-08, branch
-`claude/doors-browser-2-0-5522af`). Browser 1 (proposed 2026-09-26, accepted
-2026-09-27, hardware gate docs/hardware/BROWSER_GATE.md) is what master ran
-before it. The engine decision is ADR-009; what 2.0 adds to it and what it
-leaves for the owner is ADR-009 Amendment 3 (PROPOSED). The screen is Design
-System §70 (PROPOSED). **2.0 has been built and run in the simulator and
-cross-built for the unit. It has not been on a unit**: §11 says exactly what
-was checked where, and §13 is the hardware acceptance it still owes.
+**Status: Browser 2.0 - decisions approved, hardware acceptance pending**
+(2026-12-08, branch `claude/doors-browser-2-0-5522af`, PR 224). The owner
+approved the implementation to go on to hardware acceptance and its
+decisions: DuckDuckGo as the one search provider, isolated private sessions,
+the shared clipboard and shortcut hook, immersive navigation in both
+orientations, 20 px page text (subject to the hardware gate) and WebP with
+the image's libwebp. Browser 1 (accepted 2026-09-27, hardware gate
+docs/hardware/BROWSER_GATE.md) is what master ran before it. The engine
+decision is ADR-009; what 2.0 adds is its Amendment 3 (ACCEPTED 2026-12-08;
+the litehtml spike in it is deferred until after hardware acceptance). The
+screen is Design System §70 (direction approved, gate open). **2.0 has been
+built and run in the simulator, cross-built, and built into a flashable
+image. It has not been on a unit**: §11 says exactly what was checked where,
+and §13 is the hardware acceptance it still owes.
 
 Browser reads web pages: text with headings, bold and code, lists, quotations,
 tables, pictures and simple search forms, over HTTPS and HTTP. It has tabs,
@@ -48,7 +54,7 @@ docs/apps/ZABBIX.md §1, which was checked against the image build.
 | Web engines | **none** in the image: no WebKit/WPE/cog, Qt WebEngine, Chromium, NetSurf, Dillo, Links | CONFIRMED | ZABBIX.md §1 (`.config`); re-checked 2026-12-08 in the 0.6.0 build tree: `BR2_PACKAGE_NETSURF`, `_SDL`, `_SDL2`, `_DIRECTFB` not set |
 | Windowing | none: LVGL 9.5 on DRM is the only graphics stack; DRM master handoff to another process is unproven (ADR-002 point 6) | CONFIRMED | ZABBIX.md §1; ADR-002 |
 | HTTP/TLS | libcurl 8.12.1 on OpenSSL 3.4.1, Mozilla CA bundle in `/etc/ssl/certs` | CONFIRMED | ZABBIX.md §1 |
-| Pictures | libjpeg 9f, libpng 1.6.46, zlib; **libwebp 1.5.0 is in the image** (`BR2_PACKAGE_WEBP=y`, `libwebp.so.7`) but is not a dependency of the Doors package; no giflib | CONFIRMED (sysroot of the 0.6.0 build, 2026-12-08) | ADR-009 Amendment 3 |
+| Pictures | libjpeg 9f, libpng 1.6.46, zlib; **libwebp 1.5.0 is in the image** (`BR2_PACKAGE_WEBP=y`, `libwebp.so.7`) and, since 2.0, a dependency of the Doors package; no giflib | CONFIRMED (sysroot of the 0.6.0 build, 2026-12-08) | ADR-009 Amendment 3 |
 | LVGL | spans on (`LV_USE_SPAN 1`); **no snapshot** (`LV_USE_SNAPSHOT 0`), so a tab card cannot be a picture of its page; canvas on; image cache off (`LV_CACHE_DEF_SIZE 0`) | CONFIRMED (the sysroot's `lv_conf.h`, 2026-12-08) | |
 | Fonts | IBM Plex bitmaps: ASCII, Latin-1, some punctuation and arrows; sans regular 16-28 px, sans semibold 20-48 px, mono 14-28 px. No italic face, no CJK, no emoji | CONFIRMED | tools/design/gen_fonts.sh |
 | Panel | 4.1 in AMOLED, 568 x 1232 | DOCUMENTED | docs/hardware/T-DISPLAY-K230.md |
@@ -90,7 +96,7 @@ What that means:
   decision; Amendment 3 proposes a measured spike, not an adoption.
 - **The reader had room left, and 2.0 takes it**: tables as grids, forms that
   are a link in disguise, bold, anchors, DuckDuckGo's results read as they are
-  meant, WebP where the image is built with it. §4 lists it.
+  meant, WebP. §4 lists it.
 
 ## 3. Architecture
 
@@ -163,7 +169,7 @@ New in 2.0:
 | Tables | **supported (2.0)** | a table of short cells is drawn as a grid: columns as wide as their content asks, a header row, a frame that scrolls sideways by itself when the table is wider than the page. A table that only places things (a table inside a table, lists, headings or pictures in its cells, long prose) is read cell by cell; one with `rowspan`, a single row or more than 8 columns is read across, cells joined by " \| ". `colspan` leaves empty cells |
 | Forms | **partial (2.0)** | a form is sent when sending it is the same as following a link: GET, to an http(s) address that is not a step down from https, at most one line of text, with its hidden fields and checked boxes. Never a password, a file, a long text, two text fields or anything that posts: those are said once and left alone |
 | Anchors | **supported (2.0)** | a `#name` link on its own page scrolls to it without a load; on another page it is where that page opens |
-| Pictures | **partial** | JPEG and PNG, scaled to the page width, at most 16 per page; **WebP** when the helper is built with libwebp (`BROWSER_WEBP=1`, proposed - Amendment 3); GIF, SVG, AVIF show their words. Trackers (1-2 px) and icons (under 40 x 40) are dropped or shown as their words. `srcset` is used when there is no `src` |
+| Pictures | **partial** | JPEG, PNG and **WebP (2.0)**, scaled to the page width, at most 16 per page; an animated WebP, GIF, SVG and AVIF show their words. Trackers (1-2 px) and icons (under 40 x 40) are dropped or shown as their words. `srcset` is used when there is no `src` |
 | Pictures off | **supported (2.0)** | a setting: pages load without their pictures (their words show), and one page's can be asked for |
 | CSS | **unsupported** | only `hidden`, `aria-hidden="true"` and an inline `display:none`/`visibility:hidden` hide an element |
 | JavaScript | **unsupported** | scripts are skipped; noscript content is shown |
@@ -259,10 +265,16 @@ helper itself failing.
   them until one is chosen. The tab that was on screen shows the start page
   with a **CONTINUE** card.
 - **Rotation keeps everything.** Turning the display restarts the shell in
-  place; Browser writes its tabs - private ones too - to the runtime directory
-  (memory) as it closes for that restart, and on coming back loads the tab
-  that was on screen again at the block it was read to. The reading position
-  is a block, not a pixel, so it holds across the two widths.
+  place: it closes the open app and comes back on the launcher, as for every
+  app. Browser writes its tabs - private ones too - to a file of its own in
+  the runtime directory (memory) as it closes for that restart, and when it
+  is opened again it has them all, loads the tab that was on screen and takes
+  it back to the block it was read to. The reading position is a block, not a
+  pixel, so it holds across the two widths. The file is for that one
+  restart: it is removed as it is read, and it is not read at all once it is
+  more than fifteen minutes old (`BROWSER_RESTART_KEEP_S`) - the ordinary
+  tabs then come back from the state directory, asleep, and the private ones
+  do not come back.
 - **A private tab leaves nothing behind.** Its pages are in no history, no
   recent list and no suggestion; it is never written to the tab file; the
   helper fetches its pages with a second fetcher - its own cookies, its own
@@ -289,11 +301,20 @@ helper itself failing.
 | Find | 63 bytes of words, 200 places | browser_view.h |
 | Copied text | 4096 bytes | pos_clipboard.h |
 
-**Dependencies.** No package is added. libcurl (OpenSSL), libjpeg and libpng
-are as before. WebP decoding is compiled only with `BROWSER_WEBP=1`, which
-links libwebp - already in the image, not yet a dependency of the Doors
-package: turning it on in `pocketos.mk` is proposed in Amendment 3 and is not
-done here.
+**Dependencies.** No package is added to the image. libcurl (OpenSSL),
+libjpeg and libpng are as before; **libwebp**, which the image already
+carried, is now a build dependency of the Doors package (`pocketos.mk`
+builds with `BROWSER_WEBP=1`; `Config.in` selects it), as approved in
+Amendment 3. A host build without libwebp leaves `BROWSER_WEBP` at 0.
+
+**WebP is bounded where libwebp is not.** libwebp scales as it decodes, so
+only the shown size comes back, but what it holds meanwhile is the source's:
+a lossless picture is decoded whole (4 bytes a pixel) and a lossy one's
+transparency plane is too. So the source is refused before anything is
+allocated for it past 4 megapixels when it is lossless or has transparency
+(the PNG's bound) and past 16 when it is plain lossy, and past 16384 px a
+side either way; the 1.5 MB fetch cap and the per-page pixel budget apply as
+to every picture. An animated WebP is refused as a format.
 
 **Binary size (riscv64, measured on the cross build, §11):** pos-browser
 168 KB (it was 110 KB); doors-shell 5.78 MB in all, of which the Browser's
@@ -328,8 +349,18 @@ glyphs are 33 KB of masks.
   following links; every address read back is checked, so a planted
   `javascript:` or `file:` address cannot come back as a bookmark, a visit or
   a tab. No passwords, cookies, form data or page content are stored.
-- **Copied text** stays in the shell's memory and is only ever put into a field
-  a person sees; nothing is opened or sent because it was pasted.
+- **Copied text** (`pos_clipboard`) stays in the shell's memory: never
+  written to a file, never logged, not readable over any socket, gone when
+  the shell restarts. It is only ever put into a field a person sees; nothing
+  is opened or sent because it was pasted. A new copy leaves no byte of the
+  old one. Text copied **in a private tab** is marked, and is dropped when the
+  last private tab closes and when Browser closes - unless something else was
+  copied over it first.
+- **The restart file** (§6) is the one place a private tab's address is ever
+  written: in the runtime directory, which is memory, 0600 in a 0700
+  directory of its own, only when the shell is about to restart in place,
+  removed when read and ignored after fifteen minutes. It is never in the
+  state directory and never in a log (`tests/browser_rotation_shell_test.sh`).
 - **Third-party pictures** are fetched like a desktop browser does (they can
   track a visit); the pictures setting turns all of them off.
 
@@ -392,7 +423,8 @@ In `$POCKETOS_STATE_DIR/browser/` (`/var/lib/pocketos/browser/`):
 | `tabs` | the tabs: their lists, which was shown, how far each was read | `doors-browser-tabs 1`; a `tab` line, then its `entry` lines |
 
 and, for one restart in place only, `$POCKETOS_RUNTIME_DIR/browser.restart/tabs`
-(the tabs with private ones, in memory, removed when read).
+(the tabs with private ones, in memory, removed when read, ignored after
+fifteen minutes).
 
 - Read at open, saved at most every 3 s after a change and when the app
   closes. All are 0600 in the 0700 directory, written whole to a temporary
@@ -425,17 +457,25 @@ form - with `q=blocked` answering as its check does.
 | tests/web_store_test.c | the store | 36 |
 | **tests/web_places_test.c** | history and settings files: order, the bound, damaged, planted and unreadable files, links, permissions; the bookmark calls | 41 |
 | tests/web_fetch_test.c | redirect rules, cut pages, STOP, Content-Type | 21 |
-| tests/web_image_test.c | fitting; decoders when built with them | 12 (24 with decoders) |
+| tests/web_image_test.c | fitting; decoders when built with them; **WebP: scaling, the pixel budget, transparency, truncated and header-only files, a header claiming 16384 x 16384, the lossless and transparency bounds, animation refused, 6000 mutated files** | 12 with no decoder, 29 with WebP |
+| **tests/pos_clipboard_test.c** | copied text: its bound, what it drops, no byte of an old copy left, private text dropped and only that | 14 |
 | tests/browser_view_test.c | one tab's logic, as Browser 1 | 64 |
 | **tests/browser_tabs_test.c** | search end to end, anchors, forms, find, tabs and what moves between them, tabs asleep, private tabs and every file they must not be in, the tab file and what a planted one cannot do, suggestions, settings, history, an older helper, DuckDuckGo's check | 95 |
 | tests/browser_session_test.c | the real helper: page and picture, STOP, replace, failures, crash, stuck helper, 50 open/close cycles | 33 |
 | tests/browser_shell_test.sh | the simulator: start page, a page in both orientations with its picture on screen, an error page, a theme change, 30 open/close cycles, the shell killed | 23 |
-| tests/browser_lint.sh | layering, schemes, TLS, redirects, cookies, logs, permissions, lifetimes, packaging | 38 |
-| tests/browser_http_test.sh | libcurl against local HTTP/HTTPS servers | 36 (not run for 2.0: this host has no libcurl headers) |
+| **tests/browser_rotation_shell_test.sh** | the simulator turned both ways with three tabs, one private, a page read part-way: tabs and reading block back, the restart file's place, mode, single use and expiry, the private address in no file and no log | 30 |
+| **tests/library_compat_test.sh** | the Library on the 2.0 screen, both orientations, against a stand-in helper that still speaks protocol 1: a reading journey, its own store, no history or tab file, no 2.0 command sent | 19 |
+| tests/browser_lint.sh | layering, schemes, TLS, redirects, cookies, logs, permissions, lifetimes, packaging; **the clipboard, private tabs and the restart file** | 45 |
+| tests/browser_http_test.sh | libcurl against local HTTP and HTTPS servers: redirects, certificates, gzip, cut answers, cookies, pictures, STOP, logs; **WebP over HTTP, a table and a form, and a private session against a real server - cookies apart, gone on `forget`, pages not logged** | 50 |
 
 **VERIFIED on the host (x86-64, WSL, 2026-12-08):**
 
-- every suite above but the last, with `-Werror`-clean builds (0 warnings);
+- every suite above, with warning-free builds. The libcurl suite ran against
+  a helper linked with the host's libcurl, libpng and libwebp (headers
+  borrowed from the SDK, this host having none): 50 of 50. JPEG could not be
+  linked that way (the host's libjpeg is not the SDK's), so JPEG decoding was
+  not re-run on the host;
+- the WebP decoder suite also under ASan and UBSan: 0 reports;
 - the unit, protocol, view, tabs and session suites and the helper under
   ASan and UBSan: 0 reports, including `dump` of the fake network's pages, its
   3 MB page and its random bytes;
@@ -478,10 +518,16 @@ hardware evidence: docs/hardware/BROWSER_GATE.md. On the C908 then: start
 page 19-23 ms, Wikipedia's 623-block Main Page made in 204-357 ms over 6-9
 ticks, doors-shell 15-16 MB RSS, pos-browser 7-8 MB.
 
+**The Library** (2026-12-08): the shell builds with
+`-DPOCKETOS_WITH_LIBRARY=ON` with no warning; `tests/library_lint.sh` 15 of
+15, `tests/library_view_test.c` 26 of 26, `tests/library_compat_test.sh` 19
+of 19.
+
 **Not verified:** anything of 2.0 on a unit; a real site other than
-DuckDuckGo through 2.0's reader; the libcurl suite; WebP (the code path is
-the Library's, which has its own tests; Browser's switch was not built);
-the Library's screen with its real helper (its view suite passes).
+DuckDuckGo through 2.0's reader; JPEG on the host for 2.0 (unchanged code;
+it is in the image build); the Library with its real helper and a real
+archive (`tests/library_shell_test.sh`: this host has neither libzim nor a
+.zim file - pos-library itself was not rebuilt against the changed headers).
 
 ## 12. Known limitations
 
@@ -490,7 +536,7 @@ the Library's screen with its real helper (its view suite passes).
   Wikipedia's mobile pages, search results and simple local admin pages do.
 - Italic is drawn plain. At the smallest text size bold is too (no 16 px
   semibold face).
-- GIF and SVG pictures show their words; WebP needs the build switch.
+- GIF, SVG and animated WebP pictures show their words.
 - Characters outside the Plex bitmaps are placeholder boxes; right-to-left
   text is not reordered.
 - Forms: GET with one text field. No login, no POST - so DuckDuckGo's own
@@ -526,8 +572,11 @@ keyboard base and without:
    frame rate with the page at 20 px type (more pixels of text than Browser 1
    drew at 16).
 5. Eight tabs: shell RSS, and coming back to each.
-6. Rotation with tabs open, one private, part-way down a page: all there, the
-   page at the same place.
+6. Rotation with tabs open, one private, part-way down a page: back on the
+   launcher, and Browser opened again has them all, the page at the same
+   place - by attaching and detaching the keyboard base, both ways. Left on
+   the launcher for more than fifteen minutes first: the ordinary tabs asleep,
+   the private one gone.
 7. Private tab: a site that sets a cookie is not logged in from an ordinary
    tab, and the reverse; after the last private tab closes, a new one is not
    logged in either.
@@ -536,6 +585,8 @@ keyboard base and without:
 9. The touch keyboard in portrait with the suggestions above it.
 10. Certificate failures still refused (the Browser 1 gate's four cases), and
     the clock-not-set page before NTP.
-11. Pictures off, then one page's pictures.
+11. Pictures off, then one page's pictures. A page with WebP pictures (most
+    of Wikipedia's are): shown, and the helper's RSS while it decodes them.
+12a. Copy a link in a private tab, close the tab: Paste is no longer offered.
 12. 20 open/close cycles with tabs: no helper, no directory left, shell RSS
     flat.
