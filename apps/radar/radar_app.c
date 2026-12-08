@@ -190,6 +190,14 @@ static void radar_app_layout(struct radar_app *app)
     }
     box = &app->layout_guard.area;
     app->layouts++;
+    /* Immersive (landscape, DS §68.4): the scope's square stands in the
+     * frame's top-left, where the shell's back corner floats, but the scope
+     * is a circle and its square's corner is empty. The frame moves right
+     * only as far as the circle itself needs to stay clear of the corner -
+     * nothing at all on the reference panel - and the scope says to the
+     * layout audit that its box runs under the overlay (radar_screens.c). */
+    in.left += pocketui_nav_circle_shift(
+        in.left, in.top, radar_scope_for_height(lv_area_get_height(box) - in.top - in.bottom));
     lv_obj_set_style_pad_left(app->frame, in.left, 0);
     lv_obj_set_style_pad_top(app->frame, in.top, 0);
     lv_obj_set_style_pad_right(app->frame, in.right, 0);
@@ -733,4 +741,6 @@ const struct pocketos_app app_radar = {
      * the body from the header down. Whatever this app writes to the hint
      * the shell shows in its header instead. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The scope is the screen in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_IMMERSIVE_LANDSCAPE,
 };

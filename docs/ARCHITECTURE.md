@@ -249,7 +249,12 @@ declares a policy in its `struct pocketos_app`, the shell resolves it
 against the orientation before the app is created (FULL everywhere in
 portrait and on the launcher, COMPACT under an app in landscape by default),
 and the content area, the launcher grid and the keyboard reserve all follow
-from that one resolved height. An app never reads or sets it. Display backends: SDL (simulator, WSLg) and DRM + evdev
+from that one resolved height. An app never reads or sets it. How an app is
+navigated is declared the same way (`header`, DS 68, `ui/shell/chrome.h`):
+the shell's header row, that row carrying the app's own toolbar
+(`pocketui_nav()->slot`), or no row at all with the shell's back corner
+floating over a body that is the whole display - resolved per orientation
+before the app is created, with the way back the shell's in each. Display backends: SDL (simulator, WSLg) and DRM + evdev
 (K230, untested; links the vendor-patched LVGL from the Buildroot package).
 `--screenshot` renders any screen headlessly to PNG in the simulator only:
 the target LVGL build has no snapshot support (docs/KNOWN_ISSUES.md).

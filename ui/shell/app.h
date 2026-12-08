@@ -54,13 +54,32 @@ struct pocketos_app {
      * zero, so an app that says nothing is DEFAULT and the API version
      * stays. */
     enum pocketos_chrome chrome;
-    /* The app header (the back slab, the title, the hint; DS §7, §36.1).
-     * DEFAULT is the shell's 72 px row above the body in both orientations.
-     * NONE_LANDSCAPE: in landscape the shell builds no header and the app
-     * draws its own top row, with its own way back (DS §37.2 - RIFT's
-     * section strip, which carries a back slab there). Portrait keeps the
-     * shell's header. Appended and zero, so an app that says nothing is
-     * DEFAULT and the API version stays. */
+    /* How the app is navigated, by orientation (chrome.h, DS §68). The way
+     * back is the shell's in every mode but one, and always the screen's
+     * top-left corner.
+     *   DEFAULT: the shell's 72 px header row above the body - the back
+     *   corner, the app's name (pocketos_shell_set_title), the hint - in
+     *   both orientations. For an app whose header says something: a page
+     *   title, a state.
+     *   INTEGRATED_LANDSCAPE: in landscape the header row carries the back
+     *   corner and the app's own toolbar or tabs, which the app builds in
+     *   pocketui_nav()->slot instead of in a row of its body; no title, no
+     *   hint. For an app that has such a row.
+     *   IMMERSIVE_LANDSCAPE, IMMERSIVE: no header row and no body padding:
+     *   the body is the display, and the back corner floats over its
+     *   top-left (pocketui_nav()->corner_w, corner_h: the app keeps what
+     *   must be seen or touched out of that box, and pads its own frame
+     *   with pocketui_immersive_insets). For content that is the screen: a
+     *   game, a scope, a face, a player. No hint: the app shows its own
+     *   state.
+     *   NONE_LANDSCAPE: in landscape the shell builds no header and the app
+     *   draws its own top row, with its own way back (DS §37.2 - RIFT's
+     *   section strip, which carries a back slab there). Kept for the apps
+     *   that have one; a new app uses INTEGRATED_LANDSCAPE.
+     * Portrait keeps the shell's header in every mode but IMMERSIVE. A
+     * declaration, like `chrome`: resolved before create() runs. Appended
+     * and zero, so an app that says nothing is DEFAULT and the API version
+     * stays. */
     enum pocketos_header header;
     /* One level back inside the app, for the Back action (hw_actions.h,
      * shell.action back; no physical key carries it yet): close the sub-page, panel or editor the app itself
@@ -154,8 +173,11 @@ bool pocketos_shell_app_event(const char *event, struct cJSON *data);
 bool pocketos_shell_app_in_front(void);
 void pocketos_shell_set_status_hint(const char *text); /* short text at the app header's right end */
 void pocketos_shell_go_home(void);
-/* Temporarily use the whole app body: the existing NONE chrome, hidden
- * header and no body padding. Restoring uses the app's declarations again.
+/* Temporarily use the whole app body: the existing NONE chrome, no shell
+ * header or back corner and no body padding. For a state of an app (a run
+ * in play, a FOCUS view), not for the app as a whole: an app that is always
+ * the screen declares an immersive `header` instead and keeps the shell's
+ * way back. Restoring uses the app's declarations again.
  * Does not recreate the app or change input focus. The request ends when
  * the app closes. Apps must retain a visible pause/navigation control. */
 void pocketos_shell_set_fullscreen(bool fullscreen);

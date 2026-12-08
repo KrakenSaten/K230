@@ -95,6 +95,7 @@ struct fleet_app {
     struct fleet_game game;
     uint8_t difficulty;                       /* the Command screen selection */
     lv_obj_t *body;                           /* the root the shell handed us */
+    lv_obj_t *status_line;                    /* immersive: the status the header carried, else NULL */
     /* Exactly the body's content box, and the only thing measured: every
      * screen's shape is chosen from this one rectangle, never from the size
      * of what a layout itself put in it. */
@@ -312,6 +313,8 @@ void fleet_app_chat_back(struct fleet_app *app);
 int fleet_app_mp_status(struct fleet_app *app, char *buf, size_t n);
 /* After anything that may have changed the match: steer and refresh. */
 void fleet_app_mp_changed(struct fleet_app *app);
+/* The status hint, and the frame's own line where there is no header. */
+void fleet_app_set_status(struct fleet_app *app, const char *text);
 /* CLOCK_MONOTONIC in ms, as the session sees it. */
 int64_t fleet_app_now(struct fleet_app *app);
 /* Fresh bytes from the OS, for what an opponent must not be able to predict.

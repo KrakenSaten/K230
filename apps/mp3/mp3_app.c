@@ -547,8 +547,24 @@ static void arrange(struct mp3_app *a, int32_t w, int32_t h, const struct pos_in
         int32_t lcd_h = h - 6 - 22 - 4 - 64 - 76 - 2 - 66 - 8;
         int32_t y = 6;
 
-        place(a->p[P_STRIP], m, y, deck_w, 22);
+        /* Immersive (DS §68.4): the shell's back corner lies over the
+         * frame's top-left. The name strip starts beside it and the display
+         * under it; the deck has the height to spare. */
+        int32_t strip_x = m;
+        const struct pocketui_nav *nav = pocketui_nav();
+
+        if (nav->corner_w > 0) {
+            strip_x = LV_MAX(m, nav->corner_w - in->left + 8);
+        }
+        place(a->p[P_STRIP], strip_x, y, deck_w - (strip_x - m), 22);
         y += 22 + 4;
+        if (nav->corner_h > 0) {
+            int32_t under = nav->corner_h - in->top + 4;
+            int32_t room = h - 8 - 66 - 2 - 76 - 64 - 4;
+
+            y = LV_MAX(y, under);
+            lcd_h = LV_MIN(lcd_h, room - y);
+        }
         place_lcd(a, m, y, deck_w, lcd_h > 200 ? 200 : lcd_h);
         y = h - 8 - 66 - 2 - 76 - 64;
         place(a->p[P_SEEK], m, y, deck_w, 64);
@@ -1136,5 +1152,7 @@ const struct pocketos_app app_mp3 = {
     /* Fullscreen like Wave and Recorder, the other audio apps: the body from
      * the header down, and the PLAYING hint in the header. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The player is the screen in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_IMMERSIVE_LANDSCAPE,
     .back = mp3_back,
 };

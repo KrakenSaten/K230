@@ -1167,8 +1167,17 @@ static void build(struct browser_app *a, lv_obj_t *root)
     lv_obj_set_flex_flow(a->frame, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(a->frame, GAP, 0);
 
-    a->bar = box(a->frame);
-    lv_obj_set_size(a->bar, LV_PCT(100), LV_SIZE_CONTENT);
+    /* Integrated navigation (landscape, DS §68.3): the address bar is the
+     * header row, beside the shell's back corner, and the page has the row
+     * the bar took. Anywhere else it is the frame's first row. */
+    if (pocketui_nav()->slot) {
+        a->bar = box(pocketui_nav()->slot);
+        lv_obj_set_height(a->bar, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(a->bar, 1);
+    } else {
+        a->bar = box(a->frame);
+        lv_obj_set_size(a->bar, LV_PCT(100), LV_SIZE_CONTENT);
+    }
     lv_obj_set_flex_flow(a->bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(a->bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(a->bar, GAP, 0);
@@ -1332,4 +1341,6 @@ const struct pocketos_app app_browser = {
     /* Fullscreen (DS 30.4): the page takes the height. The hint shows in
      * the header. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The address bar is the header in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_INTEGRATED_LANDSCAPE,
 };

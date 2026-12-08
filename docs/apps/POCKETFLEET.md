@@ -431,3 +431,11 @@ often the host repeats it; one report sounded a ply and none again when the
 match is looked at or resynced; REMATCH inviting the same key under a new
 session. The sections before it are the v0.5 app's, entered through CUSTOM
 GAME with the fleet placed by hand, and pass unchanged in what they check.
+
+## Navigation in landscape (DS §68, proposed)
+
+Immersive: no header row and no body padding. The board and its two 280 px columns need the
+whole width, so the frame starts under the shell's back corner rather than beside it, and the
+band beside the corner carries the status line the header carried (the level and the turn, or
+where a multiplayer match stands). Board rows are 44 px where they were 40.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

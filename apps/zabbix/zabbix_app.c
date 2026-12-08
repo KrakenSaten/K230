@@ -1589,9 +1589,17 @@ static void build_strip(struct zabbix_app *a)
 {
     int i;
 
-    a->strip = box(a->frame);
+    /* Integrated navigation (landscape, DS §68.3): the tab strip is the
+     * header row, beside the shell's back corner, and the pages have the
+     * row the strip took. Anywhere else it is the frame's first row. */
+    if (pocketui_nav()->slot) {
+        a->strip = box(pocketui_nav()->slot);
+        lv_obj_set_flex_grow(a->strip, 1);
+    } else {
+        a->strip = box(a->frame);
+        lv_obj_set_width(a->strip, LV_PCT(100));
+    }
     pos_style_add(a->strip, POS_STYLE_SLAB, 0);
-    lv_obj_set_width(a->strip, LV_PCT(100));
     lv_obj_set_height(a->strip, TAB_H);
     lv_obj_set_flex_flow(a->strip, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(a->strip, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER);
@@ -2115,5 +2123,7 @@ const struct pocketos_app app_zabbix = {
     /* Fullscreen (DS section 30.8): the lists take the height. The hint
      * shows in the header. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The tab strip is the header in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_INTEGRATED_LANDSCAPE,
     .back = zabbix_back,
 };

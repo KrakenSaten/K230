@@ -822,3 +822,9 @@ For the product:
 - whether problems should ever be acknowledged from the unit (it would be
   the first write);
 - whether background alerts (a resident service) are wanted.
+
+## Navigation in landscape (DS §68, proposed)
+
+Integrated: the tab strip is built in the header row, beside the shell's back corner
+(`pocketui_nav()->slot`); every page has the row it took.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

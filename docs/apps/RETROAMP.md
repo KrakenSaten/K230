@@ -242,3 +242,10 @@ Left to normal manual use; nothing below has been seen to pass.
 5. Ogg Vorbis and Opus on this build (the test file was not made); files
    with embedded cover art.
 6. Recorder taking the device; the rollback script.
+
+## Navigation in landscape (DS §68, proposed)
+
+Immersive: no header row and no body padding; the skin is the screen. The name strip starts
+beside the shell's back corner and the display under it. The picture view still asks for the
+whole body itself and keeps its own bar, as before.
+Portrait keeps the shell's header. Simulator only; the hardware gate is DS §68.9.

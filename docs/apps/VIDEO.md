@@ -235,3 +235,11 @@ position, playlists, background playback, streaming, HDMI output (the
 shell drives one display), a hardware colour conversion path (the
 `canaan-non-ai-2d` block; the CPU cost measured does not need it yet),
 auto-hiding controls, and keyboard keys.
+
+## Navigation in landscape (DS §68, proposed)
+
+Video keeps its own top row and back slab in landscape. The list's title row is laid out as a
+bar along the top edge (`video_layout_list_bar`): one gap under the edge, stepped in at its
+ends to the corner squares, where it used to start 50 px down as a box under them. The list is
+50 px taller. The player's rectangles, and so the size of the picture the helper is asked for,
+are unchanged. Simulator only; the hardware gate is DS §68.9.

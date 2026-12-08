@@ -269,6 +269,21 @@ static void fleet_app_layout(struct fleet_app *app)
     }
     box = &app->layout_guard.area;
     app->layouts++;
+    /* Immersive (landscape, DS §68.4): the boards start in the frame's
+     * top-left, which is where the shell's back corner floats, and the two
+     * columns beside the board need the whole width (fleet_shape_is_wide),
+     * so the frame cannot step aside for it. It starts under the corner
+     * instead, and the band beside the corner carries the status the header
+     * carried, in the header's place. What immersive gives Fleet is the
+     * padding: the foot runs to the margin, and the sides step in only as
+     * far as the panel's rounding asks. */
+    if (app->status_line) {
+        int32_t band = pocketui_nav()->corner_h;
+        int32_t line = lv_font_get_line_height(lv_obj_get_style_text_font(app->status_line, LV_PART_MAIN));
+
+        in.top = LV_MAX(in.top, band);
+        lv_obj_align(app->status_line, LV_ALIGN_TOP_RIGHT, 0, -in.top + (band - line) / 2);
+    }
     lv_obj_set_style_pad_left(app->frame, in.left, 0);
     lv_obj_set_style_pad_top(app->frame, in.top, 0);
     lv_obj_set_style_pad_right(app->frame, in.right, 0);
@@ -324,6 +339,16 @@ void fleet_app_hold_type(struct fleet_app *app)
     }
 }
 
+/* Where the game stands, in a few words: the shell's header hint and, where
+ * there is no header, the frame's own line. */
+void fleet_app_set_status(struct fleet_app *app, const char *text)
+{
+    pocketos_shell_set_status_hint(text);
+    if (app && app->status_line) {
+        lv_label_set_text(app->status_line, text ? text : "");
+    }
+}
+
 void fleet_app_show(struct fleet_app *app, enum fleet_screen screen)
 {
     char status[48];
@@ -363,11 +388,11 @@ void fleet_app_show(struct fleet_app *app, enum fleet_screen screen)
     case FLEET_SCREEN_HOME:
         fleet_screen_home_enter(app);
         fleet_screen_home_refresh(app);
-        pocketos_shell_set_status_hint("NAVAL COMMAND");
+        fleet_app_set_status(app, "NAVAL COMMAND");
         return;
     case FLEET_SCREEN_COMMAND:
         fleet_screen_command_refresh(app);
-        pocketos_shell_set_status_hint("CUSTOM GAME");
+        fleet_app_set_status(app, "CUSTOM GAME");
         return;
     case FLEET_SCREEN_DEPLOY:
         fleet_screen_deploy_refresh(app);
@@ -380,7 +405,7 @@ void fleet_app_show(struct fleet_app *app, enum fleet_screen screen)
         break;
     case FLEET_SCREEN_LOBBY:
         fleet_screen_lobby_refresh(app);
-        pocketos_shell_set_status_hint("MULTIPLAYER");
+        fleet_app_set_status(app, "MULTIPLAYER");
         return;
     case FLEET_SCREEN_CHAT:
         fleet_screen_chat_refresh(app);
@@ -394,7 +419,7 @@ void fleet_app_show(struct fleet_app *app, enum fleet_screen screen)
         return;
     }
     if (fleet_view_status(&app->game, status, sizeof(status)) == 0) {
-        pocketos_shell_set_status_hint(status);
+        fleet_app_set_status(app, status);
     }
 }
 
@@ -866,6 +891,18 @@ static void *fleet_create(lv_obj_t *root)
     lv_obj_add_event_cb(app->frame, on_frame_size, LV_EVENT_SIZE_CHANGED, app);
     app->shape = FLEET_SHAPE_TALL;
     app->cell = FLEET_CELL_TALL;
+    /* Immersive (landscape, DS §68.4) has no header to carry the status -
+     * the level and the turn, where a multiplayer match stands - so the
+     * frame carries it itself: one caption line in the band its top padding
+     * leaves beside the back corner (fleet_app_layout), out of the layout. Before the screens,
+     * whose building runs the first layout pass; only ever here, so with a
+     * header nothing is built or indexed differently for it. */
+    if (pocketui_nav()->corner_w > 0) {
+        app->status_line = pocketui_label(app->frame, "", POS_STYLE_CAPTION);
+        pos_style_add(app->status_line, POS_STYLE_FLEET_TEXT_DIM, 0);
+        lv_obj_add_flag(app->status_line, LV_OBJ_FLAG_FLOATING);
+        lv_obj_remove_flag(app->status_line, LV_OBJ_FLAG_CLICKABLE);
+    }
 
     /* The type is held after each screen, not once at the end: building the
      * chat's field lays the frame out (a field joining the focus group is
@@ -965,6 +1002,8 @@ const struct pocketos_app app_fleet = {
      * to the cells alone (tests/fleet_app_test.c). COMMAND and the turn
      * status go to the header, where the shell shows the hint under NONE. */
     .chrome = POCKETOS_CHROME_NONE,
+    /* The battle is the screen in landscape (DS §68.6). */
+    .header = POCKETOS_HEADER_IMMERSIVE_LANDSCAPE,
     /* The header's slab and the Back action go one level back inside Fleet -
      * from a board or the lobby to the start screen - and only from the
      * start screen home (DS §63.1). Appended fields: the API version stays. */
