@@ -13,6 +13,7 @@ contract; this is the reasoning and the pictures.
 | Provenance and licence | [ASSETS.md](ASSETS.md) |
 | The three studies | [mockups/](mockups/), drawn by [tools/mock_directions.py](tools/mock_directions.py) |
 | Art pipeline | `tools/design/gen_launcher_art.py`, then `tools/design/gen_doors_ui.py` |
+| Identity refinement (open) | [IDENTITY.md](IDENTITY.md): the home photograph back on the launcher, three directions in [identity/](identity/), DS §69.13 - awaiting the owner's choice |
 
 ## 1. What was there
 

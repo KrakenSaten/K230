@@ -990,6 +990,90 @@ static void test_favorites(void)
     }
 }
 
+/* The doorway (DS §69.13, proposed): the same tiles parted round an opening. */
+static void test_doorway(void)
+{
+    struct home_layout_in in;
+    struct home_layout l;
+    struct home_layout whole;
+    int k;
+    int j;
+    int clear = 1;
+    int same = 1;
+    int apart = 1;
+
+    page_input(&in, false, 4, 3, 0);
+    home_layout_compute(&in, &whole);
+    in.doorway = true;
+    check("doorway, portrait: lays out", home_layout_compute(&in, &l) == 0);
+    check("doorway, portrait: the opening is the whole width, 216 px, under the heroes",
+          is_rect(&l.window, 0, 532, 568, 216) && l.centred && l.date_lines == 1);
+    check("doorway, portrait: the heroes from y 80, the folders from 748, the favorites end 32 px over the foot",
+          is_rect(&l.cell[3], 20, 80, 258, 220) && is_rect(&l.cell[6], 290, 312, 258, 220) &&
+              is_rect(&l.cell[7], 20, 748, 168, 220) && is_rect(&l.cell[0], 20, 980, 168, 220) &&
+              is_rect(&l.cell[2], 380, 980, 168, 220));
+    check("doorway, portrait: the time and the date in the opening, and no captions",
+          inside(&l.header, &l.window) && inside(&l.date, &l.window) && l.caption[0].w == 0 && l.caption[2].w == 0);
+    check("doorway, portrait: Lock and Controls right of the corner's square, left of the cluster, 150 x 64",
+          is_rect(&l.lock_button, 30, 6, 150, 64) && is_rect(&l.controls_button, 192, 6, 150, 64) &&
+              l.controls_button.x + l.controls_button.w <= in.keepout.x - 16);
+    for (k = 0; k < l.napps; k++) {
+        clear = clear && !overlap(&l.cell[k], &l.window) && !overlap(&l.cell[k], &l.lock_button) &&
+                !overlap(&l.cell[k], &l.controls_button) && !overlap(&l.cell[k], &in.keepout);
+        same = same && l.cell[k].w == whole.cell[k].w && l.cell[k].h == whole.cell[k].h;
+        for (j = 0; j < k; j++) {
+            apart = apart && !overlap(&l.cell[k], &l.cell[j]);
+        }
+    }
+    check("doorway, portrait: no tile in the opening, under a button or under the cluster", clear);
+    check("doorway, portrait: every tile the size it is on the whole wall", same && l.napps == whole.napps);
+    check("doorway, portrait: no two tiles overlap, and nothing scrolls", apart && l.content_h == in.height);
+
+    page_input(&in, true, 4, 3, 0);
+    home_layout_compute(&in, &whole);
+    in.doorway = true;
+    check("doorway, landscape: lays out", home_layout_compute(&in, &l) == 0);
+    check("doorway, landscape: the opening 152 px wide between the leaves, top to bottom",
+          is_rect(&l.window, 540, 0, 152, 568) && l.centred && l.date_lines == 2);
+    check("doorway, landscape: the heroes at the left edge, the doors at the right",
+          is_rect(&l.cell[3], 12, 80, 258, 220) && is_rect(&l.cell[6], 282, 312, 258, 220) &&
+              is_rect(&l.cell[7], 692, 80, 168, 220) && is_rect(&l.cell[2], 1052, 312, 168, 220));
+    check("doorway, landscape: the time and the date in the opening; the buttons right of the 50 px corner",
+          inside(&l.header, &l.window) && inside(&l.date, &l.window) && l.lock_button.x == 50 &&
+              l.lock_button.y == 6 && l.controls_button.x == 212);
+    in.inset_top = 0;
+    home_layout_compute(&in, &whole);
+    check("doorway, landscape, a rectangular panel: the same layout, so the launcher does not move with the corners",
+          memcmp(&l, &whole, sizeof(l)) == 0);
+    clear = same = apart = 1;
+    for (k = 0; k < l.napps; k++) {
+        clear = clear && !overlap(&l.cell[k], &l.window) && !overlap(&l.cell[k], &l.lock_button) &&
+                !overlap(&l.cell[k], &l.controls_button) && !overlap(&l.cell[k], &in.keepout);
+        same = same && l.cell[k].w == whole.cell[k].w && l.cell[k].h == whole.cell[k].h;
+        for (j = 0; j < k; j++) {
+            apart = apart && !overlap(&l.cell[k], &l.cell[j]);
+        }
+    }
+    check("doorway, landscape: no tile in the opening, under a button or under the cluster", clear);
+    check("doorway, landscape: every tile the size it is on the whole wall, none overlapping",
+          same && apart && l.content_h == in.height);
+
+    /* Where the opening would be too small, the wall is whole. */
+    page_input(&in, false, 4, 3, 0);
+    in.height = 1100;
+    home_layout_compute(&in, &whole);
+    in.doorway = true;
+    home_layout_compute(&in, &l);
+    check("doorway on a short area: no opening, the whole wall as without it",
+          l.window.w == 0 && !l.centred && memcmp(&l, &whole, sizeof(l)) == 0);
+    page_input(&in, false, 4, 6, 0);
+    home_layout_compute(&in, &whole);
+    in.doorway = true;
+    home_layout_compute(&in, &l);
+    check("doorway with more places than leave an opening: the whole wall",
+          l.window.w == 0 && memcmp(&l, &whole, sizeof(l)) == 0);
+}
+
 int main(void)
 {
     test_groups();
@@ -998,6 +1082,7 @@ int main(void)
     test_folders();
     test_folder_layout();
     test_favorites();
+    test_doorway();
     printf("home_layout_test: %d checks, %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

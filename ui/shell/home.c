@@ -90,6 +90,7 @@ static struct {
     struct home_rect fav_rect[HOME_FAVORITES];
     lv_obj_t *clock;
     lv_obj_t *date;
+    int date_lines; /* 2: the date is shown as the day over the date */
     struct home_actions actions;
     struct home_info info;
     /* What building a folder's page needs later. */
@@ -310,6 +311,7 @@ static void cell_create(lv_obj_t *parent, struct cell *c, const struct home_rect
     spec.h = r->h;
     spec.hue = c->hue;
     spec.dim = place;
+    spec.open_ground = parent == home.root.root && pos_launch_scene() != POS_LAUNCH_WALL;
     if (place) {
         /* The empty door for a favorite to be put in; Clear is drawn. */
         spec.art = c->pick ? NULL : "tile-slot";
@@ -416,7 +418,8 @@ static lv_obj_t *action_button(const struct home_rect *r, const lv_image_dsc_t *
 /* The time at the wall's left edge, clear of the status cluster (DS §36),
  * and the date: on its own line under the time, or - in the one-row header
  * of landscape - beside it, on the time's centre line. */
-static void header_create(const struct home_rect *band, const struct home_rect *date_row, bool compact)
+static void header_create(const struct home_rect *band, const struct home_rect *date_row, bool compact,
+                          bool centred, int date_lines)
 {
     lv_obj_t *h = plain(home.root.root);
     int32_t lh;
@@ -425,10 +428,20 @@ static void header_create(const struct home_rect *band, const struct home_rect *
     home.clock = lv_label_create(h);
     pos_style_add(home.clock, compact ? POS_STYLE_LAUNCH_CLOCK_COMPACT : POS_STYLE_LAUNCH_CLOCK, 0);
     lv_label_set_text(home.clock, "--:--");
-    lv_obj_align(home.clock, compact ? LV_ALIGN_LEFT_MID : LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_align(home.clock, centred ? LV_ALIGN_CENTER : compact ? LV_ALIGN_LEFT_MID : LV_ALIGN_TOP_LEFT, 0, 0);
     home.date = lv_label_create(home.root.root);
     pos_style_add(home.date, POS_STYLE_LAUNCH_DATE, 0);
     lv_label_set_text(home.date, "");
+    home.date_lines = date_lines;
+    if (centred) {
+        /* In the doorway's opening (DS §69.13): centred on it, the date on
+         * two lines when the opening is the narrow one. */
+        lv_obj_set_style_text_align(home.date, LV_TEXT_ALIGN_CENTER, 0);
+        lv_label_set_long_mode(home.date, date_lines > 1 ? LV_LABEL_LONG_MODE_WRAP : LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_pos(home.date, date_row->x, date_row->y);
+        lv_obj_set_size(home.date, date_row->w, date_row->h);
+        return;
+    }
     lv_label_set_long_mode(home.date, LV_LABEL_LONG_MODE_DOTS);
     lh = lv_font_get_line_height(lv_obj_get_style_text_font(home.date, LV_PART_MAIN));
     lv_obj_set_pos(home.date, date_row->x, compact ? date_row->y + (date_row->h - lh) / 2 + 2 : date_row->y);
@@ -447,7 +460,20 @@ static void set_if_changed(lv_obj_t *label, const char *text)
 
 void home_set_time(const char *hm, const char *date)
 {
+    char two[64];
+
     set_if_changed(home.clock, hm ? hm : "--:--");
+    if (home.date_lines > 1 && date && date[0]) {
+        /* "Tuesday 8 December" as the day over the date. */
+        char *sp;
+
+        lv_snprintf(two, sizeof(two), "%s", date);
+        sp = strchr(two, ' ');
+        if (sp) {
+            *sp = '\n';
+        }
+        date = two;
+    }
     set_if_changed(home.date, (date && date[0]) ? date : "Time not set");
 }
 
@@ -771,7 +797,7 @@ static bool page_build(const char *what, const char *name, const char *caption, 
     }
     home.folder.root = plain(home.container);
     lv_obj_set_size(home.folder.root, LV_PCT(100), LV_PCT(100));
-    pos_style_add(home.folder.root, POS_STYLE_LAUNCH_BG, 0);
+    pos_style_add(home.folder.root, POS_STYLE_LAUNCH_ROOM, 0);
     /* Opaque and whole: a touch between two doors is the wall's. */
     lv_obj_add_flag(home.folder.root, LV_OBJ_FLAG_CLICKABLE);
     folder_header(&lay, name, caption);
@@ -1262,6 +1288,7 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
     in.inset_right = ins.right;
     in.inset_bottom = ins.bottom;
     in.inset_top = g->corners.top_left;
+    in.doorway = pos_launch_scene() == POS_LAUNCH_HYBRID || pos_launch_scene() == POS_LAUNCH_DOORWAY;
     if (keepout) {
         in.keepout = rect_of(keepout);
     }
@@ -1285,8 +1312,9 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
     lv_obj_add_event_cb(home.container, on_key, LV_EVENT_KEY, NULL);
     home.root.root = plain(home.container);
     lv_obj_set_size(home.root.root, LV_PCT(100), LV_PCT(100));
-    /* The wall's own ground, over the shell's photograph (which Controls
-     * still shows): opaque, and a touch between two doors is the wall's. */
+    /* The page's ground, over the shell's photograph: the theme's, opaque -
+     * or nothing, where the scene stands on the photograph (pos_styles.h).
+     * Either way a touch between two doors is the page's. */
     pos_style_add(home.root.root, POS_STYLE_LAUNCH_BG, 0);
     lv_obj_add_flag(home.root.root, LV_OBJ_FLAG_CLICKABLE);
     if (lay.content_h > in.height) {
@@ -1294,7 +1322,7 @@ lv_obj_t *home_create(lv_obj_t *parent, const struct pocketos_app *const *apps, 
         lv_obj_set_scroll_dir(home.root.root, LV_DIR_VER);
     }
     home.root.scroller = home.root.root;
-    header_create(&lay.header, &lay.date, lay.compact);
+    header_create(&lay.header, &lay.date, lay.compact, lay.centred, lay.date_lines);
     if (lay.caption[0].w > 0) {
         caption_create(home.root.root, &lay.caption[0], "FAVORITES", LV_TEXT_ALIGN_LEFT);
     }

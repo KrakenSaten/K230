@@ -144,7 +144,8 @@ enum pos_style_role {
      * follow a live theme or mode change - while a tile's picture is the
      * app's and is the same in every theme (Night dims it, as it dims the
      * hub's posters). Text over a picture is a fixed light ink. */
-    POS_STYLE_LAUNCH_BG,           /* the wall's ground: the theme's bg, opaque */
+    POS_STYLE_LAUNCH_BG,           /* the launcher page's ground: the theme's bg, opaque - or nothing, where the home photograph is the ground (pos_launch_photograph) */
+    POS_STYLE_LAUNCH_ROOM,         /* a folder wall's ground: the theme's bg, always opaque */
     POS_STYLE_LAUNCH_CLOCK,        /* 64 px clock digits, text_primary */
     POS_STYLE_LAUNCH_CLOCK_COMPACT, /* sans 40 semibold (landscape header) */
     POS_STYLE_LAUNCH_DATE,         /* env-label, text_secondary */
@@ -273,6 +274,36 @@ lv_style_t *pos_style_tile_family(enum pos_env_hue hue);
 lv_color_t pos_launch_ground(void);
 /* The radius of a door tile's corners. */
 #define POS_TILE_RADIUS 14
+
+/* ---- the launcher's scene (DS §69.13, PROPOSED: the identity study) ------ *
+ *
+ * How the launcher's own page stands to the home photograph. One launcher;
+ * the scene decides its ground, its composition and the cut of its tiles.
+ *
+ *   WALL     Launcher 2.0 as §69.1-§69.12 have it: the wall whole, on the
+ *            theme's ground. The default.
+ *   OVERLAY  the same wall on the photograph
+ *   DOORWAY  the wall parted round an opening (home_layout.h), the time in
+ *            the opening, square tiles in a hairline frame, glass buttons
+ *
+ * STUDY ONLY: the scene is read once from DOORS_LAUNCHER_STUDY ("hybrid",
+ * "doorway") so the three can be rendered by one build and compared. When
+ * the owner has chosen, the variable goes and the choice is made here from
+ * the theme alone.
+ */
+enum pos_launch_scene {
+    POS_LAUNCH_WALL = 0,
+    POS_LAUNCH_OVERLAY,
+    POS_LAUNCH_HYBRID,
+    POS_LAUNCH_DOORWAY,
+};
+enum pos_launch_scene pos_launch_scene(void);
+/* Whether the launcher's page shows the photograph now: the scene has one,
+ * and the theme keeps it. Carbon is the pure-black presentation and Neon has
+ * its own night (DS §58): both keep the theme's ground in every scene. */
+bool pos_launch_photograph(void);
+/* The radius of a door tile's corners in this scene. */
+int32_t pos_tile_radius(void);
 
 /* Scan colours: a QR code (or any code a phone camera reads) is pure black
  * modules on pure white, whatever the theme or display mode - a dark theme's

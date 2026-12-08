@@ -6806,6 +6806,11 @@ launcher is the acceptance, and the gate of 69.11 has not been run. The
 number 68 is left for the adaptive-navigation amendment of PR 221, which is
 also proposed and not merged; the two do not depend on each other.
 
+**Owner review 2026-12-08:** the pictures and the tile sizes are welcome; the
+launcher's identity is not settled. §69.13 proposes how the home photograph
+comes back and waits for the owner's choice; until then §69.2-§69.6 describe
+the default build.
+
 The launcher of §31.3, §39, §42 and §47 - 96 px portal icons in glass panels
 over the home photograph - is redrawn as a wall of **door tiles**: every
 place is a picture 220 px tall with the app's name on its foot. The direction
@@ -7218,3 +7223,97 @@ owner's to keep or reverse:
 | Neon: tiles filled in their family's colour with a symbol (§58.4) | the app's picture with a 2 px family rim | the picture is the tile in every theme |
 | The picker on one screen in portrait | it scrolls | doors three times the size |
 | A folder cell says nothing of its size | it shows its count | there is room, and it is true |
+
+### 69.13 Identity refinement: the photograph and the doorway [PROPOSED — awaiting the owner's choice]
+
+Owner review of §69 (2026-12-08): the pictures and the tile sizes are right,
+but taking the home photograph off the launcher took DOORS' identity with
+it. This section proposes how to bring it back. **It changes nothing in
+§69.1-§69.12 until the owner chooses**: the default build is still the
+launcher those sections describe. The study, the captures and the scoring
+are in `docs/design/launcher/IDENTITY.md` and
+`docs/design/launcher/identity/`.
+
+**Why the wall cannot simply stand on the photograph.** Ten 220 px tiles
+and their gaps are 64 % of the panel; with the header, the buttons and the
+cluster nothing is left over. Behind the whole wall the photograph shows in
+12 px seams only. The tiles are not to shrink, and a translucent picture
+over a photograph is neither. The photograph is seen only if the
+composition gives it one place.
+
+**Three directions**, rendered by one build:
+
+| | A. Modern AMOLED | B. Heritage Hybrid | C. Heritage Reimagined |
+| --- | --- | --- | --- |
+| Ground | the theme's `bg` (§69.2) | the home photograph | the home photograph |
+| Composition | the wall whole | parted round an opening | parted round an opening |
+| Tiles | radius 14 | radius 14, cut out of the picture | square; a 1 px hairline frame (the environment's stroke, 42 %) and a 1 px dark line outside it |
+| Lock, Controls | theme surface | glass (§31), radius 14 | glass, square |
+
+**The doorway composition** (B and C):
+
+| | Portrait | Landscape |
+| --- | --- | --- |
+| Top row, y 6, 64 px | Lock at x 30, Controls at 192, 150 px each; the status cluster | Lock at x 50, Controls at 212; the status cluster |
+| Heroes | two across from 20,80 | two across from 12,80 |
+| The opening | the whole width, y 532 to 748 (216 px): the photograph's mountains and lake | x 540 to 692 (152 px), top to bottom: the photograph's doorway |
+| Time, date | the 64 px digits and the date, centred in the opening | sans 40 semibold at y 138, the day over the date under it |
+| Folders, favorites | three across from y 748 and y 980, ending 32 px over the foot | three across from x 692, the two rows beside the heroes |
+| Captions | none | none |
+
+Every tile keeps its size, its picture and its place in the order (§69.2);
+nothing scrolls. Where an opening of at least 180 px (132 px wide in
+landscape) cannot be had - a shorter area, more groups - the layout is the
+whole wall of §69.2. Folder walls and the picker keep the solid ground and
+are unchanged: a folder is a room behind a door.
+
+**Themes.** No new setting. One function decides whether the launcher's
+ground is the photograph or the theme's `bg`, and the launcher's style
+roles follow it live:
+
+| Theme | Ground |
+| --- | --- |
+| Doors, Ice, Brass, Olive, Slate | the photograph; ink and glass are the environment's fixed ones (§31.1), Night dims the photograph (§31), Outdoor lifts the ink and thickens the glass |
+| Carbon | the theme's `bg`: **the pure-black presentation**; door frames in the theme's `line` |
+| Neon | its own night and family rims (§58.4) |
+
+The composition is the same in every theme, so a theme switch rebuilds
+nothing.
+
+**Recommendation: C.** The photograph's room is rectilinear and so are the
+doors in it; B's rounded tiles in the same room read as two designs, and
+cost more to draw (a rounded tile on a picture is clipped, a square one is
+copied).
+
+**Measured on the build host** (`launcher_render_bench`, 300 whole frames;
+not the K230):
+
+| | A | B | C | master |
+| --- | --- | --- | --- | --- |
+| The launcher's page, portrait / landscape | 0.94 / 1.14 ms | 1.35 / 1.49 ms | 1.18 / 1.27 ms | 2.26 / 2.10 ms |
+| Objects, portrait | 47 | 45 | 45 | 91 |
+| Art held at home | 2,297,152 B | the same | the same | 1,676,032 B |
+
+No asset is added or changed: the photograph is `bg-home-*` (§31.6), which
+the shell already holds for Controls.
+
+**Not done.** Nothing was seen on the panel; whether the dusk photograph
+shows enough in the opening on the AMOLED is what a unit must answer before
+this is accepted (it joins the gate of §69.11). The LVGL-level launcher
+tests and the shell suites still describe §69.2; the doorway has layout
+tests (`tests/home_layout_test.c`) and simulator captures.
+
+**For the owner to decide:**
+
+| Question | Proposed |
+| --- | --- |
+| The direction | C |
+| The pure-black theme | Carbon (the alternative: Night mode in every theme) |
+| Lock and Controls in the top row in portrait, 150 x 64, instead of 258 x 64 at the foot | accept: it is what pays for the opening; Controls has its own Lock |
+| No captions on the launcher's page | accept |
+| Folder walls and the picker on the solid ground | keep |
+
+**Study switch (to be removed).** The scene is read once from
+`DOORS_LAUNCHER_STUDY` (`overlay`, `hybrid`, `doorway`); unset, the launcher
+is §69.2's. On the owner's choice the variable and the scenes not chosen go,
+and §69.2-§69.6 and §69.12 are rewritten to the choice.

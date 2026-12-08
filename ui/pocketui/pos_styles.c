@@ -990,6 +990,31 @@ lv_color_t pos_launch_ground(void)
     return tok(POS_COLOR_BG);
 }
 
+enum pos_launch_scene pos_launch_scene(void)
+{
+    static int scene = -1;
+
+    if (scene < 0) {
+        const char *v = getenv("DOORS_LAUNCHER_STUDY");
+
+        scene = (v && strcmp(v, "overlay") == 0) ? POS_LAUNCH_OVERLAY
+                : (v && strcmp(v, "hybrid") == 0) ? POS_LAUNCH_HYBRID
+                : (v && strcmp(v, "doorway") == 0) ? POS_LAUNCH_DOORWAY : POS_LAUNCH_WALL;
+    }
+    return (enum pos_launch_scene)scene;
+}
+
+bool pos_launch_photograph(void)
+{
+    return pos_launch_scene() != POS_LAUNCH_WALL && !neon_environment() &&
+           strcmp(pos_theme_current_def()->id, "carbon") != 0;
+}
+
+int32_t pos_tile_radius(void)
+{
+    return pos_launch_scene() == POS_LAUNCH_DOORWAY ? 0 : POS_TILE_RADIUS;
+}
+
 static void launch_text(lv_style_t *s, lv_color_t colour, const lv_font_t *font)
 {
     reset(s);
@@ -1001,20 +1026,30 @@ static void fill_launch_styles(void)
 {
     bool neon = neon_environment();
     bool night = pos_theme_current_mode() == POS_MODE_NIGHT;
-    lv_color_t sign = neon ? neon_role(NEON_SIGN) : tok(POS_COLOR_TEXT_PRIMARY);
-    lv_color_t label = neon ? neon_role(NEON_LABEL) : tok(POS_COLOR_TEXT_PRIMARY);
+    /* On the photograph the ink and the glass are the environment's (DS
+     * §31), which do not follow the theme: the photograph does not. */
+    bool photo = pos_launch_photograph();
+    bool outdoor = pos_theme_current_mode() == POS_MODE_OUTDOOR;
+    lv_color_t sign = neon ? neon_role(NEON_SIGN) : photo ? env(outdoor ? 0xffffff : ENV_TEXT) : tok(POS_COLOR_TEXT_PRIMARY);
+    lv_color_t label = neon ? neon_role(NEON_LABEL) : photo ? env(outdoor ? 0xffffff : ENV_TEXT) : tok(POS_COLOR_TEXT_PRIMARY);
     lv_style_t *s;
 
     s = &styles[POS_STYLE_LAUNCH_BG];
+    reset(s);
+    lv_style_set_bg_color(s, pos_launch_ground());
+    lv_style_set_bg_opa(s, photo ? LV_OPA_TRANSP : LV_OPA_COVER);
+    s = &styles[POS_STYLE_LAUNCH_ROOM];
     reset(s);
     lv_style_set_bg_color(s, pos_launch_ground());
     lv_style_set_bg_opa(s, LV_OPA_COVER);
 
     launch_text(&styles[POS_STYLE_LAUNCH_CLOCK], sign, &pos_font_clock_64);
     launch_text(&styles[POS_STYLE_LAUNCH_CLOCK_COMPACT], sign, &pos_font_sans_40_semibold);
-    launch_text(&styles[POS_STYLE_LAUNCH_DATE], neon ? neon_role(NEON_CAPTION) : tok(POS_COLOR_TEXT_SECONDARY),
+    launch_text(&styles[POS_STYLE_LAUNCH_DATE],
+                neon ? neon_role(NEON_CAPTION) : photo ? env(outdoor ? 0xffffff : ENV_TEXT) : tok(POS_COLOR_TEXT_SECONDARY),
                 role_font(POS_TYPE_ENV_LABEL));
-    launch_text(&styles[POS_STYLE_LAUNCH_CAPTION], neon ? tok(POS_COLOR_ACCENT_SECONDARY) : tok(POS_COLOR_TEXT_SECONDARY),
+    launch_text(&styles[POS_STYLE_LAUNCH_CAPTION],
+                neon ? tok(POS_COLOR_ACCENT_SECONDARY) : photo ? env(ENV_TEXT_2) : tok(POS_COLOR_TEXT_SECONDARY),
                 role_font(POS_TYPE_META));
     lv_style_set_text_letter_space(&styles[POS_STYLE_LAUNCH_CAPTION], 2);
     launch_text(&styles[POS_STYLE_LAUNCH_TITLE], neon ? tok(POS_COLOR_ACCENT_SECONDARY) : tok(POS_COLOR_TEXT_PRIMARY),
@@ -1030,15 +1065,25 @@ static void fill_launch_styles(void)
 
     s = &styles[POS_STYLE_LAUNCH_BUTTON];
     reset(s);
-    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
-    lv_style_set_bg_opa(s, LV_OPA_COVER);
-    lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    if (photo) {
+        /* The environment's glass, as the status cluster beside it. */
+        lv_style_set_bg_color(s, env(ENV_PANEL));
+        lv_style_set_bg_opa(s, outdoor ? 204 : 143);
+        lv_style_set_border_color(s, env(ENV_STROKE));
+        lv_style_set_border_opa(s, outdoor ? 178 : 107);
+    } else {
+        lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
+        lv_style_set_bg_opa(s, LV_OPA_COVER);
+        lv_style_set_border_color(s, tok(POS_COLOR_LINE));
+    }
     lv_style_set_border_width(s, 1);
-    lv_style_set_radius(s, POS_TILE_RADIUS);
+    lv_style_set_radius(s, pos_tile_radius());
     s = &styles[POS_STYLE_LAUNCH_BUTTON_PRESSED];
     reset(s);
-    lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE_RAISED));
+    lv_style_set_bg_color(s, photo ? env(ENV_PANEL_LIT) : tok(POS_COLOR_SURFACE_RAISED));
+    lv_style_set_bg_opa(s, LV_OPA_COVER);
     lv_style_set_border_color(s, tok(POS_COLOR_FOCUS));
+    lv_style_set_border_opa(s, LV_OPA_COVER);
 
     s = &styles[POS_STYLE_LAUNCH_BACK];
     reset(s);
@@ -1056,7 +1101,24 @@ static void fill_launch_styles(void)
     reset(s);
     lv_style_set_bg_color(s, tok(POS_COLOR_SURFACE));
     lv_style_set_bg_opa(s, LV_OPA_COVER);
-    lv_style_set_radius(s, POS_TILE_RADIUS);
+    lv_style_set_radius(s, pos_tile_radius());
+    if (pos_launch_scene() == POS_LAUNCH_DOORWAY) {
+        /* The door's frame: a hairline over the picture's edge, the
+         * environment's stroke on the photograph and the theme's line off
+         * it. Neon's rim (the family style) and the focus frame replace it. */
+        lv_style_set_border_color(s, photo ? env(ENV_STROKE) : tok(POS_COLOR_LINE));
+        lv_style_set_border_opa(s, photo ? (outdoor ? 178 : 107) : LV_OPA_COVER);
+        lv_style_set_border_width(s, 1);
+        lv_style_set_border_post(s, true);
+        if (photo) {
+            /* A dark line outside the frame parts the door from the
+             * photograph where the two are of one tone. */
+            lv_style_set_outline_color(s, lv_color_hex(0x000000));
+            lv_style_set_outline_opa(s, 150);
+            lv_style_set_outline_width(s, 1);
+            lv_style_set_outline_pad(s, 0);
+        }
+    }
 
     /* The frame: a border, drawn after the picture (border_post), so the
      * tile needs no object for it. Neon keeps its light ring (DS §58). */
