@@ -85,6 +85,29 @@ check "leaving the app abandons the helper and frees the page's pictures before 
     "$(sed -n '/^void browser_app_destroy/,/^}/p' $APP | grep -q 'browser_session_abandon' &&
        sed -n '/^void browser_app_destroy/,/^}/p' $APP | grep -n 'browser_page_clear\|browser_view_free' | head -1 | grep -q browser_page_clear &&
        echo 1 || echo 0)"
+# ---- Browser 2.0: copied text, private tabs, the restart file ----------------------
+CLIP=ui/pocketui/pos_clipboard.c
+hits=$(grep -E '#include' $CLIP | grep -vE '"pos_clipboard.h"|<string.h>')
+check "copied text is an array in memory: pos_clipboard.c includes nothing that could write, send or log it" \
+    "$([ -z "$hits" ] && ! code $CLIP | grep -qE 'fopen|open\(|write\(|send|LOG_|printf|getenv' && echo 1 || echo 0)"
+hits=$(grep -rlE 'pos_clipboard_get' ui apps core services tools --include='*.c' | grep -vE "^($APP|$CLIP)\$" | tr '\n' ' ')
+check "nothing but the Browser screen reads it, and no IPC method hands it out ($hits)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+hits=$(code $APP | grep -nE 'LOG_[A-Z]+\(.*(pos_clipboard|held_url|find->q|places_filter)')
+check "no log line carries copied text, a held link, or what was searched for" "$([ -z "$hits" ] && echo 1 || echo 0)"
+check "the screen copies through one function, which marks a private tab's text" \
+    "$([ "$(code $APP | grep -c 'pos_clipboard_set(')" = 1 ] && [ "$(code $APP | grep -c 'pos_clipboard_set_private(')" = 1 ] &&
+       sed -n '/^static void copy_text/,/^}/p' $APP | grep -q 'private_tab' && echo 1 || echo 0)"
+check "what was copied in a private tab is dropped when the last one closes and when Browser does" \
+    "$(sed -n '/^static void do_tab_close/,/^}/p' $APP | grep -q 'pos_clipboard_drop_private' &&
+       sed -n '/^void browser_app_destroy/,/^}/p' $APP | grep -q 'pos_clipboard_drop_private' && echo 1 || echo 0)"
+check "tabs are written with private ones only to the runtime directory, and only for a restart in place" \
+    "$([ "$(code $APP | grep -c 'browser_view_session_save(.*true)')" = 1 ] &&
+       code $APP | grep 'browser_view_session_save(.*true)' | grep -q 'o.applying' &&
+       code $APP | grep -q 'browser.restart/tabs", pocketos_runtime_dir()' &&
+       code $APP | grep -q 'browser_view_session_load(a->v, a->live_path, true)' && echo 1 || echo 0)"
+check "the helper logs no host for a private page, and ends the private fetcher on forget" \
+    "$(sed -n '/^static void open_page/,/^}/p' $H | grep -A12 "strchr(flags, 'p')" | grep -q 'log_origin' &&
+       sed -n '/^static void forget_private/,/^}/p' $H | grep -q 'fp.close' && echo 1 || echo 0)"
 check "the timer only polls: no blocking read on the LVGL thread" \
     "$(code $A/browser_session.c | grep -E '\brecv\(' | grep -qv MSG_DONTWAIT && echo 0 || echo 1)"
 

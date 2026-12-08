@@ -553,8 +553,11 @@ static void settle(struct browser_tab *t, int index)
 
 int browser_view_session_load(struct browser_view *v, const char *path, bool once)
 {
-    int n = session_load(v, path);
+    int n = 0;
 
+    if (!once || (web_file_age(path) >= 0 && web_file_age(path) <= BROWSER_RESTART_KEEP_S)) {
+        n = session_load(v, path);
+    }
     if (once) {
         web_file_remove(path);
     }

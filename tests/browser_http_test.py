@@ -8,6 +8,7 @@ Every check drives the real helper, as `dump` or as a `session` over pipes,
 the way the shell drives it. The servers run in this process; nothing
 leaves the machine (proxies are switched off for the helper).
 """
+import base64
 import gzip
 import http.server
 import os
@@ -106,6 +107,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(404, "no", "text/plain")
         elif p == "/html.png":
             self.send(200, "<p>not a png</p>", "image/png")
+        elif p == "/webp":
+            self.send(200, "<title>WebP</title><p>a</p><img src=/pic.webp alt=webp width=300>"
+                           "<img src=/cut.webp alt=cut width=300><img src=/anim.webp alt=anim width=300>")
+        elif p == "/pic.webp":
+            self.send(200, WEBP, "image/webp")
+        elif p == "/cut.webp":
+            self.send(200, WEBP[:60], "image/webp")
+        elif p == "/anim.webp":
+            self.send(200, WEBP_ANIM, "image/webp")
+        elif p == "/setprivate":
+            self.send(302, "", extra=[("Set-Cookie", "sid=private9; Path=/"), ("Location", "/showcookie")])
+        elif p == "/table":
+            self.send(200, "<title>T</title><table><tr><th>Unit</th><th>State</th></tr><tr><td>A</td><td>up</td></tr>"
+                           "</table><form action=/q><input type=hidden name=k value=v><input name=q></form>"
+                           "<form method=post action=/login><input name=u><input type=password name=p></form>")
         elif p == "/bin":
             self.send(200, b"\x00\x01\x02" * 1000, "application/octet-stream")
         elif p == "/latin1":
@@ -221,6 +237,14 @@ class Session:
             return None
 
 
+# A 64 x 36 lossy WebP (libwebp's own encoder made it), and a header that
+# says "animated".
+WEBP = base64.b64decode(
+    "UklGRpwAAABXRUJQVlA4IJAAAABwBgCdASpAACQAPtFepEy/v6OiKrQN+/AaCUAwgEEeVoqmgXf6AW/7G7WtzNN2nGWbIdEo4451BsMBdIAA"
+    "/uVpsAZx+qV6lCWL/579+5X/Q8ten/S9mTyjFLvXxWgyPB5NAQeHuZXCEAJL0ciH9hrO9o+nIka5XqmfH2xewU61vezqmw/WWwjsbXQOK8KY"
+    "AAA=")
+WEBP_ANIM = b"RIFF\x16\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00\x02\x00\x00\x00\x63\x00\x00\x63\x00\x00"
+
 # ---- setup ---------------------------------------------------------------------------------------
 ENV = {k: v for k, v in os.environ.items() if "proxy" not in k.lower()}
 ENV["POCKETOS_LOG_DIR"] = os.path.join(WORK, "log")
@@ -314,7 +338,7 @@ check("file:// is refused before anything (exit 2)", rc == 2 and "root:" not in 
 # ---- the session, as the shell drives it ------------------------------------------------------------------
 s = Session()
 hello = s.lines(lambda l: l.startswith("hello"), 3)
-check("session: hello with the network and the decoders", hello and hello[-1].startswith("hello\t1\tnet"))
+check("session: hello with the network and the decoders", hello and hello[-1].startswith("hello\t2\tnet"))
 s.send("open\t1\t528\ti\t%s/pics" % H)
 got = s.lines(lambda l: l == "idle\t1", 10)
 pix = [l for l in got if l.startswith("pixels\t1\t0\t")]
@@ -364,6 +388,78 @@ try:
 except subprocess.TimeoutExpired:
     rc = None
 check("session: the shell closing its end ends the helper", rc == 0)
+
+# ---- Browser 2.0: tables and forms over a real connection ----------------------------------------------
+rc, out, err = dump(H + "/table")
+check("a table arrives as rows and a search form as what it would send",
+      rc == 0 and "| Unit | State" in out and "| A | up" in out and "[form: field q" in out and "with k=v" in out)
+check("a login form is never one Browser sends", rc == 0 and "cannot send" in out and out.count("[form:") == 1)
+
+# ---- WebP (BROWSER_WEBP=1) ------------------------------------------------------------------------------
+if "webp" in feat:
+    s = Session()
+    s.lines(lambda l: l.startswith("hello"), 3)
+    s.send("open\t1\t528\ti\t%s/webp" % H)
+    got = s.lines(lambda l: l == "idle\t1", 10)
+    pix = [l for l in got if l.startswith("pixels\t1\t0\t")]
+    check("a WebP picture is fetched and decoded", len(pix) == 1)
+    if pix:
+        f = pix[0].split("\t")
+        path = os.path.join(s.dir, f[5])
+        check("at its own 64 x 36 (never enlarged), exactly w*h*2 bytes, 0600",
+              f[3] == "64" and f[4] == "36" and os.path.exists(path) and os.path.getsize(path) == 64 * 36 * 2 and
+              (os.stat(path).st_mode & 0o777) == 0o600)
+    check("a WebP cut short: nopixels, and the page stays",
+          any(l.startswith("nopixels\t1\t1\t") for l in got) and any(l.startswith("page\t1\t") for l in got))
+    check("an animated WebP: nopixels, format", any(l.startswith("nopixels\t1\t2\t") and "format" in l for l in got))
+    s.close()
+else:
+    print("SKIP WebP: this pos-browser has no WebP decoder (%s); make BROWSER_WEBP=1" % feat)
+
+
+# ---- private tabs: a session of their own (the 'p' flag, forget) ------------------------------------------
+def shown(lines):
+    for l in lines:
+        if l.startswith("run\t") and "cookie=" in l:
+            return l.split("cookie=", 1)[1]
+    return None
+
+
+s = Session()
+s.lines(lambda l: l.startswith("hello"), 3)
+s.send("open\t1\t528\t-\t%s/setcookie" % H)
+got = s.lines(lambda l: l == "idle\t1", 5)
+check("an ordinary tab is given a cookie and sends it back", shown(got) == "sid=abc123")
+s.send("open\t2\t528\t-p\t%s/showcookie" % H)
+got = s.lines(lambda l: l == "idle\t2", 5)
+check("a private tab's page does not carry the ordinary tabs' cookie", shown(got) == "none")
+s.send("open\t3\t528\t-p\t%s/setprivate" % H)
+got = s.lines(lambda l: l == "idle\t3", 5)
+check("a private tab keeps a cookie of its own", shown(got) == "sid=private9")
+s.send("open\t4\t528\t-\t%s/showcookie" % H)
+got = s.lines(lambda l: l == "idle\t4", 5)
+check("which an ordinary tab never sees", shown(got) == "sid=abc123")
+s.send("open\t5\t528\t-p\t%s/showcookie" % H)
+got = s.lines(lambda l: l == "idle\t5", 5)
+check("and the next private page still has", shown(got) == "sid=private9")
+s.send("forget")
+s.send("open\t6\t528\t-p\t%s/showcookie" % H)
+got = s.lines(lambda l: l == "idle\t6", 5)
+check("forget (the last private tab closed) ends the private session: its cookie is gone", shown(got) == "none")
+s.send("open\t7\t528\t-\t%s/showcookie" % H)
+got = s.lines(lambda l: l == "idle\t7", 5)
+check("and leaves the ordinary tabs' session as it was", shown(got) == "sid=abc123")
+s.send("open\t8\t528\t-p\t%s/q?who=PRIVATE-VISIT" % H)
+s.lines(lambda l: l == "idle\t8", 5)
+s.close()
+logs = ""
+for root, _, files in os.walk(ENV["POCKETOS_LOG_DIR"]):
+    for n in files:
+        logs += open(os.path.join(root, n), errors="replace").read()
+after = logs[logs.find("private session start"):] if "private session start" in logs else ""
+check("a private page is not logged at all, not even its host: after the private session started, only the "
+      "two ordinary pages are", after.count("browser: open http://127.0.0.1") == 2 and "PRIVATE-VISIT" not in logs and
+      after.count("private session ended") == 2)
 
 print("browser_http_test: %d check(s), %d failure(s)" % (checks, failed))
 sys.exit(1 if failed else 0)

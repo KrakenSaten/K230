@@ -368,6 +368,17 @@ static void toast(struct browser_app *a, const char *text)
     a->toast_until = now_ms() + 1800;
 }
 
+/* Copy text. What is copied in a private tab is marked, and goes when the
+ * last private tab does (pos_clipboard.h). */
+static void copy_text(struct browser_app *a, const char *text)
+{
+    if (a->v->private_tab) {
+        pos_clipboard_set_private(text);
+    } else {
+        pos_clipboard_set(text);
+    }
+}
+
 /* ---- the helper --------------------------------------------------------------------- */
 
 static unsigned start_helper(struct browser_app *a)
@@ -488,6 +499,9 @@ static void render_some(struct browser_app *a)
                  a->render_ticks);
     }
     if (a->want_block >= 0 && show_block(a, a->want_block)) {
+        /* For the gate: where a page was taken back to (a block, never an
+         * address). */
+        LOG_INFO("%s: reading position: block %d", a->p->log, a->want_block);
         a->want_block = -1;
     }
 }
@@ -579,6 +593,10 @@ static void do_tab_close(struct browser_app *a, int index)
         keep_position(a);
     }
     changed = browser_view_tab_close(a->v, index, now_ms(), &cmd);
+    if (!browser_view_any_private(a->v)) {
+        /* The private session is over: so is what was copied in it. */
+        pos_clipboard_drop_private();
+    }
     act(a, changed, &cmd);
     if (a->panel == PANEL_TABS) {
         open_tabs(a); /* the cards again, without the one that went */
@@ -1098,7 +1116,7 @@ static void on_menu_copy(lv_event_t *e)
 {
     struct browser_app *a = lv_event_get_user_data(e);
 
-    pos_clipboard_set(browser_view_current_url(a->v));
+    copy_text(a, browser_view_current_url(a->v));
     close_panel(a);
     toast(a, "Address copied");
 }
@@ -1214,7 +1232,7 @@ static void on_held_copy_link(lv_event_t *e)
 {
     struct browser_app *a = lv_event_get_user_data(e);
 
-    pos_clipboard_set(a->held_url);
+    copy_text(a, a->held_url);
     close_panel(a);
     toast(a, "Link address copied");
 }
@@ -1224,7 +1242,7 @@ static void on_held_copy_text(lv_event_t *e)
     struct browser_app *a = lv_event_get_user_data(e);
     char *text = a->v->state == BROWSER_PAGE ? browser_block_text(&a->v->doc, a->held_block) : NULL;
 
-    pos_clipboard_set(text ? text : "");
+    copy_text(a, text ? text : "");
     free(text);
     close_panel(a);
     toast(a, "Text copied");
@@ -2665,7 +2683,7 @@ static void run_shortcut(struct browser_app *a, pos_key_t key, unsigned mods)
         break;
     case 'c':
         if (!a->editing && a->v->state != BROWSER_START) {
-            pos_clipboard_set(browser_view_current_url(a->v));
+            copy_text(a, browser_view_current_url(a->v));
             toast(a, "Address copied");
         }
         break;
@@ -2762,7 +2780,7 @@ static void on_poll(lv_timer_t *t)
  *   link:<text>    follow the first link whose words are exactly <text>
  *   submit:<text>  send the page's first form with <text>
  *   newtab  private  tab:<n>  closetab  tabs  menu  bookmarks  history
- *   full  unfull  size:<n>  pictures  resume  close (the panel)
+ *   full  unfull  size:<n>  scroll:<block>  pictures  resume  close (the panel)
  *   back  forward  mark  home  reload
  *
  * separated by '|'. Each result is logged "<log>: step <n> shown" and held for
@@ -2830,6 +2848,10 @@ static void test_steps(struct browser_app *a)
     }
     if (strncmp(step, "tab:", 4) == 0) {
         do_tab_select(a, atoi(step + 4));
+        return;
+    }
+    if (strncmp(step, "scroll:", 7) == 0) {
+        show_block(a, atoi(step + 7));
         return;
     }
     if (strncmp(step, "size:", 5) == 0) {
@@ -3150,10 +3172,21 @@ void *browser_app_create(lv_obj_t *root, const struct browser_profile *p, const 
          * once, as if typed, so a headless run can show one. */
         const char *first = getenv("POCKETOS_BROWSER_OPEN");
 
-        if (first && *first) {
+        /* Once: after a restart in place the tabs are what the journey
+         * left, and it is not played again over them. */
+        if (first && *first && !live) {
             do_go(a, first);
         }
-        a->steps = getenv("POCKETOS_BROWSER_STEPS");
+        /* A journey is played once, in the Browser it was first opened in:
+         * not again each time Browser is opened, and not after a restart in
+         * place, which keeps the environment. The copy lives as long as the
+         * simulator does. */
+        {
+            const char *journey = getenv("POCKETOS_BROWSER_STEPS");
+
+            a->steps = journey && !live ? strdup(journey) : NULL;
+            unsetenv("POCKETOS_BROWSER_STEPS");
+        }
     } else {
         a->steps = getenv("POCKETOS_LIBRARY_STEPS");
     }
@@ -3195,10 +3228,12 @@ void browser_app_destroy(void *priv)
             LOG_WARN("%s: could not save its tabs", a->p->log);
         }
         pocketos_shell_orientation(&o);
-        if (o.applying && browser_view_session_save(a->v, a->live_path, true) != 0) {
+        if (o.applying && browser_view_session_save(a->v, a->live_path, true) != 0) { /* memory only */
             LOG_WARN("%s: could not keep its tabs across the restart", a->p->log);
         }
     }
+    /* Private tabs end with the app; what was copied in one goes with them. */
+    pos_clipboard_drop_private();
     /* The page's pictures point into the view's memory: their objects go
      * first. */
     browser_page_clear(a->page);

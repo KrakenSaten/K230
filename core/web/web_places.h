@@ -109,6 +109,10 @@ enum web_file_read {
 enum web_file_read web_file_read(const char *path, size_t max, char **out, size_t *len);
 /* Atomically, 0600, the directory made 0700. 0, or -1 with errno. */
 int web_file_write(const char *path, const char *data, size_t len);
+/* How many seconds ago the file was last written, by the wall clock; -1 when
+ * it is not there (or is not a regular file), 0 when the clock says it is
+ * from the future. */
+long web_file_age(const char *path);
 /* Remove the file (never a directory). Nothing there is not an error. */
 void web_file_remove(const char *path);
 

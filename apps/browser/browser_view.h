@@ -350,7 +350,10 @@ bool browser_view_any_private(const struct browser_view *v);
 int browser_view_session_save(const struct browser_view *v, const char *path, bool with_private);
 /* Replace the tabs by those of the file, every one asleep. Returns how many
  * came (0: nothing changed). once: the file is removed, read or not - the
- * runtime directory's, which is for one restart only. */
+ * runtime directory's, which is for one restart only - and is not read at
+ * all when it is older than BROWSER_RESTART_KEEP_S: a restart in place takes
+ * seconds, and what was kept for it is not kept for a later day. */
+#define BROWSER_RESTART_KEEP_S 900
 int browser_view_session_load(struct browser_view *v, const char *path, bool once);
 
 /* ---- the address field ------------------------------------------------------------ */

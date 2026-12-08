@@ -10,6 +10,10 @@ config BR2_PACKAGE_POCKETOS
 	select BR2_PACKAGE_LIBDRM
 	select BR2_PACKAGE_LIBEVDEV
 	select BR2_PACKAGE_JPEG
+	# pos-browser decodes WebP pictures with libwebp (ADR-009 Amendment 3).
+	# It was already in the image; selected here so Browser does not depend
+	# on whatever else turned it on.
+	select BR2_PACKAGE_WEBP
 	# pos-vision's KPU runtime (linked statically) and its shared-memory
 	# pool. libmmz came in with the vendor face_detect demo, which left the
 	# image in 0.3.5. The header-only gsl-lite the nncase headers include has

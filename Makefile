@@ -2648,16 +2648,17 @@ else
 WEB_FETCH_OBJ := $(WEB_DIR)/web_fetch_none.o
 endif
 # BROWSER_WEBP=1 (with BROWSER_IMAGES=1) also decodes WebP pictures, with
-# libwebp - in the K230 image, not yet a dependency of the Doors package:
-# off until ADR-009 Amendment 3 is accepted and pocketos.mk says so.
+# libwebp (ADR-009 Amendment 3, accepted): pocketos.mk sets it for the K230
+# image, which carries libwebp; a host build without the library leaves it 0.
 BROWSER_WEBP ?= 0
+BROWSER_WEBP_LIBS ?= -lwebp
 BROWSER_WEBP_DEFS :=
 ifeq ($(BROWSER_IMAGES),1)
 WEB_IMAGE_OBJ := $(WEB_DIR)/web_image_dec.o
 WEB_LIBS += $(BROWSER_IMAGE_LIBS)
 ifeq ($(BROWSER_WEBP),1)
 BROWSER_WEBP_DEFS := -DBROWSER_HAVE_WEBP
-WEB_LIBS += -lwebp
+WEB_LIBS += $(BROWSER_WEBP_LIBS)
 endif
 else
 WEB_IMAGE_OBJ := $(WEB_DIR)/web_image_none.o
@@ -2679,7 +2680,7 @@ BROWSER_OBJS := $(BROWSER_DIR)/browser_session.o $(BROWSER_DIR)/browser_view.o $
 POS_BROWSER_OBJS := tools/browser/pos_browser.o tools/browser/pos_browser_tiles.o $(WEB_HELPER_OBJS) $(PATHS_OBJS) \
                     $(LOG_OBJS)
 BROWSER_TESTS := tests/web_url_test tests/web_html_test tests/web_proto_test tests/web_history_test \
-                 tests/web_store_test tests/web_places_test tests/browser_tabs_test tests/web_fetch_test tests/web_image_test tests/web_tiles_test \
+                 tests/web_store_test tests/web_places_test tests/browser_tabs_test tests/pos_clipboard_test tests/web_fetch_test tests/web_image_test tests/web_tiles_test \
                  tests/web_atp_test \
                  tests/browser_view_test \
                  tests/browser_session_test
@@ -2726,7 +2727,7 @@ tests/web_atp_test: tests/web_atp_test.o $(WEB_DIR)/web_atp.o
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
 
 tests/web_image_test.o: tests/web_image_test.c
-	$(CC) $(ALL_CFLAGS) $(if $(filter 1,$(BROWSER_IMAGES)),-DBROWSER_HAVE_JPEG -DBROWSER_HAVE_PNG $(BROWSER_IMAGE_CFLAGS)) -c -o $@ $<
+	$(CC) $(ALL_CFLAGS) $(if $(filter 1,$(BROWSER_IMAGES)),-DBROWSER_HAVE_JPEG -DBROWSER_HAVE_PNG $(BROWSER_WEBP_DEFS) $(BROWSER_IMAGE_CFLAGS)) -c -o $@ $<
 
 tests/web_image_test: tests/web_image_test.o $(WEB_IMAGE_OBJ)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(if $(filter 1,$(BROWSER_IMAGES)),$(BROWSER_IMAGE_LIBS)) -lm
@@ -2734,6 +2735,10 @@ tests/web_image_test: tests/web_image_test.o $(WEB_IMAGE_OBJ)
 tests/browser_view_test: tests/browser_view_test.o $(BROWSER_DIR)/browser_view.o $(BROWSER_DIR)/browser_tabs.o $(WEB_APP_OBJS) $(WEB_DIR)/web_html.o \
                          $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
+
+# The shell's copied text (ui/pocketui/pos_clipboard.h), pure C.
+tests/pos_clipboard_test: tests/pos_clipboard_test.c ui/pocketui/pos_clipboard.c ui/pocketui/pos_clipboard.h
+	$(CC) $(ALL_CFLAGS) -Iui/pocketui -o $@ tests/pos_clipboard_test.c ui/pocketui/pos_clipboard.c $(LDFLAGS)
 
 # Browser 2.0: the history and settings files, and the tabs.
 tests/web_places_test: tests/web_places_test.o $(WEB_DIR)/web_places.o $(WEB_DIR)/web_store.o $(WEB_DIR)/web_url.o \
@@ -2754,7 +2759,8 @@ BROWSER_SAN_DIR := out/browser-san
 browser-san-test:
 	rm -rf $(BROWSER_SAN_DIR) && mkdir -p $(BROWSER_SAN_DIR)
 	git ls-files --cached --others --exclude-standard core apps/browser tools/browser tests/web_* tests/browser_* \
-	    tests/atp_fixture.h Makefile VERSION | tar -cf - -T - | tar -xf - -C $(BROWSER_SAN_DIR)
+	    tests/atp_fixture.h tests/pos_clipboard_test.c ui/pocketui/pos_clipboard.c ui/pocketui/pos_clipboard.h \
+	    Makefile VERSION | tar -cf - -T - | tar -xf - -C $(BROWSER_SAN_DIR)
 	$(MAKE) -C $(BROWSER_SAN_DIR) CC="$(CC)" POCKETOS_BUILD_ID=$(POCKETOS_BUILD_ID) \
 	    BROWSER_CURL=$(BROWSER_CURL) BROWSER_CURL_CFLAGS="$(BROWSER_CURL_CFLAGS)" BROWSER_CURL_LIBS="$(BROWSER_CURL_LIBS)" \
 	    BROWSER_IMAGES=$(BROWSER_IMAGES) \
@@ -2763,7 +2769,7 @@ browser-san-test:
 	cd $(BROWSER_SAN_DIR) && ./tests/web_url_test && ./tests/web_html_test && ./tests/web_proto_test && \
 	    ./tests/web_history_test && ./tests/web_store_test && ./tests/web_places_test && ./tests/web_fetch_test && \
 	    ./tests/web_image_test && ./tests/web_tiles_test && ./tests/web_atp_test && \
-	    ./tests/browser_view_test && ./tests/browser_tabs_test && \
+	    ./tests/browser_view_test && ./tests/browser_tabs_test && ./tests/pos_clipboard_test && \
 	    ./tests/browser_session_test tools/browser/pos-browser
 
 # Library (docs/apps/LIBRARY.md), a feasibility prototype: an offline Kiwix
@@ -2976,6 +2982,7 @@ test: all $(TEST_BINS)
 	./tests/web_atp_test
 	./tests/browser_view_test
 	./tests/browser_tabs_test
+	./tests/pos_clipboard_test
 	./tests/library_view_test
 	./tests/browser_session_test tools/browser/pos-browser
 	bash tests/browser_http_test.sh

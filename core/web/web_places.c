@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define VISITS_HEADER "doors-browser-history 1"
@@ -130,6 +131,17 @@ fail:
     unlink(tmp);
     errno = saved;
     return -1;
+}
+
+long web_file_age(const char *path)
+{
+    struct stat st;
+    time_t now = time(NULL);
+
+    if (!path || lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
+        return -1;
+    }
+    return now > st.st_mtime ? (long)(now - st.st_mtime) : 0;
 }
 
 void web_file_remove(const char *path)
