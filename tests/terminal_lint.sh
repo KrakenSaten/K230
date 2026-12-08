@@ -17,8 +17,9 @@ check "a top-level launcher app, in ESSENTIALS and no folder (DS §47)" \
        echo 1 || echo 0)"
 check "its icon mask is compiled in" \
     "$(grep -q 'const lv_image_dsc_t pos_app_icon_terminal' ui/pocketui/pos_app_icons.c && echo 1 || echo 0)"
-check "and its portal icon is in the manifest" \
-    "$(grep -q 'ui/assets/doors/icon-terminal.bin' ui/assets/doors/MANIFEST.txt && [ -s ui/assets/doors/icon-terminal.bin ] &&
+check "and its hero and door pictures are in the manifest (DS §69)" \
+    "$(grep -q 'ui/assets/doors/hero-terminal.bin' ui/assets/doors/MANIFEST.txt && [ -s ui/assets/doors/hero-terminal.bin ] &&
+       grep -q 'ui/assets/doors/tile-terminal.bin' ui/assets/doors/MANIFEST.txt && [ -s ui/assets/doors/tile-terminal.bin ] &&
        echo 1 || echo 0)"
 check "the shell builds every Terminal source" \
     "$(for f in terminal_app term_session term_screen term_keys term_clip term_pty; do
