@@ -62,11 +62,11 @@ check "on the launcher in the Apps folder, the files colour (DS §47)" \
        echo 1 || echo 0)"
 check "fullscreen, like Camera (DS §30.8)" \
     "$(grep -q '.chrome = POCKETOS_CHROME_NONE' $APP && echo 1 || echo 0)"
-check "its icon is the icon extension's Gallery, as its mask and its portal icon" \
+check "its mask is the icon extension's Gallery, and it has its own door picture (DS §69)" \
     "$(grep -q 'APP_IDS = {EXTENSION + "gallery.png": "photo"}' tools/design/gen_app_icons.py &&
-       grep -q '"photo": (EXTENSION + "gallery.svg", "files"),' tools/design/gen_doors_ui.py &&
        grep -q 'pos_app_icon_photo = {' ui/pocketui/pos_app_icons.c &&
-       [ -f ui/assets/doors/icon-photo.bin ] && echo 1 || echo 0)"
+       grep -q '"photo": (".*s_photo),' tools/design/gen_launcher_art.py &&
+       [ -f ui/assets/doors/tile-photo.bin ] && echo 1 || echo 0)"
 check "the shell builds it with the gallery it hosts" \
     "$(grep -q 'apps/photo/photo_app.c' ui/shell/CMakeLists.txt &&
        grep -q 'apps/camera/camera_gallery_screen.c' ui/shell/CMakeLists.txt && echo 1 || echo 0)"
