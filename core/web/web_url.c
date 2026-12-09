@@ -421,6 +421,148 @@ enum web_url_err web_url_from_input(const char *typed, struct web_url *out)
     return e;
 }
 
+/* ---- search -------------------------------------------------------------------- */
+
+bool web_input_is_search(const char *typed)
+{
+    struct web_url u;
+    const char *s = typed ? typed : "";
+    const char *e;
+    size_t n;
+    size_t i;
+    size_t sl;
+
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') {
+        s++;
+    }
+    n = strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n' || s[n - 1] == '\r')) {
+        n--;
+    }
+    if (n == 0) {
+        return false;
+    }
+    sl = scheme_len(s);
+    if (sl && (strncmp(s + sl, "://", 3) == 0 || scheme_is(s, sl, "about") || known_foreign_scheme(s, sl))) {
+        return false; /* written as an address: it is one, or it is refused as one */
+    }
+    for (i = 0; i < n; i++) {
+        if (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
+            return true; /* words */
+        }
+    }
+    if (web_url_from_input(s, &u) != WEB_URL_OK) {
+        return true; /* nothing an address could be: look for it */
+    }
+    /* One word: an address when it looks like a host - a dot, localhost, an
+     * IPv6 literal - or says where on it (a port, a path). */
+    e = s + n;
+    for (i = 0; s + i < e; i++) {
+        if (s[i] == '/' || s[i] == ':') {
+            return false;
+        }
+    }
+    return !(strchr(u.host, '.') || strcmp(u.host, "localhost") == 0 || u.host[0] == '[');
+}
+
+int web_search_url(const char *query, char *out, size_t outlen)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    size_t o = strlen(WEB_SEARCH_URL);
+    const char *s = query ? query : "";
+    size_t n;
+    size_t i;
+    bool space = false;
+
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') {
+        s++;
+    }
+    n = strlen(s);
+    while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\n' || s[n - 1] == '\r')) {
+        n--;
+    }
+    if (n == 0 || outlen < o + 8) {
+        return -1;
+    }
+    if (n > WEB_SEARCH_QUERY_MAX) {
+        n = WEB_SEARCH_QUERY_MAX;
+        while (n > 0 && ((unsigned char)s[n] & 0xc0) == 0x80) {
+            n--;
+        }
+    }
+    memcpy(out, WEB_SEARCH_URL, o);
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+
+        if (o + 4 >= outlen) {
+            return -1;
+        }
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            space = true;
+            continue;
+        }
+        if (space) {
+            out[o++] = '+';
+            space = false;
+        }
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' ||
+            c == '_' || c == '~') {
+            out[o++] = (char)c;
+        } else {
+            out[o++] = '%';
+            out[o++] = hex[c >> 4];
+            out[o++] = hex[c & 15];
+        }
+    }
+    out[o] = '\0';
+    return (int)o;
+}
+
+static int hex_of(int c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                                                                                                      : -1;
+}
+
+bool web_search_query(const char *url, char *out, size_t outlen)
+{
+    struct web_url u;
+    const char *q;
+    size_t o = 0;
+
+    if (outlen) {
+        out[0] = '\0';
+    }
+    if (!url || outlen < 2 || web_url_parse(url, &u) != WEB_URL_OK || u.scheme != WEB_SCHEME_HTTPS ||
+        strcmp(u.host, WEB_SEARCH_HOST) != 0 || strncmp(u.path, "/html/?", 7) != 0) {
+        return false;
+    }
+    q = u.path + 6;
+    for (;;) {
+        if (strncmp(q + 1, "q=", 2) == 0) {
+            q += 3;
+            break;
+        }
+        q = strchr(q + 1, '&');
+        if (!q) {
+            return false;
+        }
+    }
+    for (; *q && *q != '&' && o + 1 < outlen; q++) {
+        int c;
+
+        if (*q == '%' && hex_of((unsigned char)q[1]) >= 0 && hex_of((unsigned char)q[2]) >= 0) {
+            c = hex_of((unsigned char)q[1]) * 16 + hex_of((unsigned char)q[2]);
+            q += 2;
+        } else {
+            c = *q == '+' ? ' ' : (unsigned char)*q;
+        }
+        out[o++] = (char)(c < 0x20 || c == 0x7f ? ' ' : c);
+    }
+    out[o] = '\0';
+    return o > 0;
+}
+
 enum web_url_err web_url_resolve(const struct web_url *base, const char *ref, struct web_url *out)
 {
     char r[WEB_URL_MAX];
@@ -558,7 +700,7 @@ const char *web_url_err_text(enum web_url_err e)
     case WEB_URL_USERINFO:
         return "Addresses with a user name or password are not supported";
     case WEB_URL_SPACE:
-        return "Not an address. There is no built-in search: type an address like example.com";
+        return "That address has a space in it. To search, type just the words";
     case WEB_URL_CHAR:
         return "That address contains a control character";
     case WEB_URL_ABOUT:

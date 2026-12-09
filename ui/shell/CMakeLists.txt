@@ -126,6 +126,7 @@ add_executable(pocketos-shell
     controls_model.c
     ../pocketui/pos_glyphs.c
     ../pocketui/pos_input.c
+    ../pocketui/pos_clipboard.c
     ../pocketui/pos_keyboard.c
     ../pocketui/pos_keymap.c
     kbd_tca8418.c
@@ -246,11 +247,15 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/browser/browser_app.c
     ${REPO_DIR}/apps/browser/browser_session.c
     ${REPO_DIR}/apps/browser/browser_view.c
+    ${REPO_DIR}/apps/browser/browser_tabs.c
+    ${REPO_DIR}/apps/browser/browser_page.c
+    ${REPO_DIR}/apps/browser/browser_glyphs.c
     ${REPO_DIR}/core/web/web_url.c
     ${REPO_DIR}/core/web/web_doc.c
     ${REPO_DIR}/core/web/web_proto.c
     ${REPO_DIR}/core/web/web_history.c
     ${REPO_DIR}/core/web/web_store.c
+    ${REPO_DIR}/core/web/web_places.c
     ${REPO_DIR}/apps/recorder/rec_app.c
     ${REPO_DIR}/apps/recorder/rec_ctl.c
     ${REPO_DIR}/apps/recorder/rec_view.c

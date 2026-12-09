@@ -145,6 +145,15 @@ static bool raw_delivery(lv_indev_t *dev)
  * Declared here rather than beside the functions below so that
  * pos_input_deinit() can clear them: a redirection that outlived a deinit
  * would make the next init believe it was still in effect. */
+static pos_input_shortcut_t shortcut_cb; /* the open app's chords, or NULL */
+static void *shortcut_user;
+
+void pos_input_set_shortcuts(pos_input_shortcut_t cb, void *user)
+{
+    shortcut_cb = cb;
+    shortcut_user = cb ? user : NULL;
+}
+
 static lv_group_t *saved_group; /* what the device delivered to before */
 static lv_obj_t *saved_focus;   /* and what was focused in it */
 static bool redirected;
@@ -191,6 +200,15 @@ static void read_cb(lv_indev_t *dev, lv_indev_data_t *data)
     key = queue[tail % POS_INPUT_QUEUE];
     mods = queue_mods[tail % POS_INPUT_QUEUE];
     tail++;
+    /* A chord - Ctrl or Alt held - is offered to the open app's shortcuts
+     * first, unless the keys are a raw target's or an alert's. One it takes
+     * is delivered to nothing: Ctrl+L must not also type an l. */
+    if (shortcut_cb && (mods & (POS_INPUT_MOD_CTRL | POS_INPUT_MOD_ALT)) && !raw_delivery(dev) && !redirected &&
+        shortcut_cb(shortcut_user, key, mods)) {
+        data->state = LV_INDEV_STATE_RELEASED;
+        data->continue_reading = head != tail;
+        return;
+    }
     /* Decided per key, as it is delivered: the focus may have changed since
      * it was queued. Anyone else gets the ordinary value, modifiers dropped. */
     if (raw_delivery(dev) && key <= RAW_KEY_MASK) {
@@ -266,6 +284,7 @@ void pos_input_deinit(void)
     redirected = false;
     saved_group = NULL;
     saved_focus = NULL;
+    pos_input_set_shortcuts(NULL, NULL);
     pos_input_set_raw_target(NULL);
 }
 

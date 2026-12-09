@@ -30,6 +30,14 @@
 #define WEB_DOC_RUN_MAX 4000
 #define WEB_DOC_LINK_MAX 500
 #define WEB_DOC_IMAGE_MAX 16
+#define WEB_DOC_FORM_MAX 6
+#define WEB_DOC_ANCHOR_MAX 240
+#define WEB_TABLE_COLS_MAX 8
+#define WEB_FORM_NAME_MAX 64
+#define WEB_FORM_LABEL_MAX 64
+#define WEB_FORM_VALUE_MAX 128
+#define WEB_FORM_HIDDEN_MAX 768
+#define WEB_ANCHOR_MAX 64
 #define WEB_TITLE_MAX 160
 #define WEB_ALT_MAX 120
 #define WEB_INDENT_MAX 6
@@ -44,13 +52,24 @@ enum web_block_type {
     WEB_BLOCK_IMAGE,    /* image: its index in images[] */
     WEB_BLOCK_NOTE,     /* the Browser's own words about the page (a form it cannot
                          * submit, a redirect it did not follow) */
+    WEB_BLOCK_ROW,      /* a row of a table drawn as a grid: level is its number of
+                         * columns (1..WEB_TABLE_COLS_MAX), plus WEB_ROW_FIRST on a
+                         * table's first row; each cell starts at a run with
+                         * WEB_RUN_CELL */
+    WEB_BLOCK_FORM,     /* a GET form Browser can send: its index in forms[] (kept
+                         * in the block's image field) */
     WEB_BLOCK_TYPE_COUNT
 };
+
+#define WEB_ROW_FIRST 0x10
+#define WEB_ROW_COLS(level) ((level) & 0x0f)
 
 /* Run flags. */
 #define WEB_RUN_CODE 0x01
 #define WEB_RUN_STRONG 0x02
 #define WEB_RUN_EM 0x04
+#define WEB_RUN_CELL 0x08   /* the first run of a table cell (WEB_BLOCK_ROW) */
+#define WEB_RUN_FLAGS (WEB_RUN_CODE | WEB_RUN_STRONG | WEB_RUN_EM | WEB_RUN_CELL)
 
 struct web_run {
     uint32_t off;       /* into text */
@@ -83,6 +102,26 @@ struct web_image {
     uint16_t height;
 };
 
+/* A form Browser can send: one line of text (or none: a button alone), and
+ * whatever the page fixed beside it. Only GET, only to http(s), never a
+ * password: web_html.c decides, and the screen builds the address
+ * (browser_view_submit). name and hidden are already percent-encoded. */
+struct web_form {
+    int16_t action;                     /* the link that holds the form's address */
+    bool has_field;                     /* a text field; false: a button alone */
+    char name[WEB_FORM_NAME_MAX];       /* the field's name, encoded */
+    char value[WEB_FORM_VALUE_MAX];     /* what the page put in the field */
+    char label[WEB_FORM_LABEL_MAX];     /* the button's words, or the field's hint */
+    char hidden[WEB_FORM_HIDDEN_MAX];   /* "a=b&c=d": the fixed fields, encoded */
+};
+
+/* A place in the page a link can point at (#name): the block it starts. */
+struct web_anchor {
+    uint32_t off;       /* the name, into text */
+    uint32_t len;
+    uint32_t block;
+};
+
 struct web_doc {
     char *text;
     size_t text_len;
@@ -98,6 +137,11 @@ struct web_doc {
     size_t links_cap;
     struct web_image images[WEB_DOC_IMAGE_MAX];
     size_t nimages;
+    struct web_form *forms;             /* heap, at most WEB_DOC_FORM_MAX */
+    size_t nforms;
+    struct web_anchor *anchors;         /* heap, at most WEB_DOC_ANCHOR_MAX */
+    size_t nanchors;
+    size_t anchors_cap;
     char title[WEB_TITLE_MAX];
     bool truncated;     /* a limit was reached: the page goes on past what is here */
     bool open_block;    /* the last block still takes runs */
@@ -124,6 +168,18 @@ int web_doc_add_link(struct web_doc *d, const char *url, bool supported);
 /* Remember an image and add an image block for it. Returns its index or -1. */
 int web_doc_add_image(struct web_doc *d, const char *src, const char *alt, int link, int width,
                       int height);
+
+/* Remember a form and add its block. Returns its index, or -1 (full, or a
+ * field that is not what the header says it must be). */
+int web_doc_add_form(struct web_doc *d, const struct web_form *f);
+/* Whether s is only what a percent-encoded query may hold. */
+bool web_form_encoded_ok(const char *s);
+/* Name the block that comes next (or the last one, when the page ends). */
+int web_doc_add_anchor(struct web_doc *d, const char *name);
+/* Anchors may name the block after the last; this settles those. */
+void web_doc_close_anchors(struct web_doc *d);
+/* The block an anchor names, or -1. */
+int web_doc_find_anchor(const struct web_doc *d, const char *name);
 
 void web_doc_set_title(struct web_doc *d, const char *s, size_t n);
 

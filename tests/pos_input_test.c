@@ -99,6 +99,21 @@ static void stub_push(uint32_t key)
     stub_head++;
 }
 
+/* ---- an app's shortcuts (pos_input_set_shortcuts) ---------------------- */
+
+static pos_key_t shortcut_key;
+static unsigned shortcut_mods;
+static bool shortcut_take;
+static int shortcut_seen;
+
+static bool on_shortcut(void *user, pos_key_t key, unsigned mods)
+{
+    (*(int *)user)++;
+    shortcut_key = key;
+    shortcut_mods = mods;
+    return shortcut_take;
+}
+
 /* ---- driving LVGL ------------------------------------------------------ */
 
 static void settle(void)
@@ -456,6 +471,47 @@ int main(void)
     check("everything queued was delivered", pos_input_queued() == 0);
     check("the dropped key was the newest, not the oldest",
           strchr(lv_textarea_get_text(field), 'b') == NULL);
+
+    /* ---- 9b. an app's shortcuts: chords only, and a taken one types nothing */
+
+    {
+        size_t before;
+
+        shortcut_seen = 0;
+        shortcut_take = true;
+        pos_input_set_shortcuts(on_shortcut, &shortcut_seen);
+        pos_input_focus(field);
+        settle();
+        lv_textarea_set_text(field, "");
+        pos_input_push_key_mods('l', POS_INPUT_MOD_CTRL);
+        settle();
+        check("a chord is offered to the app's shortcuts", shortcut_seen == 1 && shortcut_key == 'l' &&
+                                                               shortcut_mods == POS_INPUT_MOD_CTRL);
+        check_str("and one it takes types nothing", lv_textarea_get_text(field), "");
+        pos_input_push_key_mods('x', 0);
+        pos_input_push_key_mods('Y', POS_INPUT_MOD_SHIFT);
+        settle();
+        check("a plain key, and Shift alone, are never offered", shortcut_seen == 1);
+        check_str("they are typed as always", lv_textarea_get_text(field), "xY");
+        shortcut_take = false;
+        pos_input_push_key_mods('k', POS_INPUT_MOD_ALT);
+        settle();
+        check("a chord the app does not take is offered once", shortcut_seen == 2);
+        check_str("and then delivered as it always was", lv_textarea_get_text(field), "xYk");
+        shortcut_take = true;
+        before = strlen(lv_textarea_get_text(field));
+        pos_input_push_key_mods('a', POS_INPUT_MOD_CTRL);
+        pos_input_push_key('b');
+        settle();
+        check("the key after a taken chord still arrives", strlen(lv_textarea_get_text(field)) == before + 1 &&
+                                                               shortcut_seen == 3);
+        pos_input_set_shortcuts(NULL, NULL);
+        pos_input_push_key_mods('c', POS_INPUT_MOD_CTRL);
+        settle();
+        check("with no shortcuts named a chord is a key again", shortcut_seen == 3 &&
+                                                                    strlen(lv_textarea_get_text(field)) == before + 2);
+        lv_textarea_set_text(field, "");
+    }
 
     /* ---- 10. deleting a focused field leaves no dangling focus -------- */
 

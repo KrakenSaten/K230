@@ -5,8 +5,12 @@
  *
  * Shell to helper:
  *
- *   open  <seq> <max width> <flags> <url>   flags: 'i' fetch images, 'r' reload
+ *   open  <seq> <max width> <flags> <url>   flags: 'i' fetch images, 'r' reload,
+ *                                           'p' a private tab's page (its own
+ *                                           cookies and connections), '-' none
  *   stop  <seq>                             abandon seq (and its images)
+ *   forget                                  end the private session: its cookies
+ *                                           and connections go (protocol 2)
  *   quit
  *
  * Helper to shell:
@@ -16,8 +20,11 @@
  *   page     <seq> <flags> <http> <url> <title>   a document follows, then:
  *     link   <id> <supported> <url>          ids from 0, in order
  *     image  <id> <link> <w> <h> <alt>       ids from 0, in order; no address
- *     block  <type> <level> <image>
+ *     form   <id> <action link> <field> <name> <value> <label> <hidden>
+ *                                            before any block (protocol 2)
+ *     block  <type> <level> <image>          image: the picture's or the form's id
  *     run    <flags> <link> <text>
+ *     anchor <block> <name>                  after the blocks (protocol 2)
  *   end      <seq>                           the document is complete
  *   fail     <seq> <kind> <http> <url> <text>
  *   pixels   <seq> <image> <w> <h> <file>    an RGB565 file in the image directory
@@ -47,7 +54,10 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define WEB_PROTO_VERSION 1
+/* 2 added forms, anchors, table rows, the private flag and `forget`. A
+ * helper that says 1 (pos-library) sends none of them and is not sent the
+ * new commands. */
+#define WEB_PROTO_VERSION 2
 #define WEB_LINE_MAX 8192
 /* A run is sent in pieces of at most this many bytes. */
 #define WEB_RUN_PIECE 1024
@@ -61,6 +71,7 @@
 #define WEB_PAGE_SECURE 0x01
 #define WEB_PAGE_TRUNCATED 0x02
 #define WEB_PAGE_IMAGES 0x04    /* pixels lines will follow */
+#define WEB_PAGE_FLAGS 0x07
 
 enum web_fail {
     WEB_FAIL_URL = 0,           /* the address itself */
@@ -81,6 +92,7 @@ enum web_fail {
     /* The Library's helper (pos-library, docs/apps/LIBRARY.md) only: */
     WEB_FAIL_NOT_FOUND,         /* no such entry in the collection */
     WEB_FAIL_ARCHIVE,           /* no collection, or one that cannot be read */
+    WEB_FAIL_SEARCH_BLOCKED,    /* DuckDuckGo asked for a check Browser cannot do */
     WEB_FAIL_COUNT
 };
 
@@ -134,6 +146,8 @@ struct web_rx_msg {
 
 struct web_rx {
     struct web_doc doc;     /* the page being received */
+    struct web_form form[WEB_DOC_FORM_MAX]; /* its forms, until their blocks come */
+    int nforms;
     bool open;
     int seq;
     unsigned flags;

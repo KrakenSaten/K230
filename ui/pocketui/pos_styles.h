@@ -227,8 +227,65 @@ enum pos_style_role {
     POS_STYLE_RADAR_CELL_OFF,       /* spent */
     POS_STYLE_RADAR_CELL_CRIT,      /* the last one */
     POS_STYLE_RADAR_DIVIDER,
+    /* Browser 2.0 (DS §70): the chrome round a web page. Every one is the
+     * theme's tokens - the Browser follows theme and display mode like any
+     * app - in shapes the system's own roles do not have: a pill, a round
+     * key, a card, a sheet. The page's own type is pos_style_web_text(). */
+    POS_STYLE_WEB_GROUND,          /* the app's ground and its bars: bg, opaque */
+    POS_STYLE_WEB_PILL,            /* the address pill: surface, hairline, fully round */
+    POS_STYLE_WEB_PILL_FOCUSED,    /* while typing: the 2 px focus line in its place */
+    POS_STYLE_WEB_KEY,             /* a round glyph key at rest: no fill */
+    POS_STYLE_WEB_KEY_PRESSED,     /* held: surface_raised */
+    POS_STYLE_WEB_KEY_ON,          /* engaged (find, fullscreen, a filled star): surface */
+    POS_STYLE_WEB_GLYPH,           /* an A8 glyph in text_primary */
+    POS_STYLE_WEB_GLYPH_DIM,       /* in text_secondary: a quiet mark, a disabled key */
+    POS_STYLE_WEB_GLYPH_ACCENT,    /* in accent_primary */
+    POS_STYLE_WEB_GLYPH_OK,        /* in status_ok: a verified connection */
+    POS_STYLE_WEB_GLYPH_WARN,      /* in status_warn: not secure */
+    POS_STYLE_WEB_GLYPH_ERROR,     /* in status_error */
+    POS_STYLE_WEB_GLYPH_ON_ACCENT, /* on an accent fill */
+    POS_STYLE_WEB_PROGRESS,        /* the loading line: accent_primary */
+    POS_STYLE_WEB_PROGRESS_TRACK,  /* what it runs in: surface_raised */
+    POS_STYLE_WEB_CARD,            /* a tab card, a start-page tile: surface, hairline, radius 14 */
+    POS_STYLE_WEB_CARD_PRESSED,    /* held: surface_raised */
+    POS_STYLE_WEB_CARD_ACTIVE,     /* the tab on screen: a 2 px accent_primary frame */
+    POS_STYLE_WEB_CARD_PRIVATE,    /* a private tab: a 2 px accent_secondary frame */
+    POS_STYLE_WEB_SHEET,           /* the menu and the panels: surface, hairline, radius 20 */
+    POS_STYLE_WEB_SCRIM,           /* behind a sheet: the ground at 60 % */
+    POS_STYLE_WEB_BADGE,           /* the tab count: mono medium in text_primary */
+    POS_STYLE_WEB_MARK,            /* where a search of the page found its words */
+    POS_STYLE_WEB_QUOTE,           /* a quotation: a 3 px accent_secondary rule down its left */
+    POS_STYLE_WEB_PRE,             /* preformatted text: surface, radius 8 */
+    POS_STYLE_WEB_TABLE,           /* a table: hairline frame, radius 8 */
+    POS_STYLE_WEB_TABLE_HEAD,      /* its first row: surface */
+    POS_STYLE_WEB_TABLE_ROW,       /* the rule between two rows */
+    POS_STYLE_WEB_MONOGRAM,        /* a place's letter on its tile: sans 28 semibold */
     POS_STYLE_COUNT
 };
+
+/* ---- a web page's type (DS §70.6) ---------------------------------------- *
+ *
+ * A page's text is the page's (DS §46.4): it does not follow the system's
+ * text size, and Browser gives it four of its own. These are font-only
+ * styles to add over a colour role, one per kind of text and size. Size 1 is
+ * the default: sans 20 with a semibold for <b>, which is why it and not the
+ * Design System's 16 px body is the reading size - at 16 the faces have no
+ * bold. In Outdoor the smallest size draws as size 1 (§6: no body text under
+ * 20 px there). */
+enum pos_web_text {
+    POS_WEB_BODY = 0,
+    POS_WEB_STRONG,     /* bold; the body face again at the one size that has none */
+    POS_WEB_H1,
+    POS_WEB_H2,
+    POS_WEB_H3,         /* and h4 to h6 */
+    POS_WEB_MONO,       /* code and preformatted text */
+    POS_WEB_SMALL,      /* a picture's words, a note */
+    POS_WEB_TEXT_COUNT
+};
+#define POS_WEB_SIZE_COUNT 4
+lv_style_t *pos_style_web_text(enum pos_web_text kind, int size);
+/* The pixel size that draws in, for a layout that needs a line's height. */
+int pos_web_text_px(enum pos_web_text kind, int size);
 
 /* The DOORS package's hues (b_ui_layout.json "colors"), each app's colour on
  * the launcher. For icons' focus marks and other custom drawing; adjusted
