@@ -529,6 +529,9 @@ Which mesh protocol service runs for RIFT: MeshCore (`meshcored`) or UMSHNO
 `$POCKETOS_STATE_DIR/mesh/engine.conf`, `engine=meshcore` or `engine=umshno`
 (absent: MeshCore, as every unit ran before); S65meshcored and S66umshnod each
 start their daemon only when it is the engine chosen, so a boot starts one.
+UMSHNO chosen on a unit without umshnod counts as MeshCore: S65meshcored
+starts MeshCore, `mesh_engine.status` says `meshcore`, and sysd rewrites the
+file to `engine=meshcore` when it starts.
 `services/sysd/sysd_mesh.h` holds the job; its log is `mesh-engine.log` in the
 log directory.
 
@@ -559,7 +562,10 @@ No parameters. Returns:
 `available.umshno`: umshnod is installed. `state`: `idle`, `running`, `done`
 or `failed`; with any but `idle`, `from` and `to`; with `failed`, `error`
 (which step, in words, and whether the previous engine is back) and
-`restored`.
+`restored`: true only when the job's own report says the engine it started
+from is running (nothing was changed, or the rollback proved it back). A job
+that ended any other way (killed, an exit it never uses) gives `restored:
+false` and an error saying which engine runs is not known.
 
 #### mesh_engine.switch
 

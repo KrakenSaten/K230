@@ -249,5 +249,20 @@ UMSH frames.
 | Resource use on the host (x86-64 release build) | VERIFIED host | 6.4 MB RSS idle and after 50 direct messages, 0.07 % CPU over 60 s idle, `mesh.nodes` 0.1 ms, `mesh.messages` (256) 1.4 ms, 2.07 MB state directory. **Not** a K230 measurement |
 | umshnod on the K230 and the SX1262, receive only: waits for a held lease, takes a free one, applies the UMSH EU profile, receives, sends nothing, quiesces with counters saved; 5.2 MB RSS, 0.09 % CPU | VERIFIED hardware | Unit A bench run 2026-12-13 (docs/services/UMSHNOD.md, "Evidence") |
 | sysd's switch on a unit: MeshCore to UMSHNO and back, one engine holding the radio at a time, counters saved | VERIFIED hardware | Unit A 2026-12-13: 1.6 s each way, from the command line |
-| RIFT's MESH PROTOCOL by touch on a unit; anything on the air | **UNRESOLVED** | the owner's acceptance; nothing transmitted |
-| Interoperability with RIFT on T-Deck (UMSHNO) | **UNRESOLVED** | same UMSHNO code and profile; no T-Deck was available and nothing was transmitted |
+| UMSH Public channel between the K230 and a T-Deck on UMSHNO, both ways | VERIFIED hardware (owner-reported) | the owner, 2026-12-13, Unit A on the M1 build 9c02cc90; not logged in this repository |
+| The pre-merge audit's findings F-1 to F-8 and F-13 corrected | VERIFIED host | d31699e8: harness 87 checks, sysd_mesh_test 39, initscript_test, rift_model_test, rift_app_test (master's 2 failures only) and its `umsh` session against the real umshnod; docs/services/UMSHNOD.md, "Pre-merge audit" |
+| Direct messages and acknowledgments, named channels and counter persistence on RF; the corrected build on a unit | **UNRESOLVED** | docs/services/UMSHNOD.md, "RF qualification" |
+
+## Pre-merge audit (2026-12-13)
+
+An independent audit of the M1 PRs found two merge blockers - channels
+joined after a restart never reached RIFT (F-1), and a frame the radio could
+not take wedged UMSHNO's MAC so the switch away was refused (F-2) - and
+smaller defects (F-3 to F-8, F-13). All are corrected without changing this
+decision: the slot RIFT names a channel by is now umshnod's own persistent
+map onto UMSHNO's chat ids, a transmit the radio cannot take fails at once,
+and the MAC is told the modulation radiod applied. F-9 (transient BUSY on
+configure), F-10 (licence notices: required before a released image carries
+umshnod), F-11 (UMSHNO's bounded receive-window replay after a crash,
+upstream behaviour), F-12 (history re-read as unread) and F-14 (blocking
+syncs) are recorded with their reasons in docs/services/UMSHNOD.md.
