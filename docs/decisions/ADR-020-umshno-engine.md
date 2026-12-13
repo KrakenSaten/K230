@@ -1,7 +1,8 @@
 # ADR-020: UMSHNO as a second mesh engine for RIFT (`umshnod`)
 
 Status: Proposed (2026-12-13). Implemented on branch
-`claude/rift-dual-mesh-umshno` (Dual Mesh M1); host-tested and cross-built,
+`claude/rift-dual-mesh-umshno` (Dual Mesh M1); host-tested and cross-built;
+umshnod's receive-only bench run passed on Unit A (2026-12-13); the switch
 not yet run on a unit. Awaiting the product owner's decision and the hardware
 gate in docs/services/UMSHNOD.md, "Owner acceptance".
 Date: 2026-12-13
@@ -246,5 +247,6 @@ UMSH frames.
 | UMSH sync word 0x1424 is RadioLib's 0x12, which radiod takes | DOCUMENTED | RadioLib `setSyncWord` register layout; umshnod/src/lora.rs test |
 | The profile's duty-cycle limit is enforced by UMSHNO's `DutyLedger` | DOCUMENTED | the session is given `default_duty_limit` from the profile and the device node the ledger, as on UMSHNO's boards; not exercised by a test here |
 | Resource use on the host (x86-64 release build) | VERIFIED host | 6.4 MB RSS idle and after 50 direct messages, 0.07 % CPU over 60 s idle, `mesh.nodes` 0.1 ms, `mesh.messages` (256) 1.4 ms, 2.07 MB state directory. **Not** a K230 measurement |
-| Anything on a K230, on the SX1262, or on the air | **UNRESOLVED** | not run on a unit in M1 |
+| umshnod on the K230 and the SX1262, receive only: waits for a held lease, takes a free one, applies the UMSH EU profile, receives, sends nothing, quiesces with counters saved; 5.2 MB RSS, 0.09 % CPU | VERIFIED hardware | Unit A bench run 2026-12-13 (docs/services/UMSHNOD.md, "Evidence") |
+| sysd's switch and RIFT's MESH PROTOCOL on a unit; anything on the air | **UNRESOLVED** | not installed; nothing transmitted |
 | Interoperability with RIFT on T-Deck (UMSHNO) | **UNRESOLVED** | same UMSHNO code and profile; no T-Deck was available and nothing was transmitted |

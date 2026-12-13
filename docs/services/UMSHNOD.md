@@ -12,8 +12,9 @@ SX1262 -> radiod -> [radio.*, lease] -> umshnod -> [mesh.*] -> RIFT
 ```
 
 **Status (2026-12-13, Dual Mesh M1):** implemented, host-tested and
-cross-built for the K230. **Not yet run on a unit; nothing has been
-transmitted.** See "Evidence" and "Owner acceptance".
+cross-built for the K230; **the receive-only bench run passed on Unit A**
+(below). Not installed on a unit; RIFT's switch not yet run on hardware;
+**nothing has been transmitted**. See "Evidence" and "Owner acceptance".
 
 ## What it is made of
 
@@ -161,7 +162,7 @@ Host: `cargo build --manifest-path services/umshnod/Cargo.toml`, `cargo test`
 | Host, after 50 direct messages received | 6.5 MB RSS; 0.07 s CPU over 26 s |
 | `mesh.nodes` / `mesh.messages` (256) | 0.1 ms / 1.4 ms per call on the host |
 | State directory | 2.07 MB (the 2 MiB chat store and small files) |
-| On the K230 | **not measured** (to be read in the bench run below) |
+| On the K230 (Unit A, bench run 2026-12-13) | 5.1 MB RSS waiting for the lease, 5.2 MB after 120 s online on the SX1262, 2 threads, 0.11 s CPU over 120 s (0.09 %) |
 
 ## Evidence
 
@@ -170,7 +171,14 @@ Host: `cargo build --manifest-path services/umshnod/Cargo.toml`, `cargo test`
 | Two umshnod processes exchange advert, direct message with ACK and channel message | VERIFIED host | tests/umshnod_harness.py (60 checks) over a stand-in radiod |
 | Nothing transmitted unasked; counters kept across kill -9 and stop; lease never taken; quiesce/resume; region refusal; no secret in IPC or logs; file modes | VERIFIED host | same |
 | Against the real radiod (mock backend) | VERIFIED host | lease, profile applied, state `online` |
-| On a K230, on the SX1262, on the air | UNRESOLVED | not run |
+| Runs on the K230 (riscv64, glibc 2.33) | VERIFIED hardware | Unit A (wlan0 88:3b:dc:b7:9e:c7, Doors 0.6.0 build d48b8758), build 47cdd7a4, bench.sh 2026-12-13 |
+| Waits while meshcored holds the lease and does not take it | VERIFIED hardware | same: `waiting_for_lease`, lease owner meshcored |
+| Takes the free lease and applies UMSH's EU profile to the SX1262 | VERIFIED hardware | same: radiod reported 869.618 MHz, 62.5 kHz, SF8, CR 4/8, sync 0x12, 2 dBm, state `rx`, lease owner umshnod; `online` |
+| Receives on the SX1262 | VERIFIED hardware | 12 frames from radiod in 120 s on that channel (the local MeshCore network's; no UMSH node was heard) |
+| Transmits nothing on its own | VERIFIED hardware | `tx_submitted` 0 throughout |
+| Quiesce on hardware: counters saved, lease handed back, exit 0; MeshCore back | VERIFIED hardware | same: `counters_persisted: true`, `lease_released: true`; meshcored `online` holding the lease again |
+| RIFT's switch, sysd's job and S66umshnod on a unit | UNRESOLVED | not installed |
+| UMSH frames on the air, to or from another UMSH node | UNRESOLVED | none heard; nothing sent |
 
 ## Limitations (M1)
 
