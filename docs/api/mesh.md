@@ -30,6 +30,16 @@ Two rules hold throughout the results:
   different answers, and a client drawing a bar from a fabricated zero would
   be showing a measurement nobody made.
 
+## Another engine: UMSHNO
+
+`umshnod` answers the same method and event names on `umshnod.sock` for the
+UMSH protocol (ADR-020), with `protocol: "umsh"` in `mesh.info` and an
+explicit capability for every operation; what UMSH does not have is refused
+by name rather than approximated, and UMSH's own facts carry their own field
+names. Its profile of this API is in docs/services/UMSHNOD.md, "The mesh API:
+UMSH's profile". Only one of the two services runs; sysd's `mesh_engine`
+chooses (docs/api/system.md).
+
 ## Evidence
 
 Everything below is **VERIFIED host** - by `tests/meshcored_service_test.sh`
