@@ -13,8 +13,9 @@ SX1262 -> radiod -> [radio.*, lease] -> umshnod -> [mesh.*] -> RIFT
 
 **Status (2026-12-13, Dual Mesh M1):** implemented, host-tested and
 cross-built for the K230; **the receive-only bench run passed on Unit A**
-(below). Not installed on a unit; RIFT's switch not yet run on hardware;
-**nothing has been transmitted**. See "Evidence" and "Owner acceptance".
+(below), and the M1 build is installed on Unit A, where sysd's switch went
+to UMSHNO and back in 1.6 s each way. The owner's acceptance of RIFT's
+MESH PROTOCOL on the unit is open; **nothing has been transmitted**. See "Evidence" and "Owner acceptance".
 
 ## What it is made of
 
@@ -177,7 +178,8 @@ Host: `cargo build --manifest-path services/umshnod/Cargo.toml`, `cargo test`
 | Receives on the SX1262 | VERIFIED hardware | 12 frames from radiod in 120 s on that channel (the local MeshCore network's; no UMSH node was heard) |
 | Transmits nothing on its own | VERIFIED hardware | `tx_submitted` 0 throughout |
 | Quiesce on hardware: counters saved, lease handed back, exit 0; MeshCore back | VERIFIED hardware | same: `counters_persisted: true`, `lease_released: true`; meshcored `online` holding the lease again |
-| RIFT's switch, sysd's job and S66umshnod on a unit | UNRESOLVED | not installed |
+| sysd's switch and the init scripts on a unit | VERIFIED hardware | Unit A, M1 kit installed 2026-12-13 (rollback /root/rollback-dualmesh-9c02cc90): `mesh_engine.switch` to UMSHNO done in 1.6 s (meshcored stopped, umshnod `online` holding the lease, `tx_submitted` 0), back to MeshCore in 1.6 s (umshnod quiesced, counters saved, meshcored `online` holding the lease). Driven from the command line |
+| RIFT's MESH PROTOCOL on the unit, by touch | UNRESOLVED | the owner's acceptance |
 | UMSH frames on the air, to or from another UMSH node | UNRESOLVED | none heard; nothing sent |
 
 ## Limitations (M1)
