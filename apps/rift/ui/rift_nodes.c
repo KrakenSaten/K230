@@ -594,8 +594,8 @@ static void paint_note(struct rift_nodes *v, int count, int held)
     } else if (searching && count > 0) {
         lv_label_set_text_fmt(v->note, "%d of %d match", count, held);
     } else if (count > 0 && m->stale) {
-        lv_label_set_text_fmt(v->note, "%d node%s, cached: meshcored is not answering.", count,
-                              count == 1 ? "" : "s");
+        lv_label_set_text_fmt(v->note, "%d node%s, cached: %s is not answering.", count,
+                              count == 1 ? "" : "s", rift_model_service(m));
     } else if (op->kind == RIFT_ACTION_FORGET && (op->done || op->failed) && op->have_mono &&
                now - op->mono_ms < RIFT_ACTION_NOTE_MS) {
         /* A forgotten node has left the list, and with it the detail that
@@ -604,7 +604,8 @@ static void paint_note(struct rift_nodes *v, int count, int held)
         rift_fmt_action(op, now, text, sizeof(text));
         lv_label_set_text(v->note, text);
     } else if (count == 0) {
-        lv_label_set_text(v->note, !m->snapshot_valid ? "Waiting for meshcored."
+        lv_label_set_text(v->note, !m->snapshot_valid
+                                       ? (rift_model_is_umsh(m) ? "Waiting for umshnod." : "Waiting for meshcored.")
                                    : forgot ? "The service holds no node."
                                             : "No node has adverted since this service "
                                               "started.");

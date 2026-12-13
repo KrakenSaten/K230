@@ -615,6 +615,8 @@ static void refresh_actions(struct rift_detail *d, const struct rift_node *n)
     refresh_capability(d, n);
     /* A route can be forgotten only when there is one; either change needs a
      * service to ask, and one change at a time. */
+    /* UMSHNO learns and forgets its routes itself: no RE-ROUTE there. */
+    show(d->act_reset, !rift_model_is_umsh(&d->app->model));
     rift_action_set_enabled(d->act_reset, 0, answering && !busy && n->path_known);
     rift_action_set_enabled(d->act_forget, 0, answering && !busy);
 

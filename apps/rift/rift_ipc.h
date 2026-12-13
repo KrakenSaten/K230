@@ -146,6 +146,9 @@ enum rift_req {
     RIFT_REQ_REMOTE_SESSION,
     /* The explicit route (rift_ipc_path.c). */
     RIFT_REQ_PATH_PREVIEW,
+    /* UMSHNO's radio (rift_ipc_manage.c): mesh.radio, mesh.set_radio. */
+    RIFT_REQ_RADIO,
+    RIFT_REQ_SET_RADIO,
 };
 
 struct rift_pending {
@@ -306,6 +309,16 @@ int rift_ipc_channel_add(struct rift_ipc *c, const char *name, const char *key_b
 int rift_ipc_channel_remove(struct rift_ipc *c, int slot, const char *label);
 int rift_ipc_set_name(struct rift_ipc *c, const char *name);
 int rift_ipc_set_path_hash(struct rift_ipc *c, int bytes);
+/* UMSHNO's radio profile, by its UMSHNO id (mesh.set_radio): recorded in
+ * manage_op as RIFT_ACTION_RADIO_PROFILE, answered with the radio as it is
+ * then. Transmits nothing. Reached only from SYSTEM's UMSHNO RADIO
+ * confirmation. label is the profile's name, for the caption. */
+int rift_ipc_set_radio_profile(struct rift_ipc *c, const char *profile_id, const char *label);
+/* Ask for UMSHNO's radio now (mesh.radio): a question. */
+int rift_ipc_request_radio(struct rift_ipc *c);
+/* The service read is UMSHNO's (umshnod), from its name: known before it
+ * has answered anything. */
+int rift_ipc_is_umsh(const struct rift_ipc *c);
 /* Ask for the path hash size now (mesh.path_hash): a question. */
 int rift_ipc_request_path_hash(struct rift_ipc *c);
 

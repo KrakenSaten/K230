@@ -7,6 +7,7 @@
 #include "rift_activity.h"
 
 #include "pos_styles.h"
+#include "rift_form.h"
 #include "rift_graph.h"
 #include "rift_scan.h"
 #include "rift_tropo_view.h"
@@ -504,10 +505,11 @@ static void refresh_service(struct rift_activity_view *v)
         /* A fresh card runs no meshcored at all: the way to one is Controls'
          * LoRa radio tile, which sets the unit up (sysd's radio_setup). */
         lv_label_set_text_fmt(v->svc_reason, "%s. To set up the LoRa radio for RIFT, tap LoRa radio in Controls.",
-                              m->reason[0] ? m->reason : "meshcored is not answering");
+                              m->reason[0] ? m->reason : "the mesh service is not answering");
+    } else if (m->reason[0]) {
+        lv_label_set_text(v->svc_reason, m->reason);
     } else {
-        lv_label_set_text(v->svc_reason, m->reason[0] ? m->reason
-                                                      : "meshcored has not said why yet.");
+        lv_label_set_text_fmt(v->svc_reason, "%s has not said why yet.", rift_model_service(m));
     }
     if (!m->have_status) {
         lv_label_set_text(v->svc_radio, "RADIOD " RIFT_UNKNOWN RIFT_SEP "LEASE " RIFT_UNKNOWN
@@ -590,9 +592,9 @@ static void refresh_service(struct rift_activity_view *v)
                               turned_away, turned_away == 1 ? "" : "s");
         lv_obj_remove_flag(v->svc_fault, LV_OBJ_FLAG_HIDDEN);
     } else if (m->events_malformed > 0) {
-        lv_label_set_text_fmt(v->svc_fault, "%u message%s from meshcored could not be read and "
+        lv_label_set_text_fmt(v->svc_fault, "%u message%s from %s could not be read and "
                                             "%s ignored.",
-                              m->events_malformed, m->events_malformed == 1 ? "" : "s",
+                              m->events_malformed, m->events_malformed == 1 ? "" : "s", rift_model_service(m),
                               m->events_malformed == 1 ? "was" : "were");
         lv_obj_remove_flag(v->svc_fault, LV_OBJ_FLAG_HIDDEN);
     } else {
@@ -632,9 +634,11 @@ static void refresh_heard(struct rift_activity_view *v, int64_t now)
         shown++;
     }
     if (shown == 0) {
-        lv_label_set_text(v->heard_note, a->model.snapshot_valid
-                                             ? "Nothing has been heard yet."
-                                             : "Waiting for meshcored.");
+        if (a->model.snapshot_valid) {
+            lv_label_set_text(v->heard_note, "Nothing has been heard yet.");
+        } else {
+            lv_label_set_text_fmt(v->heard_note, "Waiting for %s.", rift_model_service(&a->model));
+        }
         lv_obj_remove_flag(v->heard_note, LV_OBJ_FLAG_HIDDEN);
     } else if (count > shown) {
         lv_label_set_text_fmt(v->heard_note, "%d more in NODES.", count - shown);
@@ -826,6 +830,14 @@ void rift_activity_refresh(struct rift_app *app)
     now = rift_app_now(app);
     rift_tropo_view_refresh(v->tropo, app, now);
     refresh_service(v);
+    /* MeshCore's receive log and repeater discovery: not on UMSHNO. */
+    if (v->rxlog) {
+        if (rift_model_is_umsh(&app->model)) {
+            lv_obj_add_flag(v->rxlog, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(v->rxlog, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
     rift_scan_refresh(app);
     refresh_heard(v, now);
     refresh_feed(v, now);

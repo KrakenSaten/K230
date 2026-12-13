@@ -164,6 +164,13 @@ void rift_tropo_view_refresh(lv_obj_t *view, struct rift_app *app, int64_t now)
     if (!v || !app) {
         return;
     }
+    /* TROPO reads MeshCore's receive log (path lengths of floods): UMSHNO
+     * reports none, so the line is not shown rather than left blind. */
+    if (rift_model_is_umsh(&app->model)) {
+        lv_obj_add_flag(view, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    lv_obj_remove_flag(view, LV_OBJ_FLAG_HIDDEN);
     rift_tropo_read(&app->rxlog.tropo, now, &t);
     blind = blind_why(app);
     rift_label_set(v->headline, rift_tropo_level_word(t.level));

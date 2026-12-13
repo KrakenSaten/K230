@@ -140,12 +140,13 @@ pub fn channel_json(node: &Node, channel: &HeldChannel) -> Option<Value> {
             channel.channel_id[0], channel.channel_id[1]
         )),
     );
+    // The one-byte hint a client keys a channel conversation on, as
+    // meshcored's `channel_hash` is: here the first byte of UMSH's own
+    // channel identifier, never MeshCore's SHA-256 byte. `channel_id` above
+    // has both.
     out.insert(
         "channel_hash".into(),
-        json!(format!(
-            "{:02x}{:02x}",
-            channel.channel_id[0], channel.channel_id[1]
-        )),
+        json!(format!("{:02x}", channel.channel_id[0])),
     );
     if let ChatKind::Channel { access } = summary.kind {
         let access = match access {
@@ -246,6 +247,10 @@ pub fn message_json(
         if let Some(held) = node.held_channels().iter().find(|c| c.chat == chat) {
             out.insert(
                 "channel_hash".into(),
+                json!(format!("{:02x}", held.channel_id[0])),
+            );
+            out.insert(
+                "channel_id".into(),
                 json!(format!(
                     "{:02x}{:02x}",
                     held.channel_id[0], held.channel_id[1]

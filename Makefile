@@ -1333,7 +1333,8 @@ RIFT_OBJS := $(RIFT_DIR)/rift_model.o $(RIFT_DIR)/rift_clock.o $(RIFT_DIR)/rift_
              $(RIFT_DIR)/rift_route.o $(RIFT_DIR)/rift_ipc_path.o \
              $(RIFT_DIR)/rift_notify.o $(RIFT_DIR)/rift_sound.o $(RIFT_DIR)/rift_sound_helper.o \
              $(RIFT_DIR)/rift_store.o $(RIFT_DIR)/rift_traffic.o $(RIFT_DIR)/rift_air.o core/pocketwav/pocketwav.o \
-             $(RIFT_DIR)/rift_rxlog.o $(RIFT_DIR)/rift_rxlog_fmt.o $(RIFT_DIR)/rift_tropo.o $(RIFT_DIR)/rift_comms_group.o
+             $(RIFT_DIR)/rift_rxlog.o $(RIFT_DIR)/rift_rxlog_fmt.o $(RIFT_DIR)/rift_tropo.o $(RIFT_DIR)/rift_comms_group.o \
+             $(RIFT_DIR)/rift_umsh.o $(RIFT_DIR)/rift_engine.o
 # The model is several translation units over one struct: rift_model.c
 # dispatches mesh.message and mesh.channel events into rift_messages.c (and
 # rift_arrivals.c, which says which direct messages just arrived) and
@@ -1349,11 +1350,11 @@ RIFT_MODEL_OBJS := $(RIFT_DIR)/rift_model.o $(RIFT_DIR)/rift_clock.o $(RIFT_DIR)
                    $(RIFT_DIR)/rift_rxlog.o $(RIFT_DIR)/rift_rxlog_fmt.o $(RIFT_DIR)/rift_tropo.o $(RIFT_DIR)/rift_comms_group.o \
                    $(RIFT_DIR)/rift_emoji.o $(RIFT_DIR)/rift_emoji_seq.o \
                    $(RIFT_DIR)/rift_repeater.o $(RIFT_DIR)/rift_route.o \
-                   $(RIFT_DIR)/rift_scope.o
+                   $(RIFT_DIR)/rift_scope.o $(RIFT_DIR)/rift_umsh.o
 RIFT_TESTS := tests/rift_format_test tests/rift_model_test tests/rift_comms_test tests/rift_reliability_test \
               tests/rift_ipc_test tests/rift_notify_test tests/rift_rxlog_test tests/rift_tiles_test \
               tests/rift_route_test tests/rift_scope_test tests/rift_autocap_test tests/fake-meshcored \
-              tests/rift_tropo_test tests/rift_organize_test tests/rift_maplay_test
+              tests/rift_tropo_test tests/rift_organize_test tests/rift_maplay_test tests/rift_engine_test
 
 $(RIFT_DIR)/%.o: $(RIFT_DIR)/%.c
 	$(CC) $(ALL_CFLAGS) -I$(RIFT_DIR) -c -o $@ $<
@@ -1429,6 +1430,10 @@ tests/rift_tiles_test: tests/rift_tiles_test.o $(RIFT_DIR)/rift_tiles.o $(RIFT_D
 
 tests/rift_ipc_test: tests/rift_ipc_test.o tests/fake_meshcored.o $(RIFT_OBJS) $(IPC_OBJS) \
                      core/pocketipc/server.o $(PATHS_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+# The mesh engine client (rift_engine.h, ADR-020) against a scripted sysd.
+tests/rift_engine_test: tests/rift_engine_test.o $(RIFT_DIR)/rift_engine.o $(IPC_OBJS) $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 # The same scripted service as a program, so tests/rift_shell_test.sh can run
@@ -2930,6 +2935,7 @@ test: all $(TEST_BINS)
 	./tests/rift_route_test
 	./tests/rift_autocap_test
 	./tests/rift_comms_test
+	./tests/rift_engine_test
 	./tests/rift_reliability_test
 	./tests/rift_rxlog_test
 	./tests/rift_tropo_test

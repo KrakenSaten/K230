@@ -327,6 +327,8 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/rift/rift_rxlog.c
     ${REPO_DIR}/apps/rift/rift_rxlog_fmt.c
     ${REPO_DIR}/apps/rift/rift_tropo.c
+    ${REPO_DIR}/apps/rift/rift_umsh.c
+    ${REPO_DIR}/apps/rift/rift_engine.c
     ${REPO_DIR}/apps/rift/rift_comms_group.c
     ${REPO_DIR}/apps/rift/rift_strip.c
     ${REPO_DIR}/apps/rift/ui/rift_widgets.c
@@ -357,6 +359,7 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/rift/ui/rift_repeater_view.c
     ${REPO_DIR}/apps/rift/ui/rift_repeater_cmd.c
     ${REPO_DIR}/apps/rift/ui/rift_system.c
+    ${REPO_DIR}/apps/rift/ui/rift_engine_view.c
     ${REPO_DIR}/apps/rift/ui/rift_form.c
     ${REPO_DIR}/apps/rift/ui/rift_node_row.c
     ${REPO_DIR}/apps/rift/ui/rift_detail.c
@@ -1662,6 +1665,8 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/rift/rift_rxlog.c
         ${REPO_DIR}/apps/rift/rift_rxlog_fmt.c
         ${REPO_DIR}/apps/rift/rift_tropo.c
+        ${REPO_DIR}/apps/rift/rift_umsh.c
+        ${REPO_DIR}/apps/rift/rift_engine.c
         ${REPO_DIR}/apps/rift/rift_comms_group.c
         ${REPO_DIR}/apps/rift/rift_strip.c
         ${REPO_DIR}/apps/rift/ui/rift_widgets.c
@@ -1692,6 +1697,7 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/rift/ui/rift_repeater_view.c
         ${REPO_DIR}/apps/rift/ui/rift_repeater_cmd.c
         ${REPO_DIR}/apps/rift/ui/rift_system.c
+        ${REPO_DIR}/apps/rift/ui/rift_engine_view.c
         ${REPO_DIR}/apps/rift/ui/rift_form.c
         ${REPO_DIR}/apps/rift/ui/rift_node_row.c
         ${REPO_DIR}/apps/rift/ui/rift_detail.c

@@ -303,9 +303,39 @@ enum rift_msg_state {
     RIFT_MSG_RECEIVED,
     RIFT_MSG_SENT_FLOOD,
     RIFT_MSG_SENT_DIRECT,
+    /* Accepted, on whatever route the engine chose for itself: UMSHNO's
+     * word, which names no MeshCore route (docs/services/UMSHNOD.md). */
+    RIFT_MSG_SENT,
     RIFT_MSG_ACKED,
     RIFT_MSG_NO_ACK,
     RIFT_MSG_FAILED,
+};
+
+/* UMSHNO's radio (mesh.radio, docs/services/UMSHNOD.md): the vetted
+ * profiles, which of them radiod's region allows, and the one in force. Only
+ * the UMSHNO engine answers it; on MeshCore `have` stays 0. */
+#define RIFT_UMSH_PROFILES_MAX 32
+#define RIFT_UMSH_PROFILE_ID_MAX 32
+#define RIFT_UMSH_PROFILE_NAME_MAX 48
+struct rift_umsh_profile {
+    char id[RIFT_UMSH_PROFILE_ID_MAX];
+    char name[RIFT_UMSH_PROFILE_NAME_MAX];
+    unsigned freq_khz;
+    unsigned bw_hz;
+    int sf;
+    int allowed; /* inside radiod's region */
+};
+struct rift_umsh_radio {
+    int have;
+    int enabled;
+    int current; /* index into profiles, -1 for a custom setting */
+    unsigned freq_khz;
+    unsigned bw_hz;
+    int sf;
+    int cr;
+    int tx_power_dbm;
+    int count;
+    struct rift_umsh_profile profiles[RIFT_UMSH_PROFILES_MAX];
 };
 
 struct rift_message {
@@ -488,6 +518,9 @@ enum rift_action {
     RIFT_ACTION_CHANNEL_REMOVE,  /* mesh.channel_remove */
     RIFT_ACTION_RENAME,          /* mesh.set_name */
     RIFT_ACTION_PATH_HASH,       /* mesh.set_path_hash */
+    /* UMSHNO only: the radio profile (mesh.set_radio). Transmits nothing;
+     * the next frame goes on the new profile. */
+    RIFT_ACTION_RADIO_PROFILE,
 };
 
 struct rift_action_state {
@@ -526,6 +559,9 @@ struct rift_model {
     char version[24];
     char build[24];
     char protocol[16];
+    /* The service this model is read from: "meshcored" or "umshnod"
+     * (rift_ipc_init). What a screen calls it when it is not answering. */
+    char service[32];
 
     int have_status;
     int radio_connected;
@@ -773,6 +809,8 @@ struct rift_model {
 
     /* ---- repeater control (rift_repeater.h) ---------------------------- */
     struct rift_repeater repeater;
+    /* UMSHNO's radio profiles (mesh.radio); absent on MeshCore. */
+    struct rift_umsh_radio umsh_radio;
 };
 
 #define RIFT_NAME_SOURCE_UNKNOWN 0
@@ -782,6 +820,14 @@ struct rift_model {
 
 /* An empty model: no service, no identity, no nodes, nothing known. */
 void rift_model_init(struct rift_model *m);
+/* Which engine answers: 1 when the service said it speaks UMSH (mesh.info's
+ * protocol "umsh"), 0 otherwise - MeshCore, or not said yet. The screens
+ * hide what only MeshCore has on UMSHNO rather than approximate it. */
+int rift_model_is_umsh(const struct rift_model *m);
+/* The service's name, as a screen says it: "meshcored" or "umshnod". */
+const char *rift_model_service(const struct rift_model *m);
+/* mesh.radio's result into m->umsh_radio. -1 for a result that is not one. */
+int rift_model_apply_umsh_radio(struct rift_model *m, const cJSON *result);
 
 /* The service has gone away. The nodes are kept - they are the last thing
  * anybody told us and throwing them away would leave the screen emptier

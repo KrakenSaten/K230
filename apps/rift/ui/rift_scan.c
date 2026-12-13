@@ -27,6 +27,7 @@ struct scan_row {
 };
 
 struct rift_scan_view {
+    lv_obj_t *panel; /* hidden on UMSHNO, which has no repeater discovery */
     struct rift_app *app;
     lv_obj_t *button;
     lv_obj_t *button_label;
@@ -86,6 +87,7 @@ void rift_scan_build(struct rift_app *app, lv_obj_t *parent)
     v->app = app;
     app->scan = v;
     panel = rift_panel(parent, "REPEATERS 0-HOP");
+    v->panel = panel;
     line = rift_form_row(panel, RIFT_TOUCH_H);
     v->button = rift_action(line, "SCAN 0-HOP", 0, 1, on_scan, app);
     lv_obj_set_flex_grow(v->button, 0);
@@ -224,6 +226,10 @@ void rift_scan_refresh(struct rift_app *app)
     int i;
 
     if (!v) {
+        return;
+    }
+    rift_form_show(v->panel, !rift_model_is_umsh(&app->model));
+    if (rift_model_is_umsh(&app->model)) {
         return;
     }
     r = &app->model.repeater;

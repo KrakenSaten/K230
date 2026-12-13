@@ -273,7 +273,8 @@ static void paint_cmdline(struct rift_app *a)
     lv_obj_remove_flag(a->cmd_status, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(a->cmd_status, a->ipc.last_error[0]
                                          ? a->ipc.last_error
-                                         : "meshcored is not answering; reconnecting");
+                                         : rift_model_is_umsh(&a->model) ? "umshnod is not answering; reconnecting"
+                                                                         : "meshcored is not answering; reconnecting");
 }
 
 /* The strip's right caption, landscape only: what the keys do here, then
@@ -552,6 +553,10 @@ static void pump(lv_timer_t *t)
     struct rift_app *a = lv_timer_get_user_data(t);
     int64_t now = rift_mono_ms();
 
+    rift_engine_poll(&a->engine, now);
+    if (rift_bg_follow_engine(a) && a->frame) {
+        rift_app_show_section(a, a->section);
+    }
     rift_ipc_poll(&a->ipc, now);
     /* A message that has just arrived is said on whatever screen is up -
      * RIFT's or another app's (rift_banner.c). */
