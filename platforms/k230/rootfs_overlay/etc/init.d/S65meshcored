@@ -49,6 +49,12 @@ MESHCORED_ARGS=
 # engine's script starts its daemon, so a boot starts one of meshcored and
 # umshnod, never both.
 MESH_ENGINE_FILE=${MESH_ENGINE_FILE:-/var/lib/pocketos/mesh/engine.conf}
+# What UMSHNO needs to run. MeshCore stands aside only for an engine that can
+# start: a selection of UMSHNO on a unit without it (removed, or an image
+# without the package) leaves MeshCore the engine, so the unit is never left
+# with none (audit F-7). sysd rewrites the selection to match when it starts.
+UMSHNOD_BIN=${UMSHNOD_BIN:-/usr/sbin/umshnod}
+UMSHNOD_INIT=${UMSHNOD_INIT:-/etc/init.d/S66umshnod}
 mesh_engine() {
 	_e=""
 	[ -r "$MESH_ENGINE_FILE" ] && _e=$(sed -n 's/^engine=//p' "$MESH_ENGINE_FILE" | tail -n 1)
@@ -94,8 +100,11 @@ start() {
 		return 0
 	fi
 	if [ "$(mesh_engine)" = umshno ]; then
-		echo "not started: UMSHNO is the mesh engine ($MESH_ENGINE_FILE)"
-		return 0
+		if [ -x "$UMSHNOD_BIN" ] && [ -f "$UMSHNOD_INIT" ]; then
+			echo "not started: UMSHNO is the mesh engine ($MESH_ENGINE_FILE)"
+			return 0
+		fi
+		printf "UMSHNO is chosen but not installed; MeshCore stays the engine: "
 	fi
 	# Enabled and not installable is a broken installation, not a quiet
 	# no-op: the unit was told to run this service and cannot. Said loudly,

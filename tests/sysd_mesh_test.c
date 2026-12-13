@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #include "sysd_mesh.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,7 @@ static int counters_saved = 1;
 static int quiesce_answers = 1;
 static int stop_rc;
 static const char *stop_fails_for; /* "S65meshcored" or "S66umshnod" */
+static const char *job_dies_at;    /* "S66umshnod start": the job is killed there */
 
 static void record(const char *line)
 {
@@ -62,6 +64,9 @@ static int fake_run(const char *const argv[], int log_fd, void *user)
     (void)user;
     snprintf(line, sizeof(line), "run %s %s", script, argv[1]);
     record(line);
+    if (job_dies_at && strstr(line, job_dies_at)) {
+        raise(SIGKILL);
+    }
     if (strcmp(argv[1], "stop") == 0 && stop_fails_for && strcmp(script, stop_fails_for) == 0) {
         return stop_rc;
     }
@@ -156,6 +161,7 @@ static void reset(void)
     quiesce_answers = 1;
     stop_rc = 0;
     stop_fails_for = NULL;
+    job_dies_at = NULL;
 }
 
 static void wait_job(struct sysd_mesh *m)
@@ -332,6 +338,37 @@ int main(void)
     check("an old engine that does not stop fails the switch before UMSHNO starts",
           strcmp(status_word(&m, "state"), "failed") == 0 && at("run S66umshnod start") < 0);
     check("and the choice is put back", strcmp(sysd_mesh_engine(&m), "meshcore") == 0);
+
+    /* ---- the job dies half way (audit F-8) ---- */
+    reset();
+    sysd_mesh_init(&m, &paths, &ops);
+    m.answer_ms = 600;
+    job_dies_at = "run S66umshnod start";
+    r = sysd_mesh_switch(&m, "umshno", false, msg, sizeof(msg));
+    wait_job(&m);
+    check("a job killed between the engines fails the switch",
+          strcmp(status_word(&m, "state"), "failed") == 0);
+    check("and claims no engine is back: restored is false, the error says it is not known",
+          strcmp(status_word(&m, "restored"), "false") == 0 &&
+              !strstr(status_word(&m, "error"), "previous engine is back") &&
+              strstr(status_word(&m, "error"), "not known"));
+
+    /* ---- UMSHNO chosen, and not installed (audit F-7) ---- */
+    reset();
+    sysd_mesh_init(&m, &paths, &ops);
+    sysd_mesh_write_engine(engine_file, "umshno", msg, sizeof(msg));
+    unlink(ubin);
+    check("UMSHNO chosen without umshnod: the engine in force is MeshCore",
+          strcmp(sysd_mesh_engine(&m), "meshcore") == 0 &&
+              strcmp(status_word(&m, "engine"), "meshcore") == 0 &&
+              strcmp(status_word(&m, "service"), "meshcored") == 0);
+    check("sysd's start puts the choice back to MeshCore",
+          sysd_mesh_recover(&m) == 1 && strstr(read_text(engine_file), "engine=meshcore"));
+    check("and has nothing to do the next time", sysd_mesh_recover(&m) == 0);
+    reset();
+    sysd_mesh_write_engine(engine_file, "umshno", msg, sizeof(msg));
+    check("with umshnod installed the choice of UMSHNO stands",
+          sysd_mesh_recover(&m) == 0 && strcmp(sysd_mesh_engine(&m), "umshno") == 0);
 
     /* ---- the file ---- */
     {

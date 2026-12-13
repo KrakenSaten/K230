@@ -407,7 +407,21 @@ check "S65 disabled starts nothing" \
       $([ ! -e "$ROOT/meshcored.env" ] && [ ! -s "$MCD_SUP_PIDFILE" ] && echo 1 || echo 0)
 
 printf 'MESHCORED_ENABLE=1\n' > "$ROOT/etc/default/meshcored"
+# The mesh engine (ADR-020): MeshCore stands aside only for a UMSHNO that can
+# run (audit F-7).
+mkdir -p "$ROOT/var/lib/pocketos/mesh"
+printf 'engine=umshno\n' > "$ROOT/var/lib/pocketos/mesh/engine.conf"
+printf '#!/bin/sh\n' > "$ROOT/usr/sbin/umshnod"; chmod 0755 "$ROOT/usr/sbin/umshnod"
+printf '#!/bin/sh\n' > "$ROOT/etc/init.d/S66umshnod"
 out=$("$S65" start 2>&1); rc=$?
+check "S65 stands aside when UMSHNO is the engine and installed" \
+      $(contains "$out" "not started: UMSHNO is the mesh engine")
+check "and starts no meshcored" $([ "$rc" -eq 0 ] && [ ! -e "$ROOT/meshcored.env" ] && echo 1 || echo 0)
+rm -f "$ROOT/usr/sbin/umshnod" "$ROOT/etc/init.d/S66umshnod"
+out=$("$S65" start 2>&1); rc=$?
+check "UMSHNO chosen but not installed: S65 says so and starts MeshCore" \
+      $(contains "$out" "UMSHNO is chosen but not installed")
+rm -f "$ROOT/var/lib/pocketos/mesh/engine.conf"
 check "S65 enabled start reports OK" $(contains "$out" "OK")
 check "S65 enabled start exits 0" $([ "$rc" -eq 0 ] && echo 1 || echo 0)
 SUPPID=$(pidof_file "$MCD_SUP_PIDFILE")

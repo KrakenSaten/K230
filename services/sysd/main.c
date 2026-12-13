@@ -524,6 +524,7 @@ int main(int argc, char **argv)
         snprintf(engine, sizeof(engine), "%s/mesh/engine.conf", pocketos_state_dir());
         snprintf(log, sizeof(log), "%s/mesh-engine.log", pocketos_log_dir());
         sysd_mesh_init(&sd.mesh, &mp, &sysd_radio_real_ops);
+        sysd_mesh_recover(&sd.mesh);
     }
     {
         struct sysd_companion_paths cp;

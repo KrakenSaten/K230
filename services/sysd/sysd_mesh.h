@@ -98,6 +98,12 @@ void sysd_mesh_init(struct sysd_mesh *m, const struct sysd_mesh_paths *paths, co
  * engine every unit ran before this existed). */
 const char *sysd_mesh_engine(const struct sysd_mesh *m);
 
+/* At sysd's start: a selection of UMSHNO on a unit without umshnod is put
+ * back to MeshCore, so engine.conf, the status and what S65meshcored started
+ * agree. Returns 1 when it was put back, 0 when nothing was needed, -1 when
+ * the file could not be written. */
+int sysd_mesh_recover(struct sysd_mesh *m);
+
 /* engine.conf's line for engine, as the job writes it. Exposed for tests. */
 int sysd_mesh_write_engine(const char *path, const char *engine, char *err, size_t errlen);
 

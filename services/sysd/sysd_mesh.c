@@ -37,7 +37,10 @@ static const char *engine_name(const char *engine)
     return engine && strcmp(engine, SYSD_MESH_UMSHNO) == 0 ? "UMSHNO" : "MeshCore";
 }
 
-const char *sysd_mesh_engine(const struct sysd_mesh *m)
+static bool installed(const char *path);
+
+/* What engine.conf says, whether or not that engine can run. */
+static const char *chosen_engine(const struct sysd_mesh *m)
 {
     bool absent;
     char *t = sysd_file_read(m->paths.engine_file, &absent);
@@ -49,6 +52,38 @@ const char *sysd_mesh_engine(const struct sysd_mesh *m)
     }
     free(t);
     return e;
+}
+
+/* The engine in force: UMSHNO only where it is installed, as S65meshcored
+ * decides at boot (audit F-7), so the status never names an engine that
+ * cannot be running. */
+const char *sysd_mesh_engine(const struct sysd_mesh *m)
+{
+    const char *e = chosen_engine(m);
+
+    if (strcmp(e, SYSD_MESH_UMSHNO) == 0 && !installed(m->paths.umshnod_bin)) {
+        return SYSD_MESH_MESHCORE;
+    }
+    return e;
+}
+
+int sysd_mesh_recover(struct sysd_mesh *m)
+{
+    char err[160];
+
+    if (strcmp(chosen_engine(m), SYSD_MESH_UMSHNO) != 0 || installed(m->paths.umshnod_bin)) {
+        return 0;
+    }
+    if (sysd_mesh_write_engine(m->paths.engine_file, SYSD_MESH_MESHCORE, err, sizeof(err)) != 0) {
+        LOG_ERROR("mesh engine: UMSHNO is chosen but %s is not installed, and the choice could "
+                  "not be put back to MeshCore: %s",
+                  m->paths.umshnod_bin, err);
+        return -1;
+    }
+    LOG_WARN("mesh engine: UMSHNO was chosen but %s is not installed; MeshCore is the engine "
+             "again",
+             m->paths.umshnod_bin);
+    return 1;
 }
 
 int sysd_mesh_write_engine(const char *path, const char *engine, char *err, size_t errlen)
@@ -428,11 +463,25 @@ void sysd_mesh_reap(struct sysd_mesh *m)
     if (!why[0]) {
         snprintf(why, sizeof(why), "the switch did not finish (exit %d)", code);
     }
+    /* Only the job's own exits say what became of the engines. A job that
+     * died any other way (a signal, an exit code it never uses) may have
+     * stopped one engine and not started the other: nothing is claimed
+     * (audit F-8). */
     snprintf(m->error, sizeof(m->error), "%s%s", why,
              code == SYSD_MESH_EXIT_QUIESCE || code == SYSD_MESH_EXIT_WRITE ? "; nothing was changed"
+             : code == SYSD_MESH_EXIT_STOP || code == SYSD_MESH_EXIT_START  ? "; the previous engine is back"
              : code == SYSD_MESH_EXIT_RESTORE                               ? ""
-                                                                            : "; the previous engine is back");
+                                                                            : "; which engine is running is not known: "
+                                                                              "check mesh status");
     LOG_ERROR("mesh engine: %s. See %s.", m->error, m->paths.log);
+}
+
+/* Whether a failed switch left the engine it started from running: only
+ * for the exits that say so. */
+static bool restored(int code)
+{
+    return code == SYSD_MESH_EXIT_QUIESCE || code == SYSD_MESH_EXIT_WRITE ||
+           code == SYSD_MESH_EXIT_STOP || code == SYSD_MESH_EXIT_START;
 }
 
 bool sysd_mesh_busy(const struct sysd_mesh *m)
@@ -460,7 +509,7 @@ cJSON *sysd_mesh_status(struct sysd_mesh *m)
     }
     if (m->failed) {
         cJSON_AddStringToObject(o, "error", m->error);
-        cJSON_AddBoolToObject(o, "restored", m->exit_code != SYSD_MESH_EXIT_RESTORE);
+        cJSON_AddBoolToObject(o, "restored", restored(m->exit_code));
     }
     return o;
 }
