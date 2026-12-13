@@ -338,10 +338,12 @@ lv_obj_t *rift_system_create(struct rift_app *app, lv_obj_t *parent)
     v->col[0] = column(v->split);
     v->col[1] = column(v->split);
     /* This node on the left - who it is, then how its floods are addressed;
-     * what it plays and the channels it holds on the right, and CLOSE RIFT
-     * last of all. Stacked in portrait in that order. */
-    rift_engine_view_build(app, v->col[0]);
+     * which mesh protocol it speaks, what it plays and the channels it holds
+     * on the right, and CLOSE RIFT last of all. Stacked in portrait in that
+     * order. DEVICE heads the left column so its ADVERT buttons are on
+     * screen as SYSTEM opens (audit F-3). */
     build_device(v, v->col[0]);
+    rift_engine_view_build(app, v->col[1]);
     build_sound(v, v->col[1]);
     rift_manage_build_channels(app, v->col[1]);
     rift_session_build(app, v->col[1]);

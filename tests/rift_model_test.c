@@ -385,6 +385,24 @@ static void test_keys(void)
                                               sizeof(why)) == 0 &&
                                 strcmp(name, "#oslo") == 0);
     check("a bare # is no name", rift_hashtag_name("#", name, sizeof(name), why, sizeof(why)) != 0);
+    /* UMSH: the name as typed, nothing added (audit F-6). */
+    check("a UMSH name keeps no added #",
+          rift_umsh_channel_name("  Test ", name, sizeof(name), why, sizeof(why)) == 0 &&
+              strcmp(name, "Test") == 0);
+    check("a UMSH name keeps a # the reader typed",
+          rift_umsh_channel_name("#test", name, sizeof(name), why, sizeof(why)) == 0 &&
+              strcmp(name, "#test") == 0);
+    check("a UMSH name with ':' is refused",
+          rift_umsh_channel_name("a:b", name, sizeof(name), why, sizeof(why)) != 0);
+    check("a UMSH name outside ASCII is refused",
+          rift_umsh_channel_name("kan\xc3\xa6l", name, sizeof(name), why, sizeof(why)) != 0);
+    check("a 31-byte UMSH name fits, 32 does not",
+          rift_umsh_channel_name("abcdefghijabcdefghijabcdefghijk", name, sizeof(name), why,
+                                 sizeof(why)) == 0 &&
+              rift_umsh_channel_name("abcdefghijabcdefghijabcdefghijkl", name, sizeof(name), why,
+                                     sizeof(why)) != 0);
+    check("Test and test are one UMSH channel, #test another",
+          rift_umsh_same_channel("Test", "test") && !rift_umsh_same_channel("#test", "test"));
     check("thirty characters and the # is the most",
           rift_hashtag_name("abcdefghijabcdefghijabcdefghij", name, sizeof(name), why,
                             sizeof(why)) == 0 &&

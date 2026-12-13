@@ -311,18 +311,19 @@ static void on_join(lv_event_t *e)
     a->refresh_pending = 1;
     if (rift_model_is_umsh(m)) {
         /* UMSHNO: a channel by its name alone (open_form keeps the kind at
-         * HASHTAG); the name is checked here as a hashtag name is. */
+         * HASHTAG). The name goes as typed: UMSH keys a channel by the exact
+         * name, so a '#' added here would join another channel. */
         char typed[4 * RIFT_CHANNEL_NAME_MAX];
         char why[RIFT_TEXT_MAX];
 
         v->kind = RIFT_CHANNEL_HASHTAG;
         rift_form_typed(v->name_field, typed, sizeof(typed));
-        if (rift_hashtag_name(typed, name, sizeof(name), why, sizeof(why)) != 0) {
+        if (rift_umsh_channel_name(typed, name, sizeof(name), why, sizeof(why)) != 0) {
             snprintf(v->form_error, sizeof(v->form_error), "%s", why);
             return;
         }
         for (i = 0; i < m->channel_count; i++) {
-            if (m->channels[i].have_name && strcmp(m->channels[i].name, name) == 0) {
+            if (m->channels[i].have_name && rift_umsh_same_channel(m->channels[i].name, name)) {
                 snprintf(v->form_error, sizeof(v->form_error), "%s is joined already.", name);
                 return;
             }

@@ -9774,6 +9774,21 @@ static int umsh_shows(const char *text)
     return hit && visible(hit);
 }
 
+static int umsh_joined_test(void)
+{
+    int i;
+
+    if (!app || !app->model.manage_op.done) {
+        return 0;
+    }
+    for (i = 0; i < app->model.channel_count; i++) {
+        if (app->model.channels[i].have_name && strcmp(app->model.channels[i].name, "Test") == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void umsh_session(void)
 {
     const char *run = getenv("RIFT_UMSH_RUN");
@@ -9788,6 +9803,34 @@ static void umsh_session(void)
     app_start();
     check("umsh: RIFT follows sysd to the UMSHNO engine and reads it", live_until(umsh_ready, 20000));
     check("umsh: the service read is umshnod", strcmp(app->ipc.service, "umshnod") == 0);
+    /* A UMSH channel is joined under the name as typed (audit F-6): UMSH
+     * keys it by that name, so a '#' added here would be another channel. */
+    rift_app_show_section(app, RIFT_SEC_SYSTEM);
+    pump(300);
+    tap(action_of(find_exact(content(), "ADD CHANNEL")));
+    pump(150);
+    field_set(rift_manage_name_field(app), " Test ");
+    tap(action_of(find_exact(content(), "JOIN")));
+    check("umsh: JOIN asks for the name as typed, with no # added",
+          app->model.manage_op.kind == RIFT_ACTION_CHANNEL_ADD &&
+              strcmp(app->model.manage_op.label, "Test") == 0);
+    check("umsh: umshnod answers and the channel is listed as Test",
+          live_until(umsh_joined_test, 8000));
+    pump(150);
+    tap(action_of(find_exact(content(), "ADD CHANNEL")));
+    pump(150);
+    field_set(rift_manage_name_field(app), "test");
+    tap(action_of(find_exact(content(), "JOIN")));
+    pump(150);
+    check("umsh: 'test' is the channel joined already, said before anything is asked",
+          find_text(content(), "joined already") != NULL);
+    field_set(rift_manage_name_field(app), "a:b");
+    tap(action_of(find_exact(content(), "JOIN")));
+    pump(150);
+    check("umsh: a ':' in a UMSH name is refused with the reason",
+          find_text(content(), "cannot hold a ':'") != NULL);
+    rift_manage_cancel(app);
+    pump(150);
     check("umsh: the identity is a whole key", strlen(app->model.self_key) == 64);
     for (turn = 0; turn < 2; turn++) {
         const char *tag = turn ? "landscape" : "portrait";

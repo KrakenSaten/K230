@@ -299,6 +299,74 @@ int rift_hashtag_name(const char *typed, char *out, size_t out_len, char *why, s
     return 0;
 }
 
+int rift_umsh_channel_name(const char *typed, char *out, size_t out_len, char *why,
+                           size_t why_len)
+{
+    size_t start = 0;
+    size_t len;
+    size_t i;
+
+    if (!out || out_len < 2) {
+        return -1;
+    }
+    out[0] = '\0';
+    if (!typed) {
+        typed = "";
+    }
+    while (typed[start] == ' ') {
+        start++;
+    }
+    len = strlen(typed + start);
+    while (len > 0 && typed[start + len - 1] == ' ') {
+        len--;
+    }
+    if (len == 0) {
+        say(why, why_len, "A channel needs a name.");
+        return -1;
+    }
+    if (len > RIFT_CHANNEL_NAME_BYTES || len + 1 > out_len) {
+        say(why, why_len, "That name is longer than the 31 bytes a channel name can be.");
+        return -1;
+    }
+    for (i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)typed[start + i];
+
+        if (c < 0x20 || c >= 0x7F) {
+            say(why, why_len, "A UMSH channel name is plain ASCII letters, digits and signs.");
+            return -1;
+        }
+        if (c == ':') {
+            say(why, why_len, "A UMSH channel name cannot hold a ':'.");
+            return -1;
+        }
+    }
+    memcpy(out, typed + start, len);
+    out[len] = '\0';
+    return 0;
+}
+
+int rift_umsh_same_channel(const char *a, const char *b)
+{
+    if (!a || !b) {
+        return 0;
+    }
+    for (; *a && *b; a++, b++) {
+        unsigned char x = (unsigned char)*a;
+        unsigned char y = (unsigned char)*b;
+
+        if (x >= 'A' && x <= 'Z') {
+            x = (unsigned char)(x - 'A' + 'a');
+        }
+        if (y >= 'A' && y <= 'Z') {
+            y = (unsigned char)(y - 'A' + 'a');
+        }
+        if (x != y) {
+            return 0;
+        }
+    }
+    return *a == *b;
+}
+
 int rift_hashtag_key(const char *canonical, char *b64, size_t b64_len)
 {
     uint8_t digest[32];
