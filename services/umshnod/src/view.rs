@@ -15,6 +15,8 @@
 
 use serde_json::{Map, Value, json};
 use umsh_communicator::{HeldChannel, KnownNode};
+
+use crate::slots::{SLOTS, SlotMap};
 use umsh_ux_communicator::model::{ChatKind, Delivery, Direction, Message, Node as _};
 
 use crate::device::Node;
@@ -122,13 +124,25 @@ pub fn nodes_json(nodes: &[KnownNode]) -> Value {
     json!({ "count": list.len(), "nodes": list })
 }
 
-/// One channel, in mesh.channels' shape. `slot` is the channel's chat id,
-/// which stays the same for as long as the channel is held and is never
-/// reused for another (UMSHNO's store hands chat ids out once).
-pub fn channel_json(node: &Node, channel: &HeldChannel) -> Option<Value> {
+/// The channels held now and the slots they are reported under
+/// (crate::slots): what every channel answer and channel message is read
+/// through.
+pub struct ChannelIndex<'a> {
+    pub slots: &'a SlotMap,
+    pub held: &'a [HeldChannel],
+}
+
+impl ChannelIndex<'_> {
+    fn held(&self, chat: u32) -> Option<&HeldChannel> {
+        self.held.iter().find(|h| h.chat == chat)
+    }
+}
+
+/// One channel, in mesh.channels' shape, under its slot.
+pub fn channel_json(node: &Node, channel: &HeldChannel, slot: u8) -> Option<Value> {
     let summary = node.chat(channel.chat)?;
     let mut out = Map::new();
-    out.insert("channel".into(), json!(channel.chat));
+    out.insert("channel".into(), json!(slot));
     out.insert("name".into(), json!(text::remote(&summary.name, 31)));
     // UMSH's two-byte channel identifier, which every frame on the channel
     // carries in the clear: four hex characters. It is a hint, as
@@ -166,17 +180,44 @@ pub fn channel_json(node: &Node, channel: &HeldChannel) -> Option<Value> {
     Some(Value::Object(out))
 }
 
-pub fn channels_json(node: &Node, channels: &[HeldChannel]) -> Value {
-    let list: Vec<Value> = channels
+pub fn channels_json(node: &Node, index: &ChannelIndex<'_>) -> Value {
+    let mut slotted: Vec<(u8, &HeldChannel)> = index
+        .held
         .iter()
-        .filter_map(|channel| channel_json(node, channel))
+        .filter_map(|h| Some((index.slots.slot_of(h.chat)?, h)))
         .collect();
-    json!({
+    slotted.sort_by_key(|(slot, _)| *slot);
+    let list: Vec<Value> = slotted
+        .iter()
+        .filter_map(|(slot, h)| channel_json(node, h, *slot))
+        .collect();
+    // Held, and past the slots a client has: said, never dropped.
+    let unlisted: Vec<Value> = index
+        .slots
+        .unlisted()
+        .iter()
+        .filter_map(|chat| {
+            let h = index.held(*chat)?;
+            let summary = node.chat(*chat)?;
+            Some(json!({
+                "name": text::remote(&summary.name, 31),
+                "channel_id": format!("{:02x}{:02x}", h.channel_id[0], h.channel_id[1]),
+            }))
+        })
+        .collect();
+    let mut out = json!({
         "count": list.len(),
-        "max": umsh_ux_communicator::model::MAX_CHATS,
+        "max": SLOTS,
         "persistent": true,
         "channels": list,
-    })
+    });
+    if !unlisted.is_empty() {
+        out["unlisted"] = json!(unlisted);
+    }
+    if index.slots.persist_failed {
+        out["slots_persisted"] = json!(false);
+    }
+    out
 }
 
 /// The whole public key of the peer at the other end of direct chat `chat`.
@@ -190,16 +231,18 @@ fn state_word(message: &Message, channel: bool) -> &'static str {
         return "received";
     }
     match message.delivery {
-        Delivery::Delivered => {
+        // UMSHNO's Delivered and Flooded are both the peer's acknowledgment
+        // of every fragment; Flooded only says the flood that followed a
+        // route miss carried it (umsh-ux-communicator, model::Delivery).
+        // Nothing acknowledges a channel message, so on a channel neither
+        // is ever a delivery.
+        Delivery::Delivered | Delivery::Flooded => {
             if channel {
                 "sent_flood"
             } else {
                 "acked"
             }
         }
-        // Heard repeated by a repeater: on a channel that is all UMSH can
-        // ever say, and it is not a delivery to anyone.
-        Delivery::Flooded => "sent_flood",
         Delivery::Unconfirmed => {
             if channel {
                 "sent_flood"
@@ -218,12 +261,15 @@ fn state_word(message: &Message, channel: bool) -> &'static str {
     }
 }
 
-/// One message, in mesh.messages' shape, or `None` when its chat is gone.
+/// One message, in mesh.messages' shape, or `None` when its chat is gone
+/// or is a channel with no slot (left, or past capacity): such a message is
+/// never reported under a slot another channel holds.
 pub fn message_json(
     node: &Node,
     chat: u32,
     message: &Message,
     seen_mono: Option<i64>,
+    index: &ChannelIndex<'_>,
 ) -> Option<Value> {
     let summary = node.chat(chat)?;
     let channel = matches!(summary.kind, ChatKind::Channel { .. });
@@ -238,13 +284,14 @@ pub fn message_json(
         }),
     );
     if channel {
+        let slot = index.slots.slot_of(chat)?;
         out.insert("kind".into(), json!("channel"));
-        out.insert("channel".into(), json!(chat));
+        out.insert("channel".into(), json!(slot));
         out.insert(
             "channel_name".into(),
             json!(text::remote(&summary.name, 31)),
         );
-        if let Some(held) = node.held_channels().iter().find(|c| c.chat == chat) {
+        if let Some(held) = index.held(chat) {
             out.insert(
                 "channel_hash".into(),
                 json!(format!("{:02x}", held.channel_id[0])),
@@ -309,11 +356,12 @@ pub fn message_json(
 }
 
 /// The newest `limit` messages over every chat, oldest first.
-pub fn messages_json(node: &Node, limit: usize) -> Value {
+pub fn messages_json(node: &Node, limit: usize, index: &ChannelIndex<'_>) -> Value {
     let mut chats = umsh_ux_communicator::model::Chats::new();
     node.chats(&mut chats);
     let mut all: Vec<(u32, Value)> = Vec::new();
     let mut total = 0usize;
+    let mut unlisted = 0usize;
     for summary in chats.iter() {
         let chat = summary.id;
         let rows = node.rows(chat);
@@ -327,8 +375,9 @@ pub fn messages_json(node: &Node, limit: usize) -> Value {
             if message.deleted {
                 continue;
             }
-            if let Some(value) = message_json(node, chat, &message, None) {
-                all.push((message.id, value));
+            match message_json(node, chat, &message, None, index) {
+                Some(value) => all.push((message.id, value)),
+                None => unlisted += 1,
             }
         }
     }
@@ -338,6 +387,9 @@ pub fn messages_json(node: &Node, limit: usize) -> Value {
     json!({
         "count": list.len(),
         "total": total,
+        // Kept by UMSHNO, not reported: a channel's messages with no slot
+        // (left, or past capacity), and any chat this API has no shape for.
+        "unlisted": unlisted,
         "persistent": true,
         "messages": list,
     })

@@ -363,6 +363,14 @@ cb = B.conn()
 ok("B waits for a lease held elsewhere and does not take it",
    wait("lease", lambda: cb.result("mesh.status")["state"] == "waiting_for_lease", 15) is not None)
 ok("radiod's lease is still the other client's", rb.lease_owner == 1 or rb.lease_owner is not None)
+# Frames radiod sends while someone else holds the radio are not this
+# engine's to take in (audit F-13).
+c0 = cb.result("mesh.status")["counters"]
+ca.result("mesh.advert")
+time.sleep(2)
+c1 = cb.result("mesh.status")["counters"]
+ok("without the lease, frames are not fed to UMSHNO (F-13)",
+   c1["rx_not_owned"] > c0["rx_not_owned"] and c1["rx_delivered"] == c0["rx_delivered"], (c0, c1))
 thief.close()
 ok("B comes online once the lease is free", wait("B2", lambda: online(cb), 45) is not None)
 
@@ -393,6 +401,113 @@ if other:
        wait("configure", lambda: len(ra.configures) > before, 10) is not None, ra.configures[-1:])
     ca.result("mesh.set_radio", {"profile": "meshcore-eu-narrow"})
 
+# ---- the radio switched off with a frame owed (audit F-2) ----
+def radio_state(r, word):
+    with r.lock:
+        r.state = word
+        r.broadcast("radio.state", {"state": word})
+
+
+# B restarted under a lease held elsewhere and ignored A's advert then: A
+# adverts again, so B can authenticate A and owes it an acknowledgment.
+ca.result("mesh.advert")
+time.sleep(3)
+radio_state(rb, "off")
+ok("B is degraded with the radio off", wait("off", lambda: cb.result("mesh.status")["state"] == "degraded", 10)
+   is not None)
+tx_before = rb.tx_count
+c0 = cb.result("mesh.status")["counters"]
+send_when_ready(ca, {"to": idb["public_key"], "text": "while B is off"})
+time.sleep(4)
+t = time.time()
+q = cb.result("mesh.quiesce")
+took = time.time() - t
+ok("quiesce with the radio off saves the counters, promptly (F-2)",
+   q.get("counters_persisted") is True and took < 3.5, (q, round(took, 2)))
+ok("nothing went out while the radio was off", rb.tx_count == tx_before, (tx_before, rb.tx_count))
+cb.result("mesh.resume")
+radio_state(rb, "rx")
+ok("B comes back online with the radio", wait("B on", lambda: online(cb), 30) is not None)
+
+
+# ---- channel slots across restarts (audit F-1) and names (F-6) ----
+def restart_b():
+    global cb
+    cb.close()
+    ok_code = B.stop()
+    B.start()
+    cb = B.conn()
+    wait("B up", lambda: online(cb), 30)
+    return ok_code
+
+
+def channels_of(conn):
+    return {c["name"]: c for c in conn.result("mesh.channels")["channels"]}
+
+
+slot_first = None
+for name in ("slot-one", "slot-two", "slot-three"):
+    ch = cb.result("mesh.channel_add", {"name": name})
+    if slot_first is None:
+        slot_first = ch["channel"]
+    ok("joined %s gets a slot below 8" % name, 0 <= ch["channel"] < 8, ch)
+    restart_b()
+chans = channels_of(cb)
+ok("after three restarts every channel is listed, each in a slot below 8",
+   all(n in chans for n in ("slot-one", "slot-two", "slot-three")) and
+   all(0 <= c["channel"] < 8 for c in chans.values()), sorted((c["channel"], n) for n, c in chans.items()))
+ok("a channel keeps its slot across restarts", chans["slot-one"]["channel"] == slot_first, chans["slot-one"])
+ok("slots are distinct", len({c["channel"] for c in chans.values()}) == len(chans))
+ca.result("mesh.channel_add", {"name": "slot-three"})
+send_when_ready(ca, {"channel": channels_of(ca)["slot-three"]["channel"], "text": "on slot three"})
+
+
+def on_slot_three():
+    for m in messages(cb):
+        if m["text"] == "on slot three" and m["direction"] == "in":
+            return m
+    return None
+
+
+m3 = wait("slot three", on_slot_three, 40)
+ok("a message on a channel joined after restarts arrives under its slot",
+   m3 is not None and m3.get("channel") == chans["slot-three"]["channel"], m3)
+old_slot = chans["slot-two"]["channel"]
+cb.result("mesh.channel_remove", {"channel": old_slot})
+four = cb.result("mesh.channel_add", {"name": "slot-four"})
+ok("a new channel prefers a never-used slot over a freed one", four["channel"] != old_slot, (old_slot, four))
+restart_b()
+chans = channels_of(cb)
+ok("a left channel stays gone after a restart", "slot-two" not in chans, sorted(chans))
+ok("its messages are never shown under another channel's slot",
+   not any(m.get("kind") == "channel" and m.get("channel") == old_slot and m.get("channel_name") != chans.get(m.get("channel_name"), {}).get("name")
+           for m in messages(cb)))
+# F-6: the name as given, case folded by UMSH and nothing more.
+lower = ca.result("mesh.channel_add", {"name": "test-name"})
+mixed = cb.result("mesh.channel_add", {"name": "Test-Name"})
+ok("'Test-Name' and 'test-name' are one UMSH channel", lower["channel_id"] == mixed["channel_id"], (lower, mixed))
+r = cb.call("mesh.channel_add", {"name": "#test-name"})
+ok("'#test-name' is another channel (no # is added or removed)",
+   "result" in r and r["result"]["channel_id"] != mixed["channel_id"], r)
+if "result" in r:
+    cb.result("mesh.channel_remove", {"channel": r["result"]["channel"]})
+ref = cb.result("mesh.channel_add", {"name": "slot-two"})
+ok("rejoining a left channel gives it a slot again", 0 <= ref["channel"] < 8, ref)
+r = cb.call("mesh.channel_add", {"name": "kanal-æ"})
+ok("a non-ASCII UMSH channel name is refused with the reason", r.get("error", {}).get("code") == 2, r)
+used = len(cb.result("mesh.channels")["channels"])
+while used < 8:
+    cb.result("mesh.channel_add", {"name": "fill-%d" % used})
+    used += 1
+r = cb.call("mesh.channel_add", {"name": "one-too-many"})
+ok("a ninth channel is refused before anything is joined",
+   r.get("error", {}).get("code") == 5 and "slot" in r["error"]["message"], r)
+ok("and nothing was joined behind RIFT's back", "unlisted" not in cb.result("mesh.channels"))
+code = restart_b()
+ok("B stops cleanly with its counters saved", code == 0, code)
+ok("all eight channels survive the restart, in slots 0-7",
+   sorted(c["channel"] for c in cb.result("mesh.channels")["channels"]) == list(range(8)))
+
 # ---- secrets ----
 def secret_hex(service):
     with open(os.path.join(service.state, "umshnod", "identity.key"), "rb") as f:
@@ -421,6 +536,50 @@ ca.close()
 cb.close()
 A.stop()
 B.stop()
+
+# ---- a frame owed while the radio is off, on a fresh pair (audit F-2) ----
+# The auditor's reproduction: D owes C an acknowledgment while radiod says
+# D's radio is off. Before the fix D's MAC waited for ever, quiesce took 4 s
+# and did not save the counters, and SIGTERM exited 3.
+air2 = Air()
+rc = MockRadiod(os.path.join(ROOT, "radiod-c.sock"), air2)
+rd = MockRadiod(os.path.join(ROOT, "radiod-d.sock"), air2)
+air2.radios = [rc, rd]
+rc.start()
+rd.start()
+C = Service("NodeC", rc.path)
+D = Service("NodeD", rd.path)
+C.start()
+D.start()
+cc = C.conn()
+cd = D.conn()
+wait("C", lambda: online(cc))
+wait("D", lambda: online(cd))
+kd = cd.result("mesh.identity")["public_key"]
+kc = cc.result("mesh.identity")["public_key"]
+cc.result("mesh.advert")
+wait("D learns C", lambda: find_node(cd, kc), 30)
+cd.result("mesh.advert")
+wait("C learns D", lambda: find_node(cc, kd), 30)
+radio_state(rd, "off")
+wait("D off", lambda: cd.result("mesh.status")["state"] == "degraded", 10)
+d0 = cd.result("mesh.status")["counters"]
+d_tx = rd.tx_count
+send_when_ready(cc, {"to": kd, "text": "hello D"})
+ok("D's MAC is answered at once for the acknowledgment it cannot send (F-2)",
+   wait("D unavailable", lambda: cd.result("mesh.status")["counters"]["tx_unavailable"] > d0["tx_unavailable"], 20)
+   is not None, cd.result("mesh.status")["counters"])
+t = time.time()
+q = cd.result("mesh.quiesce")
+ok("D's quiesce saves its counters at once (F-2)",
+   q.get("counters_persisted") is True and time.time() - t < 1.5, (q, round(time.time() - t, 2)))
+ok("and D sent nothing while its radio was off", rd.tx_count == d_tx, (d_tx, rd.tx_count))
+cc.close()
+cd.close()
+ok("D exits 0 on SIGTERM", D.stop() == 0)
+C.stop()
+rc.stop_flag = True
+rd.stop_flag = True
 ra.stop_flag = True
 rb.stop_flag = True
 print("%d checks, %d failed" % (checks, fails))

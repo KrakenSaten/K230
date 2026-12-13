@@ -76,6 +76,18 @@ pub fn configure_params(settings: &DeviceSettings, fixed: &PhyFixed) -> Option<V
     }))
 }
 
+/// A maximum-size frame's airtime at this modulation, in milliseconds: the
+/// frame time UMSHNO's MAC is given before radiod has applied a profile.
+pub fn max_frame_ms(sf: u8, bw_hz: u32, cr_denom: u8, preamble: u16) -> u32 {
+    umsh_ulcp::airtime::lora_airtime_ms_with_preamble(
+        sf,
+        bw_hz,
+        cr_denom,
+        umsh_radio_loraphy::MAX_PAYLOAD,
+        preamble,
+    )
+}
+
 /// What a failed transmit is reported to UMSHNO's MAC as: the radio could
 /// not send it. The MAC treats it as a frame lost on the medium.
 pub fn radio_error() -> RadioError {
@@ -104,6 +116,34 @@ pub fn frame_kind(frame: &[u8]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// UMSH's EU narrow plan, at the preamble UMSHNO transmits: a maximum
+    /// frame is about 2.3 s (audit F-4), not the 800 ms stand-in.
+    #[test]
+    fn a_maximum_frame_on_the_eu_narrow_plan_is_about_2_3_s() {
+        let ms = max_frame_ms(8, 62_500, 8, 32);
+        assert!((2200..=2400).contains(&ms), "{ms}");
+    }
+
+    /// What UMSHNO's MAC reads once the PHY notes the modulation radiod
+    /// applied: the airtime at that modulation, not the fallback it was
+    /// given.
+    #[test]
+    fn the_mac_times_frames_at_the_modulation_noted() {
+        use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+        use umsh_hal::Radio as _;
+        static CH: umsh_radio_loraphy::Channels<CriticalSectionRawMutex, 4, 2> =
+            umsh_radio_loraphy::Channels::new();
+        let radio = umsh_radio_loraphy::LoraphyRadio::new(&CH, 800);
+        assert_eq!(
+            radio.t_frame_ms(),
+            800,
+            "the fallback until a profile is applied"
+        );
+        CH.note_modulation(8, 62_500, 8, 32);
+        assert_eq!(radio.t_frame_ms(), max_frame_ms(8, 62_500, 8, 32));
+        assert_eq!(radio.spreading_factor(), Some(8));
+    }
 
     #[test]
     fn umsh_sync_word_is_radiolib_0x12() {

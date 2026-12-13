@@ -11,6 +11,7 @@
 //! Copyright (c) 2026 PocketOS authors.
 //! SPDX-License-Identifier: Apache-2.0
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -22,6 +23,7 @@ use tokio::time::Instant;
 use umsh_ux_communicator::model::{Node as _, NodeEvent};
 
 use crate::device::Node;
+use crate::slots::SlotMap;
 use crate::state::Shared;
 use crate::time::mono_ms;
 use crate::view;
@@ -45,7 +47,9 @@ pub fn wake() {
 #[derive(Default)]
 struct Announced {
     nodes: BTreeMap<[u8; 32], Value>,
-    channels: BTreeMap<u32, Value>,
+    /// By (chat, slot): a channel moved to another slot is one removed and
+    /// one added.
+    channels: BTreeMap<(u32, u8), Value>,
     primed: bool,
 }
 
@@ -56,7 +60,12 @@ pub struct SettingsWatch {
     pub notify: Notify,
 }
 
-pub async fn run(node: &'static Node, shared: Rc<Shared>, settings: Rc<SettingsWatch>) {
+pub async fn run(
+    node: &'static Node,
+    shared: Rc<Shared>,
+    settings: Rc<SettingsWatch>,
+    slots: Rc<RefCell<SlotMap>>,
+) {
     let mut announced = Announced::default();
     let mut nodes_dirty = true;
     let mut channels_dirty = true;
@@ -71,8 +80,16 @@ pub async fn run(node: &'static Node, shared: Rc<Shared>, settings: Rc<SettingsW
                 NodeEvent::Arrived { chat, message }
                 | NodeEvent::MessageChanged { chat, message }
                 | NodeEvent::Settled { chat, message } => {
+                    let held = node.held_channels();
+                    slots.borrow_mut().reconcile(&held);
+                    let index_slots = slots.borrow();
+                    let index = view::ChannelIndex {
+                        slots: &index_slots,
+                        held: &held,
+                    };
                     if let Some(found) = node.message(chat, message)
-                        && let Some(value) = view::message_json(node, chat, &found, Some(mono_ms()))
+                        && let Some(value) =
+                            view::message_json(node, chat, &found, Some(mono_ms()), &index)
                     {
                         shared
                             .hub
@@ -105,7 +122,7 @@ pub async fn run(node: &'static Node, shared: Rc<Shared>, settings: Rc<SettingsW
                 nodes_dirty = false;
             }
             if channels_dirty {
-                diff_channels(node, &shared, &mut announced);
+                diff_channels(node, &shared, &mut announced, &slots);
                 channels_dirty = false;
             }
             announced.primed = true;
@@ -184,11 +201,21 @@ fn differs(a: &Value, b: &Value) -> bool {
             > 2000
 }
 
-fn diff_channels(node: &Node, shared: &Shared, announced: &mut Announced) {
-    let current: BTreeMap<u32, Value> = node
-        .held_channels()
+fn diff_channels(
+    node: &Node,
+    shared: &Shared,
+    announced: &mut Announced,
+    slots: &RefCell<SlotMap>,
+) {
+    let held = node.held_channels();
+    slots.borrow_mut().reconcile(&held);
+    let slots = slots.borrow();
+    let current: BTreeMap<(u32, u8), Value> = held
         .iter()
-        .filter_map(|held| Some((held.chat, view::channel_json(node, held)?)))
+        .filter_map(|h| {
+            let slot = slots.slot_of(h.chat)?;
+            Some(((h.chat, slot), view::channel_json(node, h, slot)?))
+        })
         .collect();
     if announced.primed {
         for (chat, value) in &current {

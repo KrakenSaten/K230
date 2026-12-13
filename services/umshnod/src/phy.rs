@@ -236,10 +236,13 @@ impl Radiod {
         while alive {
             let tx_deadline = link.inflight.as_ref().map(|f| f.deadline);
             let answer_deadline = link.oldest_deadline();
-            let can_take = self.shared.radio.borrow().online
-                && link.inflight.is_none()
-                && !link.configuring
-                && !self.shared.quiesced.get();
+            // A request is taken whenever it can be answered: one transmit
+            // at a time, and not while a profile is being applied (each
+            // bounded: the transmit's deadline, the answer limit). Whether
+            // the radio can send it is decided in `transmit`, which fails it
+            // at once when not: a request left waiting holds UMSHNO's MAC,
+            // and with it a quiesce and a switch of engine (audit F-2).
+            let can_take = link.inflight.is_none() && !link.configuring;
             tokio::select! {
                 frame = frames.recv() => match frame {
                     Some(frame) => alive = self.frame(&mut link, frame, wanted).await,
@@ -430,7 +433,7 @@ impl Radiod {
         };
         let data = frame.get("data").cloned().unwrap_or(Value::Null);
         match event {
-            "radio.rx" => self.received(&data),
+            "radio.rx" => self.received(link, &data),
             "radio.tx_done" => self.tx_done(link, &data),
             "radio.state" => {
                 if let Some(state) = data.get("state").and_then(Value::as_str) {
@@ -538,6 +541,16 @@ impl Radiod {
             (Ask::Configure(settings), Ok(profile)) => {
                 link.configuring = false;
                 link.applied = Some(settings);
+                // As a chip's runner does once it is configured: UMSHNO's MAC
+                // times acknowledgments, retries and backoff by a frame's
+                // airtime at this modulation (audit F-4); the multiplexer
+                // hands it on to the device node and the session.
+                REAL_CH.note_modulation(
+                    lora::sf(settings.sf),
+                    lora::bw_hz(settings.bw),
+                    lora::cr(settings.cr),
+                    self.fixed.preamble,
+                );
                 self.shared.radio.borrow_mut().profile = Some(profile);
                 // A newer profile arrived while this one was being applied.
                 if wanted
@@ -702,6 +715,18 @@ impl Radiod {
             REAL_CH.complete(&request, Err(TxError::Io(lora::radio_error())));
             return true;
         }
+        // The radio cannot take it now: the owner switched it off, the
+        // lease is elsewhere or being asked for, no profile is applied, or
+        // this engine is quiesced. Failed now, never held: UMSHNO's MAC drops
+        // a frame its radio could not send (TxAbandonReason::RadioFault) and
+        // sends nothing stale when the radio comes back. Its counter stays
+        // spent, as for any frame that did not go out.
+        if !self.shared.radio.borrow().online || self.shared.quiesced.get() {
+            self.shared.count(|c| c.tx_unavailable += 1);
+            REAL_CH.complete(&request, Err(TxError::Io(lora::radio_error())));
+            self.activity_tx("unavailable", request.data.len());
+            return true;
+        }
         let payload_hex = hex(&request.data);
         link.inflight = Some(InFlight {
             request,
@@ -762,8 +787,20 @@ impl Radiod {
         self.reassess(link);
     }
 
-    fn received(&self, data: &Value) {
+    fn received(&self, link: &Link, data: &Value) {
         self.shared.count(|c| c.rx_events += 1);
+        // radiod sends every subscriber every frame; while another client
+        // holds the radio, or before this engine's profile is applied, what
+        // arrives is on someone else's channel and not this protocol's to
+        // take in (audit F-13). PacketShark observes radiod itself and is
+        // not affected.
+        if !self.shared.radio.borrow().lease_held
+            || link.applied.is_none()
+            || self.shared.quiesced.get()
+        {
+            self.shared.count(|c| c.rx_not_owned += 1);
+            return;
+        }
         let Some(bytes) = data
             .get("payload_hex")
             .and_then(Value::as_str)

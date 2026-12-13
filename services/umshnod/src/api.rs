@@ -47,10 +47,15 @@ pub struct Ctx {
     /// it may hold.
     pub radio_wake: Rc<Notify>,
     pub umshno_rev: &'static str,
+    /// The slot each held channel is reported under (crate::slots).
+    pub slots: Rc<std::cell::RefCell<crate::slots::SlotMap>>,
     quiescing: Cell<bool>,
 }
 
 impl Ctx {
+    // Each is one of the daemon's shared pieces, built in main and handed
+    // over once; a struct to carry them would only rename this list.
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         node: &'static Node,
         shared: Rc<Shared>,
@@ -59,6 +64,7 @@ impl Ctx {
         config: DeviceConfig,
         radio_wake: Rc<Notify>,
         umshno_rev: &'static str,
+        slots: Rc<std::cell::RefCell<crate::slots::SlotMap>>,
     ) -> Self {
         Self {
             node,
@@ -68,6 +74,7 @@ impl Ctx {
             config,
             radio_wake,
             umshno_rev,
+            slots,
             quiescing: Cell::new(false),
         }
     }
@@ -146,7 +153,17 @@ pub async fn handle(ctx: &Ctx, method: &str, params: &Value) -> Answer {
         "mesh.nodes" => Ok(view::nodes_json(&ctx.node.known_nodes())),
         "mesh.node" => node(ctx, params),
         "mesh.node_remove" => node_remove(ctx, params),
-        "mesh.channels" => Ok(view::channels_json(ctx.node, &ctx.node.held_channels())),
+        "mesh.channels" => {
+            let held = held_now(ctx);
+            let slots = ctx.slots.borrow();
+            Ok(view::channels_json(
+                ctx.node,
+                &view::ChannelIndex {
+                    slots: &slots,
+                    held: &held,
+                },
+            ))
+        }
         "mesh.channel" => channel(ctx, params),
         "mesh.channel_add" => channel_add(ctx, params),
         "mesh.channel_remove" => channel_remove(ctx, params),
@@ -319,26 +336,36 @@ fn node_remove(ctx: &Ctx, params: &Value) -> Answer {
     Ok(json!({ "removed": true, "persisted": true, "node": before }))
 }
 
-fn slot(params: &Value) -> Result<u32, Refusal> {
-    params
-        .get("channel")
-        .and_then(Value::as_u64)
-        .and_then(|v| u32::try_from(v).ok())
-        .ok_or_else(|| invalid("channel is a whole number"))
+/// The channels held now, with the slot map brought in line with them.
+pub fn held_now(ctx: &Ctx) -> Vec<umsh_communicator::HeldChannel> {
+    let held = ctx.node.held_channels();
+    ctx.slots.borrow_mut().reconcile(&held);
+    held
 }
 
-fn held(ctx: &Ctx, chat: u32) -> Result<umsh_communicator::HeldChannel, Refusal> {
-    ctx.node
-        .held_channels()
+/// The slot `params.channel` names, and the chat it maps to now.
+fn slot(ctx: &Ctx, params: &Value) -> Result<(u8, umsh_communicator::HeldChannel), Refusal> {
+    let slot = params
+        .get("channel")
+        .and_then(Value::as_u64)
+        .filter(|&s| s < crate::slots::SLOTS as u64)
+        .ok_or_else(|| invalid("channel is a slot, 0 to 7"))?;
+    let held = held_now(ctx);
+    let chat = ctx
+        .slots
+        .borrow()
+        .chat_of(slot)
+        .ok_or_else(|| invalid("no channel holds that slot"))?;
+    let channel = held
         .into_iter()
         .find(|c| c.chat == chat)
-        .ok_or_else(|| invalid("no channel holds that slot"))
+        .ok_or_else(|| invalid("no channel holds that slot"))?;
+    Ok((slot as u8, channel))
 }
 
 fn channel(ctx: &Ctx, params: &Value) -> Answer {
-    let chat = slot(params)?;
-    let held = held(ctx, chat)?;
-    view::channel_json(ctx.node, &held).ok_or_else(|| invalid("no channel holds that slot"))
+    let (slot, held) = slot(ctx, params)?;
+    view::channel_json(ctx.node, &held, slot).ok_or_else(|| invalid("no channel holds that slot"))
 }
 
 fn channel_add(ctx: &Ctx, params: &Value) -> Answer {
@@ -355,13 +382,34 @@ fn channel_add(ctx: &Ctx, params: &Value) -> Answer {
             .to_string(),
         (None, Some(name)) => {
             let name = name.as_str().ok_or_else(|| invalid("name is a string"))?;
+            // UMSH derives a named channel's key from the name exactly as
+            // given, ASCII-lowercased (umsh-crypto derive_named_channel_key):
+            // nothing is added or taken away here, or the channel would be
+            // another one (audit F-6). 31 bytes is RIFT's limit; UMSHNO's
+            // store keeps 32.
+            let name = name.trim();
             if name.is_empty() || name.len() > 31 || name.chars().any(char::is_control) {
                 return Err(invalid("name is 1 to 31 bytes, no control characters"));
+            }
+            if !name.is_ascii() || name.contains(':') {
+                return Err(invalid("a UMSH channel name is ASCII, with no ':'"));
             }
             name.to_string()
         }
         (None, None) => return Err(invalid("name or invite is required")),
     };
+    // Capacity before anything is joined: a channel this API could not name
+    // would be held and invisible (audit F-1).
+    let before = held_now(ctx);
+    if ctx.slots.borrow().free_slots() == 0 {
+        return Err(Refusal::new(
+            code::BUSY,
+            format!(
+                "all {} channel slots are in use; leave a channel first",
+                crate::slots::SLOTS
+            ),
+        ));
+    }
     match ctx.node.inspect_channel(&text) {
         ChannelEntry::Named | ChannelEntry::Private => {}
         ChannelEntry::Empty | ChannelEntry::Invalid | ChannelEntry::Partial { .. } => {
@@ -373,18 +421,35 @@ fn channel_add(ctx: &Ctx, params: &Value) -> Answer {
         .add_channel(&text)
         .ok_or_else(|| Refusal::new(code::BUSY, "no room for another channel, or already held"))?;
     crate::events::wake();
-    let held = held(ctx, summary.id)?;
-    view::channel_json(ctx.node, &held)
+    if before.iter().any(|h| h.chat == summary.id) {
+        return Err(Refusal::new(
+            code::INVALID_PARAMS,
+            "that channel is joined already",
+        ));
+    }
+    let held = held_now(ctx);
+    let channel = held
+        .iter()
+        .find(|h| h.chat == summary.id)
+        .ok_or_else(|| Refusal::new(code::BACKEND, "the channel did not stay"))?;
+    let slot = ctx
+        .slots
+        .borrow()
+        .slot_of(summary.id)
+        .ok_or_else(|| Refusal::new(code::BUSY, "joined, but no channel slot was free"))?;
+    view::channel_json(ctx.node, channel, slot)
         .ok_or_else(|| Refusal::new(code::BACKEND, "the channel did not stay"))
 }
 
 fn channel_remove(ctx: &Ctx, params: &Value) -> Answer {
-    let chat = slot(params)?;
-    let held = held(ctx, chat)?;
-    let before = view::channel_json(ctx.node, &held);
-    ctx.node.leave_channel(chat);
+    let (slot, held) = slot(ctx, params)?;
+    let before = view::channel_json(ctx.node, &held, slot);
+    ctx.node.leave_channel(held.chat);
+    // The slot is freed now, so its next channel never meets this one's
+    // messages under it.
+    held_now(ctx);
     crate::events::wake();
-    Ok(json!({ "removed": true, "channel": chat, "key_forgotten": true, "was": before }))
+    Ok(json!({ "removed": true, "channel": slot, "key_forgotten": true, "was": before }))
 }
 
 fn messages(ctx: &Ctx, params: &Value) -> Answer {
@@ -395,7 +460,16 @@ fn messages(ctx: &Ctx, params: &Value) -> Answer {
             .filter(|&n| (1..=1024).contains(&n))
             .ok_or_else(|| invalid("limit is 1 to 1024"))? as usize,
     };
-    Ok(view::messages_json(ctx.node, limit))
+    let held = held_now(ctx);
+    let slots = ctx.slots.borrow();
+    Ok(view::messages_json(
+        ctx.node,
+        limit,
+        &view::ChannelIndex {
+            slots: &slots,
+            held: &held,
+        },
+    ))
 }
 
 fn transmit_refusal(ctx: &Ctx) -> Option<Refusal> {
@@ -464,11 +538,7 @@ fn send(ctx: &Ctx, params: &Value) -> Answer {
                 .ok_or_else(|| invalid("to is a whole public key, 64 hex characters"))?;
             direct_chat(ctx, &key)?
         }
-        (None, Some(_)) => {
-            let chat = slot(params)?;
-            held(ctx, chat)?;
-            chat
-        }
+        (None, Some(_)) => slot(ctx, params)?.1.chat,
     };
     if let Some(refusal) = transmit_refusal(ctx) {
         return Err(refusal);
@@ -501,7 +571,7 @@ fn send(ctx: &Ctx, params: &Value) -> Answer {
         "ack_expected": !channel,
     });
     if channel {
-        out["channel"] = json!(chat);
+        out["channel"] = params["channel"].clone();
     }
     Ok(out)
 }

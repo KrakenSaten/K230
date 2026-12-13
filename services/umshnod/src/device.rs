@@ -304,9 +304,15 @@ pub async fn start(config: &DeviceConfig, local: &LocalSet) -> Result<Device, St
             arena,
             &secret,
             seed,
-            // The node's notion of one frame's time, for its scheduling;
-            // the real airtime is radiod's to compute.
-            umsh::tokio_support::UdpMulticastRadio::SIMULATED_T_FRAME_MS,
+            // One maximum frame's airtime at the profile the device starts
+            // on, until radiod has applied one (crate::phy then reports the
+            // modulation in force): UMSHNO's MAC times everything by it.
+            crate::lora::max_frame_ms(
+                config.profile.sf,
+                config.profile.bw_hz,
+                config.profile.cr_denom,
+                config.profile.tx_preamble_symbols,
+            ),
             TokioFileCounterStore::new(counters)?,
             &DUTY,
             NodeHooks::default(),

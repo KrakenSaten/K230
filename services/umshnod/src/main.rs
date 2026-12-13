@@ -31,6 +31,7 @@ mod ipc;
 mod log;
 mod lora;
 mod phy;
+mod slots;
 mod state;
 mod text;
 mod time;
@@ -243,6 +244,9 @@ fn main() -> ExitCode {
     ));
     let settings = Rc::new(events::SettingsWatch::default());
     let radio_wake = Rc::new(Notify::new());
+    let slots = Rc::new(std::cell::RefCell::new(slots::SlotMap::load(
+        &args.state_dir,
+    )));
     let ctx = Rc::new(api::Ctx::new(
         device.node,
         shared.clone(),
@@ -251,10 +255,11 @@ fn main() -> ExitCode {
         config,
         radio_wake.clone(),
         UMSHNO_REV,
+        slots.clone(),
     ));
 
     runtime.block_on(local.run_until(async move {
-        tokio::task::spawn_local(events::run(device.node, shared.clone(), settings));
+        tokio::task::spawn_local(events::run(device.node, shared.clone(), settings, slots));
         let radiod = phy::Radiod {
             socket: args.radiod_socket.display().to_string(),
             shared: shared.clone(),
