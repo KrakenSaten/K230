@@ -52,6 +52,10 @@ radiod|usr/sbin/radiod|etc/init.d/S60radiod
 meshcored|usr/sbin/meshcored|etc/init.d/S65meshcored
 gatewayd|usr/sbin/gatewayd|etc/init.d/S70gatewayd
 doors-shell|usr/bin/doors-shell|etc/init.d/S90doors-shell"
+# Services an image may carry or not, but only whole: both halves or neither.
+# umshnod, the UMSHNO mesh engine, is built outside Buildroot (ADR-020) and
+# is in an image only when the build was given one.
+OPTIONAL_SERVICES="umshnod|usr/sbin/umshnod|etc/init.d/S66umshnod"
 SUPERVISE=usr/bin/pos-supervise
 # The binaries that carry a build stamp. pos-wave and pos-spixfer link no
 # pocketlog and print no build; pos-supervise and pos-hwcheck are scripts.
@@ -63,6 +67,7 @@ if [ "${1:-}" = "--list" ]; then
         echo etc/doors-release
         echo "${SUPERVISE}"
         while IFS='|' read -r _ bin init; do echo "${bin}"; echo "${init}"; done <<< "${SERVICES}"
+        while IFS='|' read -r _ bin init; do echo "${bin}"; echo "${init}"; done <<< "${OPTIONAL_SERVICES}"
         for b in ${STAMPED} ${PER_UNIT}; do echo "${b}"; done
     } | sort -u
     exit 0
@@ -105,6 +110,29 @@ while IFS='|' read -r name bin init; do
     fi
     [ "${bad}" = 0 ] && ok "${name}: /${bin} and /${init}, both executable"
 done <<< "${SERVICES}"
+
+while IFS='|' read -r name bin init; do
+    have_bin=0; have_init=0
+    [ -e "${ROOT}/${bin}" ] && have_bin=1
+    [ -e "${ROOT}/${init}" ] && have_init=1
+    if [ "${have_bin}" = 0 ] && [ "${have_init}" = 0 ]; then
+        ok "${name}: not installed (optional)"
+        continue
+    fi
+    if [ "${have_bin}" != "${have_init}" ]; then
+        fail "${name}: /${bin} and /${init} come together or not at all"
+        continue
+    fi
+    bad=0
+    [ -x "${ROOT}/${bin}" ] || { fail "${name}: /${bin} is not executable"; bad=1; }
+    [ -x "${ROOT}/${init}" ] || { fail "${name}: /${init} is not executable; rcS would skip it"; bad=1; }
+    daemon=$(sed -n 's/^DAEMON=\(.*\)$/\1/p' "${ROOT}/${init}" | head -1)
+    if [ "${daemon}" != "/${bin}" ]; then
+        fail "${name}: /${init} starts '${daemon:-nothing}', not /${bin}"
+        bad=1
+    fi
+    [ "${bad}" = 0 ] && ok "${name}: /${bin} and /${init}, both executable"
+done <<< "${OPTIONAL_SERVICES}"
 
 # ---- 2. one build -------------------------------------------------------------
 REL="${ROOT}/etc/doors-release"

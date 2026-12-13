@@ -120,6 +120,12 @@ endef
 # PocketOS-era shell would otherwise still hold it, and the rootfs gate in
 # build_image.sh would refuse the image (correctly, but late).
 #
+# The UMSHNO mesh engine (ADR-020), when apply_to_sdk.sh was given a
+# cross-built umshnod (POCKETOS_UMSHNOD_BIN): the binary and its init script
+# go in together or not at all, and a target tree from an earlier build loses
+# both first, so an image never carries one without the other
+# (tools/release/check_rootfs.sh).
+#
 # Vision's detector (docs/apps/VISION.md "The model", MODEL_LICENSES.md).
 # From 0.3.6 the image carries DOORS' own R0 detector, an experimental beta
 # trained by the project (YOLOX-Tiny 416, six classes), as
@@ -153,6 +159,11 @@ define POCKETOS_INSTALL_TARGET_CMDS
 			$(TARGET_DIR)/usr/share/doors/vision/det-r0-traffic6-yolox-tiny-416.kmodel; \
 	fi
 	rmdir $(TARGET_DIR)/usr/share/doors/vision 2>/dev/null || true
+	rm -f $(TARGET_DIR)/usr/sbin/umshnod $(TARGET_DIR)/etc/init.d/S66umshnod
+	if [ -x $(@D)/prebuilt/umshnod/umshnod ]; then \
+		$(INSTALL) -D -m 0755 $(@D)/prebuilt/umshnod/umshnod $(TARGET_DIR)/usr/sbin/umshnod && \
+		$(INSTALL) -D -m 0755 $(@D)/services/umshnod/S66umshnod $(TARGET_DIR)/etc/init.d/S66umshnod; \
+	fi
 endef
 
 # After every package has installed: no refused model anywhere in the target.
