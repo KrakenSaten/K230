@@ -1,0 +1,104 @@
+# Host-only checks for RIFT's second mesh engine (ADR-020): umshnod, the
+# mesh engine switch in sysd, and RIFT on UMSHNO. No device, no RF.
+name: RIFT dual mesh host checks
+on:
+  pull_request:
+    paths:
+      - 'services/umshnod/**'
+      - 'services/sysd/sysd_mesh.*'
+      - 'services/sysd/sysd_radio.*'
+      - 'apps/rift/**'
+      - 'tests/umshnod_harness*'
+      - 'tests/umsh_mock_radiod.py'
+      - 'tests/sysd_mesh_test.c'
+      - 'tests/rift_engine_test.c'
+      - 'tests/rift_umsh_ui_test.sh'
+      - 'tests/rift_app_test.c'
+      - 'platforms/k230/scripts/build_umshnod.sh'
+      - '.github/workflows/rift-dual-mesh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rift-dual-mesh-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  umshnod:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: riscv64gc-unknown-linux-gnu
+      - name: Format, lint, unit tests
+        working-directory: services/umshnod
+        run: |
+          cargo fmt -- --check
+          cargo clippy --locked -- -D warnings
+          cargo test --locked
+      - name: The riscv64 target type-checks (linking needs the Xuantie toolchain)
+        working-directory: services/umshnod
+        run: cargo check --locked --release --target riscv64gc-unknown-linux-gnu
+      - name: Two umshnod processes over a stand-in radiod
+        run: |
+          cargo build --locked --manifest-path services/umshnod/Cargo.toml
+          bash tests/umshnod_harness_test.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: umshnod-host
+          path: services/umshnod/target/debug/umshnod
+  doors:
+    needs: umshnod
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: umshnod-host
+          path: out/umshnod
+      - name: Install simulator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config \
+            libsdl2-dev libcjson-dev libpng-dev libjpeg-dev libcurl4-openssl-dev libasound2-dev
+      - name: Fetch the existing pinned LVGL
+        run: |
+          git init vendor/lvgl
+          git -C vendor/lvgl remote add origin https://github.com/lvgl/lvgl.git
+          git -C vendor/lvgl fetch --depth 1 origin 59dc7e436ae97a25e32656739ea6a943f9f11b6a
+          git -C vendor/lvgl checkout --detach FETCH_HEAD
+      - name: sysd's switch, RIFT's engine client and model
+        run: |
+          make -j2 tests/sysd_mesh_test tests/sysd_radio_test tests/rift_engine_test \
+            tests/rift_model_test tests/rift_comms_test tests/rift_ipc_test tests/fake-meshcored
+          ./tests/sysd_mesh_test
+          ./tests/sysd_radio_test
+          ./tests/rift_engine_test
+          ./tests/rift_model_test
+          ./tests/rift_comms_test
+          ./tests/rift_ipc_test
+          bash tests/rift_lint.sh
+      - name: RIFT on UMSHNO, against the real umshnod
+        env:
+          SDL_VIDEODRIVER: dummy
+          RIFT_SHOTS_DIR: ${{ github.workspace }}/out/rift-umsh-shots
+        run: |
+          chmod +x out/umshnod/umshnod
+          cmake -S ui/shell -B out/rift-umsh-shell
+          cmake --build out/rift-umsh-shell --target rift_app_test -j2
+          mkdir -p "$RIFT_SHOTS_DIR"
+          UMSHNOD=out/umshnod/umshnod RIFT_APP_TEST=out/rift-umsh-shell/rift_app_test \
+            bash tests/rift_umsh_ui_test.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rift-umsh-screenshots
+          path: out/rift-umsh-shots
+          if-no-files-found: ignore
