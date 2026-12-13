@@ -1,5 +1,8 @@
 #!/bin/sh
-# Doors umshnod under pos-supervise (BusyBox init): the UMSHNO mesh engine
+# Doors umshnod under pos-supervise (BusyBox init): the UMSHNO mesh engine.
+# Kept here, beside the service, and not in rootfs_overlay: an image carries
+# it only with umshnod itself (pocketos.mk installs both, mode 0755, or
+# neither; check_rootfs.sh holds them together)
 # (ADR-020, docs/services/UMSHNOD.md).
 #
 # STARTS ONLY WHEN UMSHNO IS THE MESH ENGINE, chosen in RIFT's SYSTEM (sysd's
