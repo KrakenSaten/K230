@@ -447,8 +447,18 @@ fn channel_remove(ctx: &Ctx, params: &Value) -> Answer {
     ctx.node.leave_channel(held.chat);
     // The slot is freed now, so its next channel never meets this one's
     // messages under it.
-    held_now(ctx);
+    let after = held_now(ctx);
     crate::events::wake();
+    // For a few seconds after a start UMSHNO's chats know the device's
+    // channels by tag alone, until its task loop hands them the device
+    // node's keys; a leave then returns before changing anything. Said,
+    // not reported as done.
+    if after.iter().any(|h| h.chat == held.chat) {
+        return Err(Refusal::new(
+            code::BUSY,
+            "UMSHNO is still loading this channel; nothing was changed, try again in a few seconds",
+        ));
+    }
     Ok(json!({ "removed": true, "channel": slot, "key_forgotten": true, "was": before }))
 }
 

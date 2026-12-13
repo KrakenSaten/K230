@@ -493,6 +493,27 @@ if "result" in r:
     cb.result("mesh.channel_remove", {"channel": r["result"]["channel"]})
 ref = cb.result("mesh.channel_add", {"name": "slot-two"})
 ok("rejoining a left channel gives it a slot again", 0 <= ref["channel"] < 8, ref)
+
+# Leaving right after a restart (found on Unit A in the closeout): UMSHNO's
+# chats take the device node's channel keys a few seconds after a start,
+# and a leave before that does nothing. umshnod says busy rather than
+# reporting a removal that did not happen.
+restart_b()
+honest = True
+left = False
+for _ in range(60):
+    r = cb.call("mesh.channel_remove", {"channel": ref["channel"]})
+    listed = "slot-two" in channels_of(cb)
+    if "result" in r:
+        honest = honest and not listed
+        left = True
+        break
+    honest = honest and r.get("error", {}).get("code") == 5 and listed
+    time.sleep(0.5)
+ok("a remove right after a restart is refused as busy or really done, never claimed", honest and left, r)
+restart_b()
+ok("and the channel left then stays gone after another restart", "slot-two" not in channels_of(cb))
+ref = cb.result("mesh.channel_add", {"name": "slot-two"})
 r = cb.call("mesh.channel_add", {"name": "kanal-æ"})
 ok("a non-ASCII UMSH channel name is refused with the reason", r.get("error", {}).get("code") == 2, r)
 used = len(cb.result("mesh.channels")["channels"])
