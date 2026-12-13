@@ -1,0 +1,192 @@
+#!/bin/sh
+# Doors umshnod under pos-supervise (BusyBox init): the UMSHNO mesh engine.
+# Kept here, beside the service, and not in rootfs_overlay: an image carries
+# it only with umshnod itself (pocketos.mk installs both, mode 0755, or
+# neither; check_rootfs.sh holds them together)
+# (ADR-020, docs/services/UMSHNOD.md).
+#
+# STARTS ONLY WHEN UMSHNO IS THE MESH ENGINE, chosen in RIFT's SYSTEM (sysd's
+# mesh_engine.switch writes /var/lib/pocketos/mesh/engine.conf). Otherwise
+# MeshCore is, S65meshcored starts meshcored, and this script starts nothing:
+# a boot starts one mesh engine, never both. Even if both ran, radiod's lease
+# would let only one hold the radio.
+#
+# Starting umshnod takes radiod's lease, applies UMSHNO's radio profile (UMSH
+# on the EU/UK narrow band plan, 869.618 MHz, at 2 dBm unless
+# /etc/default/umshnod says otherwise) and listens. It transmits nothing on
+# its own: no advert, no beacon. What it sends is what RIFT asks it to send,
+# and what UMSH owes a sender (an acknowledgement, an answer to an identity
+# request).
+#
+# Overridable in /etc/default/umshnod:
+#
+#   UMSHNOD_TX_POWER_DBM=2         start-up power until the owner changes it
+#   UMSHNOD_PROFILE=meshcore-eu-narrow   a first start's UMSHNO profile
+#   UMSHNOD_NAME=                  a first start's name (empty: Doors-<addr>)
+#   UMSHNOD_ARGS=                  more options (umshnod --help)
+#
+# Logs: /var/lib/pocketos/log/umshnod.stdio.log (the previous run's as .1).
+# The state directory holds the node's private key and frame counters; it is
+# 0700 and nothing else on the unit reads it.
+#
+# Copyright (c) 2026 PocketOS authors.
+# SPDX-License-Identifier: Apache-2.0
+
+SUPERVISE=/usr/bin/pos-supervise
+DAEMON=/usr/sbin/umshnod
+PIDFILE=/var/run/umshnod-supervise.pid
+CHILD_PIDFILE=/run/pocketos/umshnod.pid
+LOGDIR=/var/lib/pocketos/log
+LOGFILE=$LOGDIR/umshnod.stdio.log
+STATEDIR=/var/lib/pocketos/umshnod
+
+UMSHNOD_TX_POWER_DBM=2
+UMSHNOD_PROFILE=meshcore-eu-narrow
+UMSHNOD_NAME=
+UMSHNOD_ARGS=
+[ -r /etc/default/umshnod ] && . /etc/default/umshnod
+MESH_ENGINE_FILE=${MESH_ENGINE_FILE:-/var/lib/pocketos/mesh/engine.conf}
+mesh_engine() {
+	_e=""
+	[ -r "$MESH_ENGINE_FILE" ] && _e=$(sed -n 's/^engine=//p' "$MESH_ENGINE_FILE" | tail -n 1)
+	[ "$_e" = umshno ] && echo umshno || echo meshcore
+}
+
+running() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+
+# Every process executing the umshnod binary, supervised or not (see
+# S65meshcored: one started by hand or orphaned has no pid file to name it).
+umshnod_pids() {
+	for _d in /proc/[0-9]*; do
+		_exe=$(readlink "$_d/exe" 2>/dev/null) || continue
+		case "$_exe" in
+		"$DAEMON"|"$DAEMON (deleted)") echo "${_d#/proc/}" ;;
+		esac
+	done
+}
+
+# umshnod's stop saves its frame counters and hands the radio lease back
+# before it exits, each bounded at 10 s inside umshnod; usually well under a
+# second. SIGKILL only after that.
+STOP_TIMEOUT=12
+if sleep 0.1 2>/dev/null; then STOP_STEP="0.1"; STOP_TICKS=$((STOP_TIMEOUT * 10)); else STOP_STEP="1"; STOP_TICKS=$STOP_TIMEOUT; fi
+
+wait_gone() {
+	_n=0
+	while running "$1"; do
+		_n=$((_n + 1))
+		[ "$_n" -gt "$STOP_TICKS" ] && return 1
+		sleep "$STOP_STEP"
+	done
+	return 0
+}
+
+start() {
+	printf "Starting umshnod: "
+	if [ "$(mesh_engine)" != umshno ]; then
+		echo "not started: MeshCore is the mesh engine"
+		return 0
+	fi
+	if [ ! -x "$DAEMON" ]; then
+		echo "FAILED: UMSHNO is the mesh engine, but $DAEMON is not installed"
+		return 1
+	fi
+	if [ ! -x "$SUPERVISE" ]; then
+		echo "FAILED: $SUPERVISE is not installed; umshnod is never run unsupervised"
+		return 1
+	fi
+	mkdir -p /run/pocketos /var/run "$LOGDIR" "$STATEDIR"
+	chmod 0700 "$STATEDIR" 2>/dev/null
+	_sup=""; _child=""
+	[ -s "$PIDFILE" ] && _sup=$(cat "$PIDFILE")
+	[ -s "$CHILD_PIDFILE" ] && _child=$(cat "$CHILD_PIDFILE")
+	if running "$_sup" || running "$_child"; then
+		echo "already running"; return 0
+	fi
+	# Two would be one UMSH node with two frame counters, each a replay to
+	# the other's peers. umshnod refuses that itself (it locks its state
+	# directory); said here once rather than as a crash loop.
+	_other=$(umshnod_pids | tr '\n' ' ')
+	if [ -n "$_other" ]; then
+		echo "FAILED: umshnod is already running unsupervised (pid ${_other% }); $0 stop ends it"
+		return 1
+	fi
+	[ -f "$LOGFILE" ] && mv -f "$LOGFILE" "$LOGFILE.1"
+	set -- --tx-power-dbm "$UMSHNOD_TX_POWER_DBM" --profile "$UMSHNOD_PROFILE"
+	[ -n "$UMSHNOD_NAME" ] && set -- "$@" --name "$UMSHNOD_NAME"
+	# shellcheck disable=SC2086  # deliberately word-split: extra options
+	POS_SUPERVISE_PIDFILE="$PIDFILE" nohup "$SUPERVISE" umshnod "$DAEMON" "$@" $UMSHNOD_ARGS >"$LOGFILE" 2>&1 &
+	echo $! > "$PIDFILE"
+	echo "OK"
+}
+
+stop() {
+	printf "Stopping umshnod: "
+	sup=""; child=""
+	[ -s "$PIDFILE" ] && sup=$(cat "$PIDFILE")
+	[ -s "$CHILD_PIDFILE" ] && child=$(cat "$CHILD_PIDFILE")
+	forced=""
+	if ! running "$sup" && ! running "$child"; then
+		rm -f "$PIDFILE" "$CHILD_PIDFILE"
+		if [ -z "$(umshnod_pids)" ]; then
+			echo "not running"
+			return 0
+		fi
+		stop_unsupervised
+		return $?
+	fi
+	kill "$sup" 2>/dev/null
+	if ! wait_gone "$sup"; then
+		kill "$child" 2>/dev/null
+		if ! wait_gone "$sup"; then
+			kill -KILL "$child" 2>/dev/null
+			kill -KILL "$sup" 2>/dev/null
+			wait_gone "$sup"
+			forced=" (forced)"
+		fi
+	fi
+	if running "$child"; then
+		kill "$child" 2>/dev/null
+		if ! wait_gone "$child"; then
+			kill -KILL "$child" 2>/dev/null
+			wait_gone "$child"
+			forced=" (forced)"
+		fi
+	fi
+	if running "$sup" || running "$child"; then
+		echo "FAILED, still running"
+		return 1
+	fi
+	rm -f "$PIDFILE" "$CHILD_PIDFILE"
+	if [ -n "$(umshnod_pids)" ]; then
+		stop_unsupervised
+		return $?
+	fi
+	echo "OK$forced"
+}
+
+stop_unsupervised() {
+	_pids=$(umshnod_pids | tr '\n' ' ')
+	for _p in $_pids; do kill "$_p" 2>/dev/null; done
+	for _p in $_pids; do
+		if ! wait_gone "$_p"; then
+			kill -KILL "$_p" 2>/dev/null
+			wait_gone "$_p"
+			forced=" (forced)"
+		fi
+	done
+	if [ -n "$(umshnod_pids)" ]; then
+		echo "FAILED, still running (unsupervised pid ${_pids% })"
+		return 1
+	fi
+	echo "OK$forced (stopped unsupervised pid ${_pids% })"
+	return 0
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	restart|reload) stop && start ;;
+	*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+exit $?

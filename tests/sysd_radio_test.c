@@ -224,7 +224,7 @@ static int failed_unrestored(struct sysd_radio *r, const char *must)
 
 static void setup(struct sysd_radio *r)
 {
-    struct sysd_radio_paths p = { rdef, mdef, rinit, minit, logp, rstate };
+    struct sysd_radio_paths p = { rdef, mdef, rinit, minit, logp, rstate, NULL, NULL };
 
     sysd_radio_init(r, &p, &fake_ops);
     r->answer_ms = 300;
@@ -501,7 +501,7 @@ int main(void)
     {
         char ro[300];
         /* No radio_state: the job must not depend on one being given. */
-        struct sysd_radio_paths p = { ro, mdef, rinit, minit, logp, NULL };
+        struct sysd_radio_paths p = { ro, mdef, rinit, minit, logp, NULL, NULL, NULL };
 
         snprintf(ro, sizeof(ro), "%s/no-such-dir/radiod", dir);
         sysd_radio_init(&r, &p, &fake_ops);

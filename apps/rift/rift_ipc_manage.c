@@ -62,7 +62,10 @@ int rift_ipc_channel_add(struct rift_ipc *c, const char *name, const char *key_b
 {
     cJSON *params;
 
-    if (!name || !key_b64) {
+    /* No key is UMSHNO's named channel: its key comes from the name, by
+     * UMSH's own derivation (docs/services/UMSHNOD.md). MeshCore always
+     * takes one. */
+    if (!name || (!key_b64 && !rift_ipc_is_umsh(c))) {
         return -1;
     }
     params = cJSON_CreateObject();
@@ -70,7 +73,9 @@ int rift_ipc_channel_add(struct rift_ipc *c, const char *name, const char *key_b
         /* The key goes into the request and nowhere else: the model records
          * the name it was asked under, never the key. */
         cJSON_AddStringToObject(params, "name", name);
-        cJSON_AddStringToObject(params, "key", key_b64);
+        if (key_b64) {
+            cJSON_AddStringToObject(params, "key", key_b64);
+        }
     }
     return manage_request(c, RIFT_REQ_CHANNEL_ADD, RIFT_ACTION_CHANNEL_ADD, name, -1, params);
 }
@@ -120,4 +125,93 @@ int rift_ipc_request_path_hash(struct rift_ipc *c)
         return -1;
     }
     return rift_ipc_write(c, RIFT_REQ_PATH_HASH, NULL, rift_mono_ms());
+}
+
+int rift_ipc_set_radio_profile(struct rift_ipc *c, const char *profile_id, const char *label)
+{
+    cJSON *params;
+
+    if (!profile_id || !profile_id[0]) {
+        return -1;
+    }
+    params = cJSON_CreateObject();
+    if (params) {
+        cJSON_AddStringToObject(params, "profile", profile_id);
+    }
+    return manage_request(c, RIFT_REQ_SET_RADIO, RIFT_ACTION_RADIO_PROFILE, label, 0, params);
+}
+
+int rift_ipc_request_radio(struct rift_ipc *c)
+{
+    if (!c || c->fd < 0 || !rift_ipc_is_umsh(c)) {
+        return -1;
+    }
+    return rift_ipc_write(c, RIFT_REQ_RADIO, NULL, rift_mono_ms());
+}
+
+/* The questions a screen may ask again now rather than at their period (rift_ipc.h);
+ * moved here from rift_ipc.c, which keeps every method name. */
+int rift_ipc_request_node(struct rift_ipc *c, const char *key)
+{
+    cJSON *params;
+
+    if (!c || c->fd < 0 || !key || !key[0]) {
+        return -1;
+    }
+    /* A channel is not a node, and mesh.node is a question about nodes.
+     *
+     * COMMS opens a conversation the same way whichever kind it is, and the
+     * open used to ask the service about the peer unconditionally - so
+     * opening a channel sent `{"node": "#0"}`, which meshcored refuses
+     * because it is not a hex key. The refusal was invisible while the
+     * service was healthy and wrong the moment it was not: the command line
+     * shows the client's last error when the service goes away, and it would
+     * have said the node prefix was malformed rather than that meshcored had
+     * stopped answering. It also spent a pending slot and an error count on
+     * every channel opened. Refused here, in the one place that knows what
+     * this method is for, rather than at each caller - by its first
+     * character, so no channel-shaped key of any form gets through. */
+    if (key[0] == '#') {
+        return -1;
+    }
+    params = cJSON_CreateObject();
+    if (!params) {
+        return -1;
+    }
+    cJSON_AddStringToObject(params, "node", key);
+    return rift_ipc_write(c, RIFT_REQ_NODE, params, rift_mono_ms());
+}
+
+int rift_ipc_request_nodes(struct rift_ipc *c)
+{
+    if (!c || c->fd < 0) {
+        return -1;
+    }
+    c->last_nodes_ms = rift_mono_ms();
+    return rift_ipc_write(c, RIFT_REQ_NODES, NULL, c->last_nodes_ms);
+}
+
+int rift_ipc_request_messages(struct rift_ipc *c)
+{
+    cJSON *params;
+
+    if (!c || c->fd < 0) {
+        return -1;
+    }
+    params = cJSON_CreateObject();
+    if (!params) {
+        return -1;
+    }
+    cJSON_AddNumberToObject(params, "limit", RIFT_MESSAGES_LIMIT);
+    c->last_messages_ms = rift_mono_ms();
+    return rift_ipc_write(c, RIFT_REQ_MESSAGES, params, c->last_messages_ms);
+}
+
+int rift_ipc_request_channels(struct rift_ipc *c)
+{
+    if (!c || c->fd < 0) {
+        return -1;
+    }
+    c->last_channels_ms = rift_mono_ms();
+    return rift_ipc_write(c, RIFT_REQ_CHANNELS, NULL, c->last_channels_ms);
 }

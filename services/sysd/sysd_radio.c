@@ -312,6 +312,23 @@ static bool answers(const struct sysd_radio *r, const char *service, const char 
     }
 }
 
+/* The mesh engine chosen is UMSHNO (sysd_mesh.h, engine.conf). */
+static bool umshno_chosen(const struct sysd_radio *r)
+{
+    bool absent;
+    char *t;
+    char v[16];
+    bool umshno;
+
+    if (!r->paths.mesh_engine || !r->paths.umshnod_init) {
+        return false;
+    }
+    t = slurp(r->paths.mesh_engine, &absent);
+    umshno = t && sysd_radio_value(t, "engine", v, sizeof(v)) && strcmp(v, "umshno") == 0;
+    free(t);
+    return umshno;
+}
+
 /* What the job found before it changed anything: each file's text, or that
  * it did not exist. */
 struct saved {
@@ -391,6 +408,20 @@ static bool restore(const struct sysd_radio *r, int log_fd, const struct saved *
         }
     } else {
         note(log_fd, "== radiod was not started again: it did not stop%s\n", NULL);
+    }
+    if (umshno_chosen(r)) {
+        /* The engine that runs is UMSHNO, whose start does not depend on
+         * MESHCORED_ENABLE: it is restarted on the restored radiod. */
+        const char *ur[] = { r->paths.umshnod_init, "restart", NULL };
+
+        rc = r->ops.run(ur, log_fd, r->ops.user);
+        err[0] = '\0';
+        if (rc != 0) {
+            add_failure(fail, n, "umshnod did not restart (S66umshnod restart: exit %d)", rc);
+        } else if (!answers(r, "umshnod", "mesh.status", NULL, err, sizeof(err))) {
+            add_failure(fail, n, "umshnod did not answer after the restore (%s)", err[0] ? err : "no answer");
+        }
+        return fail[0] == '\0';
     }
     rc = r->ops.run(mr, log_fd, r->ops.user);
     err[0] = '\0';
@@ -472,11 +503,26 @@ static void job(const struct sysd_radio *r, int report_fd)
         goto restore;
     }
     free(new_text);
-    r->ops.run(mr, log_fd, r->ops.user);
-    if (!answers(r, "meshcored", "mesh.status", NULL, err, sizeof(err))) {
-        snprintf(why, sizeof(why), "meshcored did not start (%s)", err[0] ? err : "no answer");
-        code = SYSD_RADIO_EXIT_MESHCORED;
-        goto restore;
+    if (umshno_chosen(r)) {
+        /* UMSHNO is the engine RIFT runs on (sysd_mesh.h): S65meshcored
+         * would only say it is skipped, so the engine that runs is the one
+         * started and proven. */
+        const char *ur[] = { r->paths.umshnod_init, "restart", NULL };
+
+        note(log_fd, "== umshnod: the chosen mesh engine%s\n", NULL);
+        r->ops.run(ur, log_fd, r->ops.user);
+        if (!answers(r, "umshnod", "mesh.status", NULL, err, sizeof(err))) {
+            snprintf(why, sizeof(why), "umshnod did not start (%s)", err[0] ? err : "no answer");
+            code = SYSD_RADIO_EXIT_MESHCORED;
+            goto restore;
+        }
+    } else {
+        r->ops.run(mr, log_fd, r->ops.user);
+        if (!answers(r, "meshcored", "mesh.status", NULL, err, sizeof(err))) {
+            snprintf(why, sizeof(why), "meshcored did not start (%s)", err[0] ? err : "no answer");
+            code = SYSD_RADIO_EXIT_MESHCORED;
+            goto restore;
+        }
     }
     note(log_fd, "== done%s\n", NULL);
     goto out;
@@ -628,4 +674,16 @@ cJSON *sysd_radio_status(struct sysd_radio *r)
         cJSON_AddStringToObject(o, "error", r->error);
     }
     return o;
+}
+
+/* ---- shared with sysd_mesh.c ------------------------------------------------------ */
+
+char *sysd_file_read(const char *path, bool *absent)
+{
+    return slurp(path, absent);
+}
+
+int sysd_file_write(const char *path, const char *text, char *err, size_t errlen)
+{
+    return write_file(path, text, err, errlen);
 }

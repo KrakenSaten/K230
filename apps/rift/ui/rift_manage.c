@@ -309,6 +309,34 @@ static void on_join(lv_event_t *e)
     v->form_error[0] = '\0';
     memset(key, 0, sizeof(key));
     a->refresh_pending = 1;
+    if (rift_model_is_umsh(m)) {
+        /* UMSHNO: a channel by its name alone (open_form keeps the kind at
+         * HASHTAG). The name goes as typed: UMSH keys a channel by the exact
+         * name, so a '#' added here would join another channel. */
+        char typed[4 * RIFT_CHANNEL_NAME_MAX];
+        char why[RIFT_TEXT_MAX];
+
+        v->kind = RIFT_CHANNEL_HASHTAG;
+        rift_form_typed(v->name_field, typed, sizeof(typed));
+        if (rift_umsh_channel_name(typed, name, sizeof(name), why, sizeof(why)) != 0) {
+            snprintf(v->form_error, sizeof(v->form_error), "%s", why);
+            return;
+        }
+        for (i = 0; i < m->channel_count; i++) {
+            if (m->channels[i].have_name && rift_umsh_same_channel(m->channels[i].name, name)) {
+                snprintf(v->form_error, sizeof(v->form_error), "%s is joined already.", name);
+                return;
+            }
+        }
+        if (rift_ipc_channel_add(&a->ipc, name, NULL) == 0) {
+            v->add_pending = 1;
+            v->add_private = 0;
+        } else {
+            snprintf(v->form_error, sizeof(v->form_error), "%s",
+                     m->manage_op.failed ? m->manage_op.error : "Nothing was asked.");
+        }
+        return;
+    }
     if (name_and_key(v, name, sizeof(name), key, sizeof(key)) != 0) {
         memset(key, 0, sizeof(key));
         return;
@@ -484,6 +512,7 @@ static void refresh_rows(struct rift_manage *v, int can)
 
 static void refresh_form(struct rift_manage *v, int ready)
 {
+    const struct rift_model *m = &v->app->model;
     static const char *const notes[3] = {
         "A public topic. The key is made from the name, so anyone who knows the name can "
         "read it. A # is added if you leave it out.",
@@ -505,7 +534,22 @@ static void refresh_form(struct rift_manage *v, int ready)
         }
         v->kind_drawn = v->kind;
     }
-    rift_label_set(v->kind_note, notes[v->kind]);
+    if (rift_model_is_umsh(m)) {
+        /* UMSHNO joins by name only: MeshCore's random and pasted keys are
+         * not UMSH keys, and a private UMSH channel comes as a UMSH link. */
+        v->kind = RIFT_CHANNEL_HASHTAG;
+        for (k = 0; k < 3; k++) {
+            rift_form_show(v->kind_btn[k], k == RIFT_CHANNEL_HASHTAG);
+        }
+        rift_label_set(v->kind_note, "UMSHNO joins a channel by its name: everyone who joins the same "
+                                     "name is on the same channel, and anyone who knows it can read it. "
+                                     "A private UMSH channel is joined from a UMSH link, not here yet.");
+    } else {
+        for (k = 0; k < 3; k++) {
+            rift_form_show(v->kind_btn[k], 1);
+        }
+        rift_label_set(v->kind_note, notes[v->kind]);
+    }
     if (v->key_field) {
         rift_form_show(lv_obj_get_parent(v->key_field), v->kind == RIFT_CHANNEL_KEY);
     }
@@ -516,7 +560,8 @@ static void refresh_form(struct rift_manage *v, int ready)
     } else if (v->add_pending) {
         rift_label_set(v->form_status, "Joining\xE2\x80\xA6");
     } else if (!ready) {
-        rift_label_set(v->form_status, "meshcored is not answering; nothing can be joined.");
+        rift_label_set(v->form_status, rift_model_is_umsh(m) ? "umshnod is not answering; nothing can be joined."
+                                                             : "meshcored is not answering; nothing can be joined.");
     } else {
         rift_label_set(v->form_status, "");
     }
@@ -567,13 +612,19 @@ void rift_manage_refresh(struct rift_app *app)
 
     if (!m->channels_valid) {
         rift_label_set(v->caption, "");
-        rift_label_set(v->empty, m->stale ? "meshcored is not answering."
-                                          : "Waiting for meshcored.");
+        rift_label_set(v->empty, rift_model_is_umsh(m) ? (m->stale ? "umshnod is not answering."
+                                                                   : "Waiting for umshnod.")
+                                 : m->stale ? "meshcored is not answering."
+                                            : "Waiting for meshcored.");
     } else {
         /* True of every channel, so said once: this service sends a channel
          * message as an unscoped flood, and has no flood scopes to choose. */
-        snprintf(text, sizeof(text), "%d OF %d SLOTS" RIFT_SEP "UNSCOPED FLOOD",
-                 m->channel_count, max);
+        if (rift_model_is_umsh(m)) {
+            /* UMSHNO has no MeshCore flood scope to name. */
+            snprintf(text, sizeof(text), "%d OF %d SLOTS", m->channel_count, max);
+        } else {
+            snprintf(text, sizeof(text), "%d OF %d SLOTS" RIFT_SEP "UNSCOPED FLOOD", m->channel_count, max);
+        }
         rift_label_set(v->caption, text);
         rift_label_set(v->empty, m->channel_count == 0 ? "No channel joined." : "");
     }

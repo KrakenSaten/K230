@@ -48,6 +48,18 @@ size_t rift_base64_encode(const uint8_t *in, size_t len, char *out, size_t out_l
  * service keeps once the '#' is on it. */
 int rift_hashtag_name(const char *typed, char *out, size_t out_len, char *why, size_t why_len);
 
+/* The name of a UMSH named channel as the reader typed it, trimmed of
+ * spaces at either end and otherwise unchanged: UMSH keys the channel by the
+ * exact name, ASCII case folded, so nothing is added (no '#') or taken away.
+ * Returns 0, or -1 with why when it is empty, longer than 31 bytes, not
+ * ASCII, or holds a ':' or a control character (umsh-crypto refuses those). */
+int rift_umsh_channel_name(const char *typed, char *out, size_t out_len, char *why,
+                           size_t why_len);
+
+/* Whether two UMSH channel names name one channel: equal once ASCII letters
+ * are folded to lower case, as UMSH derives the key. */
+int rift_umsh_same_channel(const char *a, const char *b);
+
 /* The key of a hashtag channel, as base64, from its canonical name. */
 int rift_hashtag_key(const char *canonical, char *b64, size_t b64_len);
 

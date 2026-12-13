@@ -381,6 +381,23 @@ else
     echo "Vision R0 detector: ${R0_SRC} (sha256 ${R0_SHA}, as pinned)"
 fi
 
+# The UMSHNO mesh engine (ADR-020): umshnod is a Rust service the Buildroot
+# package does not compile. A cross-built binary
+# (platforms/k230/scripts/build_umshnod.sh) is an optional build input, like
+# Vision's model: POCKETOS_UMSHNOD_BIN names it, and the image then carries
+# /usr/sbin/umshnod and /etc/init.d/S66umshnod together. Without it the image
+# carries neither, and RIFT offers MeshCore alone.
+UMSHNOD_SRC="${POCKETOS_UMSHNOD_BIN:-}"
+UMSHNOD_STATE="none"
+if [ -n "${UMSHNOD_SRC}" ]; then
+    if [ ! -f "${UMSHNOD_SRC}" ]; then
+        echo "ERROR: POCKETOS_UMSHNOD_BIN is not a file: ${UMSHNOD_SRC}. Nothing has been applied." >&2
+        exit 1
+    fi
+    UMSHNOD_STATE="$(sha256sum < "${UMSHNOD_SRC}" | cut -d' ' -f1)"
+    echo "UMSHNO engine: ${UMSHNOD_SRC} (sha256 ${UMSHNOD_STATE})"
+fi
+
 echo "[1/5] Vendor BSP overlay"
 "${VENDOR_DIR}/k230_bsp/scripts/apply.sh" "${SDK_DIR}"
 
@@ -731,6 +748,15 @@ if [ "${VISION_R0_STATE}" != "none" ]; then
         exit 1
     fi
 fi
+# The UMSHNO engine, when one was given (above), checked again as copied.
+rm -rf "${PKG_DIR}/src/prebuilt/umshnod"
+if [ "${UMSHNOD_STATE}" != "none" ]; then
+    install -D -m 0755 "${UMSHNOD_SRC}" "${PKG_DIR}/src/prebuilt/umshnod/umshnod"
+    if [ "$(sha256sum < "${PKG_DIR}/src/prebuilt/umshnod/umshnod" | cut -d' ' -f1)" != "${UMSHNOD_STATE}" ]; then
+        echo "ERROR: ${UMSHNOD_SRC} changed while it was being packaged; apply again." >&2
+        exit 1
+    fi
+fi
 # The USB Wi-Fi adapter's driver (doors-rtw88): the kernel tree's own rtw88,
 # built as external modules against the image's kernel, its boot script and
 # its default and the firmware's licence (docs/hardware/USB_WIFI_MONITOR_GATE.md
@@ -796,6 +822,7 @@ meshcore_state=${RIFT_STATE}
 crypto_commit=${CRYPTO_COMMIT}
 crypto_state=${CRYPTO_STATE}
 vision_r0_kmodel=${VISION_R0_STATE}
+umshnod=${UMSHNOD_STATE}
 defconfig=${CONF}
 applied_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 applied_epoch=$(date +%s)
@@ -820,6 +847,7 @@ echo "  ggwave          : ${GGWAVE_COMMIT} (${GGWAVE_STATE})"
 echo "  MeshCore        : ${RIFT_COMMIT} (${RIFT_STATE})"
 echo "  Crypto          : ${CRYPTO_COMMIT} (${CRYPTO_STATE})"
 echo "  Vision R0       : ${VISION_R0_STATE} (sha256 of the packaged kmodel, or none)"
+echo "  UMSHNO engine   : ${UMSHNOD_STATE} (sha256 of the packaged umshnod, or none)"
 echo "  Kernel patches  : ${KERNEL_PATCHES:-none}"
 echo "  BUILD_ID        : ${BUILD_ID}"
 echo "  The working tree is never packaged, with or without the override."

@@ -467,6 +467,16 @@ void rift_map_view_refresh(struct rift_app *app)
     }
     m = &app->model;
     located = rift_map_located(m);
+    /* TRAFFIC reads MeshCore's receive log: not on UMSHNO, where it is
+     * turned off and its button not shown. */
+    if (rift_model_is_umsh(m)) {
+        if (rift_scope_view_on(app)) {
+            rift_scope_view_set(app, 0);
+        }
+        lv_obj_add_flag(u->traffic_button, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_remove_flag(u->traffic_button, LV_OBJ_FLAG_HIDDEN);
+    }
     /* TRAFFIC's panel in place of the card while it is on (a route draft
      * kept under it is neither refreshed nor shown); else the builder's.
      * First, since either takes its share of MAP from the map. */

@@ -58,6 +58,11 @@ struct sysd_radio_paths {
      * on, which radiod stores; a failed setup puts this file back too, so the
      * owner's earlier choice survives. NULL: not tracked (older callers). */
     const char *radio_state;
+    /* The mesh engine chosen (sysd_mesh.h): when it is UMSHNO, steps 4-5
+     * still enable MeshCore for the unit but start and prove umshnod, the
+     * engine that will actually run. NULL: MeshCore, as before. */
+    const char *mesh_engine;
+    const char *umshnod_init; /* /etc/init.d/S66umshnod */
 };
 
 struct sysd_radio_ops {
@@ -130,5 +135,11 @@ void sysd_radio_reap(struct sysd_radio *r);
 bool sysd_radio_busy(const struct sysd_radio *r);
 /* radio_setup.status's result. */
 cJSON *sysd_radio_status(struct sysd_radio *r);
+
+/* The whole of a small file (at most 8 KiB), or NULL with *absent when it
+ * does not exist; and a file replaced atomically (temporary, fsync, rename),
+ * 0 or -1 with err set. The radio setup's own, shared with sysd_mesh.c. */
+char *sysd_file_read(const char *path, bool *absent);
+int sysd_file_write(const char *path, const char *text, char *err, size_t errlen);
 
 #endif

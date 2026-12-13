@@ -253,8 +253,14 @@ void rift_device_refresh(struct rift_app *app)
      * the service's configuration is renamed too, and the service keeps the
      * rename over it (docs/api/mesh.md, mesh.set_name). */
     rift_action_set_enabled(v->rename, 0, can && !v->rename_open);
-    rift_label_set(v->rename_note, "The name goes out in this node's adverts and in front of "
-                                   "every channel message.");
+    if (rift_model_is_umsh(&app->model)) {
+        /* UMSH carries the name in the node's signed identity, not inside
+         * each channel message as MeshCore does. */
+        rift_label_set(v->rename_note, "The name goes out in this node's UMSH adverts and identity.");
+    } else {
+        rift_label_set(v->rename_note, "The name goes out in this node's adverts and in front of "
+                                       "every channel message.");
+    }
     /* What the last rename came to, when it was not a name taken and
      * saved - said here, under the name, for as long as it is the last
      * thing a rename did. A refusal is the service's own words. */

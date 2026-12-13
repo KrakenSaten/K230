@@ -39,7 +39,8 @@ struct rift_action_state *rift_model_action_slot(struct rift_model *m, enum rift
         return &m->node_op;
     }
     if (kind == RIFT_ACTION_CHANNEL_ADD || kind == RIFT_ACTION_CHANNEL_REMOVE ||
-        kind == RIFT_ACTION_RENAME || kind == RIFT_ACTION_PATH_HASH) {
+        kind == RIFT_ACTION_RENAME || kind == RIFT_ACTION_PATH_HASH ||
+        kind == RIFT_ACTION_RADIO_PROFILE) {
         return &m->manage_op;
     }
     return NULL;

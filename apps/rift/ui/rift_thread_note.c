@@ -23,7 +23,7 @@ const char *rift_thread_refusal(const struct rift_app *app)
         return "Choose a conversation to write to.";
     }
     if (m->stale || m->state == RIFT_SVC_ABSENT) {
-        return "meshcored is not answering.";
+        return rift_model_is_umsh(m) ? "umshnod is not answering." : "meshcored is not answering.";
     }
     if (m->have_status && !m->radio_online) {
         /* The service is there and its radio is not usable. mesh.send would

@@ -9753,6 +9753,164 @@ static void mapux_session(void)
     use_display(POS_ROTATION_0, PANEL_CORNER);
 }
 
+/* ---- RIFT on the UMSHNO engine (ADR-020) -----------------------------------
+ *
+ * $RIFT_APP_TEST_ONLY=umsh, run by tests/rift_umsh_ui_test.sh: the real
+ * umshnod over a stand-in radiod, and a scripted sysd that says UMSHNO is the
+ * chosen engine, all in $RIFT_UMSH_RUN. RIFT follows sysd to umshnod, reads
+ * it, shows MESH PROTOCOL and UMSHNO RADIO on SYSTEM, hides what only
+ * MeshCore has, and asks to switch only behind a confirmation whose default
+ * is to stay - in both orientations. */
+static int umsh_ready(void)
+{
+    return app && rift_model_is_umsh(&app->model) && app->model.have_identity &&
+           app->model.channels_valid && app->model.umsh_radio.have && app->engine.have_status;
+}
+
+static int umsh_shows(const char *text)
+{
+    lv_obj_t *hit = find_text(content(), text);
+
+    return hit && visible(hit);
+}
+
+static int umsh_joined_test(void)
+{
+    int i;
+
+    if (!app || !app->model.manage_op.done) {
+        return 0;
+    }
+    for (i = 0; i < app->model.channel_count; i++) {
+        if (app->model.channels[i].have_name && strcmp(app->model.channels[i].name, "Test") == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void umsh_session(void)
+{
+    const char *run = getenv("RIFT_UMSH_RUN");
+    int turn;
+
+    if (!run) {
+        printf("     (the UMSHNO session needs RIFT_UMSH_RUN; not run)\n");
+        return;
+    }
+    setenv("POCKETOS_RUNTIME_DIR", run, 1);
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+    app_start();
+    check("umsh: RIFT follows sysd to the UMSHNO engine and reads it", live_until(umsh_ready, 20000));
+    check("umsh: the service read is umshnod", strcmp(app->ipc.service, "umshnod") == 0);
+    /* A UMSH channel is joined under the name as typed (audit F-6): UMSH
+     * keys it by that name, so a '#' added here would be another channel. */
+    rift_app_show_section(app, RIFT_SEC_SYSTEM);
+    pump(300);
+    tap(action_of(find_exact(content(), "ADD CHANNEL")));
+    pump(150);
+    field_set(rift_manage_name_field(app), " Test ");
+    tap(action_of(find_exact(content(), "JOIN")));
+    check("umsh: JOIN asks for the name as typed, with no # added",
+          app->model.manage_op.kind == RIFT_ACTION_CHANNEL_ADD &&
+              strcmp(app->model.manage_op.label, "Test") == 0);
+    check("umsh: umshnod answers and the channel is listed as Test",
+          live_until(umsh_joined_test, 8000));
+    pump(150);
+    tap(action_of(find_exact(content(), "ADD CHANNEL")));
+    pump(150);
+    field_set(rift_manage_name_field(app), "test");
+    tap(action_of(find_exact(content(), "JOIN")));
+    pump(150);
+    check("umsh: 'test' is the channel joined already, said before anything is asked",
+          find_text(content(), "joined already") != NULL);
+    field_set(rift_manage_name_field(app), "a:b");
+    tap(action_of(find_exact(content(), "JOIN")));
+    pump(150);
+    check("umsh: a ':' in a UMSH name is refused with the reason",
+          find_text(content(), "cannot hold a ':'") != NULL);
+    rift_manage_cancel(app);
+    pump(150);
+    check("umsh: the identity is a whole key", strlen(app->model.self_key) == 64);
+    for (turn = 0; turn < 2; turn++) {
+        const char *tag = turn ? "landscape" : "portrait";
+        char what[160];
+        char name[64];
+        lv_obj_t *meshcore;
+
+        if (turn) {
+            use_display(POS_ROTATION_270, PANEL_CORNER);
+            pump(300);
+        }
+        rift_app_show_section(app, RIFT_SEC_SYSTEM);
+        rift_app_refresh(app);
+        pump(300);
+        snprintf(what, sizeof(what), "umsh %s: SYSTEM shows MESH PROTOCOL with UMSHNO active", tag);
+        check(what, umsh_shows("MESH PROTOCOL") && umsh_shows("umshnod" RIFT_SEP "answering") &&
+                        find_exact(content(), "UMSHNO") != NULL);
+        snprintf(what, sizeof(what), "umsh %s: UMSHNO RADIO names the profile in force", tag);
+        check(what, umsh_shows("UMSHNO RADIO") && umsh_shows("MeshCore EU/UK (narrow)" RIFT_SEP "869.618 MHz"));
+        snprintf(what, sizeof(what), "umsh %s: MeshCore's ADDRESSING and zero-hop advert are not shown", tag);
+        check(what, !umsh_shows("ADDRESSING") && !umsh_shows("ADVERT NEAR") && !umsh_shows("ADVERT MESH") &&
+                        umsh_shows("ADVERT"));
+        snprintf(name, sizeof(name), "umsh-system-%s", tag);
+        shot(name);
+        /* The profiles behind CHANGE PROFILE, only those radiod allows. */
+        tap(action_of(find_exact(content(), "CHANGE PROFILE")));
+        pump(200);
+        rift_app_refresh(app);
+        pump(200);
+        snprintf(what, sizeof(what), "umsh %s: CHANGE PROFILE lists the region's profiles", tag);
+        check(what, umsh_shows("MeshCore Netherlands") && !umsh_shows("MeshCore USA/Canada (recommended)"));
+        snprintf(name, sizeof(name), "umsh-radio-profiles-%s", tag);
+        shot(name);
+        tap(action_of(find_exact(content(), "CLOSE")));
+        pump(200);
+        rift_app_refresh(app);
+        pump(200);
+
+        /* MESHCORE asks first; STAY is the default and changes nothing. */
+        meshcore = action_of(find_exact(content(), "MESHCORE"));
+        tap(meshcore);
+        pump(200);
+        rift_app_refresh(app);
+        pump(200);
+        snprintf(what, sizeof(what), "umsh %s: choosing MeshCore asks first", tag);
+        check(what, umsh_shows("Switch to MeshCore?"));
+        snprintf(name, sizeof(name), "umsh-switch-confirm-%s", tag);
+        shot(name);
+        tap(action_of(find_exact(content(), "STAY")));
+        pump(200);
+        rift_app_refresh(app);
+        pump(200);
+        snprintf(what, sizeof(what), "umsh %s: STAY closes the question and asks sysd nothing", tag);
+        check(what, !umsh_shows("Switch to MeshCore?") && app->engine.job == RIFT_ENGINE_JOB_IDLE);
+
+        rift_app_show_section(app, RIFT_SEC_ACTIVITY);
+        rift_app_refresh(app);
+        pump(300);
+        snprintf(what, sizeof(what), "umsh %s: ACTIVITY has no RX LOG and no repeater scan", tag);
+        check(what, !umsh_shows("RX LOG") && !umsh_shows("REPEATERS 0-HOP"));
+        snprintf(name, sizeof(name), "umsh-activity-%s", tag);
+        shot(name);
+        rift_app_show_section(app, RIFT_SEC_NODES);
+        rift_app_refresh(app);
+        pump(300);
+        snprintf(what, sizeof(what), "umsh %s: NODES has no ZERO-HOP and no NET", tag);
+        check(what, !umsh_shows("ZERO-HOP") && !umsh_shows("NET"));
+        snprintf(name, sizeof(name), "umsh-nodes-%s", tag);
+        shot(name);
+        rift_app_show_section(app, RIFT_SEC_COMMS);
+        rift_app_refresh(app);
+        pump(300);
+        snprintf(name, sizeof(name), "umsh-comms-%s", tag);
+        shot(name);
+    }
+    use_display(POS_ROTATION_0, PANEL_CORNER);
+    app_stop();
+}
+
+
 int main(void)
 {
     lv_indev_t *indev;
@@ -9801,6 +9959,16 @@ int main(void)
     kb_sheet = pos_keyboard_create(lv_layer_sys());
     use_display(POS_ROTATION_0, PANEL_CORNER);
 
+    /* $RIFT_APP_TEST_ONLY=umsh: RIFT on the UMSHNO engine, against the real
+     * umshnod (tests/rift_umsh_ui_test.sh). */
+    if (getenv("RIFT_APP_TEST_ONLY") && strcmp(getenv("RIFT_APP_TEST_ONLY"), "umsh") == 0) {
+        umsh_session();
+        if (shots_dir) {
+            printf("rift_app_test: %d screenshot(s) in %s\n", shots_taken, shots_dir);
+        }
+        printf("rift_app_test: %d checks, %d failure(s)\n", checks, failed);
+        return failed ? 1 : 0;
+    }
     /* $RIFT_APP_TEST_ONLY=composer: the composer's sessions alone - the
      * touch keyboard, the automatic capital and the emoji picker. */
     if (getenv("RIFT_APP_TEST_ONLY") && strcmp(getenv("RIFT_APP_TEST_ONLY"), "composer") == 0) {

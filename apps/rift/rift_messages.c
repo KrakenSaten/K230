@@ -49,26 +49,20 @@
 
 static enum rift_msg_state msg_state_from_word(const char *w)
 {
-    if (!w) {
-        return RIFT_MSG_STATE_UNKNOWN;
-    }
-    if (strcmp(w, "received") == 0) {
-        return RIFT_MSG_RECEIVED;
-    }
-    if (strcmp(w, "sent_flood") == 0) {
-        return RIFT_MSG_SENT_FLOOD;
-    }
-    if (strcmp(w, "sent_direct") == 0) {
-        return RIFT_MSG_SENT_DIRECT;
-    }
-    if (strcmp(w, "acked") == 0) {
-        return RIFT_MSG_ACKED;
-    }
-    if (strcmp(w, "no_ack") == 0) {
-        return RIFT_MSG_NO_ACK;
-    }
-    if (strcmp(w, "failed") == 0) {
-        return RIFT_MSG_FAILED;
+    static const struct {
+        const char *word;
+        enum rift_msg_state state;
+    } words[] = {
+        { "received", RIFT_MSG_RECEIVED }, { "sent_flood", RIFT_MSG_SENT_FLOOD },
+        { "sent_direct", RIFT_MSG_SENT_DIRECT }, { "sent", RIFT_MSG_SENT },
+        { "acked", RIFT_MSG_ACKED }, { "no_ack", RIFT_MSG_NO_ACK }, { "failed", RIFT_MSG_FAILED },
+    };
+    size_t i;
+
+    for (i = 0; w && i < sizeof(words) / sizeof(words[0]); i++) {
+        if (strcmp(w, words[i].word) == 0) {
+            return words[i].state;
+        }
     }
     /* A state word this build does not know is kept as a word and not
      * mapped onto the nearest one this build happens to have. */

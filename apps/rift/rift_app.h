@@ -36,6 +36,7 @@
 #ifndef RIFT_APP_H
 #define RIFT_APP_H
 
+#include "rift_engine.h"
 #include "rift_format.h"
 #include "rift_ipc.h"
 #include "rift_model.h"
@@ -107,6 +108,7 @@ struct rift_manage;
 struct rift_device;
 struct rift_session_view;
 struct rift_system_view;
+struct rift_engine_view;
 struct rift_map_ui;
 struct rift_scan_view;
 struct rift_repeater_view;
@@ -235,6 +237,7 @@ struct rift_app {
     struct rift_device *device;
     struct rift_session_view *session;
     struct rift_system_view *system;
+    struct rift_engine_view *engine_view; /* SYSTEM's MESH PROTOCOL and UMSHNO RADIO */
     struct rift_map_ui *map;
     struct rift_scan_view *scan;
     struct rift_repeater_view *repeater;
@@ -287,6 +290,9 @@ struct rift_app {
 
     struct rift_model model;
     struct rift_ipc ipc;
+    /* Which mesh engine is chosen (sysd's mesh_engine, rift_engine.h), and
+     * so which service `ipc` reads: meshcored or umshnod. */
+    struct rift_engine engine;
     /* RX LOG's ring (rift_rxlog.h): the session's, so it goes on filling
      * while the screen is closed or RIFT is in the background. The client
      * above writes into it. */
@@ -375,6 +381,13 @@ struct rift_app *rift_bg_new(void);
 void rift_bg_adopt(struct rift_app *a);
 /* End the session, if there is one. */
 void rift_bg_end(void);
+/* Follow the mesh engine sysd says is chosen: when it is not the service
+ * `ipc` reads, that connection is closed and everything learnt from it -
+ * nodes, channels, messages, read marks, the receive log, the selection -
+ * is let go of before the other engine's service is read, so nothing of one
+ * engine's mesh is ever shown as the other's (ADR-020). Returns 1 when it
+ * changed. From the session's timer. */
+int rift_bg_follow_engine(struct rift_app *a);
 /* Clear the screen's half of the block (everything before `section`). */
 void rift_bg_forget_screen(struct rift_app *a);
 

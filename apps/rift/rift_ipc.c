@@ -14,6 +14,7 @@
 #include <string.h>
 #include <unistd.h>
 
+
 static const char *method_of(enum rift_req what)
 {
     switch (what) {
@@ -69,6 +70,10 @@ static const char *method_of(enum rift_req what)
         return "mesh.remote_session";
     case RIFT_REQ_PATH_PREVIEW:
         return "mesh.path_preview";
+    case RIFT_REQ_RADIO:
+        return "mesh.radio";
+    case RIFT_REQ_SET_RADIO:
+        return "mesh.set_radio";
     case RIFT_REQ_NONE:
     default:
         return NULL;
@@ -83,10 +88,18 @@ void rift_ipc_init(struct rift_ipc *c, struct rift_model *m, const char *service
     memset(c, 0, sizeof(*c));
     c->model = m;
     snprintf(c->service, sizeof(c->service), "%s", service ? service : RIFT_SERVICE);
+    if (m) {
+        snprintf(m->service, sizeof(m->service), "%s", c->service);
+    }
     c->fd = -1;
     c->next_id = 1;
     c->backoff_ms = RIFT_BACKOFF_MIN_MS;
     pocketipc_reader_init(&c->reader);
+}
+
+int rift_ipc_is_umsh(const struct rift_ipc *c)
+{
+    return c && strcmp(c->service, "umshnod") == 0;
 }
 
 int rift_ipc_connected(const struct rift_ipc *c)
@@ -103,6 +116,14 @@ static void forget_pending(struct rift_ipc *c)
  * words about its own socket, never the service's. */
 static void drop(struct rift_ipc *c, const char *reason, int64_t now_ms)
 {
+    char named[96];
+
+    /* The reasons below are written for meshcored; on another engine they
+     * name the service actually read. */
+    if (reason && strncmp(reason, "meshcored", 9) == 0 && strcmp(c->service, "meshcored") != 0) {
+        snprintf(named, sizeof(named), "%s%s", c->service, reason + 9);
+        reason = named;
+    }
     if (c->fd >= 0) {
         close(c->fd);
         c->fd = -1;
@@ -214,71 +235,6 @@ int rift_ipc_write(struct rift_ipc *c, enum rift_req what, cJSON *params, int64_
     return c ? request(c, what, params, now_ms) : (cJSON_Delete(params), -1);
 }
 
-int rift_ipc_request_node(struct rift_ipc *c, const char *key)
-{
-    cJSON *params;
-
-    if (!c || c->fd < 0 || !key || !key[0]) {
-        return -1;
-    }
-    /* A channel is not a node, and mesh.node is a question about nodes.
-     *
-     * COMMS opens a conversation the same way whichever kind it is, and the
-     * open used to ask the service about the peer unconditionally - so
-     * opening a channel sent `{"node": "#0"}`, which meshcored refuses
-     * because it is not a hex key. The refusal was invisible while the
-     * service was healthy and wrong the moment it was not: the command line
-     * shows the client's last error when the service goes away, and it would
-     * have said the node prefix was malformed rather than that meshcored had
-     * stopped answering. It also spent a pending slot and an error count on
-     * every channel opened. Refused here, in the one place that knows what
-     * this method is for, rather than at each caller - by its first
-     * character, so no channel-shaped key of any form gets through. */
-    if (key[0] == '#') {
-        return -1;
-    }
-    params = cJSON_CreateObject();
-    if (!params) {
-        return -1;
-    }
-    cJSON_AddStringToObject(params, "node", key);
-    return request(c, RIFT_REQ_NODE, params, rift_mono_ms());
-}
-
-int rift_ipc_request_nodes(struct rift_ipc *c)
-{
-    if (!c || c->fd < 0) {
-        return -1;
-    }
-    c->last_nodes_ms = rift_mono_ms();
-    return request(c, RIFT_REQ_NODES, NULL, c->last_nodes_ms);
-}
-
-int rift_ipc_request_messages(struct rift_ipc *c)
-{
-    cJSON *params;
-
-    if (!c || c->fd < 0) {
-        return -1;
-    }
-    params = cJSON_CreateObject();
-    if (!params) {
-        return -1;
-    }
-    cJSON_AddNumberToObject(params, "limit", RIFT_MESSAGES_LIMIT);
-    c->last_messages_ms = rift_mono_ms();
-    return request(c, RIFT_REQ_MESSAGES, params, c->last_messages_ms);
-}
-
-int rift_ipc_request_channels(struct rift_ipc *c)
-{
-    if (!c || c->fd < 0) {
-        return -1;
-    }
-    c->last_channels_ms = rift_mono_ms();
-    return request(c, RIFT_REQ_CHANNELS, NULL, c->last_channels_ms);
-}
-
 int rift_ipc_send_message(struct rift_ipc *c, const char *conv_key, const char *text)
 {
     char why[RIFT_TEXT_MAX];
@@ -296,7 +252,10 @@ int rift_ipc_send_message(struct rift_ipc *c, const char *conv_key, const char *
         return -1;
     }
     if (c->fd < 0) {
-        rift_model_send_refused(c->model, "meshcored is not answering; nothing was sent");
+        char why[80];
+
+        snprintf(why, sizeof(why), "%s is not answering; nothing was sent", c->service);
+        rift_model_send_refused(c->model, why);
         c->revision++;
         return -1;
     }
@@ -535,6 +494,14 @@ static void connect_now(struct rift_ipc *c, int64_t now_ms)
     if (rift_ipc_request_messages(c) != 0) {
         return;
     }
+    if (rift_ipc_is_umsh(c)) {
+        /* UMSHNO has no path hash and no repeater sessions (ADR-020): those
+         * are not asked of it. Its radio profiles are. */
+        c->model->path_hash_unsupported = 1;
+        (void)request(c, RIFT_REQ_RADIO, NULL, now_ms);
+        c->revision++;
+        return;
+    }
     /* Last, and a service too old to know it answers "unknown method",
      * which the model takes as "no such setting here". */
     if (request(c, RIFT_REQ_PATH_HASH, NULL, now_ms) != 0) {
@@ -631,7 +598,8 @@ static int dispatch(struct rift_ipc *c, cJSON *msg)
         } else if (what == RIFT_REQ_NODE_REMOVE || what == RIFT_REQ_NODE_RESET_PATH) {
             rift_model_action_failed(c->model, c->model->node_op.kind, why, rift_mono_ms());
         } else if (what == RIFT_REQ_CHANNEL_ADD || what == RIFT_REQ_CHANNEL_REMOVE ||
-                   what == RIFT_REQ_SET_NAME || what == RIFT_REQ_SET_PATH_HASH) {
+                   what == RIFT_REQ_SET_NAME || what == RIFT_REQ_SET_PATH_HASH ||
+                   what == RIFT_REQ_SET_RADIO) {
             rift_model_action_failed(c->model, c->model->manage_op.kind, why, rift_mono_ms());
         }
         /* A service with no path hash setting says so once, on connecting;
@@ -757,6 +725,13 @@ static int dispatch(struct rift_ipc *c, cJSON *msg)
         break;
     case RIFT_REQ_MESSAGES:
         rift_model_apply_messages(c->model, result);
+        break;
+    case RIFT_REQ_RADIO:
+        rift_model_apply_umsh_radio(c->model, result);
+        break;
+    case RIFT_REQ_SET_RADIO:
+        rift_model_apply_umsh_radio(c->model, result);
+        rift_model_action_done(c->model, RIFT_ACTION_RADIO_PROFILE, rift_mono_ms());
         break;
     case RIFT_REQ_SEND:
         rift_ipc_send_answered(c, result);

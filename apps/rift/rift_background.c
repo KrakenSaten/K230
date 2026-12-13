@@ -13,6 +13,7 @@
 #include "pocketlog/pocketlog.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,7 +38,8 @@ struct rift_app *rift_bg_new(void)
         return NULL;
     }
     rift_model_init(&a->model);
-    rift_ipc_init(&a->ipc, &a->model, RIFT_SERVICE);
+    rift_engine_init(&a->engine);
+    rift_ipc_init(&a->ipc, &a->model, rift_engine_service(&a->engine));
     rift_rxlog_init(&a->rxlog);
     a->ipc.rxlog = &a->rxlog;
     /* The reader's choices, or the defaults when there are none (or none
@@ -81,10 +83,51 @@ void rift_bg_end(void)
      * the shell stopping included - before the connection does. */
     rift_ipc_repeater_leave(&a->ipc);
     rift_ipc_close(&a->ipc);
+    rift_engine_close(&a->engine);
     session = NULL;
     pocketos_shell_set_background(RIFT_APP_ID, NULL, NULL);
     LOG_INFO("rift: session ended after %u open(s)", a->opens);
     free(a);
+}
+
+int rift_bg_follow_engine(struct rift_app *a)
+{
+    const char *want;
+    char was[sizeof(a->ipc.service)];
+
+    if (!a) {
+        return 0;
+    }
+    want = rift_engine_service(&a->engine);
+    if (strcmp(a->ipc.service, want) == 0) {
+        return 0;
+    }
+    snprintf(was, sizeof(was), "%s", a->ipc.service);
+    LOG_INFO("rift: the mesh engine is %s now; reading %s instead of %s",
+             rift_engine_label(a->engine.engine), want, was);
+    rift_ipc_repeater_leave(&a->ipc);
+    rift_ipc_close(&a->ipc);
+    /* One engine's mesh is never shown as the other's: their keys,
+     * channels, message ids and read marks are different things. */
+    rift_model_init(&a->model);
+    rift_rxlog_clear(&a->rxlog);
+    rift_ipc_init(&a->ipc, &a->model, want);
+    a->ipc.rxlog = &a->rxlog;
+    a->have_selected = 0;
+    a->selected[0] = '\0';
+    a->have_conv = 0;
+    a->conv[0] = '\0';
+    a->detail_open = 0;
+    a->contacts_sel[0] = '\0';
+    rift_notify_init(&a->notify, &a->model, a->prefs.dm_sound);
+    rift_app_sound_attach(a);
+    rift_app_banner_start(a);
+    /* MeshCore's own views have nothing to show on the other engine. */
+    if (a->section == RIFT_SEC_NET || a->section == RIFT_SEC_REPEATER || a->section == RIFT_SEC_RXLOG) {
+        a->section = RIFT_SEC_SYSTEM;
+    }
+    a->ipc.revision++;
+    return 1;
 }
 
 void rift_app_end(struct rift_app *a)

@@ -522,6 +522,58 @@ question; without it the call is refused (code 3). Replies at once with
 `{"state": "running"}`. Refused with code 3 when the unit is already set up,
 code 5 while a setup runs, code 4 when it could not start.
 
+### Mesh engine (ADR-020)
+
+Which mesh protocol service runs for RIFT: MeshCore (`meshcored`) or UMSHNO
+(`umshnod`, docs/services/UMSHNOD.md). The choice is one line in
+`$POCKETOS_STATE_DIR/mesh/engine.conf`, `engine=meshcore` or `engine=umshno`
+(absent: MeshCore, as every unit ran before); S65meshcored and S66umshnod each
+start their daemon only when it is the engine chosen, so a boot starts one.
+UMSHNO chosen on a unit without umshnod counts as MeshCore: S65meshcored
+starts MeshCore, `mesh_engine.status` says `meshcore`, and sysd rewrites the
+file to `engine=meshcore` when it starts.
+`services/sysd/sysd_mesh.h` holds the job; its log is `mesh-engine.log` in the
+log directory.
+
+A switch, in a child, in order: the engine asked for is installed (and for
+MeshCore, `MESHCORED_ENABLE=1`, which the radio setup makes); **leaving
+UMSHNO, umshnod's `mesh.quiesce` - nothing more transmitted, its frame
+counters on disk, the radio lease handed back - and counters not confirmed
+saved stop the switch with UMSHNO resumed and nothing changed**; engine.conf
+written atomically; the old engine's script `stop`; the new one's `start`;
+the new service must answer `mesh.status` within 20 s holding radiod's lease
+(or reporting radiod absent) - one still waiting for the lease, or in
+`error`, has failed. **Any failure after the quiesce stops the new engine,
+puts engine.conf back and starts the old engine again, proven the same way.**
+No reboot. `system.reboot`, `system.poweroff` and `radio_setup.start` are
+refused (code 5) while a switch runs, and a switch while the radio setup
+runs. The radio setup starts and proves whichever engine is chosen.
+
+#### mesh_engine.status
+
+No parameters. Returns:
+
+```json
+{"engine": "umshno", "service": "umshnod", "available": {"meshcore": true, "umshno": true},
+ "meshcore_installed": true, "meshcore_enabled": true, "state": "idle"}
+```
+
+`available.meshcore`: meshcored is installed and enabled on the unit;
+`available.umshno`: umshnod is installed. `state`: `idle`, `running`, `done`
+or `failed`; with any but `idle`, `from` and `to`; with `failed`, `error`
+(which step, in words, and whether the previous engine is back) and
+`restored`: true only when the job's own report says the engine it started
+from is running (nothing was changed, or the rollback proved it back). A job
+that ended any other way (killed, an exit it never uses) gives `restored:
+false` and an error saying which engine runs is not known.
+
+#### mesh_engine.switch
+
+Params `{"engine": "meshcore" | "umshno"}`. Replies at once with the status
+(`state: "running"`). Refused with code 3 for the engine already in force, one
+not installed, or MeshCore not enabled; code 5 while a switch or the radio
+setup runs; code 2 without an engine; code 4 when the job could not start.
+
 ### Companion (ADR-019 amendment 2)
 
 gatewayd, the Companion gateway, is in every image and off unless a unit says

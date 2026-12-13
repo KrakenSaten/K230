@@ -42,6 +42,7 @@ void rift_fmt_msg_state(const struct rift_message *msg, char *out, size_t out_le
         break;
     case RIFT_MSG_SENT_FLOOD:
     case RIFT_MSG_SENT_DIRECT:
+    case RIFT_MSG_SENT:
         word = "SENT";
         break;
     case RIFT_MSG_ACKED:
@@ -388,6 +389,9 @@ void rift_fmt_action(const struct rift_action_state *s, int64_t now_ms, char *ou
     case RIFT_ACTION_PATH_HASH:
         what = "PATH HASH";
         break;
+    case RIFT_ACTION_RADIO_PROFILE:
+        what = "RADIO PROFILE";
+        break;
     case RIFT_ACTION_NONE:
     default:
         return;
@@ -440,6 +444,10 @@ void rift_fmt_action(const struct rift_action_state *s, int64_t now_ms, char *ou
     case RIFT_ACTION_PATH_HASH:
         snprintf(out, out_len, "PATH HASH %d BYTE%s %s AGO" RIFT_SEP "FROM THE NEXT FLOOD",
                  s->value, s->value == 1 ? "" : "S", age);
+        break;
+    case RIFT_ACTION_RADIO_PROFILE:
+        snprintf(out, out_len, "RADIO PROFILE CHANGED %s AGO" RIFT_SEP "PEERS HEAR THIS NODE ONLY ON THE SAME PROFILE",
+                 age);
         break;
     case RIFT_ACTION_RESET_PATH:
     default:

@@ -59,7 +59,7 @@ RADIOD_OBJS := services/radiod/main.o services/radiod/rf_state.o $(RADIOD_CORE_O
 # Everything sysd is except the power actions and companion.* (ADR-019
 # amendment 2), which exist twice: once as
 # shipped and once with the test hook (see tests/sysd-testhooks below).
-SYSD_BASE_OBJS := services/sysd/main.o services/sysd/sysd_services.o services/sysd/sysd_logs.o services/sysd/sysd_storage.o services/sysd/sysd_expand.o services/sysd/sysd_radio.o services/gatewayd/gw_gate.o $(SYS_OBJS) $(IPC_OBJS) core/pocketipc/server.o $(LOG_OBJS) $(PATHS_OBJS)
+SYSD_BASE_OBJS := services/sysd/main.o services/sysd/sysd_services.o services/sysd/sysd_logs.o services/sysd/sysd_storage.o services/sysd/sysd_expand.o services/sysd/sysd_radio.o services/sysd/sysd_mesh.o services/gatewayd/gw_gate.o $(SYS_OBJS) $(IPC_OBJS) core/pocketipc/server.o $(LOG_OBJS) $(PATHS_OBJS)
 SYSD_OBJS   := $(SYSD_BASE_OBJS) services/sysd/sysd_power.o services/sysd/sysd_companion.o
 # companion.set_password hashes with libxcrypt, the library the image's sshd
 # already links (ADR-019 amendment 2): a build dependency, not a package.
@@ -320,6 +320,15 @@ tests/sysd_radio_test.o: tests/sysd_radio_test.c services/sysd/sysd_radio.h
 	$(CC) $(ALL_CFLAGS) -Iservices/sysd -c -o $@ $<
 
 tests/sysd_radio_test: tests/sysd_radio_test.o services/sysd/sysd_radio.o $(IPC_OBJS) $(LOG_OBJS) $(PATHS_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+# mesh_engine: MeshCore or UMSHNO (ADR-020) - the order, UMSHNO's quiesce
+# before anything changes, the proof that the new engine holds the radio,
+# and the old engine back on every failure; scripts and services faked.
+tests/sysd_mesh_test.o: tests/sysd_mesh_test.c services/sysd/sysd_mesh.h services/sysd/sysd_radio.h
+	$(CC) $(ALL_CFLAGS) -Iservices/sysd -c -o $@ $<
+
+tests/sysd_mesh_test: tests/sysd_mesh_test.o services/sysd/sysd_mesh.o services/sysd/sysd_radio.o $(IPC_OBJS) $(LOG_OBJS) $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 # A sysd whose power actions can be pointed at a recorder instead of
@@ -1324,7 +1333,8 @@ RIFT_OBJS := $(RIFT_DIR)/rift_model.o $(RIFT_DIR)/rift_clock.o $(RIFT_DIR)/rift_
              $(RIFT_DIR)/rift_route.o $(RIFT_DIR)/rift_ipc_path.o \
              $(RIFT_DIR)/rift_notify.o $(RIFT_DIR)/rift_sound.o $(RIFT_DIR)/rift_sound_helper.o \
              $(RIFT_DIR)/rift_store.o $(RIFT_DIR)/rift_traffic.o $(RIFT_DIR)/rift_air.o core/pocketwav/pocketwav.o \
-             $(RIFT_DIR)/rift_rxlog.o $(RIFT_DIR)/rift_rxlog_fmt.o $(RIFT_DIR)/rift_tropo.o $(RIFT_DIR)/rift_comms_group.o
+             $(RIFT_DIR)/rift_rxlog.o $(RIFT_DIR)/rift_rxlog_fmt.o $(RIFT_DIR)/rift_tropo.o $(RIFT_DIR)/rift_comms_group.o \
+             $(RIFT_DIR)/rift_umsh.o $(RIFT_DIR)/rift_engine.o
 # The model is several translation units over one struct: rift_model.c
 # dispatches mesh.message and mesh.channel events into rift_messages.c (and
 # rift_arrivals.c, which says which direct messages just arrived) and
@@ -1340,11 +1350,11 @@ RIFT_MODEL_OBJS := $(RIFT_DIR)/rift_model.o $(RIFT_DIR)/rift_clock.o $(RIFT_DIR)
                    $(RIFT_DIR)/rift_rxlog.o $(RIFT_DIR)/rift_rxlog_fmt.o $(RIFT_DIR)/rift_tropo.o $(RIFT_DIR)/rift_comms_group.o \
                    $(RIFT_DIR)/rift_emoji.o $(RIFT_DIR)/rift_emoji_seq.o \
                    $(RIFT_DIR)/rift_repeater.o $(RIFT_DIR)/rift_route.o \
-                   $(RIFT_DIR)/rift_scope.o
+                   $(RIFT_DIR)/rift_scope.o $(RIFT_DIR)/rift_umsh.o
 RIFT_TESTS := tests/rift_format_test tests/rift_model_test tests/rift_comms_test tests/rift_reliability_test \
               tests/rift_ipc_test tests/rift_notify_test tests/rift_rxlog_test tests/rift_tiles_test \
               tests/rift_route_test tests/rift_scope_test tests/rift_autocap_test tests/fake-meshcored \
-              tests/rift_tropo_test tests/rift_organize_test tests/rift_maplay_test
+              tests/rift_tropo_test tests/rift_organize_test tests/rift_maplay_test tests/rift_engine_test
 
 $(RIFT_DIR)/%.o: $(RIFT_DIR)/%.c
 	$(CC) $(ALL_CFLAGS) -I$(RIFT_DIR) -c -o $@ $<
@@ -1420,6 +1430,10 @@ tests/rift_tiles_test: tests/rift_tiles_test.o $(RIFT_DIR)/rift_tiles.o $(RIFT_D
 
 tests/rift_ipc_test: tests/rift_ipc_test.o tests/fake_meshcored.o $(RIFT_OBJS) $(IPC_OBJS) \
                      core/pocketipc/server.o $(PATHS_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
+
+# The mesh engine client (rift_engine.h, ADR-020) against a scripted sysd.
+tests/rift_engine_test: tests/rift_engine_test.o $(RIFT_DIR)/rift_engine.o $(IPC_OBJS) $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(LDLIBS)
 
 # The same scripted service as a program, so tests/rift_shell_test.sh can run
@@ -2797,7 +2811,7 @@ library-test: tools/library/pos-library $(LIBRARY_TESTS)
 TEST_BINS := tests/sysd-testhooks tests/netd-testhooks tests/fake_wpa_supplicant tests/wifi_parse_test \
              tests/wifi_store_test tests/airtime_test tests/rf_state_test tests/radiod_tx_test \
              tests/pocketlog_test tests/pocketipc_test \
-             tests/pocketsys_test tests/sysd_services_test tests/sysd_logs_test tests/sysd_storage_test tests/sysd_expand_test tests/sysd_radio_test tests/sysd_companion_test tests/system_view_test tests/diag_view_test tests/settings_view_test \
+             tests/pocketsys_test tests/sysd_services_test tests/sysd_logs_test tests/sysd_storage_test tests/sysd_expand_test tests/sysd_radio_test tests/sysd_mesh_test tests/sysd_companion_test tests/system_view_test tests/diag_view_test tests/settings_view_test \
              tests/power_policy_test tests/power_key_test tests/tz_zones_test tests/overlay_model_test \
              tests/theme_test tests/text_size_test \
              tests/settings_test tests/brightness_test tests/volume_test tests/controls_model_test tests/display_geometry_test tests/orientation_test tests/hold_follow_test \
@@ -2822,6 +2836,7 @@ test: all $(TEST_BINS)
 	./tests/sysd_storage_test 2>/dev/null
 	./tests/sysd_expand_test 2>/dev/null
 	./tests/sysd_radio_test 2>/dev/null
+	./tests/sysd_mesh_test 2>/dev/null
 	./tests/sysd_companion_test 2>/dev/null
 	./tests/wifi_parse_test
 	./tests/wifi_store_test
@@ -2920,6 +2935,7 @@ test: all $(TEST_BINS)
 	./tests/rift_route_test
 	./tests/rift_autocap_test
 	./tests/rift_comms_test
+	./tests/rift_engine_test
 	./tests/rift_reliability_test
 	./tests/rift_rxlog_test
 	./tests/rift_tropo_test

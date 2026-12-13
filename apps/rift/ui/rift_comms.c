@@ -772,7 +772,7 @@ void rift_comms_refresh(struct rift_app *app)
         note_shown(v->note, 1);
     } else if (count == 0) {
         if (!m->messages_valid || !m->channels_valid) {
-            lv_label_set_text(v->note, "Waiting for meshcored.");
+            lv_label_set_text_fmt(v->note, "Waiting for %s.", rift_model_service(m));
         } else {
             lv_label_set_text(v->note,
                               "No conversations and no channels. A channel is joined on "
@@ -781,8 +781,8 @@ void rift_comms_refresh(struct rift_app *app)
         }
         note_shown(v->note, 1);
     } else if (m->stale) {
-        lv_label_set_text_fmt(v->note, "%d row%s, cached: meshcored is not answering.", count,
-                              count == 1 ? "" : "s");
+        lv_label_set_text_fmt(v->note, "%d row%s, cached: %s is not answering.", count,
+                              count == 1 ? "" : "s", rift_model_service(m));
         note_shown(v->note, 1);
     } else {
         note_shown(v->note, 0);

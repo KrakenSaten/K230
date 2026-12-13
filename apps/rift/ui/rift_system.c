@@ -7,7 +7,9 @@
 #include "rift_system.h"
 
 #include "pos_styles.h"
+#include "rift_form.h"
 #include "rift_device.h"
+#include "rift_engine_view.h"
 #include "rift_manage.h"
 #include "rift_session.h"
 #include "rift_sound.h"
@@ -40,6 +42,9 @@ struct rift_system_view {
     lv_obj_t *advert_mesh;
     lv_obj_t *advert_line;
     int advert_warn;
+    /* ADDRESSING: MeshCore's path hash, hidden on UMSHNO, which has none. */
+    lv_obj_t *path_panel;
+    int umsh_drawn; /* the engine the panels were last shown for; -1 not yet */
 
     struct sound_switch dm;
     struct sound_switch ch;
@@ -111,6 +116,9 @@ static void build_device(struct rift_system_view *v, lv_obj_t *parent)
 {
     lv_obj_t *panel = rift_panel(parent, "DEVICE");
     lv_obj_t *path = rift_panel(parent, "ADDRESSING");
+
+    v->path_panel = path;
+    v->umsh_drawn = -1;
     lv_obj_t *line = dense(panel, 10);
     lv_obj_t *bar;
 
@@ -148,7 +156,16 @@ static void refresh_advert(struct rift_system_view *v)
                 m->radio_online && !rift_model_action_busy(m, RIFT_ACTION_ADVERT_MESH);
     char text[RIFT_ACTION_TEXT_MAX];
     int warn = 0;
+    int umsh = rift_model_is_umsh(m);
 
+    /* UMSHNO adverts one way, and has no path hash: MeshCore's zero-hop
+     * advert and ADDRESSING are not shown for it rather than approximated. */
+    if (umsh != v->umsh_drawn) {
+        rift_form_show(v->advert_near, !umsh);
+        rift_form_show(v->path_panel, !umsh);
+        rift_label_set(lv_obj_get_child(v->advert_mesh, 0), umsh ? "ADVERT" : "ADVERT MESH");
+        v->umsh_drawn = umsh;
+    }
     rift_action_set_enabled(v->advert_near, 0, ready);
     rift_action_set_enabled(v->advert_mesh, 0, ready);
     rift_fmt_action(&m->advert, rift_app_now(v->app), text, sizeof(text));
@@ -156,9 +173,12 @@ static void refresh_advert(struct rift_system_view *v)
         warn = m->advert.failed;
         lv_label_set_text(v->advert_line, text);
     } else if (!ready && (m->stale || m->state == RIFT_SVC_ABSENT)) {
-        lv_label_set_text(v->advert_line, "meshcored is not answering.");
+        lv_label_set_text_fmt(v->advert_line, "%s is not answering.", rift_model_service(m));
     } else if (!ready && !m->advert.active) {
         lv_label_set_text(v->advert_line, "The radio is not ready to send.");
+    } else if (umsh) {
+        lv_label_set_text(v->advert_line, "ADVERT: a signed UMSH advertisement, so the nodes that hear "
+                                          "it learn this node. UMSHNO sends none on its own.");
     } else {
         lv_label_set_text(v->advert_line, "NEAR: heard in direct range, repeated by nobody. "
                                           "MESH: flooded through every repeater.");
@@ -318,9 +338,12 @@ lv_obj_t *rift_system_create(struct rift_app *app, lv_obj_t *parent)
     v->col[0] = column(v->split);
     v->col[1] = column(v->split);
     /* This node on the left - who it is, then how its floods are addressed;
-     * what it plays and the channels it holds on the right, and CLOSE RIFT
-     * last of all. Stacked in portrait in that order. */
+     * which mesh protocol it speaks, what it plays and the channels it holds
+     * on the right, and CLOSE RIFT last of all. Stacked in portrait in that
+     * order. DEVICE heads the left column so its ADVERT buttons are on
+     * screen as SYSTEM opens (audit F-3). */
     build_device(v, v->col[0]);
+    rift_engine_view_build(app, v->col[1]);
     build_sound(v, v->col[1]);
     rift_manage_build_channels(app, v->col[1]);
     rift_session_build(app, v->col[1]);
@@ -334,6 +357,7 @@ void rift_system_destroy(struct rift_app *app)
     }
     rift_manage_destroy(app);
     rift_device_destroy(app);
+    rift_engine_view_destroy(app);
     rift_session_destroy(app);
     free(app->system);
     app->system = NULL;
@@ -358,6 +382,7 @@ void rift_system_cancel(struct rift_app *app)
 {
     rift_manage_cancel(app);
     rift_device_cancel(app);
+    rift_engine_view_cancel(app);
     rift_session_cancel(app);
 }
 
@@ -368,6 +393,7 @@ void rift_system_refresh(struct rift_app *app)
     if (!v) {
         return;
     }
+    rift_engine_view_refresh(app);
     refresh_identity(v);
     refresh_sound(v);
     rift_manage_refresh(app);

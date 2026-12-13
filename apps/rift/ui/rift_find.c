@@ -230,6 +230,21 @@ void rift_find_refresh(struct rift_app *app)
     if (!f) {
         return;
     }
+    /* ZERO-HOP and NET read MeshCore's adverts and routes: not on UMSHNO. */
+    {
+        int umsh = rift_model_is_umsh(&app->model);
+
+        if (umsh) {
+            lv_obj_add_flag(f->zero, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(f->net, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_remove_flag(f->zero, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(f->net, LV_OBJ_FLAG_HIDDEN);
+        }
+        if (umsh && app->node_zero_hop) {
+            app->node_zero_hop = 0;
+        }
+    }
     paint_zero(f, app->node_zero_hop ? 1 : 0);
     /* CLEAR only while there is something to clear: a touch reader's way
      * back to the whole list without the keyboard. */

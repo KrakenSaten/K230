@@ -41,6 +41,57 @@ and what it is not allowed to claim.
 The design is `docs/design/rift/HANDOFF.md`, approved 2026-09-19; that
 package is the contract and this phase implements part of it.
 
+## Two engines: MeshCore and UMSHNO (Dual Mesh M1, ADR-020)
+
+RIFT runs on one of two mesh engines, chosen in **SYSTEM → MESH PROTOCOL**:
+MeshCore (meshcored, as always) or UMSHNO (umshnod, the UMSH protocol, as on
+RIFT's T-Deck). The choice is sysd's (`mesh_engine.*`, docs/api/system.md)
+and survives a reboot; switching restarts only the two mesh services, never
+Doors, and transmits nothing. On Unit A since 2026-12-13; the owner has
+exchanged UMSH Public-channel messages with a T-Deck (docs/services/UMSHNOD.md).
+
+- **Which service RIFT reads** is the one sysd says is chosen
+  (`rift_engine.c`: asynchronous, a bounded connect, asked every 5 s and every
+  0.5 s while a switch runs; MeshCore until sysd answers). When the engine
+  changes, RIFT closes its connection and lets go of everything it learnt -
+  nodes, channels, messages, read marks, the receive log, the selection -
+  before reading the other: one engine's mesh is never shown as the other's.
+  Each engine keeps its own identity, contacts, channels and messages in its
+  own service; RIFT's own preferences (sounds, favourites) are shared.
+- **MESH PROTOCOL** heads SYSTEM's right column (in portrait it follows
+  DEVICE and ADDRESSING), so DEVICE's ADVERT buttons stay in view as SYSTEM
+  opens in landscape. It shows the engine in force and its service, MESHCORE and
+  UMSHNO (the one in force drawn chosen), and asks before switching: "Switch
+  to UMSHNO?" with **STAY** first and accented. Then sysd's progress
+  ("Switching to UMSHNO: stopping MeshCore, starting UMSHNO…") and its
+  outcome, a failure in sysd's own words and whether the previous engine is
+  back. MESHCORE is not offered where MeshCore is not enabled (set up the
+  radio in Controls first), UMSHNO where umshnod is not installed.
+- **UMSHNO RADIO** (UMSHNO only): the profile in force (name, frequency,
+  bandwidth, SF, CR, power); CHANGE PROFILE lists UMSHNO's vetted profiles
+  that radiod's region allows, one chosen behind a confirmation
+  (`mesh.set_radio`). MeshCore's radio settings are not changed here.
+- **On UMSHNO, MeshCore-only parts are not shown** rather than approximated:
+  ADDRESSING (path hash), ADVERT NEAR (one ADVERT instead), RX LOG and TROPO
+  (MeshCore's receive log), REPEATERS 0-HOP, NODES' ZERO-HOP and NET,
+  RE-ROUTE, MAP's TRAFFIC, the explicit route (the service says
+  `explicit_direct_send: false`), and channels by key: UMSHNO joins a channel
+  by its name (HASHTAG), and a private UMSH channel comes as a UMSH link,
+  which this milestone does not take in the UI. The name goes **as typed**,
+  with no `#` added: UMSH keys a channel by the exact name with letters folded
+  to lower case, so `Test` is `test`, and `#test` is another channel. 1-31
+  ASCII bytes, no `:`. Eight channels at a time; a ninth is refused by umshnod
+  until one is left.
+- **Direct conversations are by whole key** on both engines; UMSHNO refuses a
+  prefix. UMSHNO's message history is persistent and its ids survive a
+  restart; RIFT reads it on every connect.
+- A direct message on UMSHNO shows SENT (the route is UMSH's own choice),
+  then DELIVERED or NO ACK; a channel message stays SENT.
+
+Tests: `tests/rift_engine_test.c` (the sysd client), `tests/rift_umsh_ui_test.sh`
+(the real umshnod behind a stand-in radiod and a scripted sysd, rift_app_test's
+`umsh` session in both orientations, screenshots with `RIFT_SHOTS_DIR`).
+
 ## What it is
 
 Five tabs: **ACTIVITY · NODES · COMMS · MAP · SYSTEM**. NET, the design's

@@ -1,0 +1,64 @@
+# umshnod: the UMSHNO mesh protocol service for Doors (docs/services/UMSHNOD.md,
+# ADR-020). A Rust service, built on its own and installed as a prebuilt
+# binary (platforms/k230/scripts/build_umshnod.sh); the Buildroot package
+# does not compile Rust (ADR-020, "Build").
+#
+# Copyright (c) 2026 PocketOS authors.
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "umshnod"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The UMSHNO mesh protocol service for Doors: UMSH over radiod, mesh.* over pocketipc"
+
+[[bin]]
+name = "umshnod"
+path = "src/main.rs"
+
+# Every UMSHNO crate comes from one pinned revision of KrakenSaten/UMSHNO, the
+# same revision for all of them: the protocol, the MAC, the device node and the
+# chat store are UMSHNO's own code, unchanged. The revision is the one place to
+# move them (ADR-020, "Pinning").
+[dependencies]
+umsh = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", default-features = false, features = ["std", "software-crypto", "tokio-support"] }
+umsh-communicator = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["software-crypto", "flash"] }
+umsh-core = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99" }
+umsh-crypto = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["software-crypto"] }
+umsh-hal = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["embassy"] }
+umsh-journal-store = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99" }
+umsh-radio-loraphy = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99" }
+umsh-ulcp = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99" }
+umsh-ulcp-admin = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["driver"] }
+umsh-ulcp-device = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99" }
+umsh-ulcp-runtime = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["device-node", "communicator"] }
+umsh-ulcp-simdev = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["host"] }
+umsh-ux-communicator = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["tdeck"] }
+lora-phy = { version = "3.0.2-alpha", default-features = false }
+embedded-storage-async = "0.4.1"
+embassy-sync = "0.8"
+embassy-time = "0.5"
+embassy-time-driver = "0.2"
+embassy-time-queue-utils = "0.3"
+critical-section = { version = "1", features = ["std"] }
+heapless = "0.9"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "io-util", "time", "sync", "macros", "signal"] }
+serde_json = "1"
+libc = "0.2"
+
+# UMSHNO's own workspace patches lora-phy to an audited fork; a dependent's
+# patches are not inherited, so the same two lines are repeated here, at the
+# same revision (UMSHNO Cargo.toml, [patch.crates-io]).
+[patch.crates-io]
+lora-phy = { git = "https://github.com/darconeous/lora-rs.git", rev = "0a97a66d2c634f43db07cc6b045d51497204e772" }
+lora-modulation = { git = "https://github.com/darconeous/lora-rs.git", rev = "0a97a66d2c634f43db07cc6b045d51497204e772" }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

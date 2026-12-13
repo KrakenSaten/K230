@@ -29,6 +29,7 @@
 #include "sysd_expand.h"
 #include "sysd_logs.h"
 #include "sysd_power.h"
+#include "sysd_mesh.h"
 #include "sysd_radio.h"
 #include "sysd_services.h"
 #include "sysd_storage.h"
@@ -66,6 +67,7 @@ struct sysd {
     struct sysd_storage storage;
     struct sysd_expand expand;
     struct sysd_radio radio; /* radio_setup.*: RIFT without a shell */
+    struct sysd_mesh mesh;   /* mesh_engine.*: MeshCore or UMSHNO (ADR-020) */
     struct sysd_companion companion; /* companion.*: the gateway's switch, the device password */
 };
 
@@ -136,6 +138,15 @@ static void on_power(struct pocketipc_server *s, struct pocketipc_client *c, con
     sysd_radio_reap(&sd->radio);
     if (sysd_radio_busy(&sd->radio)) {
         snprintf(msg, sizeof(msg), "the radio setup is running; %s when it has finished", name);
+        pocketipc_server_reply(s, c, pocketipc_error_response(id, POCKETIPC_ERR_BUSY, msg));
+        return;
+    }
+    /* Nor while the mesh engine is being switched: one service stopped and
+     * the other not yet answering is a state a reboot should not find. It
+     * ends, restoring included, within about a minute. */
+    sysd_mesh_reap(&sd->mesh);
+    if (sysd_mesh_busy(&sd->mesh)) {
+        snprintf(msg, sizeof(msg), "the mesh engine is being switched; %s when it has finished", name);
         pocketipc_server_reply(s, c, pocketipc_error_response(id, POCKETIPC_ERR_BUSY, msg));
         return;
     }
@@ -248,6 +259,13 @@ static void on_request(struct pocketipc_server *s, struct pocketipc_client *c, c
                                                                   "radio_setup.start takes {\"antenna_confirmed\": true}"));
             return;
         }
+        sysd_mesh_reap(&sd->mesh);
+        if (sysd_mesh_busy(&sd->mesh)) {
+            pocketipc_server_reply(s, c, pocketipc_error_response(id, POCKETIPC_ERR_BUSY,
+                                                                  "the mesh engine is being switched; set the "
+                                                                  "radio up when it has finished"));
+            return;
+        }
         r = sysd_radio_start(&sd->radio, cJSON_IsTrue(ok), msg, sizeof(msg));
         if (r < 0) {
             pocketipc_server_reply(s, c, pocketipc_error_response(id, r == -2   ? POCKETIPC_ERR_BUSY
@@ -259,6 +277,34 @@ static void on_request(struct pocketipc_server *s, struct pocketipc_client *c, c
         /* Accepted, not finished: radio_setup.status says when it is. */
         result = cJSON_CreateObject();
         cJSON_AddStringToObject(result, "state", "running");
+    } else if (strcmp(method, "mesh_engine.status") == 0) {
+        if (!no_params(params)) {
+            pocketipc_server_reply(s, c, pocketipc_error_response(id, POCKETIPC_ERR_INVALID_PARAMS,
+                                                                  "mesh_engine.status takes no parameters"));
+            return;
+        }
+        result = sysd_mesh_status(&sd->mesh);
+    } else if (strcmp(method, "mesh_engine.switch") == 0) {
+        const cJSON *engine = cJSON_IsObject(params) ? cJSON_GetObjectItemCaseSensitive(params, "engine") : NULL;
+        int r;
+
+        if (!cJSON_IsString(engine)) {
+            pocketipc_server_reply(s, c, pocketipc_error_response(id, POCKETIPC_ERR_INVALID_PARAMS,
+                                                                  "mesh_engine.switch takes {\"engine\": "
+                                                                  "\"meshcore\"|\"umshno\"}"));
+            return;
+        }
+        sysd_radio_reap(&sd->radio);
+        r = sysd_mesh_switch(&sd->mesh, engine->valuestring, sysd_radio_busy(&sd->radio), msg, sizeof(msg));
+        if (r < 0) {
+            pocketipc_server_reply(s, c, pocketipc_error_response(id, r == -2   ? POCKETIPC_ERR_BUSY
+                                                                      : r == -1 ? POCKETIPC_ERR_POLICY
+                                                                                : POCKETIPC_ERR_BACKEND,
+                                                                  msg));
+            return;
+        }
+        /* Accepted, not finished: mesh_engine.status says when it is. */
+        result = sysd_mesh_status(&sd->mesh);
     } else if (strcmp(method, "storage.eject") == 0) {
         int r;
 
@@ -335,7 +381,8 @@ static int run(struct sysd *sd)
         int uevent = 0;
         int timeout = sd->pending != SYSD_POWER_NONE ? SYSD_POWER_POLL_MS
                       : sysd_storage_busy(&sd->storage) || sysd_expand_busy(&sd->expand) ||
-                                sysd_radio_busy(&sd->radio) || sysd_companion_busy(&sd->companion)
+                                sysd_radio_busy(&sd->radio) || sysd_mesh_busy(&sd->mesh) ||
+                                sysd_companion_busy(&sd->companion)
                           ? SYSD_EJECT_POLL_MS
                                                                                           : SYSD_CPU_SAMPLE_MS / 4;
 
@@ -351,6 +398,7 @@ static int run(struct sysd *sd)
         }
         sysd_expand_reap(&sd->expand);
         sysd_radio_reap(&sd->radio);
+        sysd_mesh_reap(&sd->mesh);
         sysd_companion_reap(&sd->companion);
         now = mono_ms();
         /* The pending action is consumed before it is run, so it runs at most
@@ -390,7 +438,8 @@ static void usage(FILE *out)
             "usage: sysd [--socket-name NAME] [--verbose]\n"
             "Serves system.info, system.status, system.logs, system.crashes,\n"
             "system.reboot, system.poweroff, storage.status, storage.eject, storage.expand,\n"
-            "radio_setup.status, radio_setup.start, companion.status,\n"
+            "radio_setup.status, radio_setup.start, mesh_engine.status, mesh_engine.switch,\n"
+            "companion.status,\n"
             "companion.set_enabled and companion.set_password\n"
             "(docs/api/system.md).\n"
             "Runtime directory: $POCKETOS_RUNTIME_DIR or %s\n",
@@ -452,14 +501,30 @@ int main(int argc, char **argv)
     {
         static char log[512];
         static char radio_state[512];
+        static char engine[512];
         struct sysd_radio_paths rp = { "/etc/default/radiod", "/etc/default/meshcored", "/etc/init.d/S60radiod",
-                                       "/etc/init.d/S65meshcored", log, radio_state };
+                                       "/etc/init.d/S65meshcored", log, radio_state,
+                                       engine, "/etc/init.d/S66umshnod" };
+
+        snprintf(engine, sizeof(engine), "%s/mesh/engine.conf", pocketos_state_dir());
 
         snprintf(log, sizeof(log), "%s/radio-setup.log", pocketos_log_dir());
         /* radiod's file (services/radiod/rf_state.h, RF_STATE_DIR and
          * RF_STATE_FILE), named in docs/api/radio.md. */
         snprintf(radio_state, sizeof(radio_state), "%s/radiod/radio.conf", pocketos_state_dir());
         sysd_radio_init(&sd.radio, &rp, &sysd_radio_real_ops);
+    }
+    {
+        static char engine[512];
+        static char log[512];
+        struct sysd_mesh_paths mp = { engine, "/etc/default/meshcored", "/etc/init.d/S65meshcored",
+                                      "/etc/init.d/S66umshnod", "/usr/sbin/meshcored", "/usr/sbin/umshnod",
+                                      log };
+
+        snprintf(engine, sizeof(engine), "%s/mesh/engine.conf", pocketos_state_dir());
+        snprintf(log, sizeof(log), "%s/mesh-engine.log", pocketos_log_dir());
+        sysd_mesh_init(&sd.mesh, &mp, &sysd_radio_real_ops);
+        sysd_mesh_recover(&sd.mesh);
     }
     {
         struct sysd_companion_paths cp;
