@@ -252,7 +252,8 @@ UMSH frames.
 | UMSH Public channel between the K230 and a T-Deck on UMSHNO, both ways | VERIFIED hardware (owner-reported) | the owner, 2026-12-13, Unit A on the M1 build 9c02cc90; not logged in this repository |
 | The pre-merge audit's findings F-1 to F-8 and F-13 corrected | VERIFIED host | d31699e8: harness 87 checks, sysd_mesh_test 39, initscript_test, rift_model_test, rift_app_test (master's 2 failures only) and its `umsh` session against the real umshnod; docs/services/UMSHNOD.md, "Pre-merge audit" |
 | The corrected build on Unit A, receive only: switch both ways, channel slots across restarts, leave after a start, radio off and back, nothing transmitted | VERIFIED hardware | 6ed16047, 2026-12-13 (docs/services/UMSHNOD.md, "Evidence") |
-| Direct messages and acknowledgments, named channels and counter persistence on RF | **UNRESOLVED** | docs/services/UMSHNOD.md, "RF qualification" |
+| On air with a T-Deck on UMSHNO: Public both ways, direct messages from the K230 acknowledged (6 of 6), frame counters across a restart and a power cut | VERIFIED hardware | Unit A 6ed16047, 2026-12-13 (docs/services/UMSHNOD.md, "RF qualification", results) |
+| Named channels on air; direct messages from the T-Deck | **UNRESOLVED** | that T-Deck's UI has neither |
 
 ## Pre-merge audit (2026-12-13)
 

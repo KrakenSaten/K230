@@ -17,9 +17,11 @@ receive-only bench run passed, sysd's switch went to UMSHNO and back in 1.6 s
 each way, and **the owner exchanged messages on UMSH's Public channel between
 the K230 and a T-Deck on UMSHNO** (owner-reported, M1 build 9c02cc90). The
 audit's findings are corrected ("Pre-merge audit"), and the corrected build
-(6ed16047) is installed on Unit A and checked there without transmitting.
-Direct messages with acknowledgments, named channels and counter persistence
-on RF are still to be qualified ("RF qualification").
+(6ed16047) is installed on Unit A. **RF qualification with a T-Deck on
+UMSHNO passed** for what that T-Deck can do: Public both ways, direct
+messages from the K230 acknowledged, and frame counters across a restart and
+a power cut ("RF qualification"). Named channels and direct messages from the
+T-Deck could not be tried: that T-Deck's UI has neither.
 
 ## What it is made of
 
@@ -216,7 +218,8 @@ Host: `cargo build --manifest-path services/umshnod/Cargo.toml`, `cargo test`
 | RIFT's MESH PROTOCOL on the unit, by touch | owner-reported in use | the same session switched to UMSHNO for the exchange |
 | The corrected build on a unit, receive only: the switch both ways (about 1 s); Public and EMERGENCY in slots 0 and 1 of a `channel-slots.v1` written on the first start; a channel joined after a restart (UMSHNO chat id 64) in slot 2, kept across another restart; leaving it after a start (C-1); radio switched off: `degraded`, quiesce 0.05 s with the counters saved, `online` again when it is on; `tx_submitted` 0 throughout; MeshCore back `online` | VERIFIED hardware | Unit A 2026-12-13, kit 6ed16047 (rollback `/root/rollback-dualmesh-6ed16047`, before it d31699e8 and 9c02cc90) |
 | The real airtime in the MAC's timing (F-4), a frame owed while the radio is off (F-2) on air | not exercised on the unit | no transmissions were made; host evidence above |
-| Direct messages and acknowledgments, named channels, counter persistence on RF | UNRESOLVED | "RF qualification" below |
+| On air with a T-Deck on UMSHNO (RIFTQ-UM): Public both ways; adverts (the K230 learned the T-Deck, -6 dBm, SNR 12.3); 6 of 6 direct messages K230 to T-Deck acknowledged (about 2 s); counters: a direct message acknowledged after a restart and after a power cut | VERIFIED hardware | Unit A 6ed16047, 2026-12-13, owner present, 2 dBm: "RF qualification", results |
+| Named channels on air; direct messages from the T-Deck; a frame owed while the radio is off | UNRESOLVED | not possible with that T-Deck's UI; F-2 needs traffic in flight |
 
 ## Limitations (M1)
 
@@ -333,3 +336,22 @@ result and the time.
    messages are as before.
 
 Pass: steps 2, 3 and 5 as written. **Not claimed until run on air.**
+
+### Results (Unit A, 6ed16047, 2026-12-13, 17:14-19:05 UTC)
+
+The owner with a T-Deck on UMSHNO (`RIFTQ-UM`), both on MeshCore EU/UK
+(narrow), the K230 at 2 dBm, a few metres apart. The K230 side was driven over
+its console with `doors call umshnod ...`. The K230 transmitted 2 adverts, 1
+Public message, 1 `doors-test` message and 6 direct messages (radiod: no
+failure, no unknown outcome).
+
+| Step | Result |
+|---|---|
+| 1 Identities | The T-Deck's UI showed nothing for the K230's advert; the T-Deck's advert reached the K230 (NODES: RIFTQ-UM, -6 dBm, SNR 12.3). **Partial** |
+| Public (the owner's earlier exchange, repeated) | `tdeck_pub_1` arrived on the K230; `k230_pub_1` shown on the T-Deck. **PASS** |
+| 2 Direct messages | K230 to T-Deck: 4 of 4 `acked`, the first in about 2 s. T-Deck to K230: **not possible**, the T-Deck's UI cannot send a direct message |
+| 3 Named channel | The K230 joined `doors-test` (slot 3) and sent on it; **not possible** on the T-Deck, whose UI cannot join a named channel |
+| 4 Channel after a restart | Verified on the unit without RF (slot 2 kept, chat id 64), above |
+| 5 Counters | After `S66umshnod restart`: a direct message `acked`. After a power cut without shutdown: the unit came up on UMSHNO by itself (umshnod alone, nothing transmitted at boot, slots and nodes kept) and a direct message was `acked` in 2 s. **PASS** |
+| 6 Radio unavailable | Radio off and on, quiesce 0.05 s, without traffic in flight (above); with a direct message in flight: **not possible** without one from the T-Deck |
+| 7 Back as it was | Switched to MeshCore: meshcored `online`, radio on. **PASS** |
