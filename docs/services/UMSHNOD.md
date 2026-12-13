@@ -16,9 +16,10 @@ implemented, host-tested and cross-built for the K230. On Unit A the
 receive-only bench run passed, sysd's switch went to UMSHNO and back in 1.6 s
 each way, and **the owner exchanged messages on UMSH's Public channel between
 the K230 and a T-Deck on UMSHNO** (owner-reported, M1 build 9c02cc90). The
-audit's findings are corrected ("Pre-merge audit"); the corrected build is
-not yet on a unit. Direct messages with acknowledgments, named channels and
-counter persistence on RF are still to be qualified ("RF qualification").
+audit's findings are corrected ("Pre-merge audit"), and the corrected build
+(6ed16047) is installed on Unit A and checked there without transmitting.
+Direct messages with acknowledgments, named channels and counter persistence
+on RF are still to be qualified ("RF qualification").
 
 ## What it is made of
 
@@ -120,7 +121,7 @@ the same thing. `mesh.info` says `protocol: "umsh"`, `engine: "umshno"`,
 | `mesh.node_remove` | a saved contact, by whole key. Heard nodes are UMSHNO's own cache |
 | `mesh.channels`, `mesh.channel` | `channel` is a **slot, 0-7** (`max: 8`), as meshcored's: each held channel keeps its slot across restarts (`channel-slots.v1`), a freed slot is reused least recently freed first, and a slot is freed when its channel is left or its channel identity changes, so another channel's history never appears under it. `channel_id` is the two-byte UMSH identifier, sent in the clear; `channel_hash` its first byte; `access` (`named`, `private`, `clear`); `well_known: "public"` for UMSH's own public channel, known by its key. Never the key. A channel UMSHNO holds without a slot (only if one was joined outside this API) is listed under `unlisted` by name and `channel_id`, never dropped silently; `slots_persisted: false` says the slot file could not be written |
 | `mesh.channel_add` | `{"name"}`: a named channel, the name **exactly as given** (spaces at either end trimmed): 1-31 bytes, ASCII, no `:`. UMSH derives the key from the name with ASCII letters folded to lower case, so `Test` and `test` are one channel and `#test` another; nothing is added. Or `{"invite"}`: a UMSH channel link. A MeshCore `key` is refused. With all 8 slots in use it is refused (code 5) before anything is joined; a channel already held is refused (code 2) |
-| `mesh.channel_remove` | by slot; the slot is freed at once |
+| `mesh.channel_remove` | by slot; the slot is freed at once. For a few seconds after umshnod starts, UMSHNO's chats do not yet have the channel's key back from the device node and cannot leave it: answered busy (code 5), nothing changed, to be asked again |
 | `mesh.messages` | the newest `limit` over every chat, oldest first, **`persistent: true`**: UMSHNO's store keeps messages, and its ids, across restarts. `kind`, `peer_public_key` (whole) or `channel`/`channel_hash`/`channel_id`, `sender_name` on a channel (the name UMSHNO shows; not proved by the frame), `state`, `ack_expected`. `unlisted` counts messages kept but not reported (a channel with no slot) |
 | `mesh.send` | `to`: a **whole** key (a prefix is refused), of a node UMSHNO knows; or `channel`. Text 1-160 bytes, and no more than UMSHNO carries there. `resend` by id. `via` is refused (code 6) |
 | `mesh.advert` | one signed advertisement; `zero_hop` is refused (code 6) |
@@ -186,7 +187,7 @@ Host: `cargo build --manifest-path services/umshnod/Cargo.toml`, `cargo test`
 
 | | |
 |---|---|
-| riscv64 binary (stripped, LTO, opt-level s) | 1,942,088 B (d31699e8; 1,921,608 B at 9c02cc90); needs glibc 2.33 and libgcc_s, libpthread, libm, libdl, libc |
+| riscv64 binary (stripped, LTO, opt-level s) | 1,942,088 B (6ed16047; 1,921,608 B at 9c02cc90); needs glibc 2.33 and libgcc_s, libpthread, libm, libdl, libc |
 | Host (x86-64 release), idle 60 s | 6.4 MB RSS, 2 threads, 0.07 % CPU |
 | Host, after 50 direct messages received | 6.5 MB RSS; 0.07 s CPU over 26 s |
 | `mesh.nodes` / `mesh.messages` (256) | 0.1 ms / 1.4 ms per call on the host |
@@ -213,7 +214,9 @@ Host: `cargo build --manifest-path services/umshnod/Cargo.toml`, `cargo test`
 | sysd's switch and the init scripts on a unit | VERIFIED hardware | Unit A, M1 kit installed 2026-12-13 (rollback /root/rollback-dualmesh-9c02cc90): `mesh_engine.switch` to UMSHNO done in 1.6 s (meshcored stopped, umshnod `online` holding the lease, `tx_submitted` 0), back to MeshCore in 1.6 s (umshnod quiesced, counters saved, meshcored `online` holding the lease). Driven from the command line |
 | UMSH Public channel, K230 to T-Deck and back | VERIFIED hardware (owner-reported) | the owner, 2026-12-13, Unit A on the M1 build (9c02cc90) and a T-Deck on UMSHNO; not recorded by a log in this repository |
 | RIFT's MESH PROTOCOL on the unit, by touch | owner-reported in use | the same session switched to UMSHNO for the exchange |
-| Direct messages and acknowledgments, named channels, counter persistence on RF; the audit corrections on a unit | UNRESOLVED | "RF qualification" below |
+| The corrected build on a unit, receive only: the switch both ways (about 1 s); Public and EMERGENCY in slots 0 and 1 of a `channel-slots.v1` written on the first start; a channel joined after a restart (UMSHNO chat id 64) in slot 2, kept across another restart; leaving it after a start (C-1); radio switched off: `degraded`, quiesce 0.05 s with the counters saved, `online` again when it is on; `tx_submitted` 0 throughout; MeshCore back `online` | VERIFIED hardware | Unit A 2026-12-13, kit 6ed16047 (rollback `/root/rollback-dualmesh-6ed16047`, before it d31699e8 and 9c02cc90) |
+| The real airtime in the MAC's timing (F-4), a frame owed while the radio is off (F-2) on air | not exercised on the unit | no transmissions were made; host evidence above |
+| Direct messages and acknowledgments, named channels, counter persistence on RF | UNRESOLVED | "RF qualification" below |
 
 ## Limitations (M1)
 
@@ -270,8 +273,9 @@ sleep 5; doors call meshcored mesh.status | grep '"state"'  # online
 ## Pre-merge audit (2026-12-13)
 
 An independent audit of K230 #225 at 15fffcf6 and UMSHNO #29 at c3ee34a8
-(report kept outside the repository). Corrected on the branch at d31699e8;
-the UMSHNO pin is unchanged.
+(report kept outside the repository). Corrected on the branch at d31699e8,
+and C-1, found on Unit A while checking those corrections, at 6ed16047; the
+UMSHNO pin is unchanged.
 
 | Finding | Correction | Regression evidence |
 |---|---|---|
@@ -284,6 +288,7 @@ the UMSHNO pin is unchanged.
 | F-7 (Low) S65meshcored stood aside for UMSHNO even with umshnod absent | stands aside only for an installed umshnod; sysd puts the choice back and reports MeshCore | initscript_test, sysd_mesh_test |
 | F-8 (Low) a job killed mid-switch was reported as "the previous engine is back", `restored: true` | only the job's own stop/start failures say so; otherwise "not known", `restored: false` | sysd_mesh_test (job killed at UMSHNO's start) |
 | F-13 frames fed to UMSHNO without the lease | dropped and counted (`rx_not_owned`) | harness |
+| C-1 (found on Unit A during the closeout) a leave in the first seconds after a start did nothing, yet `mesh.channel_remove` answered `removed: true`; the channel and its slot stayed across restarts | the channel is checked gone after the leave; otherwise busy (code 5), nothing changed | harness (a remove straight after a restart: busy or really done, never claimed, stays done); Unit A (busy once, then removed, slot freed, gone after a restart) |
 
 Recorded for later, with the reason:
 
@@ -298,9 +303,9 @@ Recorded for later, with the reason:
 ## RF qualification (owner, on air)
 
 Needs the owner's go-ahead for transmissions, Unit A with the corrected build
-(the shell, sysd, S65meshcored, umshnod and S66umshnod at d31699e8,
-installed with every replaced file kept in
-`/root/rollback-dualmesh-d31699e8`), a T-Deck on UMSHNO, both on `MeshCore EU/UK (narrow)`, antennas fitted, 2 dBm on the K230, a few
+(the shell, sysd, S65meshcored, umshnod and S66umshnod at 6ed16047,
+installed 2026-12-13 with every replaced file kept in
+`/root/rollback-dualmesh-6ed16047`), a T-Deck on UMSHNO, both on `MeshCore EU/UK (narrow)`, antennas fitted, 2 dBm on the K230, a few
 metres apart, and a root shell on the K230 (steps 4-5). Record each step's
 result and the time.
 

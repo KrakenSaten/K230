@@ -251,14 +251,17 @@ UMSH frames.
 | sysd's switch on a unit: MeshCore to UMSHNO and back, one engine holding the radio at a time, counters saved | VERIFIED hardware | Unit A 2026-12-13: 1.6 s each way, from the command line |
 | UMSH Public channel between the K230 and a T-Deck on UMSHNO, both ways | VERIFIED hardware (owner-reported) | the owner, 2026-12-13, Unit A on the M1 build 9c02cc90; not logged in this repository |
 | The pre-merge audit's findings F-1 to F-8 and F-13 corrected | VERIFIED host | d31699e8: harness 87 checks, sysd_mesh_test 39, initscript_test, rift_model_test, rift_app_test (master's 2 failures only) and its `umsh` session against the real umshnod; docs/services/UMSHNOD.md, "Pre-merge audit" |
-| Direct messages and acknowledgments, named channels and counter persistence on RF; the corrected build on a unit | **UNRESOLVED** | docs/services/UMSHNOD.md, "RF qualification" |
+| The corrected build on Unit A, receive only: switch both ways, channel slots across restarts, leave after a start, radio off and back, nothing transmitted | VERIFIED hardware | 6ed16047, 2026-12-13 (docs/services/UMSHNOD.md, "Evidence") |
+| Direct messages and acknowledgments, named channels and counter persistence on RF | **UNRESOLVED** | docs/services/UMSHNOD.md, "RF qualification" |
 
 ## Pre-merge audit (2026-12-13)
 
 An independent audit of the M1 PRs found two merge blockers - channels
 joined after a restart never reached RIFT (F-1), and a frame the radio could
 not take wedged UMSHNO's MAC so the switch away was refused (F-2) - and
-smaller defects (F-3 to F-8, F-13). All are corrected without changing this
+smaller defects (F-3 to F-8, F-13); checking the corrections on Unit A found
+one more (C-1: a channel leave in the first seconds after a start did
+nothing but was reported done). All are corrected without changing this
 decision: the slot RIFT names a channel by is now umshnod's own persistent
 map onto UMSHNO's chat ids, a transmit the radio cannot take fails at once,
 and the MAC is told the modulation radiod applied. F-9 (transient BUSY on
