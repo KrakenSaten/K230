@@ -884,7 +884,8 @@ static void test_channels(World& w) {
 
   /* ---- the empty slot ------------------------------------------------
    *
-   * DEBT, and the reason services/meshcored overrides searchChannelsByHash.
+   * Formerly debt, and the reason services/meshcored overrides searchChannelsByHash;
+   * upstream MeshCore fixed it in the core (b7624204), and the guard stays.
    *
    * BaseChatMesh::searchChannelsByHash walks all MAX_GROUP_CHANNELS slots and
    * compares hash bytes (BaseChatMesh.cpp:367-376). A slot with no channel in
@@ -945,8 +946,11 @@ static void test_channels(World& w) {
           guarded.loop();
           w.clock.advance(25);
         }
-        check("DEBT an unguarded node accepts it on a channel it never joined",
-              unguarded.channel_messages == 1);
+        /* Fixed in the core by upstream MeshCore b7624204 (backported to the
+         * pinned RIFT tree): an empty slot is skipped, so even a subclass
+         * without the meshcored guard refuses the frame. */
+        check("FIXED an unguarded node also refuses it: an empty slot is not a channel",
+              unguarded.channel_messages == 0);
         check("the guard refuses it: an empty slot is not a channel",
               guarded.channel_messages == 0);
         check("and the guarded node still holds its real channel",
