@@ -162,7 +162,7 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
                                   "name devices; in the headers devices appear only by pseudonym."
                                 : " Network names are replaced by pseudonyms; access points keep their "
                                   "addresses; devices appear only by pseudonym.",
-                 /* R1.0 (ADR-016 amendment 5, proposed): what the record never holds */
+                 /* R1.0 (ADR-016 amendment 5, accepted 2026-12-01): what the record never holds */
                  !a->model->air ? "no names and no payload"
                  : a->run_full  ? "network names as the capture has them, devices only by pseudonym"
                                 : "no network name and devices only by pseudonym");

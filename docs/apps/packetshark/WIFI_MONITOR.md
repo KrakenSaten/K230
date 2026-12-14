@@ -1,6 +1,6 @@
-# PacketShark: Wi-Fi monitor capture on a USB adapter (proposal)
+# PacketShark: Wi-Fi monitor capture on a USB adapter (AIR)
 
-Status: **W1 implemented on pull request KrakenSaten/K230#198**; the rules it depends on,
+Status: **W1 implemented, merged by pull request KrakenSaten/K230#198 on 2026-12-01 and in Doors 0.6.0**; the rules it depends on,
 ADR-016 amendment 4, were **accepted** by the owner on 2026-12-01, and the
 Unit B gate (`docs/hardware/AIR_W1_GATE.md`) is run: 13 of 14 checks pass,
 G9 partly (G11, the unplug, passed on 2026-12-01 after a fix). Date: 2026-11-30, revised 2026-12-01.
