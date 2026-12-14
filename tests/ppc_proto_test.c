@@ -8,6 +8,10 @@
  * out of range are refused (BAD), unknown words are ignored (NONE); free
  * text loses its tabs and newlines; a full stats line and a row with the
  * longest fields stay within PPC_LINE_MAX; the capture-filter presets.
+ * PORT (protocol 11): every port line round-trips field for field, at its
+ * widest within PPC_LINE_MAX; addresses, bridge ids, lists and ranges are
+ * refused when damaged, at both ends; words after a port line's fields are
+ * ignored.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -546,7 +550,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 10 (R5 adds reopen; R1.0 brought the record line, AIR 8)", PPC_PROTO_VERSION == 10);
+    check("protocol 11 (PORT adds port and port.*; R5 brought reopen, R1.0 the record line, AIR 8)",
+          PPC_PROTO_VERSION == 11);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
@@ -765,6 +770,885 @@ static void test_evidence(void)
               ppc_evt_parse("ev.obs\t0\t1\t0\t1\t1\t2\t-\t-\t-\t0", &e) == PPC_EVT_BAD);
 }
 
+/* ---- PORT (protocol 11) --------------------------------------------------------------- */
+
+/* A text field at its longest: n - 1 characters of c. */
+static void fill(char *dst, size_t n, char c)
+{
+    memset(dst, c, n - 1);
+    dst[n - 1] = '\0';
+}
+
+/* An address field at its longest that an address field still takes: hex
+ * digits and colons up to its size. */
+static void fill6(char *dst, size_t n)
+{
+    size_t i;
+
+    for (i = 0; i + 1 < n; i++) {
+        dst[i] = i % 5 == 4 ? ':' : 'f';
+    }
+    dst[n - 1] = '\0';
+}
+
+/* The line with its field i (0: the word) replaced by v. */
+static const char *with_field(const char *line, int i, const char *v)
+{
+    static char out[2 * PPC_LINE_MAX];
+    const char *p = line;
+    size_t o = 0;
+    int k = 0;
+
+    for (;;) {
+        const char *q = p;
+
+        while (*q && *q != '\t' && *q != '\n') {
+            q++;
+        }
+        if (k == i) {
+            o += (size_t)snprintf(out + o, sizeof(out) - o, "%s%s", k ? "\t" : "", v);
+        } else {
+            o += (size_t)snprintf(out + o, sizeof(out) - o, "%s%.*s", k ? "\t" : "", (int)(q - p), p);
+        }
+        k++;
+        if (*q != '\t') {
+            break;
+        }
+        p = q + 1;
+    }
+    snprintf(out + o, sizeof(out) - o, "\n");
+    return out;
+}
+
+/* The line without its last field. */
+static const char *short_line(const char *line)
+{
+    static char out[PPC_LINE_MAX];
+    char *t;
+
+    snprintf(out, sizeof(out), "%s", line);
+    t = strrchr(out, '\t');
+    if (t) {
+        t[0] = '\n';
+        t[1] = '\0';
+    }
+    return out;
+}
+
+/* Words after a line's fields change nothing. */
+static int same_with_more_words(const char *line)
+{
+    char more[PPC_LINE_MAX];
+    struct ppc_evt a;
+    struct ppc_evt b;
+    size_t len = strlen(line);
+
+    if (len && line[len - 1] == '\n') {
+        len--;
+    }
+    if ((size_t)snprintf(more, sizeof(more), "%.*s\tlater\t42\n", (int)len, line) >= sizeof(more)) {
+        return 0;
+    }
+    return ppc_evt_parse(line, &a) != PPC_EVT_BAD && ppc_evt_parse(more, &b) == a.kind &&
+           memcmp(&a, &b, sizeof(a)) == 0;
+}
+
+struct damage {
+    int field;          /* 0 the word; -1: the line one field short */
+    const char *value;
+};
+
+/* Every damage of a good line is refused. */
+static int refused(const char *good, const struct damage *d, unsigned n)
+{
+    struct ppc_evt e;
+    unsigned i;
+    int ok = 1;
+
+    for (i = 0; i < n; i++) {
+        const char *bad = d[i].field < 0 ? short_line(good) : with_field(good, d[i].field, d[i].value);
+
+        if (ppc_evt_parse(bad, &e) != PPC_EVT_BAD) {
+            ok = 0;
+            printf("     accepted: %s", bad);
+        }
+    }
+    return ok;
+}
+
+static void port_nbr_sample(struct ppc_evt_port_nbr *x)
+{
+    memset(x, 0, sizeof(*x));
+    x->proto = PPC_L2C_LLDP;
+    x->nflags = PPC_PN_PRIMARY;
+    snprintf(x->mac, sizeof(x->mac), "00:00:5e:00:53:12");
+    x->seq = 31;
+    x->count = 4;
+    x->first_us = 1000;
+    x->last_us = 90001000;
+    x->ttl_s = 120;
+    x->chassis_sub = 4;
+    snprintf(x->chassis, sizeof(x->chassis), "00:00:5e:00:53:01");
+    x->port_sub = 5;
+    snprintf(x->port, sizeof(x->port), "Gi1/0/14");
+    snprintf(x->port_desc, sizeof(x->port_desc), "desk 3.14 east");
+    snprintf(x->name, sizeof(x->name), "sw-access-12.example.net");
+    snprintf(x->sys_desc, sizeof(x->sys_desc), "Example switch OS 1.0");
+    x->caps = PPC_CAP_BRIDGE | PPC_CAP_ROUTER;
+    x->caps_on = PPC_CAP_BRIDGE;
+    snprintf(x->mgmt, sizeof(x->mgmt), "192.0.2.2");
+    x->pvid = 20;
+    x->voice_vlan = 30;
+    x->voice_prio = 5;
+    x->voice_dscp = 46;
+    x->vlans_n = 2;
+    x->vlan_id[0] = 20;
+    snprintf(x->vlan_name[0], sizeof(x->vlan_name[0]), "DATA");
+    x->vlan_id[1] = 30;
+    snprintf(x->vlan_name[1], sizeof(x->vlan_name[1]), "VOICE: desks");
+    x->poe = PPC_POE_ADVERTISED | PPC_POE_PSE | PPC_POE_SUPPORTED | PPC_POE_ENABLED | PPC_POE_CLASS | PPC_POE_ALLOC;
+    x->poe_class = 4;
+    x->poe_alloc_dw = 255;
+    x->mau_type = 30;
+    x->macphy = 7;
+    x->max_frame = 1522;
+    x->med_class = 4;
+}
+
+static void test_port(void)
+{
+    char line[PPC_LINE_MAX];
+    char good[PPC_LINE_MAX];
+    struct ppc_cmd c;
+    struct ppc_evt e;
+    size_t widest[13];
+    size_t answer;
+    int k;
+    int ok;
+    unsigned i;
+
+    memset(widest, 0, sizeof(widest));
+
+    /* the command */
+    check("port: a request, formatted and by hand",
+          ppc_cmd_format_port(line, sizeof(line), 5) > 0 && strcmp(line, "port\t5") == 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_PORT && c.req == 5 && ppc_cmd_parse(" port 4294967295 \n", &c) == PPC_CMD_PORT &&
+              c.req == 4294967295u);
+    check("port: no request, two, or not a number is refused",
+          ppc_cmd_parse("port", &c) == PPC_CMD_BAD && ppc_cmd_parse("port 1 2", &c) == PPC_CMD_BAD &&
+              ppc_cmd_parse("port x", &c) == PPC_CMD_BAD && ppc_cmd_parse("port -1", &c) == PPC_CMD_BAD);
+
+    /* the totals */
+    {
+        struct ppc_port_totals t;
+        uint32_t *w = (uint32_t *)(void *)&t;
+
+        for (i = 0; i < PPC_PORT_FIELDS; i++) {
+            w[i] = 4294967295u - i;
+        }
+        t.joined = PPC_PJ_ALL | PPC_PJ_TRIED;
+        k = ppc_evt_format_port(line, sizeof(line), &t);
+        widest[0] = (size_t)k;
+        check("port: the widest totals line fits and comes back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_PORT &&
+                  memcmp(&e.u.port, &t, sizeof(t)) == 0);
+        for (i = 0; i < PPC_PORT_FIELDS; i++) {
+            w[i] = i + 1;
+        }
+        t.joined = PPC_PJ_STP | PPC_PJ_LLDP | PPC_PJ_TRIED;
+        ok = ppc_evt_format_port(line, sizeof(line), &t) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT &&
+             memcmp(&e.u.port, &t, sizeof(t)) == 0 && strncmp(line, "port\t133\t2\t3\t", 13) == 0;
+        check("port: every figure in its place, joined first", ok);
+        snprintf(good, sizeof(good), "%s", line);
+        {
+            static const struct damage d[] = { { 1, "64" }, { 1, "256" }, { 2, "4294967296" }, { 30, "x" }, { 5, "" },
+                                               { -1, NULL } };
+
+            check("port: damaged totals are refused (a group not among the six, a figure too large or not a "
+                  "number, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+        check("port: words after the totals are ignored", same_with_more_words(good));
+    }
+
+    /* port.id */
+    {
+        struct ppc_evt_port_id id;
+
+        memset(&id, 0, sizeof(id));
+        id.src = PPC_PS_CDP;
+        id.seq = 4294967295u;
+        id.last_us = 18446744073709551615ull;
+        id.ttl_s = 65535;
+        fill(id.name, sizeof(id.name), 'n');
+        fill(id.chassis, sizeof(id.chassis), 'c');
+        fill(id.port, sizeof(id.port), 'p');
+        fill(id.port_desc, sizeof(id.port_desc), 'd');
+        id.vlan = 65535;
+        id.voice_vlan = 65535;
+        id.poe = 0x7f;
+        id.poe_class = 255;
+        id.poe_alloc_dw = 65535;
+        id.nbrs = 255;
+        k = ppc_evt_format_port_id(line, sizeof(line), &id);
+        widest[1] = (size_t)k;
+        check("port.id: the widest line fits and comes back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_PORT_ID &&
+                  memcmp(&e.u.port_id, &id, sizeof(id)) == 0);
+        memset(&id, 0, sizeof(id));
+        check("port.id: nothing heard yet is src 0 and dashes, and comes back empty",
+              ppc_evt_format_port_id(line, sizeof(line), &id) > 0 &&
+                  strcmp(line, "port.id\t0\t0\t0\t0\t-\t-\t-\t-\t0\t0\t0\t0\t0\t0\n") == 0 &&
+                  ppc_evt_parse(line, &e) == PPC_EVT_PORT_ID && memcmp(&e.u.port_id, &id, sizeof(id)) == 0);
+        id.src = PPC_PS_LLDP;
+        snprintf(id.name, sizeof(id.name), "sw-access-12\texample\n");
+        snprintf(id.port, sizeof(id.port), "Gi1/0/14");
+        snprintf(id.port_desc, sizeof(id.port_desc), "desk \xc3\xa9 3.14");
+        id.vlan = 20;
+        id.voice_vlan = 30;
+        id.poe = PPC_POE_ADVERTISED | PPC_POE_CLASS | PPC_POE_ALLOC;
+        id.poe_class = 4;
+        id.poe_alloc_dw = 255;
+        id.nbrs = 2;
+        k = ppc_evt_format_port_id(line, sizeof(line), &id);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.id: a tab, a newline or a byte that is not ASCII in a frame's text becomes a dot",
+              k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_ID &&
+                  strcmp(e.u.port_id.name, "sw-access-12.example.") == 0 &&
+                  strcmp(e.u.port_id.port_desc, "desk .. 3.14") == 0 && strcmp(e.u.port_id.port, "Gi1/0/14") == 0 &&
+                  e.u.port_id.vlan == 20 && e.u.port_id.voice_vlan == 30 && e.u.port_id.poe_alloc_dw == 255);
+        id.src = 3;
+        ok = ppc_evt_format_port_id(line, sizeof(line), &id) < 0;
+        id.src = PPC_PS_LLDP;
+        id.poe = 0x80;
+        check("port.id: a source other than none, LLDP or CDP, or power flags not defined, is not put on a line",
+              ok && ppc_evt_format_port_id(line, sizeof(line), &id) < 0);
+        {
+            char longtext[PPC_L2C_NAME + 1];
+            struct damage d[] = { { 1, "3" }, { 4, "65536" }, { 9, "-1" }, { 11, "128" }, { 14, "256" },
+                                         { 5, NULL }, { -1, NULL } };
+
+            fill(longtext, sizeof(longtext), 'x');
+            d[5].value = longtext;
+            check("port.id: damaged lines are refused (a source past CDP, figures too wide, a name longer than its "
+                  "field, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+        check("port.id: words after its fields are ignored", same_with_more_words(good));
+    }
+
+    /* port.begin and port.end */
+    {
+        struct ppc_evt_port_head h;
+
+        memset(&h, 0, sizeof(h));
+        h.req = 4294967295u;
+        h.now_us = 18446744073709551615ull;
+        h.listen_ms = 18446744073709551615ull;
+        h.joined = PPC_PJ_ALL | PPC_PJ_TRIED;
+        h.cfilter = PPC_CFILTER_NOSELF;
+        h.wired = 1;
+        k = ppc_evt_format_port_begin(line, sizeof(line), &h);
+        widest[2] = (size_t)k;
+        check("port.begin: the widest line fits and comes back field for field, the filter by its id",
+              k > 0 && strstr(line, "\t191\tnoself\t1\n") && ppc_evt_parse(line, &e) == PPC_EVT_PORT_BEGIN &&
+                  memcmp(&e.u.port_head, &h, sizeof(h)) == 0);
+        snprintf(good, sizeof(good), "%s", line);
+        h.joined = 0x40;
+        ok = ppc_evt_format_port_begin(line, sizeof(line), &h) < 0;
+        h.joined = 0;
+        h.cfilter = PPC_CFILTER_COUNT;
+        ok = ok && ppc_evt_format_port_begin(line, sizeof(line), &h) < 0;
+        h.cfilter = 0;
+        h.wired = 2;
+        check("port.begin: a group not among the six, an unknown filter or wired not 0|1 is not put on a line",
+              ok && ppc_evt_format_port_begin(line, sizeof(line), &h) < 0);
+        {
+            static const struct damage d[] = { { 4, "64" }, { 4, "256" }, { 5, "everything" }, { 6, "2" },
+                                               { 2, "-" }, { -1, NULL } };
+
+            check("port.begin: damaged lines are refused", refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+        check("port.begin: words after its fields are ignored", same_with_more_words(good));
+        k = ppc_evt_format_port_end(line, sizeof(line), 4294967295u);
+        widest[12] = (size_t)k;
+        check("port.end round-trips; without its request or with a word for it, it is refused",
+              k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_END && e.u.port_head.req == 4294967295u &&
+                  ppc_evt_parse("port.end", &e) == PPC_EVT_BAD && ppc_evt_parse("port.end\tx", &e) == PPC_EVT_BAD &&
+                  same_with_more_words(line));
+    }
+
+    /* port.nbr */
+    {
+        struct ppc_evt_port_nbr x;
+
+        memset(&x, 0, sizeof(x));
+        x.proto = PPC_L2C_CDP;
+        x.nflags = PPC_PN_PRIMARY | PPC_PN_SHUTDOWN | PPC_PN_EXPIRED | PPC_PN_CHANGED;
+        snprintf(x.mac, sizeof(x.mac), "ff:ff:ff:ff:ff:ff");
+        x.seq = 4294967295u;
+        x.count = 4294967295u;
+        x.first_us = 18446744073709551615ull;
+        x.last_us = 18446744073709551615ull;
+        x.ttl_s = 65535;
+        x.chassis_sub = 255;
+        fill(x.chassis, sizeof(x.chassis), 'c');
+        x.port_sub = 255;
+        fill(x.port, sizeof(x.port), 'p');
+        fill(x.port_desc, sizeof(x.port_desc), 'd');
+        fill(x.name, sizeof(x.name), 'n');
+        fill(x.sys_desc, sizeof(x.sys_desc), 's');
+        fill(x.platform, sizeof(x.platform), 'P');
+        x.caps = 65535;
+        x.caps_on = 65535;
+        fill6(x.mgmt, sizeof(x.mgmt));
+        x.pvid = 65535;
+        x.voice_vlan = 65535;
+        x.voice_prio = 255;
+        x.voice_dscp = 255;
+        x.vlans_n = PPC_L2C_VLANS;
+        for (i = 0; i < PPC_L2C_VLANS; i++) {
+            x.vlan_id[i] = 65535;
+            fill(x.vlan_name[i], sizeof(x.vlan_name[i]), (char)('v' + i));
+        }
+        x.poe = 0x7f;
+        x.poe_class = 255;
+        x.poe_req_dw = 65535;
+        x.poe_alloc_dw = 65535;
+        x.mau_type = 65535;
+        x.macphy = 7;
+        x.duplex = 2;
+        x.max_frame = 65535;
+        x.med_class = 4;
+        fill(x.vtp, sizeof(x.vtp), 't');
+        k = ppc_evt_format_port_nbr(line, sizeof(line), &x);
+        widest[3] = (size_t)k;
+        printf("     port.nbr at its widest: %d bytes\n", k);
+        check("port.nbr: the widest line fits and comes back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_PORT_NBR &&
+                  memcmp(&e.u.port_nbr, &x, sizeof(x)) == 0);
+
+        port_nbr_sample(&x);
+        k = ppc_evt_format_port_nbr(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.nbr: an LLDP neighbour round-trips, its VLAN names as id:name joined by commas (a colon in a "
+              "name kept)",
+              k > 0 && strstr(line, "\t20:DATA,30:VOICE: desks\t") && ppc_evt_parse(line, &e) == PPC_EVT_PORT_NBR &&
+                  memcmp(&e.u.port_nbr, &x, sizeof(x)) == 0);
+        check("port.nbr: words after its fields are ignored", same_with_more_words(good));
+        snprintf(x.vlan_name[1], sizeof(x.vlan_name[1]), "voice,data\tx");
+        x.mgmt[0] = '\0';
+        x.vlans_n = 2;
+        check("port.nbr: a comma or a tab in a VLAN name becomes a dot; no management address is a dash",
+              ppc_evt_format_port_nbr(line, sizeof(line), &x) > 0 && strstr(line, "\t20:DATA,30:voice.data.x\t") &&
+                  ppc_evt_parse(line, &e) == PPC_EVT_PORT_NBR && e.u.port_nbr.vlans_n == 2 &&
+                  strcmp(e.u.port_nbr.vlan_name[1], "voice.data.x") == 0 && e.u.port_nbr.mgmt[0] == '\0');
+        memset(&x, 0, sizeof(x));
+        x.proto = PPC_L2C_CDP;
+        snprintf(x.mac, sizeof(x.mac), "00:00:5e:00:53:12");
+        snprintf(x.name, sizeof(x.name), "sw-access-12");
+        snprintf(x.mgmt, sizeof(x.mgmt), "2001:db8::2");
+        x.pvid = 20;
+        x.voice_vlan = 30;
+        x.duplex = 2;
+        check("port.nbr: a CDP neighbour with no VLAN names and empty texts comes back the same",
+              ppc_evt_format_port_nbr(line, sizeof(line), &x) > 0 && strstr(line, "\t-\t0\t0\t0\t0\t0\t0\t2\t0\t0\t-\n") &&
+                  ppc_evt_parse(line, &e) == PPC_EVT_PORT_NBR && memcmp(&e.u.port_nbr, &x, sizeof(x)) == 0);
+        snprintf(x.mgmt, sizeof(x.mgmt), "02:00:5e:00:53:01");
+        check("port.nbr: a management address may be a MAC",
+              ppc_evt_format_port_nbr(line, sizeof(line), &x) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_NBR &&
+                  strcmp(e.u.port_nbr.mgmt, "02:00:5e:00:53:01") == 0);
+        {
+            struct ppc_evt_port_nbr y = x;
+
+            ok = 1;
+            y.proto = 0;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.proto = PPC_L2C_STP;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.mac[0] = '\0';
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            snprintf(y.mac, sizeof(y.mac), "02:00:5E:00:53:01");
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            snprintf(y.mgmt, sizeof(y.mgmt), "sw-access-12");
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.vlans_n = PPC_L2C_VLANS + 1;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.nflags = 0x10;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.poe = 0x80;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.duplex = 3;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.med_class = 5;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.macphy = 8;
+            ok = ok && ppc_evt_format_port_nbr(line, sizeof(line), &y) < 0;
+            check("port.nbr: a protocol other than LLDP or CDP, no MAC, a MAC or management address that is not "
+                  "one, too many VLAN names, flags, duplex, class or MAC/PHY out of range are not put on a line",
+                  ok);
+        }
+        {
+            char longtext[PPC_L2C_DESC + 1];
+            struct damage d[] = {
+                { 1, "3" },         { 1, "0" },         { 2, "16" },        { 3, "-" },
+                { 3, "02:00:5E:00:53:12" }, { 3, "not-a-mac" }, { 4, "-1" }, { 8, "65536" },
+                { 9, "256" },       { 19, "sw access" }, { 19, "2001:db8::g" }, { 24, "20" },
+                { 24, "20:a,,30:b" }, { 24, "1:a,2:b,3:c,4:d,5:e" }, { 24, "65536:x" }, { 24, "x:y" },
+                { 24, "" },         { 25, "128" },      { 30, "8" },        { 31, "3" },
+                { 33, "5" },        { 13, NULL },       { -1, NULL },
+            };
+
+            fill(longtext, sizeof(longtext), 'x');
+            d[21].value = longtext;
+            check("port.nbr: damaged lines are refused (protocol, flags, MAC, figures, management address, VLAN list, "
+                  "power, MAC/PHY, duplex, class, a description longer than its field, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.stp */
+    {
+        struct ppc_evt_port_stp x;
+        uint8_t id[8] = { 0x80, 0x00, 0x00, 0x00, 0x5e, 0x00, 0x53, 0x01 };
+        char bt[PPC_BRIDGE_TEXT];
+
+        check("a bridge id as text: priority in hex, a dot, the MAC",
+              strcmp(ppc_bridge_text(id, bt, sizeof(bt)), "8000.00:00:5e:00:53:01") == 0 && strlen(bt) == 22);
+        memset(&x, 0, sizeof(x));
+        snprintf(x.bridge, sizeof(x.bridge), "ffff.ff:ff:ff:ff:ff:ff");
+        snprintf(x.root, sizeof(x.root), "ffff.ff:ff:ff:ff:ff:ff");
+        snprintf(x.mac, sizeof(x.mac), "ff:ff:ff:ff:ff:ff");
+        x.root_cost = 4294967295u;
+        x.port_id = 65535;
+        x.version = 255;
+        x.bflags = 255;
+        x.pvst = 1;
+        x.pvst_vlan = 65535;
+        x.hello_ms = 65535;
+        x.max_age_ms = 65535;
+        x.fwd_delay_ms = 65535;
+        x.count = 4294967295u;
+        x.tc = 4294967295u;
+        x.seq = 4294967295u;
+        x.first_us = 18446744073709551615ull;
+        x.last_us = 18446744073709551615ull;
+        fill(x.mst_name, sizeof(x.mst_name), 'm');
+        x.mst_rev = 65535;
+        k = ppc_evt_format_port_stp(line, sizeof(line), &x);
+        widest[4] = (size_t)k;
+        check("port.stp: the widest line fits and comes back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_PORT_STP &&
+                  memcmp(&e.u.port_stp, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        ppc_bridge_text((const uint8_t[8]){ 0x80, 0x14, 0x00, 0x00, 0x5e, 0x00, 0x53, 0x12 }, x.bridge, sizeof(x.bridge));
+        ppc_bridge_text(id, x.root, sizeof(x.root));
+        snprintf(x.mac, sizeof(x.mac), "00:00:5e:00:53:12");
+        x.root_cost = 20000;
+        x.port_id = 0x800e;
+        x.version = 2;
+        x.bflags = PPC_STP_FLAG_TC | PPC_STP_FLAG_FORWARDING | PPC_STP_FLAG_LEARNING | 0x0c;
+        x.hello_ms = 2000;
+        x.max_age_ms = 20000;
+        x.fwd_delay_ms = 15000;
+        x.count = 45;
+        x.tc = 3;
+        x.seq = 812;
+        x.first_us = 2000000;
+        x.last_us = 90000000;
+        k = ppc_evt_format_port_stp(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.stp: an RSTP bridge round-trips, no MSTP name as a dash",
+              k > 0 && strncmp(line, "port.stp\t8014.00:00:5e:00:53:12\t8000.00:00:5e:00:53:01\t", 55) == 0 &&
+                  strstr(line, "\t-\t0\n") && ppc_evt_parse(line, &e) == PPC_EVT_PORT_STP &&
+                  memcmp(&e.u.port_stp, &x, sizeof(x)) == 0 && same_with_more_words(good));
+        {
+            struct ppc_evt_port_stp y = x;
+
+            y.bridge[0] = '\0';
+            ok = ppc_evt_format_port_stp(line, sizeof(line), &y) < 0;
+            y = x;
+            snprintf(y.root, sizeof(y.root), "8000.00:00:5e:00:53");
+            ok = ok && ppc_evt_format_port_stp(line, sizeof(line), &y) < 0;
+            y = x;
+            y.pvst = 2;
+            ok = ok && ppc_evt_format_port_stp(line, sizeof(line), &y) < 0;
+            y = x;
+            y.root[0] = '\0';
+            ok = ok && ppc_evt_format_port_stp(line, sizeof(line), &y) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_STP &&
+                 e.u.port_stp.root[0] == '\0';
+            check("port.stp: no sender, a bridge id that is not one or PVST+ not 0|1 is not put on a line; no root "
+                  "travels as a dash",
+                  ok);
+        }
+        {
+            char longtext[PPC_L2C_MST + 1];
+            struct damage d[] = {
+                { 1, "-" }, { 1, "8000.00:00:5e:00:53" }, { 1, "8000-00:00:5e:00:53:12" }, { 1, "80000.00:00:5e:00:53:1" },
+                { 1, "8000.00:00:5E:00:53:12" }, { 2, "root" }, { 3, "zz" }, { 5, "65536" }, { 8, "2" },
+                { 18, NULL }, { -1, NULL },
+            };
+
+            fill(longtext, sizeof(longtext), 'm');
+            d[9].value = longtext;
+            check("port.stp: damaged lines are refused (bridge ids, MAC, figures, PVST+, a name longer than its "
+                  "field, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.dot1x */
+    {
+        struct ppc_evt_port_dot1x x;
+
+        memset(&x, 0, sizeof(x));
+        x.frames = x.starts = x.logoffs = x.keys = x.requests = 4294967295u;
+        x.id_requests = x.responses = x.successes = x.failures = x.own = 4294967295u;
+        x.methods_n = PPC_PORT_EAP_METHODS;
+        for (i = 0; i < PPC_PORT_EAP_METHODS; i++) {
+            x.method[i] = 255;
+        }
+        snprintf(x.auth_mac, sizeof(x.auth_mac), "ff:ff:ff:ff:ff:ff");
+        x.seq = 4294967295u;
+        x.first_us = 18446744073709551615ull;
+        x.last_us = 18446744073709551615ull;
+        k = ppc_evt_format_port_dot1x(line, sizeof(line), &x);
+        widest[5] = (size_t)k;
+        check("port.dot1x: the widest line fits and comes back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_PORT_DOT1X &&
+                  memcmp(&e.u.port_dot1x, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        x.frames = 6;
+        x.requests = 3;
+        x.id_requests = 3;
+        x.methods_n = 2;
+        x.method[0] = 1;
+        x.method[1] = 25;
+        snprintf(x.auth_mac, sizeof(x.auth_mac), "00:00:5e:00:53:12");
+        x.seq = 77;
+        x.first_us = 5000000;
+        x.last_us = 65000000;
+        k = ppc_evt_format_port_dot1x(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.dot1x: the methods as decimal types joined by commas",
+              k > 0 && strstr(line, "\t1,25\t00:00:5e:00:53:12\t") && ppc_evt_parse(line, &e) == PPC_EVT_PORT_DOT1X &&
+                  memcmp(&e.u.port_dot1x, &x, sizeof(x)) == 0 && same_with_more_words(good));
+        x.methods_n = 0;
+        memset(x.method, 0, sizeof(x.method));
+        memset(x.auth_mac, 0, sizeof(x.auth_mac));
+        check("port.dot1x: no method and no authenticator are dashes",
+              ppc_evt_format_port_dot1x(line, sizeof(line), &x) > 0 && strstr(line, "\t-\t-\t77\t") &&
+                  ppc_evt_parse(line, &e) == PPC_EVT_PORT_DOT1X && memcmp(&e.u.port_dot1x, &x, sizeof(x)) == 0);
+        x.methods_n = PPC_PORT_EAP_METHODS + 1;
+        ok = ppc_evt_format_port_dot1x(line, sizeof(line), &x) < 0;
+        x.methods_n = 0;
+        snprintf(x.auth_mac, sizeof(x.auth_mac), "aa-bb-cc");
+        check("port.dot1x: too many methods or an authenticator that is not a MAC is not put on a line",
+              ok && ppc_evt_format_port_dot1x(line, sizeof(line), &x) < 0);
+        {
+            static const struct damage d[] = { { 11, "1,256" }, { 11, "1,4,13,25,43" }, { 11, "1,,4" }, { 11, "" },
+                                               { 11, "x" }, { 12, "aa-bb" }, { 1, "x" }, { 15, "-1" }, { -1, NULL } };
+
+            check("port.dot1x: damaged lines are refused (methods, the authenticator, figures, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.vlan */
+    {
+        struct ppc_evt_port_vlan x;
+
+        memset(&x, 0, sizeof(x));
+        x.vid = 65535;
+        x.prios = 255;
+        x.advertised = 0x0f;
+        x.frames = 4294967295u;
+        x.seq = 4294967295u;
+        x.last_us = 18446744073709551615ull;
+        k = ppc_evt_format_port_vlan(line, sizeof(line), &x);
+        widest[6] = (size_t)k;
+        check("port.vlan: the widest line fits and comes back field for field",
+              k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_VLAN && memcmp(&e.u.port_vlan, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        x.vid = 30;
+        x.prios = 1u << 5;
+        x.advertised = 1u << 3;
+        x.frames = 12;
+        x.seq = 40;
+        x.last_us = 7000000;
+        k = ppc_evt_format_port_vlan(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        x.advertised = 0x10;
+        check("port.vlan: round trip; an advertisement bit past the four is not put on a line",
+              k > 0 && strcmp(good, "port.vlan\t30\t32\t8\t12\t40\t7000000\n") == 0 &&
+                  ppc_evt_format_port_vlan(line, sizeof(line), &x) < 0 && same_with_more_words(good));
+        {
+            static const struct damage d[] = { { 1, "65536" }, { 2, "256" }, { 3, "16" }, { 6, "x" }, { -1, NULL } };
+
+            check("port.vlan: damaged lines are refused", refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.rtr */
+    {
+        struct ppc_evt_port_rtr x;
+
+        memset(&x, 0, sizeof(x));
+        fill6(x.ip, sizeof(x.ip));
+        snprintf(x.mac, sizeof(x.mac), "ff:ff:ff:ff:ff:ff");
+        x.raflags = 255;
+        x.rflags = PPC_PR_ZERO | PPC_PR_CONFLICT;
+        x.hop_limit = 255;
+        x.lifetime_s = 65535;
+        x.mtu = 4294967295u;
+        x.prefixes_n = 255;
+        x.dns_n = 255;
+        fill6(x.dns, sizeof(x.dns));
+        x.count = 4294967295u;
+        x.seq = 4294967295u;
+        x.first_us = 18446744073709551615ull;
+        x.last_us = 18446744073709551615ull;
+        k = ppc_evt_format_port_rtr(line, sizeof(line), &x);
+        widest[7] = (size_t)k;
+        check("port.rtr: the widest line fits and comes back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_PORT_RTR &&
+                  memcmp(&e.u.port_rtr, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        snprintf(x.ip, sizeof(x.ip), "fe80::1");
+        snprintf(x.mac, sizeof(x.mac), "00:00:5e:00:53:01");
+        x.raflags = 0x40;
+        x.hop_limit = 64;
+        x.lifetime_s = 1800;
+        x.mtu = 1500;
+        x.prefixes_n = 1;
+        x.dns_n = 1;
+        snprintf(x.dns, sizeof(x.dns), "2001:db8:1::53");
+        x.count = 9;
+        x.seq = 120;
+        x.first_us = 3000000;
+        x.last_us = 93000000;
+        k = ppc_evt_format_port_rtr(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.rtr: a router round-trips",
+              k > 0 && strncmp(line, "port.rtr\tfe80::1\t00:00:5e:00:53:01\t64\t0\t64\t1800\t1500\t", 50) == 0 &&
+                  ppc_evt_parse(line, &e) == PPC_EVT_PORT_RTR && memcmp(&e.u.port_rtr, &x, sizeof(x)) == 0 &&
+                  same_with_more_words(good));
+        {
+            struct ppc_evt_port_rtr y = x;
+
+            y.ip[0] = '\0';
+            ok = ppc_evt_format_port_rtr(line, sizeof(line), &y) < 0;
+            y = x;
+            snprintf(y.ip, sizeof(y.ip), "192.0.2.1");
+            ok = ok && ppc_evt_format_port_rtr(line, sizeof(line), &y) < 0;
+            y = x;
+            snprintf(y.dns, sizeof(y.dns), "dns.example.net");
+            ok = ok && ppc_evt_format_port_rtr(line, sizeof(line), &y) < 0;
+            y = x;
+            y.rflags = 4;
+            ok = ok && ppc_evt_format_port_rtr(line, sizeof(line), &y) < 0;
+            check("port.rtr: no address, an IPv4 address, a name for a DNS server or router flags past the two are "
+                  "not put on a line",
+                  ok);
+        }
+        {
+            static const struct damage d[] = { { 1, "-" },  { 1, "192.0.2.1" }, { 1, "fe80::1%eth0" }, { 1, "FE80::1" },
+                                               { 2, "x" },  { 4, "4" },         { 6, "65536" },        { 10, "dns" },
+                                               { -1, NULL } };
+
+            check("port.rtr: damaged lines are refused (addresses, flags, figures, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.pfx */
+    {
+        struct ppc_evt_port_pfx x;
+
+        memset(&x, 0, sizeof(x));
+        fill6(x.prefix, sizeof(x.prefix));
+        x.len = 128;
+        x.pflags = 255;
+        x.valid_s = 4294967295u;
+        x.preferred_s = 4294967295u;
+        fill6(x.router, sizeof(x.router));
+        x.routers = 255;
+        x.seq = 4294967295u;
+        x.last_us = 18446744073709551615ull;
+        k = ppc_evt_format_port_pfx(line, sizeof(line), &x);
+        widest[8] = (size_t)k;
+        check("port.pfx: the widest line fits and comes back field for field",
+              k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_PFX && memcmp(&e.u.port_pfx, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        snprintf(x.prefix, sizeof(x.prefix), "2001:db8:1::");
+        x.len = 64;
+        x.pflags = 0xc0;
+        x.valid_s = 86400;
+        x.preferred_s = 14400;
+        snprintf(x.router, sizeof(x.router), "fe80::1");
+        x.routers = 1;
+        x.seq = 120;
+        x.last_us = 93000000;
+        k = ppc_evt_format_port_pfx(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        x.len = 129;
+        check("port.pfx: a prefix round-trips; a length past 128 is not put on a line",
+              k > 0 && strcmp(good, "port.pfx\t2001:db8:1::\t64\t192\t86400\t14400\tfe80::1\t1\t120\t93000000\n") == 0 &&
+                  ppc_evt_parse(good, &e) == PPC_EVT_PORT_PFX && e.u.port_pfx.len == 64 &&
+                  ppc_evt_format_port_pfx(line, sizeof(line), &x) < 0 && same_with_more_words(good));
+        {
+            static const struct damage d[] = { { 1, "-" }, { 1, "2001:db8:1::/64" }, { 2, "129" }, { 6, "router" },
+                                               { -1, NULL } };
+
+            check("port.pfx: damaged lines are refused", refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.d6 */
+    {
+        struct ppc_evt_port_d6 x;
+
+        memset(&x, 0, sizeof(x));
+        x.duid_type = 65535;
+        x.duid_len = 255;
+        fill6(x.ip, sizeof(x.ip));
+        snprintf(x.mac, sizeof(x.mac), "ff:ff:ff:ff:ff:ff");
+        x.advertises = 4294967295u;
+        x.replies = 4294967295u;
+        fill6(x.dns, sizeof(x.dns));
+        x.seq = 4294967295u;
+        x.first_us = 18446744073709551615ull;
+        k = ppc_evt_format_port_d6(line, sizeof(line), &x);
+        widest[9] = (size_t)k;
+        check("port.d6: the widest line fits and comes back field for field",
+              k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_D6 && memcmp(&e.u.port_d6, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        x.duid_type = 1;
+        x.duid_len = 14;
+        snprintf(x.ip, sizeof(x.ip), "fe80::53");
+        snprintf(x.mac, sizeof(x.mac), "00:00:5e:00:53:35");
+        x.advertises = 2;
+        x.replies = 2;
+        snprintf(x.dns, sizeof(x.dns), "2001:db8:1::53");
+        x.seq = 88;
+        x.first_us = 4000000;
+        k = ppc_evt_format_port_d6(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.d6: a server round-trips by its DUID's type and length only",
+              k > 0 && strncmp(line, "port.d6\t1\t14\tfe80::53\t", 22) == 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_D6 &&
+                  memcmp(&e.u.port_d6, &x, sizeof(x)) == 0 && same_with_more_words(good));
+        {
+            static const struct damage d[] = { { 1, "65536" }, { 2, "256" }, { 3, "192.0.2.53" }, { 4, "zz" },
+                                               { 7, "x" }, { -1, NULL } };
+
+            check("port.d6: damaged lines are refused", refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* port.evt */
+    {
+        struct ppc_evt_port_event x;
+        char kind[8];
+
+        memset(&x, 0, sizeof(x));
+        x.kind = PPC_PK_COUNT - 1;
+        x.sev = PPC_NS_WARN;
+        x.count = 4294967295u;
+        x.seq = 4294967295u;
+        x.seq2 = 4294967295u;
+        x.first_us = 18446744073709551615ull;
+        x.last_us = 18446744073709551615ull;
+        fill(x.a, sizeof(x.a), 'a');
+        fill(x.b, sizeof(x.b), 'b');
+        snprintf(x.mac, sizeof(x.mac), "ff:ff:ff:ff:ff:ff");
+        snprintf(x.mac2, sizeof(x.mac2), "ff:ff:ff:ff:ff:fe");
+        x.v1 = 4294967295u;
+        x.v2 = 4294967295u;
+        k = ppc_evt_format_port_evt(line, sizeof(line), &x);
+        widest[10] = (size_t)k;
+        check("port.evt: the widest line fits and comes back field for field",
+              k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_EVT && memcmp(&e.u.port_evt, &x, sizeof(x)) == 0);
+        memset(&x, 0, sizeof(x));
+        x.kind = PPC_PK_NBR_CHANGED;
+        x.sev = PPC_NS_NOTE;
+        x.count = 1;
+        x.seq = 300;
+        x.seq2 = 31;
+        x.first_us = 61000000;
+        x.last_us = 61000000;
+        snprintf(x.a, sizeof(x.a), "Gi1/0/15");
+        snprintf(x.b, sizeof(x.b), "Gi1/0/14");
+        snprintf(x.mac, sizeof(x.mac), "00:00:5e:00:53:12");
+        k = ppc_evt_format_port_evt(line, sizeof(line), &x);
+        snprintf(good, sizeof(good), "%s", line);
+        check("port.evt: a neighbour that changed port round-trips, its ports as text, no second MAC a dash",
+              k > 0 && strcmp(good, "port.evt\t10\t0\t1\t300\t31\t61000000\t61000000\tGi1/0/15\tGi1/0/14\t"
+                                    "00:00:5e:00:53:12\t-\t0\t0\n") == 0 &&
+                  ppc_evt_parse(good, &e) == PPC_EVT_PORT_EVT && memcmp(&e.u.port_evt, &x, sizeof(x)) == 0 &&
+                  same_with_more_words(good));
+        snprintf(x.a, sizeof(x.a), "sw\taccess\n");
+        ok = ppc_evt_format_port_evt(line, sizeof(line), &x) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_PORT_EVT &&
+             strcmp(e.u.port_evt.a, "sw.access.") == 0;
+        x.kind = PPC_PK_NONE;
+        ok = ok && ppc_evt_format_port_evt(line, sizeof(line), &x) < 0;
+        x.kind = PPC_PK_COUNT;
+        ok = ok && ppc_evt_format_port_evt(line, sizeof(line), &x) < 0;
+        x.kind = PPC_PK_RA_SECOND;
+        x.sev = 2;
+        ok = ok && ppc_evt_format_port_evt(line, sizeof(line), &x) < 0;
+        x.sev = 0;
+        snprintf(x.mac2, sizeof(x.mac2), "two");
+        check("port.evt: text in a or b is made printable; no kind, an unknown one, a third severity or a MAC that is "
+              "not one is not put on a line",
+              ok && ppc_evt_format_port_evt(line, sizeof(line), &x) < 0);
+        snprintf(kind, sizeof(kind), "%u", (unsigned)PPC_PK_COUNT);
+        {
+            char longtext[PPC_ADDR_TEXT + 1];
+            struct damage d[] = { { 1, "0" }, { 1, NULL }, { 2, "2" }, { 10, "x" }, { 11, "ZZ" },
+                                         { 8, NULL }, { 13, "-" }, { -1, NULL } };
+
+            fill(longtext, sizeof(longtext), 'x');
+            d[1].value = kind;
+            d[5].value = longtext;
+            check("port.evt: damaged lines are refused (kind, severity, MACs, a text longer than its field, figures, "
+                  "a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    check("an unknown port line is ignored, as any unknown word",
+          ppc_evt_parse("port.future\t1\t2", &e) == PPC_EVT_NONE && ppc_evt_parse("portal\t1", &e) == PPC_EVT_NONE &&
+              ppc_evt_parse("port.\t1", &e) == PPC_EVT_NONE);
+    check("a port line too short for its buffer is refused, not overrun",
+          ppc_evt_format_port_end(line, 6, 1) == -1 && line[0] == '\0');
+
+    /* A whole answer at its widest: begin, the most of each list, end. */
+    answer = widest[2] + PPC_PORT_WIRE_NBRS * widest[3] + PPC_PORT_WIRE_STP * widest[4] + widest[5] +
+             PPC_PORT_WIRE_VLANS * widest[6] + PPC_PORT_WIRE_RTRS * widest[7] + PPC_PORT_WIRE_PFX * widest[8] +
+             PPC_PORT_WIRE_D6 * widest[9] + PPC_PORT_WIRE_EVENTS * widest[10] + widest[12];
+    printf("     widest lines: port %zu, port.id %zu, port.begin %zu, port.nbr %zu, port.stp %zu, port.dot1x %zu, "
+           "port.vlan %zu, port.rtr %zu, port.pfx %zu, port.d6 %zu, port.evt %zu, port.end %zu\n",
+           widest[0], widest[1], widest[2], widest[3], widest[4], widest[5], widest[6], widest[7], widest[8], widest[9],
+           widest[10], widest[12]);
+    printf("     a whole port answer at its widest: %zu bytes\n", answer);
+    ok = 1;
+    for (i = 0; i < 13; i++) {
+        ok = ok && (i == 11 || (widest[i] > 0 && widest[i] < PPC_LINE_MAX));
+    }
+    check("every port line at its widest stays under PPC_LINE_MAX", ok);
+    check("a whole port answer at its widest stays under 16 KiB", answer < 16u * 1024u);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -774,6 +1658,7 @@ int main(void)
     test_list_and_inspector();
     test_evidence();
     test_intel();
+    test_port();
     printf("ppc_proto_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
