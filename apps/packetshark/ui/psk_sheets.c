@@ -122,6 +122,26 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
                          : "Nothing has been saved.");
         go = "LEAVE";
         break;
+    case PSK_SHEET_TURN: {
+        /* The shell holds a turn of the display off while packets are in
+         * memory (app.h pocketos_shell_hold_turn); turning restarts the
+         * screen, and the capture would go with it. */
+        struct pocketos_orientation o;
+
+        pocketos_shell_orientation(&o);
+        title = "Turn the screen after this capture?";
+        snprintf(text, sizeof(text),
+                 "The screen is asked to turn to %s. Turning it now stops the capture and removes its %s packets "
+                 "from memory. %s KEEP CAPTURE leaves the screen as it is until the capture ends: DISCARD, NEW "
+                 "CAPTURE or leaving PacketShark.",
+                 o.next_landscape ? "landscape" : "portrait", n,
+                 saving  ? "The file being saved is not finished and is removed."
+                 : saved ? "The file you saved stays in Captures."
+                         : "Nothing has been saved.");
+        safe = "KEEP CAPTURE";
+        go = "TURN NOW";
+        break;
+    }
     case PSK_SHEET_SAVE: {
         char held[32];
         const struct ppc_counters *c = &a->model->c;

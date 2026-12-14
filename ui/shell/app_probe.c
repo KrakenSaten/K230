@@ -9,6 +9,9 @@
  * app of the product does: what may open an app from outside the unit is a
  * decision of its own (ADR-016 amendment 1, proposed).
  *
+ * It also holds turns of the display off on request (probe.hold), for the
+ * shell's side of that hold (tests/turn_hold_shell_test.sh).
+ *
  * POCKETOS_TEST_PROBE=1 gives the probe. Any other value gives the probe and
  * one more app whose declaration is unsound in the way the value names
  * ("shell", "overlap", "norequest", "list", "both", "shape"), which the shell
@@ -119,6 +122,19 @@ static int probe_request(void *priv, const char *method, const cJSON *params, cJ
         nanosleep(&ts, NULL);
         *result = cJSON_CreateObject();
         cJSON_AddNumberToObject(*result, "slept_ms", (double)ms);
+        return 0;
+    }
+    if (strcmp(method, "probe.hold") == 0) {
+        /* Hold turns of the display off, or let them go (app.h
+         * pocketos_shell_hold_turn), as an app with work in memory does;
+         * without "on", only say whether a turn waits. */
+        long on = param_long(params, "on", -1);
+
+        if (on == 0 || on == 1) {
+            pocketos_shell_hold_turn(on == 1);
+        }
+        *result = cJSON_CreateObject();
+        cJSON_AddBoolToObject(*result, "waiting", pocketos_shell_turn_waiting());
         return 0;
     }
     if (strcmp(method, "probe.fail") == 0) {
