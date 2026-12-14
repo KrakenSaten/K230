@@ -11,7 +11,10 @@
  *                        and stations (ppc_source_synth.c)
  *   synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>]
  *                        a deterministic generator: benchmarks, the simulator,
- *                        UI tests. crash=n makes the helper die by SIGSEGV
+ *                        UI tests; its traffic includes PORT's (the switch's
+ *                        LLDP, CDP, BPDUs and EAP, IPv6 routers, DHCPv6, an
+ *                        address two stations claim; ppc_source_synth.c).
+ *                        crash=n makes the helper die by SIGSEGV
  *                        after n frames, step=n,s steps the wall clock by s
  *                        seconds after n frames, burst=n,ms hands over n frames
  *                        more ms after the start, all stamped then and all due
