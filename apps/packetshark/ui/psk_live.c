@@ -1597,6 +1597,11 @@ void psk_live_build(struct psk_app *a)
  * in two columns, or the list with the inspector beside it. The same objects
  * in both: they are moved, never built twice. */
 
+/* The wide top row's buttons: their padding and least width (14 and 104
+ * before PORT's tab came into the row; DS §59.14). */
+#define WIDE_PAD 10
+#define WIDE_BTN_MIN 88
+
 static void two_columns(lv_obj_t *holder, lv_obj_t *left, lv_obj_t *right, bool wide, int32_t left_w)
 {
     lv_obj_set_flex_flow(holder, wide ? LV_FLEX_FLOW_ROW : LV_FLEX_FLOW_COLUMN);
@@ -1629,14 +1634,17 @@ void psk_shape(struct psk_app *a)
     psk_back_reach_place(a);
     psk_set_hidden(a->tab[PSK_TAB_INSPECT], true); /* PACKETS' second page (R4) */
     /* Wide: each tab as wide as its word (four now, PORT), so the state's
-     * line keeps its room in the top row; tall: equal shares. */
+     * line keeps its room in the top row; tall: equal shares. PORT's tab
+     * took 72 px of the row: the tabs' padding, the state's own left
+     * padding and the buttons' (WIDE_PAD) give most of it back, every
+     * target still at least POCKETUI_TOUCH_MIN wide (DS §59.14). */
     lv_obj_set_width(a->tabs, w ? LV_SIZE_CONTENT : LV_PCT(100));
     for (i = 0; i < PSK_TAB_COUNT; i++) {
         if (w) {
             lv_obj_set_flex_grow(a->tab[i], 0);
             lv_obj_set_width(a->tab[i], LV_SIZE_CONTENT);
             lv_obj_set_style_min_width(a->tab[i], PSK_TOUCH_W, 0);
-            lv_obj_set_style_pad_hor(a->tab[i], 8, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], 4, 0);
         } else {
             lv_obj_set_style_min_width(a->tab[i], 0, 0);
             lv_obj_set_style_pad_hor(a->tab[i], 0, 0);
@@ -1650,7 +1658,7 @@ void psk_shape(struct psk_app *a)
         lv_obj_move_to_index(a->status_row, 2);
         grow(a->status_row);
         lv_obj_set_style_margin_bottom(a->status_row, 0, 0);
-        lv_obj_set_style_pad_left(a->status_row, 8, 0);
+        lv_obj_set_style_pad_left(a->status_row, 0, 0);
     } else {
         lv_obj_move_to_index(a->status_row, 0);
         lv_obj_set_flex_grow(a->status_row, 0);
@@ -1671,7 +1679,7 @@ void psk_shape(struct psk_app *a)
     if (w) {
         lv_obj_set_width(a->mark_btn, LV_SIZE_CONTENT);
         lv_obj_set_style_min_width(a->mark_btn, 88, 0);
-        lv_obj_set_style_pad_hor(a->mark_btn, 14, 0);
+        lv_obj_set_style_pad_hor(a->mark_btn, WIDE_PAD, 0);
         lv_obj_set_width(a->marks_btn, LV_SIZE_CONTENT);
         lv_obj_set_style_min_width(a->marks_btn, 64, 0);
     } else {
@@ -1692,8 +1700,8 @@ void psk_shape(struct psk_app *a)
         if (w) {
             lv_obj_set_flex_grow(a->btn[i], 0);
             lv_obj_set_width(a->btn[i], LV_SIZE_CONTENT);
-            lv_obj_set_style_min_width(a->btn[i], 104, 0);
-            lv_obj_set_style_pad_hor(a->btn[i], 14, 0);
+            lv_obj_set_style_min_width(a->btn[i], WIDE_BTN_MIN, 0);
+            lv_obj_set_style_pad_hor(a->btn[i], WIDE_PAD, 0);
         } else {
             lv_obj_set_style_min_width(a->btn[i], 0, 0);
             lv_obj_remove_local_style_prop(a->btn[i], LV_STYLE_PAD_LEFT, 0);
@@ -2307,6 +2315,12 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             if (ended && room > 0 && pocketui_text_width(a->status_text, text) > room) {
                 snprintf(text, sizeof(text), "%s", reason_word(m->reason));
             }
+            /* Nothing of it fits (the row at Large, beside MARK and its
+             * count, since PORT's tab): the line is left out rather than
+             * cut to dots; the chip still states the capture (rule 13). */
+            if (room > 0 && pocketui_text_width(a->status_text, text) > room) {
+                text[0] = '\0';
+            }
         } else if (m->state == PPC_STATE_STOPPED || m->state == PPC_STATE_SAVING) {
             snprintf(text, sizeof(text), "%s · %s", iface, reason_word(m->reason));
         } else if (m->speed) {
@@ -2328,7 +2342,9 @@ static void paint_status(struct psk_app *a, enum psk_view v)
         static const char mark[] = "COMPANION · ";
         size_t n = strlen(text);
 
-        if (n + sizeof(mark) <= sizeof(text)) {
+        if (n == 0) {
+            snprintf(text, sizeof(text), "COMPANION"); /* the mark alone, where the line had no room */
+        } else if (n + sizeof(mark) <= sizeof(text)) {
             memmove(text + sizeof(mark) - 1, text, n + 1);
             memcpy(text, mark, sizeof(mark) - 1);
         }

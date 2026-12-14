@@ -5747,13 +5747,26 @@ column at LIVE's 528 px; TO CHECK, NEIGHBOURS, IPV6 and the limits in the
 right column, as LIVE and NETWORK do. The page starts 8 px under the top
 row.
 
+**The wide top row** holds four tabs now, and PORT's took 72 px from the
+state's line, which the owner's decision of 2026-11-25 gave its room back
+once a capture has stopped (where, why and how long). Most of it is given
+back: the tabs' horizontal padding 8 → 4 px, the state's own left padding
+8 → 0, and the capture's buttons in the row 14 → 10 px padding and 104 → 88
+px least width; every target stays at least 64 px wide and 56 high, as
+§59.7 and R4 have them. Where the line still has no room (Large, beside
+MARK and its count) it is shortened by its own rule, and when nothing of it
+fits it is left out rather than cut to dots: the chip states the capture
+(ADR-016 rule 13), and a companion's mark (rule 20) stays, alone if need be.
+
 **LIVE and the summary.** LIVE's first diagnosis line is PORT's (`PORT ·
 SW-ACCESS-12 · Gi1/0/14 · VLAN 20`, `PORT · LISTENING FOR THE SWITCH ·
 00:42`, `PORT · WI-FI · ROUTERS ONLY`), from the identity and the totals the
 helper sends by itself; a tap opens PORT. It sits above DNS and TCP in
-SIGNALS (wide: full width above them under TRAFFIC), so mockup 01's boxes
-other than SIGNALS do not move. The summary after STOP has a PORT line after
-SEEN, leading to PORT.
+SIGNALS (wide: full width above them under TRAFFIC, which moves DNS and TCP
+72 px down and under the fold of the 568 px display; LIVE scrolls there, as
+its right column already did), so mockup 01's boxes other than SIGNALS do
+not move. The summary after STOP has a PORT line after SEEN, leading to
+PORT.
 
 **Cost.** The page is some 190 objects. It waits on a screen that is never
 loaded while it does not show, as a mark's evidence does (§59.11), so a
@@ -5765,7 +5778,10 @@ changes.
 **For the owner.** Accept, change or reject: (1) PORT as the second of four
 tabs, and none for AIR; (2) the port id as the one large thing; (3) the
 three kinds as caption words, not colours; (4) the 64 px targets of the
-chips' holders and LIVE's PORT line beside DNS and TCP's 56 px.
+chips' holders and LIVE's PORT line beside DNS and TCP's 56 px; (5) the
+wide top row's tighter padding for the fourth tab, and the state's line
+left out where nothing of it fits; (6) LIVE's PORT line above DNS and TCP in
+the wide shape too, which puts them under the fold.
 
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
