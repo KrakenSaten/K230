@@ -82,7 +82,70 @@ class CaptureTest {
         assertEquals(3, s.findings[CaptureSignal.TCP_RST.ordinal])
         assertEquals(20_000L, s.diag.dnsRttAvgUs)
         assertEquals(10_000L, s.diag.tcpHsAvgUs)
-        assertEquals(2, s.diag.tcpFailures)
+        assertEquals(800, s.diag.dnsAnswers)
+        assertEquals(10, s.diag.dnsUnanswered)
+        assertEquals(0, s.diag.dnsErrorAnswers)
+        assertEquals(2, s.diag.tcpRefused)
+        assertEquals(0, s.tcpUnanswered)
+    }
+
+    // ---- 1b. what is said of the diagnosis: observations, graded as the unit grades them ----
+
+    private fun status(diag: String, findings: String = "[0, 0, 0, 0, 0, 0]") =
+        CaptureStatus.parse(json("""{"available": true, "state": "capturing", "findings": $findings, "diag": $diag}"""))
+
+    @Test
+    fun anUnansweredQueryIsAWarningAndNotProof() {
+        val o = CaptureStatus.parse(json(example)).dnsObservation()
+        assertEquals("10 not answered here · not proof  ·  4 asked again", o.text)
+        assertEquals(Severity.WARN, o.severity)
+        // Unanswered is not failed: the figures keep the two apart.
+        val d = status("""{"dns_queries": 5, "dns_answered": 2, "dns_noreply": 3}""").diag
+        assertEquals(3, d.dnsUnanswered)
+        assertEquals(0, d.dnsErrorAnswers)
+    }
+
+    @Test
+    fun errorAnswersAreWarningsAndAMissingNameIsANote() {
+        val err = status("""{"dns_queries": 9, "dns_answered": 7, "dns_servfail": 1, "dns_refused": 1}""")
+        assertEquals(2, err.diag.dnsErrorAnswers)
+        assertEquals(Observation("2 error answers", Severity.WARN), err.dnsObservation())
+        val nx = status("""{"dns_queries": 9, "dns_answered": 9, "dns_nxdomain": 2}""")
+        assertEquals("NXDOMAIN is a confirmed answer, not an error answer", 0, nx.diag.dnsErrorAnswers)
+        assertEquals(Observation("2 names not found", Severity.NOTE), nx.dnsObservation())
+        assertEquals(Observation("1 name not found", Severity.NOTE), status("""{"dns_queries": 1, "dns_answered": 1, "dns_nxdomain": 1}""").dnsObservation())
+        assertEquals(Observation("an answer took 1 s or more", Severity.WARN),
+            status("""{"dns_queries": 3, "dns_answered": 3, "dns_rtt_sum_us": 1500000, "dns_rtt_max_us": 1200000}""").dnsObservation())
+        assertEquals(Observation("Answers seen", Severity.OK), status("""{"dns_queries": 3, "dns_answered": 3}""").dnsObservation())
+        assertEquals(Observation("Waiting for answers", Severity.NONE), status("""{"dns_queries": 3, "dns_waiting": 3}""").dnsObservation())
+        assertEquals(Observation("No queries seen", Severity.NONE), status("{}").dnsObservation())
+    }
+
+    @Test
+    fun aRefusedConnectionIsANoteAndAnUnansweredSynAWarning() {
+        assertEquals(Observation("2 refused · host reachable", Severity.NOTE), CaptureStatus.parse(json(example)).tcpObservation())
+        val syn = status("""{"tcp_attempts": 6, "tcp_connected": 3}""", findings = "[0, 0, 0, 0, 3, 0]")
+        assertEquals(3, syn.tcpUnanswered)
+        assertEquals(Observation("3 SYNs not answered · not proof", Severity.WARN), syn.tcpObservation())
+        assertEquals(Observation("1 reset while open", Severity.WARN), status("""{"tcp_attempts": 2, "tcp_connected": 2, "tcp_aborted": 1}""").tcpObservation())
+        assertEquals(Observation("Connections opened", Severity.OK), status("""{"tcp_attempts": 2, "tcp_connected": 2}""").tcpObservation())
+        assertEquals(Observation("No new connections seen", Severity.NONE), status("{}").tcpObservation())
+    }
+
+    @Test
+    fun noObservationIsAPercentageOrAVerdict() {
+        val cases = listOf(
+            CaptureStatus.parse(json(example)),
+            status("""{"dns_queries": 10, "dns_noreply": 10, "tcp_attempts": 10, "tcp_refused": 10}""", findings = "[0, 0, 0, 0, 10, 10]"),
+            status("""{"dns_queries": 10, "dns_servfail": 10, "tcp_attempts": 10, "tcp_aborted": 10}"""),
+        )
+        for (s in cases) for (o in listOf(s.dnsObservation(), s.tcpObservation())) {
+            assertFalse(o.text, o.text.contains('%'))
+            for (word in listOf("fail", "Answering", "Connecting")) assertFalse(o.text, o.text.contains(word, ignoreCase = true))
+        }
+        // Every query unanswered is still a warning, not an error: there is no error grade.
+        assertEquals(Severity.WARN, cases[1].dnsObservation().severity)
+        assertEquals(Severity.WARN, cases[1].tcpObservation().severity)
     }
 
     @Test
