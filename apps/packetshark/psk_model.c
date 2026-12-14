@@ -72,6 +72,12 @@ void psk_model_clear_packets(struct psk_model *m)
     m->want_ev = 0;
     m->ev_open = false;
     m->have_ev = false;
+    /* PORT's lists name packets too (protocol 11); its totals and identity
+     * stay, as the network's totals do. */
+    m->want_port = 0;
+    m->port_open = false;
+    m->have_port_lists = false;
+    memset(&m->port, 0, sizeof(m->port));
 }
 
 void psk_model_helper_stopped(struct psk_model *m, enum psk_exit why, int value, int64_t now_ms)
@@ -154,6 +160,15 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             memset(&m->airl, 0, sizeof(m->airl));
             m->have_air_lists = false;
             m->air_open = false;
+            /* PORT (protocol 11): what the last capture heard of its port */
+            memset(&m->pt, 0, sizeof(m->pt));
+            m->have_port = false;
+            memset(&m->pid, 0, sizeof(m->pid));
+            m->have_port_id = false;
+            m->port_id_ms = 0;
+            memset(&m->port, 0, sizeof(m->port));
+            m->have_port_lists = false;
+            m->port_open = false;
         }
         if (e->u.state.state != PPC_STATE_IDLE) {
             m->had_capture = true;
@@ -318,6 +333,76 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             return PSK_CHANGED_NETLIST;
         }
         m->net_open = false;
+        return 0;
+    case PPC_EVT_PORT:
+        m->pt = e->u.port;
+        m->have_port = true;
+        return PSK_CHANGED_PORT;
+    case PPC_EVT_PORT_ID:
+        /* What PORT headlines, whole, whenever it changes (any time). */
+        m->pid = e->u.port_id;
+        m->have_port_id = true;
+        m->port_id_ms = now_ms;
+        return PSK_CHANGED_PORT;
+    case PPC_EVT_PORT_BEGIN:
+        if (e->u.port_head.req != m->want_port || m->want_port == 0) {
+            m->port_open = false; /* stale: an answer to an older request */
+            return 0;
+        }
+        memset(&m->port_next, 0, sizeof(m->port_next));
+        m->port_next.head = e->u.port_head;
+        m->port_open = true;
+        return 0;
+    case PPC_EVT_PORT_NBR:
+        if (m->port_open && m->port_next.nnbr < PPC_PORT_WIRE_NBRS) {
+            m->port_next.nbr[m->port_next.nnbr++] = e->u.port_nbr;
+        }
+        return 0;
+    case PPC_EVT_PORT_STP:
+        if (m->port_open && m->port_next.nstp < PPC_PORT_WIRE_STP) {
+            m->port_next.stp[m->port_next.nstp++] = e->u.port_stp;
+        }
+        return 0;
+    case PPC_EVT_PORT_DOT1X:
+        if (m->port_open) {
+            m->port_next.dot1x = e->u.port_dot1x;
+            m->port_next.have_dot1x = true;
+        }
+        return 0;
+    case PPC_EVT_PORT_VLAN:
+        if (m->port_open && m->port_next.nvlan < PPC_PORT_WIRE_VLANS) {
+            m->port_next.vlan[m->port_next.nvlan++] = e->u.port_vlan;
+        }
+        return 0;
+    case PPC_EVT_PORT_RTR:
+        if (m->port_open && m->port_next.nrtr < PPC_PORT_WIRE_RTRS) {
+            m->port_next.rtr[m->port_next.nrtr++] = e->u.port_rtr;
+        }
+        return 0;
+    case PPC_EVT_PORT_PFX:
+        if (m->port_open && m->port_next.npfx < PPC_PORT_WIRE_PFX) {
+            m->port_next.pfx[m->port_next.npfx++] = e->u.port_pfx;
+        }
+        return 0;
+    case PPC_EVT_PORT_D6:
+        if (m->port_open && m->port_next.nd6 < PPC_PORT_WIRE_D6) {
+            m->port_next.d6[m->port_next.nd6++] = e->u.port_d6;
+        }
+        return 0;
+    case PPC_EVT_PORT_EVT:
+        if (m->port_open && m->port_next.nevt < PPC_PORT_WIRE_EVENTS && e->u.port_evt.kind != PPC_PK_NONE &&
+            e->u.port_evt.kind < PPC_PK_COUNT) {
+            m->port_next.evt[m->port_next.nevt++] = e->u.port_evt;
+        }
+        return 0;
+    case PPC_EVT_PORT_END:
+        if (m->port_open && e->u.port_head.req == m->want_port) {
+            m->port_open = false;
+            m->port = m->port_next;
+            m->have_port_lists = true;
+            return PSK_CHANGED_PORTLIST;
+        }
+        m->port_open = false;
         return 0;
     case PPC_EVT_MARK:
         m->last_mark = e->u.mark;
