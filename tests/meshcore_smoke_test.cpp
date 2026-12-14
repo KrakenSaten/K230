@@ -626,9 +626,8 @@ static void test_a_departed_node_leaves_the_air(World& w) {
  * of it. The node's handler records the length and does not read through the
  * pointer, so the demonstration does not itself perform the over-read.
  *
- * These checks assert what the code does TODAY. When the bounds check is
- * added, they are expected to fail and should be rewritten to assert the
- * fixed behaviour - that is the signal, not a regression.
+ * The bounds check has since been added in the core (upstream #3473,
+ * backported), and the checks below assert the fixed behaviour.
  */
 static void test_debt_path_extra_len_underflow(World& w) {
   ContactInfo* b_contact = w.a.contactByName("K230-B");
@@ -653,14 +652,13 @@ static void test_debt_path_extra_len_underflow(World& w) {
   w.a.sendZeroHop(pkt);
   w.pump(60);
 
-  check("DEBT the crafted PATH packet was accepted - its MAC is valid",
-        w.b.raw_paths_seen == 1);
-  check("DEBT extra_len underflowed to a length the payload cannot hold",
-        w.b.observed_extra_len == (uint8_t) (16 - 65));
-  check("DEBT that length is larger than the whole decrypted payload",
-        w.b.observed_extra_len > 16);
-  check("DEBT and larger than MAX_PACKET_PAYLOAD minus the offset it starts at",
-        (int) w.b.observed_extra_len + 65 > MAX_PACKET_PAYLOAD);
+  /* Fixed in the core by upstream meshcore-dev/MeshCore#3473 (backported to
+   * the pinned RIFT tree): a path that does not fit in the decrypted data is
+   * refused before extra_type and extra_len are derived from it. */
+  check("FIXED the crafted PATH packet is refused although its MAC is valid",
+        w.b.raw_paths_seen == 0);
+  check("FIXED no extra_len beyond the decrypted payload reaches the subclass",
+        w.b.observed_extra_len <= 16);
 
   /* The well-formed case, for contrast: a PATH payload whose declared path
    * really is there gives a sane extra_len. */
