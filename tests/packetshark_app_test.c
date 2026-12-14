@@ -1165,8 +1165,28 @@ static void capture_journey(void)
     CHECK("R1.1: no session summary while capturing", !summary_on());
     tap("STOP");
     /* (The wide shape's line begins with the mark that a companion is
-     * reading while the checks above are fresh, so it is looked for whole.) */
-    CHECK("STOP: stopped by you", wait_has("SYNTH0 · BY YOU", 2000) && hint_is("STOPPED · SYNTH0"));
+     * reading while the checks above are fresh, so it is looked for whole.
+     * PORT's tab took 72 px of the wide top row: beside that mark the line
+     * keeps why the capture ended, and where only when there is room, as
+     * its rule has it - psk_live.c's paint_status.) */
+    if (landscape()) {
+        const struct psk_app *ap = app_priv;
+        int64_t end = mono_ms() + 2000;
+        const char *st = "";
+
+        while (mono_ms() < end) {
+            st = lv_label_get_text(ap->status_text);
+            if (ap->model->state == PPC_STATE_STOPPED && strstr(st, "BY YOU")) {
+                break;
+            }
+            pump(20);
+        }
+        CHECK("STOP: stopped by you (wide: why it ended on the state's line)",
+              strstr(st, "BY YOU") != NULL && (strstr(st, "SYNTH0 · BY YOU") || strstr(st, "COMPANION")) &&
+                  hint_is("STOPPED · SYNTH0"));
+    } else {
+        CHECK("STOP: stopped by you", wait_has("SYNTH0 · BY YOU", 2000) && hint_is("STOPPED · SYNTH0"));
+    }
     CHECK("SAVE is offered on a stopped capture", shown("SAVE") && enabled("SAVE") && enabled("DISCARD"));
     /* R1.1: STOP is answered with what the capture amounts to, first on
      * LIVE, SAVE still in the capture bar. */
@@ -6580,6 +6600,28 @@ int main(void)
             use_display(POS_ROTATION_90);
             air_journey();
             printf("packetshark_app_test (air): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
+        if (only && (strcmp(only, "m12") == 0 || strcmp(only, "r4") == 0 || strcmp(only, "keys") == 0)) {
+            /* The network overview (m12), R4's navigation (r4), or the
+             * keys and shapes (keys: m7_m9) alone, as PORT touched them;
+             * PACKETSHARK_SHAPE as for n1. */
+            const char *shape = getenv("PACKETSHARK_SHAPE");
+            void (*part_fn)(bool) = strcmp(only, "m12") == 0 ? m12 : strcmp(only, "r4") == 0 ? r4 : m7_m9;
+
+            if (!shape || strcmp(shape, "portrait") == 0) {
+                part_fn(true);
+            }
+            if (!shape || strcmp(shape, "landscape") == 0) {
+                shot_orientation = "landscape";
+                use_display(POS_ROTATION_90);
+                part_fn(false);
+            }
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (%s): %d checks, %d failed\n", only, checks, failed);
             return failed ? 1 : 0;
         }
         if (only && strcmp(only, "back") == 0) {

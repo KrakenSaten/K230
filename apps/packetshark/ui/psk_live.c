@@ -548,10 +548,17 @@ void psk_live_fit(struct psk_app *a)
     }
     a->fit_due = false;
     if (live) {
+        int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
+
         fit_cells(a->cell, session, &a->cells_two_by_two);
         fit_protocols(a);
         fit_signals(a);
         fit_summary(a);
+        /* PORT's line is one line of the caption role at the text size in
+         * force, whether or not the capture brings anything new to paint. */
+        if (lv_obj_get_style_height(a->port_text, LV_PART_MAIN) != lh) {
+            lv_obj_set_height(a->port_text, lh);
+        }
     }
     if (error) {
         fit_cells(a->last, last, &a->last_two_by_two);
