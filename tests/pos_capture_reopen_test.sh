@@ -92,9 +92,11 @@ printf 'not a record' > "$SV/$json"; chmod 600 "$SV/$json"
 rec_case "damaged" bad
 head -c 300 "$T/json" > "$SV/$json"
 rec_case "cut short" bad
-sed 's/"schema_version":2/"schema_version":9/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":3/"schema_version":9/' "$T/json" > "$SV/$json"
 rec_case "of a newer schema" newer
-sed 's/"schema_version":2/"schema_version":1/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":3/"schema_version":2/' "$T/json" > "$SV/$json"
+rec_case "of schema 2" ok
+sed 's/"schema_version":3/"schema_version":1/' "$T/json" > "$SV/$json"
 rec_case "of schema 1" ok
 sed "s/$pcap/capture-0001.pcap/" "$T/json" > "$SV/$json"
 rec_case "of another capture" other

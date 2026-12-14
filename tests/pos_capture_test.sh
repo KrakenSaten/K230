@@ -239,7 +239,8 @@ check "no part file is left" "$([ -z "$(find "$SV" -name '*.part' | head -1)" ] 
 check "the saved file reads back packet for packet ($npk)" \
     "$("$HELPER" decode "$SV/$first" --keep full | tail -1 | grep -q "^# frames=$npk " && [ "${npk:-0}" -gt 1000 ] && echo 1 || echo 0)"
 if command -v tcpdump > /dev/null 2>&1; then
-    check "and tcpdump reads it too" "$([ "$(tcpdump -nn -r "$SV/$first" 2> /dev/null | wc -l)" = "$npk" ] && echo 1 || echo 0)"
+    # a frame per line that starts with its time (CDP and LLDP continue on more lines)
+    check "and tcpdump reads it too" "$([ "$(tcpdump -nn -r "$SV/$first" 2> /dev/null | grep -c '^[0-9]')" = "$npk" ] && echo 1 || echo 0)"
 fi
 { printf 'start synth0 headers 0 all 0\n'; sleep 0.4; printf 'stop\nsave\n'; sleep 0.3; printf 'quit\n'; } |
     POCKETOS_CAPTURES_DIR="$T/captures" "$HELPER" session --source synth:500:1 > "$T/s4" 2>&1

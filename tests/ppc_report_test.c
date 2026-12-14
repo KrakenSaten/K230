@@ -28,6 +28,7 @@
 #include "pocketpcap/ppc_evid.h"
 #include "pocketpcap/ppc_intel.h"
 #include "pocketpcap/ppc_net.h"
+#include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_report.h"
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_source.h"
@@ -37,6 +38,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "ppc_portframes.h"
 
 static int failed;
 
@@ -277,7 +280,7 @@ static void test_empty(void)
     check("empty: a record is written", n > 0 && (size_t)n == strlen(buf));
     check("empty: it is JSON", json_ok(buf));
     check("empty: schema and version first",
-          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":2,", 57) == 0);
+          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":3,", 57) == 0);
     check("empty: the session's id and both file names",
           strstr(buf, "\"id\":\"capture-20261201-101500\"") &&
               strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
@@ -938,6 +941,97 @@ static void test_names(void)
               strcmp(ppc_report_event_id(PPC_NK_COUNT), "unknown") == 0);
 }
 
+/* ---- PORT (schema version 3, ADR-016 amendment 7 rule 44) ------------------------------- */
+
+static struct fb PF;
+static uint32_t PSEQ;
+
+static void port_feed(struct ppc_port *p, uint64_t ns)
+{
+    struct ppc_frame fr = { PF.b, PF.n, PF.n, 0, PPC_PKT_UNKNOWN };
+    struct ppc_record r;
+    uint32_t pay = ppc_decode(&fr, &r);
+
+    r.rel_ns = ns;
+    ppc_port_frame(p, &r, PF.b, PF.n, pay, ++PSEQ);
+}
+
+static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, uint64_t at)
+{
+    struct pf_lldp x;
+
+    memset(&x, 0, sizeof(x));
+    x.src = src;
+    x.chassis = src;
+    x.port = "Gi1/0/14";
+    x.ttl = 120;
+    x.name = name;
+    x.port_desc = "desk 3.14 east";
+    x.caps = caps;
+    x.caps_on = caps;
+    x.pvid = 20;
+    x.voice = 30;
+    x.mgmt4 = 2;
+    pf_lldp_frame(&PF, &x);
+    port_feed(p, at);
+}
+
+static void test_port(void)
+{
+    static const char identity[] = "someone@corp.example.net";
+    struct ppc_stats st;
+    struct ppc_report_in in;
+    struct ppc_port *p = ppc_port_new();
+    int n;
+
+    check("port: the tables", p != NULL);
+    if (!p) {
+        return;
+    }
+    ppc_stats_init(&st);
+    PSEQ = 0;
+    port_lldp(p, 10, "sw-access-12.example.net", PPC_CAP_BRIDGE | PPC_CAP_ROUTER, 1000000000ull);
+    port_lldp(p, 60, "desk-laptop-77.example.net", PPC_CAP_STATION, 2000000000ull);
+    pf_eapol_frame(&PF, 10, PPC_EAPOL_EAP, PPC_EAP_REQUEST, 1, 1, identity, (uint32_t)strlen(identity), 0);
+    port_feed(p, 3000000000ull);
+    pf_ra_frame(&PF, 1, PPC_RA_O, 1800, 1, 86400, 1500);
+    port_feed(p, 4000000000ull);
+
+    base_in(&in, &st);
+    in.port = p;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("port: a record, JSON, schema 3", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":3,") != NULL);
+    check("port: the object and its groups", strstr(buf, "\"port\":{\"memberships_tried\":false,\"groups_joined\":[]") != NULL);
+    check("port: an infrastructure neighbour is named (rule 44)",
+          strstr(buf, "\"system_name\":\"sw-access-12.example.net\"") && strstr(buf, "\"port_id\":\"Gi1/0/14\"") &&
+              strstr(buf, "\"port_vlan\":20"));
+    check("port: a station's names are withheld under HEADERS, and counted",
+          !strstr(buf, "desk-laptop-77") && strstr(buf, "\"names\":\"withheld\"") &&
+              strstr(buf, "\"neighbour_names_withheld\":1") && strstr(buf, "\"neighbour_names\":\"infrastructure_only\""));
+    check("port: 802.1X counted, never its identity",
+          strstr(buf, "\"dot1x\":{") && strstr(buf, "\"identity_requests\":1") && !strstr(buf, "someone") &&
+              !strstr(buf, "corp.example"));
+    check("port: the router and its evidence", strstr(buf, "\"routers\":[{\"address\":\"fe80::") &&
+                                                   strstr(buf, "\"other_config\":true"));
+    check("port: a neighbour rests on its packet", strstr(buf, "\"evidence\":{\"packet\":1,") != NULL);
+
+    in.keep = PPC_KEEP_FULL;
+    n = ppc_report_write(&in, buf2, sizeof(buf2));
+    check("port: under FULL a station is named as the file names it",
+          n > 0 && strstr(buf2, "desk-laptop-77.example.net") && strstr(buf2, "\"neighbour_names\":\"names\"") &&
+              !strstr(buf2, "someone"));
+
+    in.keep = PPC_KEEP_HEADERS;
+    in.air = 1;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("port: AIR has none", n > 0 && strstr(buf, "\"port\":null") != NULL);
+    in.air = 0;
+    in.port = NULL;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("port: not running is null", n > 0 && strstr(buf, "\"port\":null") != NULL);
+    ppc_port_free(p);
+}
+
 int main(void)
 {
     test_empty();
@@ -947,6 +1041,7 @@ int main(void)
     test_air(1);
     test_bounds();
     test_names();
+    test_port();
     printf("ppc_report_test: %d failure(s)\n", failed);
     return failed > 0;
 }
