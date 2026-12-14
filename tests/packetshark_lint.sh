@@ -18,7 +18,11 @@ A=apps/packetshark
 ALL="$C/*.c $C/*.h $H $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h"
 
 # ---- receive only (ADR-016 rule 2, PRODUCT_SPEC S8) ------------------------------
-hits=$(code $ALL | grep -nE '\b(pcap_inject|pcap_sendpacket|sendto|sendmsg|sendmmsg)\(|PACKET_MR_|SOCK_RAW|AF_PACKET|ETH_P_ALL')
+# PORT's receive-side multicast memberships in the live source are the one
+# PACKET_MR_ allowed (amendment 7, rule 42).
+others=$(ls $ALL 2>/dev/null | grep -vx "$C/ppc_source_pcap.c")
+hits=$({ code $others; code $C/ppc_source_pcap.c | grep -v 'PACKET_MR_MULTICAST'; } |
+       grep -nE '\b(pcap_inject|pcap_sendpacket|sendto|sendmsg|sendmmsg)\(|PACKET_MR_|SOCK_RAW|AF_PACKET|ETH_P_ALL')
 check "nothing can transmit a frame: no inject, sendto, sendmsg or raw socket of our own" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5

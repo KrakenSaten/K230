@@ -88,11 +88,24 @@ struct ppc_source {
     void *impl;
     int live;            /* a real interface (carrier and speed apply) */
     uint32_t linktype;   /* PPC_PCAP_LINKTYPE_*: 1 Ethernet, 127 radiotap 802.11 */
+    uint8_t joined;      /* PORT's memberships: ppc_source_joined() */
     char err[128];
 };
 
 /* The backend this build captures live interfaces with: "pcap" or "none". */
 const char *ppc_source_backend(void);
+
+/* PORT (ADR-016 amendment 7, rule 42; docs/apps/packetshark/PORT.md §2):
+ * the link-layer groups the open added to the capture socket, as
+ * PPC_PJ_* bits with PPC_PJ_TRIED when it tried at all. Only a live, wired
+ * Ethernet interface (Ethernet framing, no `wireless` in its sysfs entry)
+ * is tried: a replay, the generator, AIR and managed Wi-Fi give 0. The
+ * memberships are made right after pcap_activate(), as root, before the
+ * helper drops its privileges; a failed one is not fatal and is simply
+ * missing here. They belong to the socket and leave with it (close, any
+ * end of the helper, kill -9); the value stays readable after close, for
+ * the record, until the next open. */
+uint8_t ppc_source_joined(const struct ppc_source *s);
 
 /* Open spec (see above; a bare interface name is live). 0, or a
  * PPC_OPEN_* with s->err set and nothing to close. */

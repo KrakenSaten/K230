@@ -2620,12 +2620,26 @@ packetshark-intel-test: tests/ppc_intel_test
 # amended). As root it proves the identity switch, what the identity can no
 # longer open, SAVE through the prepared folder, the parent-death signal and
 # the closed failure; without root it runs what needs none and says so.
-packetshark-priv-test: tools/capture/pos-capture tests/pos-capture-testhooks tests/capture_priv_test
+packetshark-priv-test: tools/capture/pos-capture tests/pos-capture-testhooks tests/capture_priv_test tests/ppc_join_drv
 	./tests/capture_priv_test && \
 	    bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
+	    bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture && \
 	    bash tests/packetshark_lint.sh
 
-.PHONY: packetshark-test packetshark-n1-test packetshark-san-test packetshark-intel-test packetshark-priv-test
+# PORT's receive-side memberships alone (ADR-016 amendment 7, rule 42). As
+# root with libpcap (PACKETSHARK_PCAP=1) it opens the source and the helper
+# on a dummy interface in a network namespace of its own and reads the
+# interface's groups while open, after STOP and after kill -9; otherwise it
+# checks that a replay and the generator join nothing and says what it
+# skipped.
+tests/ppc_join_drv: tests/ppc_join_drv.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+
+packetshark-join-test: tools/capture/pos-capture tests/ppc_join_drv
+	bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture
+
+.PHONY: packetshark-test packetshark-n1-test packetshark-san-test packetshark-intel-test packetshark-priv-test \
+        packetshark-join-test
 
 # Browser (docs/apps/BROWSER.md, ADR-009 accepted).
 #
