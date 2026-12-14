@@ -1197,12 +1197,13 @@ static void test_path_guard(Node& a, Node& b, Air& air, const mesh::LocalIdentit
         len = craftPath(frame, a_id, b_id, crafted, (int)sizeof(crafted));
         defaultMeta(meta);
         mcd_runtime_deliver_rx(b.rt, frame, len, &meta);
-        check("a PATH payload claiming more than it carries is refused",
-              pumpUntil(air, [&] {
-                  struct mcd_runtime_stats s;
-                  mcd_runtime_stats(b.rt, &s);
-                  return s.path_payloads_refused == before.path_payloads_refused + 1;
-              }));
+        /* The pinned core refuses this payload itself (upstream
+         * meshcore-dev/MeshCore#3473, backported), so it never reaches
+         * meshcored's guard, which stays as defence in depth. */
+        pump(air, 60);
+        mcd_runtime_stats(b.rt, &after);
+        check("a PATH payload claiming more than it carries is refused by the core, before meshcored's guard",
+              after.path_payloads_refused == before.path_payloads_refused);
         /* Asserted on what the stored path is, not on whether it changed.
          * The only thing that rewrites B's path to A is a PATH from A
          * (vendor/RIFT/src/helpers/BaseChatMesh.cpp:331), and A may still

@@ -52,7 +52,7 @@ Components
     In the image: compiled into /usr/bin/pos-wave
 
  5. MeshCore (Scott Powell / rippleradios.com), from the RIFT tree
-    Version: commit ecb83227ed1b5925c25aeea5b90c251b0a7cca5e
+    Version: commit a0670733b20edccb869af39b30a3bfb47c88da23
     Licence: MIT
     In the image: compiled into /usr/sbin/meshcored
 
