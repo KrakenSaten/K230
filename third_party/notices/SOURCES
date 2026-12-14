@@ -20,7 +20,7 @@ radiolib | RadioLib | 7.7.1, commit 034126ef3b5305394d1e4e14a5049482ec10c1c4 | M
 ggwave | ggwave | v0.4.3, commit a38e38b7373f9adf45baf737a104206664b225a1 | MIT | compiled into /usr/bin/pos-wave | ggwave:LICENSE
 reed-solomon | Reed-Solomon codec (Mike Lubinets), bundled in ggwave | as in ggwave v0.4.3 | MIT | compiled into /usr/bin/pos-wave | ggwave:src/reed-solomon/LICENSE
 ooura-fft | FFT routines (Takuya Ooura), bundled in ggwave | as in ggwave v0.4.3 | Ooura FFT package terms | compiled into /usr/bin/pos-wave | repo:docs/legal/third-party/ooura-fft.txt
-meshcore | MeshCore (Scott Powell / rippleradios.com), from the RIFT tree | commit 3ca7e3f003bd270587b1d92e33ce999542dcb5b4 | MIT | compiled into /usr/sbin/meshcored | meshcore:license.txt
+meshcore | MeshCore (Scott Powell / rippleradios.com), from the RIFT tree | commit ecb83227ed1b5925c25aeea5b90c251b0a7cca5e | MIT | compiled into /usr/sbin/meshcored | meshcore:license.txt
 ed25519 | Ed25519 (Orson Peters), bundled in MeshCore | as in MeshCore 3ca7e3f | Zlib | compiled into /usr/sbin/meshcored | meshcore:lib/ed25519/license.txt
 arduinolibs-crypto | Arduino Cryptography Library (Rhys Weatherley, Southern Storm Software) | commit 37a76b8f7516568e1c575b6dc9268da1ccaac6b6 | MIT | compiled into /usr/sbin/meshcored | arduinolibs:libraries/LICENSE.txt
 canaan-k230-sdk | K230 Linux SDK code (Canaan Bright Sight): libmmz, and the AI2D preprocessing set-up adapted from the SDK's yolo and ai_demo samples | SDK commit 22d02c6b6783a57a3aca7eb3160e313e772cb710 | BSD-2-Clause | compiled into /usr/bin/pos-vision | repo:docs/legal/third-party/canaan-k230-linux-sdk-LICENSE.txt
