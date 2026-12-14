@@ -2797,6 +2797,33 @@ static void faults(void)
     CHECK("a missing helper is said on setup", wait_for("! THE CAPTURE HELPER IS NOT INSTALLED", 2000));
     CHECK("capture.status with no helper: idle", remote_is("idle", "none"));
     app_stop();
+
+    /* A helper of another install (ppc_proto.h: lockstep): its hello names
+     * another protocol. Refused, and said with both numbers. */
+    {
+        char script[200];
+        char want[PSK_EXIT_TEXT_MAX + 4];
+        FILE *f;
+
+        snprintf(script, sizeof(script), "%s/other-protocol.sh", root);
+        f = fopen(script, "w");
+        if (f) {
+            fprintf(f, "#!/bin/sh\nprintf 'hello\\t%d\\t0.0.0\\tsynth\\n'\nexec sleep 30\n", PPC_PROTO_VERSION - 1);
+            fclose(f);
+            chmod(script, 0700);
+        }
+        snprintf(want, sizeof(want), "! HELPER PROTOCOL %d \xC2\xB7 THIS SHELL NEEDS %d \xC2\xB7 INSTALL THEM TOGETHER",
+                 PPC_PROTO_VERSION - 1, PPC_PROTO_VERSION);
+        setenv("POCKETOS_CAPTURE_HELPER", script, 1);
+        app_start();
+        tap("START CAPTURE");
+        CHECK("a helper of another protocol is refused, and setup says which each side speaks",
+              wait_for(want, 3000) && !wait_for("CAPTURING", 200));
+        pump(300);
+        CHECK("and it is not left running", no_child());
+        app_stop();
+        unlink(script);
+    }
 }
 
 static int timers(void)

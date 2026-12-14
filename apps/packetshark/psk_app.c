@@ -1182,18 +1182,28 @@ static void react(struct psk_app *a, unsigned changed)
 
         a->discarding = false;
 
+        if (m->exit == PSK_EXIT_VERSION) {
+            /* A helper of another install (ppc_proto.h, lockstep): said
+             * once, by protocol numbers only. */
+            LOG_WARN("packetshark: the capture helper speaks protocol %d, this shell needs %d; "
+                     "they are installed together",
+                     m->exit_value, PPC_PROTO_VERSION);
+        }
         if (a->starting || a->pending_start) {
             a->starting = false;
             a->pending_start = false;
             start_failed(a);
             if (bad && !a->notice[0]) {
+                char why[PSK_EXIT_TEXT_MAX];
+
                 snprintf(a->notice, sizeof(a->notice), "%s",
-                         m->exit == PSK_EXIT_START ? "THE CAPTURE HELPER IS NOT INSTALLED"
-                                                   : "THE CAPTURE HELPER DID NOT ANSWER");
+                         m->exit == PSK_EXIT_START     ? "THE CAPTURE HELPER IS NOT INSTALLED"
+                         : m->exit == PSK_EXIT_VERSION ? psk_exit_text(m->exit, m->exit_value, why, sizeof(why))
+                                                       : "THE CAPTURE HELPER DID NOT ANSWER");
             }
         }
         if (bad && m->had_capture) {
-            char why[48];
+            char why[PSK_EXIT_TEXT_MAX];
 
             /* The packets went with it (D10). Said on screen, logged here
              * without a word of what was captured. */

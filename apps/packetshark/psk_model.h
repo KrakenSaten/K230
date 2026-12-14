@@ -42,6 +42,8 @@ enum psk_exit {
     PSK_EXIT_HUNG,      /* no hello in time, or silent while capturing: killed */
     PSK_EXIT_PROTOCOL,  /* it said things that do not parse: killed */
     PSK_EXIT_UNEXPECTED,/* it left on its own while a capture was alive */
+    PSK_EXIT_VERSION,   /* its hello named another protocol than this shell's: killed;
+                           exit_value is the protocol it named (ppc_proto.h, lockstep) */
 };
 
 /* What changed in one poll, so the screens repaint only that. */
@@ -158,7 +160,7 @@ struct psk_model {
     char version[32];
     char backend[16];
     enum psk_exit exit;
-    int exit_value;           /* exit status, or 128 + signal */
+    int exit_value;           /* exit status, or 128 + signal; for VERSION the helper's protocol */
     bool had_capture;         /* a start was accepted in this helper's life */
     char caps[64];            /* the helper's privilege note, for the docs and the gate */
     bool shed;
@@ -305,7 +307,10 @@ void psk_model_clear_packets(struct psk_model *m);
 /* The session is in a state where its packets are in the helper. */
 bool psk_model_has_packets(const struct psk_model *m);
 
-/* "CRASHED (SIG 11)", "NOT RESPONDING", "HELPER MISSING", ... upper case. */
+/* "CRASHED (SIG 11)", "NOT RESPONDING", "HELPER MISSING", ... upper case.
+ * VERSION says what each side speaks and what to do: "HELPER PROTOCOL 9 ·
+ * THIS SHELL NEEDS 10 · INSTALL THEM TOGETHER"; PSK_EXIT_TEXT_MAX holds any. */
+#define PSK_EXIT_TEXT_MAX 96
 const char *psk_exit_text(enum psk_exit e, int value, char *buf, size_t buflen);
 
 /* Figures as the screens print them, all upper case and ASCII:
