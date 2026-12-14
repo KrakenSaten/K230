@@ -15,6 +15,8 @@
 
 #include "ppc_decode.h"
 #include "ppc_format.h"
+#include "ppc_l2ctl.h"
+#include "ppc_nd6.h"
 #include "ppc_proto.h"
 
 #include <stdarg.h>
@@ -253,6 +255,269 @@ const char *ppc_port_name(unsigned port)
     }
 }
 
+/* ---- PORT's words (ppc_l2ctl.h, ppc_nd6.h) --------------------------------------------- */
+
+/* Bytes of a packet as text: to the first NUL, cut, printable ASCII. */
+static void pkt_text(char *out, size_t size, const uint8_t *p, uint32_t len)
+{
+    uint32_t i;
+
+    for (i = 0; i < len && i + 1 < size && p[i]; i++) {
+        out[i] = (char)p[i];
+    }
+    out[i] = '\0';
+    ppc_sanitize(out);
+}
+
+/* Bytes as "aa:bb:cc", as many as fit. */
+static void hex_text(char *out, size_t size, const uint8_t *p, uint32_t len)
+{
+    size_t o = 0;
+    uint32_t i;
+
+    out[0] = '\0';
+    for (i = 0; i < len && o + 4 <= size; i++) {
+        snprintf(out + o, size - o, "%s%02x", i ? ":" : "", p[i]);
+        o += i ? 3u : 2u;
+    }
+}
+
+/* The names of the bits set, joined by ", "; "none". */
+static void flag_words(unsigned f, const unsigned *bits, const char *const *names, unsigned n, char *out, size_t size)
+{
+    size_t o = 0;
+    unsigned i;
+
+    out[0] = '\0';
+    for (i = 0; i < n; i++) {
+        if (f & bits[i]) {
+            int k = snprintf(out + o, size - o, "%s%s", o ? ", " : "", names[i]);
+
+            if (k < 0 || (size_t)k >= size - o) {
+                break;
+            }
+            o += (size_t)k;
+        }
+    }
+    if (!out[0]) {
+        snprintf(out, size, "none");
+    }
+}
+
+static void caps_text(uint16_t caps, char *out, size_t size)
+{
+    static const char *const names[] = { "other", "repeater", "bridge", "WLAN AP", "router", "phone",
+                                         "DOCSIS", "station", "C-VLAN", "S-VLAN", "TPMR" };
+    size_t o = 0;
+    unsigned i;
+
+    out[0] = '\0';
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (caps & (1u << i)) {
+            int k = snprintf(out + o, size - o, "%s%s", o ? ", " : "", names[i]);
+
+            if (k < 0 || (size_t)k >= size - o) {
+                break;
+            }
+            o += (size_t)k;
+        }
+    }
+    if (!out[0]) {
+        snprintf(out, size, "none");
+    }
+}
+
+/* A DUID: its type, and the link-layer address DUID-LL and DUID-LLT carry. */
+static void duid_text(const uint8_t *v, uint32_t len, char *out, size_t size)
+{
+    static const char *const types[] = { NULL, "DUID-LLT", "DUID-EN", "DUID-LL", "DUID-UUID" };
+    unsigned t = len >= 2 ? rd16(v) : 0;
+    const char *name = t < sizeof(types) / sizeof(types[0]) ? types[t] : NULL;
+    char mac[24];
+
+    if (len >= 2 && ((t == 1 && len == 14) || (t == 3 && len == 10)) && rd16(v + 2) == 1) {
+        ppc_format_addr(mac, sizeof(mac), v + len - 6, 6);
+        snprintf(out, size, "%s \xc2\xb7 %s", name, mac);
+    } else if (name) {
+        snprintf(out, size, "%s \xc2\xb7 %u bytes", name, (unsigned)len);
+    } else {
+        snprintf(out, size, "type %u \xc2\xb7 %u bytes", t, (unsigned)len);
+    }
+}
+
+static void secs_text(uint32_t s, char *out, size_t size)
+{
+    if (s == 0xffffffffu) {
+        snprintf(out, size, "infinite");
+    } else {
+        snprintf(out, size, "%u s", (unsigned)s);
+    }
+}
+
+/* Neighbor Discovery options from off to end, each a field. */
+static void nd_option_fields(struct walk *w, uint32_t off, uint32_t end)
+{
+    unsigned i;
+
+    for (i = 0; i < 32 && off < end; i++) {
+        const uint8_t *o;
+        uint32_t len;
+        char a[48];
+        char t1[16];
+        char t2[16];
+
+        if (!have(w, off, 2) || end - off < 2) {
+            return;
+        }
+        o = w->b + off;
+        len = (uint32_t)o[1] * 8u;
+        if (len == 0) {
+            field(w, "OPTION", (int32_t)off, 2, NULL, "type %u \xc2\xb7 length 0, invalid", o[0]);
+            return;
+        }
+        if (len > end - off || !have(w, off, len)) {
+            field(w, "OPTION", -1, 0, NULL, "type %u \xc2\xb7 cut short", o[0]);
+            return;
+        }
+        switch (o[0]) {
+        case 1:
+        case 2:
+            ppc_format_addr(a, sizeof(a), o + 2, 6);
+            field(w, o[0] == 1 ? "SOURCE LINK-LAYER" : "TARGET LINK-LAYER", (int32_t)off, len, NULL, "%s", a);
+            break;
+        case 3:
+            if (len == 32) {
+                ppc_format_addr(a, sizeof(a), o + 16, 16);
+                secs_text(rd32(o + 4), t1, sizeof(t1));
+                secs_text(rd32(o + 8), t2, sizeof(t2));
+                field(w, "PREFIX", (int32_t)off, len, NULL, "%s/%u%s%s \xc2\xb7 valid %s \xc2\xb7 preferred %s", a, o[2],
+                      (o[3] & PPC_PFX_L) ? " \xc2\xb7 on-link" : "", (o[3] & PPC_PFX_A) ? " \xc2\xb7 autonomous" : "",
+                      t1, t2);
+            } else {
+                field(w, "PREFIX", (int32_t)off, len, NULL, "%u bytes, invalid", (unsigned)len);
+            }
+            break;
+        case 5:
+            field(w, "MTU", (int32_t)off, len, NULL, "%u", len >= 8 ? (unsigned)rd32(o + 4) : 0u);
+            break;
+        case 24: {
+            uint8_t pfx[16];
+            uint32_t pl = len >= 8 ? len - 8u : 0;
+
+            memset(pfx, 0, sizeof(pfx));
+            memcpy(pfx, o + 8, pl < 16 ? pl : 16);
+            ppc_format_addr(a, sizeof(a), pfx, 16);
+            secs_text(rd32(o + 4), t1, sizeof(t1));
+            field(w, "ROUTE", (int32_t)off, len, NULL, "%s/%u \xc2\xb7 lifetime %s", a, o[2], t1);
+            break;
+        }
+        case 25:
+            if (len >= 24) {
+                ppc_format_addr(a, sizeof(a), o + 8, 16);
+                secs_text(rd32(o + 4), t1, sizeof(t1));
+                field(w, "RDNSS", (int32_t)off, len, NULL, "%s%s \xc2\xb7 lifetime %s", a, len > 24 ? " and more" : "",
+                      t1);
+            } else {
+                field(w, "RDNSS", (int32_t)off, len, NULL, "%u bytes, invalid", (unsigned)len);
+            }
+            break;
+        case 31: {
+            char name[PPC_NAME_TEXT];
+
+            if (len > 8 && ppc_dns_name(o + 8, len - 8u, 0, name, sizeof(name), NULL) == 0) {
+                field(w, "DNSSL", (int32_t)off, len, NULL, "%.80s", name);
+            } else {
+                field(w, "DNSSL", (int32_t)off, len, NULL, "%u bytes", (unsigned)len);
+            }
+            break;
+        }
+        default:
+            field(w, "OPTION", (int32_t)off, len, NULL, "type %u \xc2\xb7 %u bytes", o[0], (unsigned)len);
+            break;
+        }
+        off += len;
+    }
+}
+
+/* DHCPv6 options from off to end, each a field; inside an IA_NA its own. */
+static void d6_option_fields(struct walk *w, uint32_t off, uint32_t end, int nested)
+{
+    unsigned i;
+
+    for (i = 0; i < 32 && off < end; i++) {
+        uint16_t code;
+        uint32_t len;
+        const uint8_t *v;
+        char t[PPC_DS_TEXT];
+        char a[48];
+
+        if (end - off < 4 || !have(w, off, 4)) {
+            return;
+        }
+        code = rd16(w->b + off);
+        len = rd16(w->b + off + 2);
+        if (len > end - off - 4u || !have(w, off + 4, len)) {
+            field(w, "OPTION", -1, 0, NULL, "%u \xc2\xb7 cut short", code);
+            return;
+        }
+        v = w->b + off + 4;
+        switch (code) {
+        case 1:
+        case 2:
+            duid_text(v, len, t, sizeof(t));
+            field(w, code == 1 ? "CLIENT ID" : "SERVER ID", (int32_t)off, 4 + len, NULL, "%s", t);
+            break;
+        case 3:
+            if (len >= 12) {
+                field(w, "IA_NA", (int32_t)off, 16, NULL, "IAID 0x%08x \xc2\xb7 T1 %u s \xc2\xb7 T2 %u s",
+                      (unsigned)rd32(v), (unsigned)rd32(v + 4), (unsigned)rd32(v + 8));
+                if (!nested) {
+                    d6_option_fields(w, off + 16, off + 4 + len, 1);
+                }
+            } else {
+                field(w, "IA_NA", (int32_t)off, 4 + len, NULL, "%u bytes, invalid", (unsigned)len);
+            }
+            break;
+        case 5:
+            if (len >= 24) {
+                ppc_format_addr(a, sizeof(a), v, 16);
+                secs_text(rd32(v + 20), t, sizeof(t));
+                field(w, "IA ADDRESS", (int32_t)off, 4 + len, NULL, "%s \xc2\xb7 valid %s", a, t);
+            }
+            break;
+        case 9:
+            if (len >= 1) {
+                const char *m = ppc_dhcp6_type_text(v[0]);
+
+                field(w, "RELAY MESSAGE", (int32_t)off, 4 + len, NULL, "%s \xc2\xb7 %u bytes", m ? m : "?",
+                      (unsigned)len);
+            }
+            break;
+        case 13:
+            if (len >= 2) {
+                pkt_text(t, sizeof(t), v + 2, len - 2u);
+                field(w, "STATUS", (int32_t)off, 4 + len, NULL, "%u%s%.60s", rd16(v), t[0] ? " \xc2\xb7 " : "", t);
+            }
+            break;
+        case 14:
+            field(w, "RAPID COMMIT", (int32_t)off, 4 + len, NULL, "yes");
+            break;
+        case 23:
+            if (len >= 16 && len % 16 == 0) {
+                ppc_format_addr(a, sizeof(a), v, 16);
+                field(w, "DNS SERVERS", (int32_t)off, 4 + len, NULL, "%s%s", a, len > 16 ? " and more" : "");
+            } else {
+                field(w, "DNS SERVERS", (int32_t)off, 4 + len, NULL, "%u bytes, invalid", (unsigned)len);
+            }
+            break;
+        default:
+            field(w, "OPTION", (int32_t)off, 4 + len, NULL, "%u \xc2\xb7 %u bytes", code, (unsigned)len);
+            break;
+        }
+        off += 4u + len;
+    }
+}
+
 /* ---- application protocols ----------------------------------------------------------- */
 
 static void dns_layer(struct walk *w, uint32_t off, uint32_t end, const char *word, const char *summary)
@@ -427,8 +692,19 @@ static void dhcp6_layer(struct walk *w, uint32_t off, uint32_t end, const char *
     }
     t = ppc_dhcp6_type_text(w->b[off]);
     field(w, "MESSAGE TYPE", (int32_t)off, 1, NULL, "%u %s", w->b[off], t ? t : "");
+    if (w->b[off] == PPC_D6_RELAY_FORW || w->b[off] == PPC_D6_RELAY_REPL) {
+        /* A relay message: hop count, link and peer address, options. */
+        field(w, "HOP COUNT", (int32_t)off + 1, 1, NULL, "%u", w->b[off + 1]);
+        if (end >= off + 34) {
+            addr_field(w, "LINK ADDRESS", off + 2, 16);
+            addr_field(w, "PEER ADDRESS", off + 18, 16);
+            d6_option_fields(w, off + 34, end, 0);
+        }
+        return;
+    }
     field(w, "TRANSACTION ID", (int32_t)off + 1, 3, NULL, "0x%06x",
           (unsigned)((uint32_t)w->b[off + 1] << 16 | (uint32_t)w->b[off + 2] << 8 | w->b[off + 3]));
+    d6_option_fields(w, off + 4, end, 0);
 }
 
 static void ntp_layer(struct walk *w, uint32_t off, uint32_t end, const char *summary)
@@ -633,6 +909,39 @@ static void icmp_layer(struct walk *w, uint32_t off, uint32_t end, int v6)
     }
     if (v6 && (type == 135 || type == 136 || type == 137) && end >= off + 24) {
         addr_field(w, "TARGET", off + 8, 16);
+    }
+    if (!v6) {
+        return;
+    }
+    /* Neighbor Discovery (RFC 4861): the fixed part, then each option. */
+    if (type == 133 && end >= off + 8) {
+        nd_option_fields(w, off + 8, end);
+    } else if (type == 134 && end >= off + 16 && have(w, off, 16)) {
+        const uint8_t *p = w->b + off;
+        static const char *const prf[] = { "medium", "high", "reserved", "low" };
+
+        static const unsigned rbits[] = { PPC_RA_M, PPC_RA_O };
+        static const char *const rnames[] = { "managed", "other" };
+        char fl[48];
+
+        flag_words(p[5], rbits, rnames, 2, fl, sizeof(fl));
+        field(w, "CUR HOP LIMIT", (int32_t)off + 4, 1, NULL, "%u", p[4]);
+        field(w, "FLAGS", (int32_t)off + 5, 1, NULL, "%s \xc2\xb7 preference %s", fl, prf[(p[5] & PPC_RA_PRF_MASK) >> 3]);
+        field(w, "ROUTER LIFETIME", (int32_t)off + 6, 2, NULL, "%u s%s", rd16(p + 6),
+              rd16(p + 6) ? "" : " \xc2\xb7 not a default router");
+        field(w, "REACHABLE TIME", (int32_t)off + 8, 4, NULL, "%u ms", (unsigned)rd32(p + 8));
+        field(w, "RETRANS TIMER", (int32_t)off + 12, 4, NULL, "%u ms", (unsigned)rd32(p + 12));
+        nd_option_fields(w, off + 16, end);
+    } else if ((type == 135 || type == 136) && end >= off + 24) {
+        if (type == 136 && have(w, off + 4, 1)) {
+            static const unsigned nbits[] = { PPC_NA_R, PPC_NA_S, PPC_NA_O };
+            static const char *const nnames[] = { "router", "solicited", "override" };
+            char fl[48];
+
+            flag_words(w->b[off + 4], nbits, nnames, 3, fl, sizeof(fl));
+            field(w, "FLAGS", (int32_t)off + 4, 1, NULL, "%s", fl);
+        }
+        nd_option_fields(w, off + 24, end);
     }
 }
 
@@ -861,6 +1170,484 @@ static void ipv6_layer(struct walk *w, uint32_t off)
         }
     }
     transport(w, h, end, ip_end, nh, 1);
+}
+
+/* ---- the switch's own protocols (PORT; ppc_l2ctl.h) ------------------------------------- */
+
+/* A MAC the frame names: it filters when the record keeps it (a control
+ * frame has no network layer, so its Ethernet ends are what it keeps). */
+static void mac_field(struct walk *w, const char *name, uint32_t off, uint32_t len, const uint8_t *mac,
+                      const char *fmt_after)
+{
+    char a[24];
+    char f[PPC_DS_FILTER];
+
+    ppc_format_addr(a, sizeof(a), mac, 6);
+    snprintf(f, sizeof(f), "host:%s", a);
+    field(w, name, (int32_t)off, len, record_keeps_mac(w->r, mac) ? f : NULL, "%s%s", a, fmt_after);
+}
+
+static void lldp_id_field(struct walk *w, const char *name, int chassis, uint32_t off, uint32_t len)
+{
+    const uint8_t *v = w->b + off + 2;
+    uint8_t sub = v[0];
+    const char *word = ppc_lldp_id_word(chassis, sub);
+    char t[PPC_DS_TEXT];
+    char after[24];
+
+    snprintf(after, sizeof(after), " \xc2\xb7 %s", word);
+    if (len == 7 && sub == (chassis ? 4 : 3)) {
+        mac_field(w, name, off, 2 + len, v + 1, after);
+        return;
+    }
+    if (sub == (chassis ? 5 : 4) && len == 6 && v[1] == 1) {
+        ppc_format_addr(t, sizeof(t), v + 2, 4);
+    } else if (sub == (chassis ? 5 : 4) && len == 18 && v[1] == 2) {
+        ppc_format_addr(t, sizeof(t), v + 2, 16);
+    } else if (sub == (chassis ? 4 : 3) || sub == (chassis ? 5 : 4)) {
+        hex_text(t, sizeof(t), v + 1, len - 1u);
+    } else {
+        pkt_text(t, sizeof(t), v + 1, len - 1u);
+    }
+    field(w, name, (int32_t)off, 2 + len, NULL, "%.80s%s", t, after);
+}
+
+static void lldp_power_fields(struct walk *w, uint32_t off, const uint8_t *info, uint32_t ilen)
+{
+    static const char *const types[] = { "type 2 PSE", "type 2 PD", "type 1 PSE", "type 1 PD" };
+    static const char *const prio[] = { "unknown", "critical", "high", "low" };
+    char cls[16];
+
+    if (ilen < 3) {
+        field(w, "POWER VIA MDI", (int32_t)off, 6 + ilen, NULL, "%u bytes, invalid", (unsigned)ilen);
+        return;
+    }
+    if (info[2] >= 1 && info[2] <= 5) {
+        snprintf(cls, sizeof(cls), "class %u", info[2] - 1u);
+    } else {
+        snprintf(cls, sizeof(cls), "class ?");
+    }
+    field(w, "POWER VIA MDI", (int32_t)off, 9, NULL, "%s \xc2\xb7 %s \xc2\xb7 %s \xc2\xb7 pair %s \xc2\xb7 %s",
+          (info[0] & 1u) ? "PSE" : "PD", (info[0] & 2u) ? "supported" : "not supported",
+          (info[0] & 4u) ? "enabled" : "disabled", info[1] == 1 ? "signal" : info[1] == 2 ? "spare" : "?", cls);
+    if (ilen >= 8) {
+        unsigned req = rd16(info + 4);
+        unsigned alloc = rd16(info + 6);
+
+        field(w, "POWER 802.3AT", (int32_t)off + 9, 5, NULL,
+              "%s \xc2\xb7 priority %s \xc2\xb7 requested %u.%u W \xc2\xb7 allocated %u.%u W", types[info[3] >> 6],
+              prio[info[3] & 3u], req / 10u, req % 10u, alloc / 10u, alloc % 10u);
+    }
+    if (ilen >= 25) {
+        /* The power status's low four bits: class 1 to 8, 15 a dual-signature PD. */
+        unsigned c = rd16(info + 16) & 0x0fu;
+
+        if (c >= 1 && c <= 8) {
+            field(w, "POWER 802.3BT", (int32_t)off + 14, 17, NULL, "class %u", c);
+        } else {
+            field(w, "POWER 802.3BT", (int32_t)off + 14, 17, NULL, "%s", c == 15 ? "dual-signature PD" : "class ?");
+        }
+    }
+}
+
+static void lldp_org_field(struct walk *w, uint32_t off, const uint8_t *v, uint32_t len)
+{
+    const uint8_t *info = v + 4;
+    uint32_t ilen = len - 4u;
+    uint32_t tl = 2 + len;
+    uint8_t sub = v[3];
+    char t[PPC_DS_TEXT];
+
+    if (v[0] == 0x00 && v[1] == 0x80 && v[2] == 0xc2) {
+        if (sub == 1 && ilen >= 2) {
+            field(w, "PORT VLAN ID", (int32_t)off, tl, NULL, "%u", rd16(info));
+            return;
+        }
+        if (sub == 3 && ilen >= 3 && ilen >= 3u + info[2]) {
+            pkt_text(t, sizeof(t), info + 3, info[2]);
+            field(w, "VLAN NAME", (int32_t)off, tl, NULL, "%u \xc2\xb7 %.60s", rd16(info) & 0x0fffu, t);
+            return;
+        }
+        field(w, "IEEE 802.1 TLV", (int32_t)off, tl, NULL, "subtype %u \xc2\xb7 %u bytes", sub, (unsigned)ilen);
+        return;
+    }
+    if (v[0] == 0x00 && v[1] == 0x12 && v[2] == 0x0f) {
+        if (sub == 1 && ilen >= 5) {
+            field(w, "MAC/PHY", (int32_t)off, tl, NULL, "autonegotiation %s, %s \xc2\xb7 MAU type %u",
+                  (info[0] & 1u) ? "supported" : "not supported", (info[0] & 2u) ? "enabled" : "disabled",
+                  rd16(info + 3));
+            return;
+        }
+        if (sub == 2) {
+            lldp_power_fields(w, off, info, ilen);
+            return;
+        }
+        if (sub == 4 && ilen >= 2) {
+            field(w, "MAX FRAME SIZE", (int32_t)off, tl, NULL, "%u", rd16(info));
+            return;
+        }
+        field(w, "IEEE 802.3 TLV", (int32_t)off, tl, NULL, "subtype %u \xc2\xb7 %u bytes", sub, (unsigned)ilen);
+        return;
+    }
+    if (v[0] == 0x00 && v[1] == 0x12 && v[2] == 0xbb) {
+        static const char *const classes[] = { "not defined", "class I endpoint", "class II endpoint",
+                                               "class III endpoint", "network connectivity" };
+        static const char *const apps[] = { "?", "voice", "voice signaling", "guest voice", "guest voice signaling",
+                                             "softphone voice", "video conferencing", "streaming video",
+                                             "video signaling" };
+
+        if (sub == 1 && ilen >= 3) {
+            field(w, "MED CAPABILITIES", (int32_t)off, tl, NULL, "%s \xc2\xb7 0x%04x",
+                  info[2] < 5 ? classes[info[2]] : "?", rd16(info));
+            return;
+        }
+        if (sub == 2 && ilen >= 4) {
+            uint32_t bits = (uint32_t)info[1] << 16 | (uint32_t)info[2] << 8 | info[3];
+
+            field(w, "NETWORK POLICY", (int32_t)off, tl, NULL,
+                  "%s%s \xc2\xb7 VLAN %u \xc2\xb7 %s \xc2\xb7 priority %u \xc2\xb7 DSCP %u",
+                  info[0] < 9 ? apps[info[0]] : "?", (bits >> 23) & 1u ? " \xc2\xb7 unknown policy" : "",
+                  (unsigned)((bits >> 9) & 0x0fffu), (bits >> 22) & 1u ? "tagged" : "untagged",
+                  (unsigned)((bits >> 6) & 7u), (unsigned)(bits & 0x3fu));
+            return;
+        }
+        if (sub == 4 && ilen >= 3) {
+            unsigned pv = rd16(info + 1);
+
+            field(w, "EXTENDED POWER", (int32_t)off, tl, NULL, "%s \xc2\xb7 %u.%u W",
+                  (info[0] >> 6) == 0 ? "PSE" : (info[0] >> 6) == 1 ? "PD" : "?", pv / 10u, pv % 10u);
+            return;
+        }
+        field(w, "LLDP-MED TLV", (int32_t)off, tl, NULL, "subtype %u \xc2\xb7 %u bytes", sub, (unsigned)ilen);
+        return;
+    }
+    field(w, "ORGANIZATION TLV", (int32_t)off, tl, NULL, "OUI %02x:%02x:%02x \xc2\xb7 subtype %u \xc2\xb7 %u bytes", v[0],
+          v[1], v[2], sub, (unsigned)ilen);
+}
+
+static void lldp_layer(struct walk *w, uint32_t off, const char *summary)
+{
+    unsigned i;
+
+    if (layer(w, "LLDP", PPC_CLASS_OTHER, "%s", summary) != 0) {
+        return;
+    }
+    for (i = 0; i < 64 && have(w, off, 2); i++) {
+        unsigned type = w->b[off] >> 1;
+        uint32_t len = (uint32_t)(w->b[off] & 1u) << 8 | w->b[off + 1];
+        const uint8_t *v = w->b + off + 2;
+        char t[PPC_DS_TEXT];
+
+        if (!have(w, off + 2, len)) {
+            field(w, "TLV", -1, 0, NULL, "type %u \xc2\xb7 %u bytes \xc2\xb7 not stored", type, (unsigned)len);
+            return;
+        }
+        switch (type) {
+        case 0:
+            field(w, "END", (int32_t)off, 2, NULL, "end of the LLDPDU");
+            return;
+        case 1:
+        case 2:
+            if (len >= 2) {
+                lldp_id_field(w, type == 1 ? "CHASSIS ID" : "PORT ID", type == 1, off, len);
+            } else {
+                field(w, type == 1 ? "CHASSIS ID" : "PORT ID", (int32_t)off, 2 + len, NULL, "invalid");
+            }
+            break;
+        case 3:
+            if (len >= 2) {
+                field(w, "TTL", (int32_t)off, 2 + len, NULL, "%u s%s", rd16(v), rd16(v) ? "" : " \xc2\xb7 shutdown");
+            }
+            break;
+        case 4:
+        case 5:
+        case 6:
+            pkt_text(t, sizeof(t), v, len);
+            field(w, type == 4 ? "PORT DESCRIPTION" : type == 5 ? "SYSTEM NAME" : "SYSTEM DESCRIPTION", (int32_t)off,
+                  2 + len, NULL, "%s", t);
+            break;
+        case 7:
+            if (len >= 4) {
+                char on[64];
+
+                caps_text(rd16(v), t, sizeof(t));
+                caps_text(rd16(v + 2), on, sizeof(on));
+                field(w, "CAPABILITIES", (int32_t)off, 2 + len, NULL, "%.48s \xc2\xb7 enabled %.48s", t, on);
+            }
+            break;
+        case 8:
+            if (len >= 2 && v[0] >= 2 && len >= 1u + v[0]) {
+                unsigned alen = v[0] - 1u;
+
+                if ((v[1] == 1 && alen == 4) || (v[1] == 2 && alen == 16)) {
+                    ppc_format_addr(t, sizeof(t), v + 2, alen);
+                } else if (v[1] == 6 && alen == 6) {
+                    ppc_format_addr(t, sizeof(t), v + 2, 6);
+                } else {
+                    snprintf(t, sizeof(t), "family %u \xc2\xb7 %u bytes", v[1], alen);
+                }
+                field(w, "MANAGEMENT ADDRESS", (int32_t)off, 2 + len, NULL, "%s", t);
+            }
+            break;
+        case 127:
+            if (len >= 4) {
+                lldp_org_field(w, off, v, len);
+            }
+            break;
+        default:
+            field(w, "TLV", (int32_t)off, 2 + len, NULL, "type %u \xc2\xb7 %u bytes", type, (unsigned)len);
+            break;
+        }
+        off += 2u + len;
+    }
+}
+
+static void cdp_layer(struct walk *w, uint32_t off, const char *summary)
+{
+    unsigned i;
+
+    if (!have(w, off, 4) || layer(w, "CDP", PPC_CLASS_OTHER, "%s", summary) != 0) {
+        return;
+    }
+    field(w, "VERSION", (int32_t)off, 1, NULL, "%u", w->b[off]);
+    field(w, "TTL", (int32_t)off + 1, 1, NULL, "%u s", w->b[off + 1]);
+    field(w, "CHECKSUM", (int32_t)off + 2, 2, NULL, "0x%04x", rd16(w->b + off + 2));
+    off += 4;
+    for (i = 0; i < 48 && have(w, off, 4); i++) {
+        uint16_t type = rd16(w->b + off);
+        uint32_t len = rd16(w->b + off + 2);
+        const uint8_t *v = w->b + off + 4;
+        uint32_t vl;
+        char t[PPC_DS_TEXT];
+
+        if (len < 4) {
+            return; /* padding, or a length that cannot be */
+        }
+        if (!have(w, off, len)) {
+            field(w, "TLV", -1, 0, NULL, "0x%04x \xc2\xb7 %u bytes \xc2\xb7 not stored", type, (unsigned)len);
+            return;
+        }
+        vl = len - 4u;
+        switch (type) {
+        case 0x0001:
+        case 0x0003:
+        case 0x0005:
+        case 0x0006:
+        case 0x0009:
+            pkt_text(t, sizeof(t), v, vl);
+            field(w,
+                  type == 0x0001   ? "DEVICE ID"
+                  : type == 0x0003 ? "PORT ID"
+                  : type == 0x0005 ? "SOFTWARE VERSION"
+                  : type == 0x0006 ? "PLATFORM"
+                                   : "VTP DOMAIN",
+                  (int32_t)off, len, NULL, "%s", t);
+            break;
+        case 0x0002: {
+            /* The count, then the first address: protocol type, protocol
+             * length, protocol, address length, address. */
+            uint32_t pl;
+            uint32_t al;
+
+            snprintf(t, sizeof(t), "not IPv4 or IPv6");
+            if (vl >= 8 && vl - 8u >= v[5]) {
+                pl = v[5];
+                al = rd16(v + 6 + pl);
+                if (vl - 8u - pl >= al) {
+                    if (v[4] == 1 && pl == 1 && v[6] == 0xcc && al == 4) {
+                        ppc_format_addr(t, sizeof(t), v + 8 + pl, 4);
+                    } else if (v[4] == 2 && pl == 8 && rd16(v + 12) == 0x86dd && al == 16) {
+                        ppc_format_addr(t, sizeof(t), v + 8 + pl, 16);
+                    }
+                }
+            }
+            field(w, "ADDRESSES", (int32_t)off, len, NULL, "%u \xc2\xb7 %s", vl >= 4 ? (unsigned)rd32(v) : 0u, t);
+            break;
+        }
+        case 0x0004: {
+            uint32_t c = vl >= 4 ? rd32(v) : 0;
+            static const unsigned bits[] = { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400 };
+            static const char *const names[] = { "router",  "bridge", "source-route bridge", "switch",
+                                                 "host",    "IGMP",   "repeater",            "phone",
+                                                 "managed", "CVTA",   "two-port MAC relay" };
+
+            flag_words(c, bits, names, 11, t, sizeof(t));
+            field(w, "CAPABILITIES", (int32_t)off, len, NULL, "%s", t);
+            break;
+        }
+        case 0x000a:
+            if (vl >= 2) {
+                field(w, "NATIVE VLAN", (int32_t)off, len, NULL, "%u", rd16(v) & 0x0fffu);
+            }
+            break;
+        case 0x000b:
+            if (vl >= 1) {
+                field(w, "DUPLEX", (int32_t)off, len, NULL, "%s", v[0] ? "full" : "half");
+            }
+            break;
+        case 0x000e:
+            if (vl >= 3) {
+                field(w, "VOICE VLAN", (int32_t)off, len, NULL, "%u", rd16(v + 1) & 0x0fffu);
+            }
+            break;
+        case 0x0010:
+            if (vl >= 2) {
+                field(w, "POWER", (int32_t)off, len, NULL, "%u mW", rd16(v));
+            }
+            break;
+        default:
+            field(w, "TLV", (int32_t)off, len, NULL, "0x%04x \xc2\xb7 %u bytes", type, (unsigned)vl);
+            break;
+        }
+        off += len;
+    }
+}
+
+static void bridge_field(struct walk *w, const char *name, uint32_t off)
+{
+    const uint8_t *id = w->b + off;
+
+    field(w, name, (int32_t)off, 8, NULL, "%02x%02x.%02x:%02x:%02x:%02x:%02x:%02x \xc2\xb7 priority %u", id[0], id[1],
+          id[2], id[3], id[4], id[5], id[6], id[7], (unsigned)(rd16(id) & 0xf000u));
+}
+
+static void stp_time_field(struct walk *w, const char *name, uint32_t off)
+{
+    unsigned t = rd16(w->b + off);
+
+    field(w, name, (int32_t)off, 2, NULL, "%u.%02u s", t / 256u, (t % 256u) * 100u / 256u);
+}
+
+static void stp_layer(struct walk *w, uint32_t off, const char *summary)
+{
+    static const unsigned bits[] = { PPC_STP_FLAG_TC,       PPC_STP_FLAG_PROPOSAL,  PPC_STP_FLAG_LEARNING,
+                                     PPC_STP_FLAG_FORWARDING, PPC_STP_FLAG_AGREEMENT, PPC_STP_FLAG_TCACK };
+    static const char *const names[] = { "topology change", "proposal", "learning", "forwarding", "agreement",
+                                         "TC ack" };
+    static const char *const roles[] = { "unknown", "alternate or backup", "root", "designated" };
+    const uint8_t *p = w->b + off;
+    uint8_t type;
+    char t[PPC_DS_TEXT];
+
+    if (!have(w, off, 4) || layer(w, ppc_stp_version_word(p[2]), PPC_CLASS_OTHER, "%s", summary) != 0) {
+        return;
+    }
+    type = p[3];
+    field(w, "PROTOCOL", (int32_t)off, 3, NULL, "%u \xc2\xb7 version %u", rd16(p), p[2]);
+    field(w, "BPDU TYPE", (int32_t)off + 3, 1, NULL, "0x%02x %s", type,
+          type == PPC_STP_TYPE_CONFIG ? "configuration" : type == PPC_STP_TYPE_RST ? "RST" : type == PPC_STP_TYPE_TCN ? "TCN" : "");
+    if (type == PPC_STP_TYPE_TCN || !have(w, off, 35)) {
+        return;
+    }
+    flag_words(p[4], bits, names, 6, t, sizeof(t));
+    if (type == PPC_STP_TYPE_RST) {
+        field(w, "FLAGS", (int32_t)off + 4, 1, NULL, "%.80s \xc2\xb7 role %s", t, roles[(p[4] & PPC_STP_FLAG_ROLE) >> 2]);
+    } else {
+        field(w, "FLAGS", (int32_t)off + 4, 1, NULL, "%s", t);
+    }
+    bridge_field(w, "ROOT", off + 5);
+    field(w, "ROOT PATH COST", (int32_t)off + 13, 4, NULL, "%u", (unsigned)rd32(p + 13));
+    bridge_field(w, p[2] >= 3 && type == PPC_STP_TYPE_RST ? "REGIONAL ROOT" : "BRIDGE", off + 17);
+    field(w, "PORT", (int32_t)off + 25, 2, NULL, "0x%04x \xc2\xb7 priority %u \xc2\xb7 number %u", rd16(p + 25),
+          (unsigned)(p[25] & 0xf0u), (unsigned)(rd16(p + 25) & 0x0fffu));
+    stp_time_field(w, "MESSAGE AGE", off + 27);
+    stp_time_field(w, "MAX AGE", off + 29);
+    stp_time_field(w, "HELLO TIME", off + 31);
+    stp_time_field(w, "FORWARD DELAY", off + 33);
+    if (w->r->b & 0x1000000u) {
+        uint32_t tlv = off + (type == PPC_STP_TYPE_RST ? 36u : 35u);
+
+        if (have(w, tlv, 6) && rd16(w->b + tlv) == 0 && rd16(w->b + tlv + 2) == 2) {
+            field(w, "PVST+ VLAN", (int32_t)tlv, 6, NULL, "%u", rd16(w->b + tlv + 4) & 0x0fffu);
+        }
+        return;
+    }
+    if (type == PPC_STP_TYPE_RST && p[2] >= 3 && have(w, off, 101)) {
+        unsigned v3 = rd16(p + 36);
+
+        pkt_text(t, sizeof(t), p + 39, 32);
+        field(w, "MST CONFIG NAME", (int32_t)off + 39, 32, NULL, "%s", t[0] ? t : "-");
+        field(w, "MST REVISION", (int32_t)off + 71, 2, NULL, "%u", rd16(p + 71));
+        field(w, "CIST INTERNAL COST", (int32_t)off + 89, 4, NULL, "%u", (unsigned)rd32(p + 89));
+        bridge_field(w, "BRIDGE", off + 93);
+        field(w, "MSTI", (int32_t)off + 36, 2, NULL, "%u instances", v3 >= 64 ? (v3 - 64u) / 16u : 0u);
+    }
+}
+
+static void eapol_layer(struct walk *w, uint32_t off, const char *summary)
+{
+    static const char *const types[] = { "EAP", "Start", "Logoff", "Key", "ASF alert" };
+    static const char *const codes[] = { "?", "request", "response", "success", "failure" };
+    const uint8_t *p = w->b + off;
+    uint32_t body;
+    uint32_t end;
+
+    if (!have(w, off, 4) || layer(w, "EAPOL", PPC_CLASS_OTHER, "%s", summary) != 0) {
+        return;
+    }
+    body = rd16(p + 2);
+    field(w, "VERSION", (int32_t)off, 1, NULL, "%u", p[0]);
+    field(w, "TYPE", (int32_t)off + 1, 1, NULL, "%u %s", p[1], p[1] < 5 ? types[p[1]] : "");
+    field(w, "LENGTH", (int32_t)off + 2, 2, NULL, "%u", (unsigned)body);
+    end = off + 4u + body;
+    if (p[1] != PPC_EAPOL_EAP || body < 4 || !have(w, off + 4, 4)) {
+        payload_field(w, off + 4, end);
+        return;
+    }
+    /* EAP's header, and of the rest only its size: never an identity or a
+     * method's data (ADR-016 amendment 7, rule 43). */
+    {
+        unsigned code = p[4];
+        unsigned elen = rd16(p + 6);
+        int typed = (code == PPC_EAP_REQUEST || code == PPC_EAP_RESPONSE) && elen >= 5 && body >= 5;
+        const char *tw = typed && have(w, off + 8, 1) ? ppc_eap_type_word(p[8]) : "";
+
+        if (layer(w, "EAP", PPC_CLASS_OTHER, "%s%s%s", code < 5 ? codes[code] : "?", tw[0] ? " \xc2\xb7 " : "", tw) != 0) {
+            return;
+        }
+        field(w, "CODE", (int32_t)off + 4, 1, NULL, "%u %s", code, code < 5 ? codes[code] : "");
+        field(w, "IDENTIFIER", (int32_t)off + 5, 1, NULL, "%u", p[5]);
+        field(w, "LENGTH", (int32_t)off + 6, 2, NULL, "%u", elen);
+        if (typed && have(w, off + 8, 1)) {
+            field(w, "TYPE", (int32_t)off + 8, 1, NULL, "%u %s", p[8], ppc_eap_type_word(p[8]));
+        }
+        payload_field(w, off + 8u + (typed ? 1u : 0u), end);
+    }
+}
+
+/* The control layer after Ethernet's, when the record says there is one. */
+static void l2c_layers(struct walk *w, uint32_t off)
+{
+    uint32_t pdu;
+    enum ppc_l2c_kind k = ppc_l2c_classify(w->b, w->n, &pdu);
+    struct ppc_row_text t;
+
+    if (k == PPC_L2C_NONE || (uint32_t)k != w->r->a || w->r->info != PPC_INFO_L2CTL) {
+        return;
+    }
+    if (pdu == off + 3) {
+        field(w, "LLC", (int32_t)off, 3, NULL, "DSAP 0x42 \xc2\xb7 SSAP 0x42 \xc2\xb7 UI");
+    } else if (pdu == off + 8) {
+        field(w, "SNAP", (int32_t)off, 8, NULL, "OUI 00:00:0c \xc2\xb7 PID 0x%04x", rd16(w->b + off + 6));
+    }
+    /* The layer's summary is the row's sentence. */
+    ppc_format_row(w->r, w->b, w->n, &t);
+    switch (k) {
+    case PPC_L2C_LLDP:
+        lldp_layer(w, pdu, t.info);
+        break;
+    case PPC_L2C_CDP:
+        cdp_layer(w, pdu, t.info);
+        break;
+    case PPC_L2C_STP:
+        stp_layer(w, pdu, t.info);
+        break;
+    case PPC_L2C_EAPOL:
+        eapol_layer(w, pdu, t.info);
+        break;
+    default:
+        break;
+    }
 }
 
 /* ---- the frame ------------------------------------------------------------------------ */
@@ -1265,12 +2052,15 @@ void ppc_dissect(const struct ppc_record *r, const uint8_t *b, uint32_t n, ppc_d
     }
     if (et < 0x0600) {
         field(&w, "LENGTH", (int32_t)off - 2, 2, NULL, "%u (802.3)", et);
+        l2c_layers(&w, off);
         return;
     }
     field(&w, "TYPE", (int32_t)off - 2, 2, et == 0x0806 ? "class:4" : NULL, "0x%04x%s", et,
           et == 0x0800   ? " IPv4"
           : et == 0x86dd ? " IPv6"
           : et == 0x0806 ? " ARP"
+          : et == 0x88cc ? " LLDP"
+          : et == 0x888e ? " EAPOL"
                          : "");
     switch (et) {
     case 0x0806:
@@ -1281,6 +2071,10 @@ void ppc_dissect(const struct ppc_record *r, const uint8_t *b, uint32_t n, ppc_d
         break;
     case 0x86dd:
         ipv6_layer(&w, off);
+        break;
+    case 0x88cc:
+    case 0x888e:
+        l2c_layers(&w, off);
         break;
     default:
         break;
