@@ -5644,6 +5644,129 @@ said where the figures are, in the warning colour, never only in a summary.
 | Wide shape | the list on the left, the selected comparison's sheet on the right | the panel heads the left column, the observations stay on the right | the evidence page's two columns are N1.0's (59.11); a comparison sheet needs a verdict to open on |
 | A comparison opened (mockup i6) | a sheet with the verdict, what it rests on, SEEING and the packet references | the packet references are on the panel itself with their state; no sheet | the sheet's head is the verdict; the references, the reason and the limits are all on the panel |
 
+### 59.14 PORT [PROPOSED]
+
+**Proposed 2026-12-14** with PacketShark PORT (protocol 11,
+[../apps/packetshark/PORT.md](../apps/packetshark/PORT.md) §7; ADR-016
+amendment 7, proposed), for the product owner's decision. No mockup was
+drawn: the app test's screenshots (`PACKETSHARK_SHOTS`, part `port`) are the
+reference. Only existing parts, roles and tokens; no new colour, font, size or
+role.
+
+**Who it is for.** A technician at a wired jack who wants, in this order:
+where the cable goes (switch and port), what the port is (VLAN, voice VLAN,
+power, link), what guards it (802.1X, spanning tree), what serves it
+(routers, prefixes) and what disagrees. The tab answers the first question
+before the person scrolls, and never presents what a switch *says* as what
+the device *measured*.
+
+**Navigation.** PORT is a tab of its own, second: `LIVE · PORT · NETWORK ·
+PACKETS`, keys 1 to 4 and Tab in that order. AIR captures have no PORT tab
+(and no PORT line on LIVE or in the summary): AIR shows LIVE, NEARBY's
+NETWORK and PACKETS exactly as before, keys 1 to 3. Tall: four equal tabs
+in mockup 01's tab row (126 px each, 56 px high, as §59.1's tabs). Wide:
+each tab as wide as its word, as R4 made them; the state's line keeps the
+room that is left. Why a tab and not a face of LIVE or NETWORK: the port is
+the first thing asked at a jack, and NETWORK is about the network beyond it
+(R4 rejected a fourth tab for findings because findings belong with the
+devices they name; the port is not a finding, it is a place).
+
+**Layout, tall (528 px).** Top to bottom:
+
+| Part | What | Roles |
+| --- | --- | --- |
+| CONNECTED TO (a panel, §9) | the port id as advertised, large; the switch's name; its port description; where it came from (`ADVERTISED BY LLDP · 12 S AGO · PACKET 1 204 ›`); a note when there is more to say (two neighbours, a station, quiet for three announcements) | port id `HERO_48`, else `HERO_40`, else `TITLE` wrapping, whichever fits the panel on one line at the text size in force; name `TITLE`; description `TEXT_SECONDARY`; where-from a slab in `CAPTION` with a chevron; note `CAPTION` |
+| chips | VLAN, VOICE, POWER, 802.1X, only those with something to say | §9's 36 px chip in `CHIP_OFF`, each in a holder that is its target |
+| tiles | LINK, VLAN, POWER, ACCESS, SPANNING TREE, ROUTERS, two by two | slabs; title and kind in `CAPTION` on the first line, the value in `ROW_TITLE` with a chevron, one supporting line in `CAPTION` |
+| TO CHECK | PORT's events in the findings' three lines (R4): `! CHECK` or `NOTE` and what was observed, its evidence, its limits and what else it could be | as NETWORK's findings |
+| NEIGHBOURS | only when there is more than one, or the one there is advertises as a station | slabs of two lines |
+| IPV6 | routers (each a slab), prefixes and DHCPv6 servers (a caption line each) | |
+| WHAT THIS CAN AND CANNOT TELL | listening time, the groups joined, the capture filter by name, Wi-Fi, HOLD, the buffer, the three kinds, absence is ordinary | `TEXT_SECONDARY` |
+
+The headline, its chips and the tiles sit 12 px apart (they are one thing);
+panels below keep §59's 22 px.
+
+**Hierarchy.** One thing is large: the port id, the answer to "where am I
+plugged in". The switch's name is the title under it; every other value is
+`ROW_TITLE` or smaller. A long port id (`GigabitEthernet1/0/14`) steps down
+to `HERO_40`, then to `TITLE` wrapping, rather than being cut (§46.5). Text
+from a frame keeps its case (`Gi1/0/14`): it is evidence, and the technician
+matches it to the switch's configuration; PacketShark's own words stay upper
+case.
+
+**The three kinds** (PORT.md §1). Every statement says what kind it is, in
+words, never in colour:
+
+- ADVERTISED (what a device says of itself; it may be wrong or stale), SEEN
+  (what arrived here, and the interface's own state) and INFERRED (a
+  correlation, always worded with "may") are a `CAPTION` word: at a tile's
+  top right corner (it wraps under the title where both do not fit, at
+  Large), and over each line of a sheet.
+- The statement itself keeps the role of its line; an INFERRED line is
+  never a tile's value and never the first line of a sheet.
+- Colour stays what §59.2 made it: `status_warn` only for a warning, with
+  `!` and a word (`! CHECK`, `! IPV6 AND 2 IPV6` on a tile a warning event
+  concerns); `status_ok` only for LIVE's line when nothing is to check, as
+  NETWORK's; the accent only on what leads somewhere (chevrons, the lit
+  tab, OPEN and LIST).
+- Why words and not hues: the kinds must read in every theme and display
+  mode and at a glance where colour already means severity; a hue per kind
+  would be a new token.
+
+**Absence** (amendment 7, rule 45) is said as what was not heard and what
+that may mean: `NO BPDU SEEN · ORDINARY FOR AN ACCESS PORT`, `NO 802.1X SEEN
+· NO EAPOL FRAME IN 01:35 OF LISTENING`, `NONE ADVERTISED · … NOT MEASURED
+HERE`, `NO ROUTER ADVERTISEMENT · A NETWORK WITHOUT IPV6 IS ORDINARY`. Before
+anything is heard the headline is `LISTENING FOR THE SWITCH` with the time
+listened and `SWITCHES USUALLY ANNOUNCE EVERY 30 S`; after three
+announcements' worth of quiet it adds that the switch may not send LLDP or
+CDP, which is ordinary. POWER is always "as advertised" and "not measured".
+Wi-Fi says `SWITCH PROTOCOLS DO NOT CROSS WI-FI` and keeps LINK and ROUTERS;
+a capture filter that passes no layer 2 control frame (`IP AND ARP`, `DNS
+AND DHCP`) is named.
+
+**Targets.** Every tappable part of PORT is at least `POCKETUI_TOUCH_MIN`
+(64 px) each way: the where-from slab, each chip's holder (the 36 px chip
+stays the chip §9 draws), the rows of TO CHECK, NEIGHBOURS and IPV6, LIVE's
+PORT line (64 px, where DNS and TCP keep their 56), and the tiles (88 px and
+more). The tabs stay §59.1's 56 px navigation rows; the summary's PORT line
+is the summary's 40 px line (R4). Everything inside the body and clear of the
+rounded corners (the app test's `target_ok`).
+
+**Where things lead.** The where-from slab opens its packet in INSPECT; a
+chip or a tile opens its sheet; an event, a neighbour or a router opens its
+own. Sheets are the diagnosis sheet (§59.11) with the kind over each line:
+the observation, the evidence - each with its packet (OPEN, INSPECT) and
+the related packets (LIST: PACKETS with FILTER BY on the sender's MAC or
+the router's IPv6 address) - and the limits. Back from INSPECT or PACKETS
+returns to PORT as it was: the sheet open, the page where it was scrolled,
+the person's own list filter back (R4's way back).
+
+**Wide (1232 × 568).** The headline, the chips and the tiles in the left
+column at LIVE's 528 px; TO CHECK, NEIGHBOURS, IPV6 and the limits in the
+right column, as LIVE and NETWORK do. The page starts 8 px under the top
+row.
+
+**LIVE and the summary.** LIVE's first diagnosis line is PORT's (`PORT ·
+SW-ACCESS-12 · Gi1/0/14 · VLAN 20`, `PORT · LISTENING FOR THE SWITCH ·
+00:42`, `PORT · WI-FI · ROUTERS ONLY`), from the identity and the totals the
+helper sends by itself; a tap opens PORT. It sits above DNS and TCP in
+SIGNALS (wide: full width above them under TRAFFIC), so mockup 01's boxes
+other than SIGNALS do not move. The summary after STOP has a PORT line after
+SEEN, leading to PORT.
+
+**Cost.** The page is some 190 objects. It waits on a screen that is never
+loaded while it does not show, as a mark's evidence does (§59.11), so a
+capture that never opens PORT pays no layout for it; its lists are asked
+for once a second while it or one of its sheets shows, and the page is
+repainted once a capture second, labels written only when their text
+changes.
+
+**For the owner.** Accept, change or reject: (1) PORT as the second of four
+tabs, and none for AIR; (2) the port id as the one large thing; (3) the
+three kinds as caption words, not colours; (4) the 64 px targets of the
+chips' holders and LIVE's PORT line beside DNS and TCP's 56 px.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

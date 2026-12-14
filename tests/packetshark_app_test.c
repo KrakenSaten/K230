@@ -2061,15 +2061,18 @@ static void m4_live(bool portrait)
     wait_for("CAPTURING", 3500);
     pump(3200);
     if (portrait) {
+        /* PORT (protocol 11) made the tab row four equal tabs in mockup 01's
+         * row (LIVE, PORT, NETWORK, PACKETS: 126 px each, 8 px apart, from
+         * x 20 to 548); everything else keeps the mockup's boxes. */
         bool ok = box_ok("status", 20, 166, 528, 36) & box_ok("traffic", 20, 228, 528, 374) &
                   box_ok("graph", 40, 320, 418, 209) & box_ok("protocols", 20, 624, 528, 240) &
                   box_ok("proto0", 40, 642, 236, 52) & box_ok("proto1", 292, 642, 236, 52) &
                   box_ok("proto6", 40, 798, 236, 52) & box_ok("proto7", 292, 798, 236, 52) &
-                  box_ok("session", 20, 886, 528, 84) & box_ok("tab0", 20, 96, 170, 56) &
-                  box_ok("tab3", 198, 96, 171, 56) & box_ok("tab1", 377, 96, 171, 56) & box_ok("bar0", 20, 1138, 170, 64) &
-                  box_ok("bar2", 377, 1138, 171, 64);
+                  box_ok("session", 20, 886, 528, 84) & box_ok("tab0", 20, 96, 126, 56) &
+                  box_ok("tab4", 154, 96, 126, 56) & box_ok("tab3", 288, 96, 126, 56) & box_ok("tab1", 422, 96, 126, 56) &
+                  box_ok("bar0", 20, 1138, 170, 64) & box_ok("bar2", 377, 1138, 171, 64);
 
-        CHECK("LIVE matches the boxes of mockup 01 within 2 px (signals excepted)", ok);
+        CHECK("LIVE matches the boxes of mockup 01 within 2 px (signals excepted; four tabs in its tab row, PORT)", ok);
     }
 #if LV_USE_SNAPSHOT
     {
@@ -2877,14 +2880,15 @@ static void m7_m9(bool portrait)
 
     /* The shape. */
     if (portrait) {
-        CHECK("tall: the shell's header above, no back slab, three tabs (LIVE, NETWORK, PACKETS; R4), the bar at the foot",
+        CHECK("tall: the shell's header above, no back slab, four tabs (LIVE, PORT, NETWORK, PACKETS), the bar at the foot",
               !a->wide && lv_obj_has_flag(psk_app_part(app_priv, "back"), LV_OBJ_FLAG_HIDDEN) && shown("NETWORK") &&
-                  !shown("INSPECT") && lv_obj_get_parent(a->bar) == a->frame);
+                  shown("PORT") && !shown("INSPECT") && lv_obj_get_parent(a->bar) == a->frame);
     } else {
         lv_obj_get_coords(psk_app_part(app_priv, "traffic"), &la);
         lv_obj_get_coords(psk_app_part(app_priv, "protocols"), &lb);
-        CHECK("wide: a top row of its own with a back slab, LIVE, NETWORK and PACKETS, the state and the buttons",
+        CHECK("wide: a top row of its own with a back slab, LIVE, PORT, NETWORK and PACKETS, the state and the buttons",
               a->wide && target_ok(psk_app_part(app_priv, "back"), 56, "back") && !shown("INSPECT") && shown("NETWORK") &&
+                  shown("PORT") &&
                   lv_obj_get_parent(a->bar) == a->top && lv_obj_get_parent(a->chip) != NULL &&
                   lv_obj_get_parent(lv_obj_get_parent(a->chip)) == a->top && shown("CAPTURING"));
         CHECK("wide: LIVE in two columns, the graph beside the protocols", la.x2 < lb.x1 && la.y1 == lb.y1);
@@ -3191,18 +3195,24 @@ static void m7_m9(bool portrait)
     psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
     pump(600);
 
-    /* Keys (M9). */
+    /* Keys (M9), in the tabs' order on the screen (R4, PORT: LIVE, PORT,
+     * NETWORK, PACKETS). */
     psk_key(a, '1');
     CHECK("key 1: LIVE", a->cur == PSK_TAB_LIVE);
     psk_key(a, '2');
     pump(200);
-    CHECK("key 2: NETWORK, the tabs' order on the screen (R4)", a->cur == PSK_TAB_NETWORK && psk_net_shown(a));
+    CHECK("key 2: PORT, the tabs' order on the screen (PORT)", a->cur == PSK_TAB_PORT && psk_port_shown(a));
+    psk_key(a, LV_KEY_NEXT);
+    CHECK("Tab from PORT: NETWORK (PORT)", a->cur == PSK_TAB_NETWORK && psk_net_shown(a));
     psk_key(a, LV_KEY_NEXT);
     CHECK("Tab from NETWORK: PACKETS (R4)", a->cur == PSK_TAB_PACKETS);
-    psk_key(a, '1');
     psk_key(a, '3');
+    pump(200);
+    CHECK("key 3: NETWORK (PORT)", a->cur == PSK_TAB_NETWORK && psk_net_shown(a));
+    psk_key(a, '1');
+    psk_key(a, '4');
     pump(600);
-    CHECK("key 3: PACKETS (R4)", a->cur == PSK_TAB_PACKETS);
+    CHECK("key 4: PACKETS (PORT)", a->cur == PSK_TAB_PACKETS);
     a->insp_seq = 0;
     a->model->have_pkt = false;
     psk_key(a, LV_KEY_DOWN);
@@ -3564,7 +3574,7 @@ static void back_reach_capture(const char *panel)
     fy = s.y2 + PSK_TOP_REACH;
 
     at[0] = content_top(a->page[PSK_TAB_LIVE]);
-    psk_key(a, '3'); /* PACKETS (R4: the tabs' order) */
+    psk_key(a, '4'); /* PACKETS (R4, PORT: the tabs' order) */
     pump(100);
     lv_obj_update_layout(a->frame);
     at[1] = a->cur == PSK_TAB_PACKETS ? content_top(a->page[PSK_TAB_PACKETS]) : -1;
@@ -3621,7 +3631,7 @@ static void back_reach_capture(const char *panel)
             pump(100);
             snprintf(what, sizeof(what), "%s, LIVE capturing, %s", panel, size);
             cut[0] += a->cur == PSK_TAB_LIVE && !psk_evp_shown(a) && !psk_net_shown(a) ? cut_on_screen(a, what) : 1;
-            psk_key(a, '3'); /* PACKETS (R4) */
+            psk_key(a, '4'); /* PACKETS (R4, PORT) */
             pump(100);
             snprintf(what, sizeof(what), "%s, PACKETS and INSPECT, %s", panel, size);
             cut[1] += a->cur == PSK_TAB_PACKETS ? cut_on_screen(a, what) : 1;
@@ -5347,6 +5357,14 @@ static void cost_once(void)
     pump(3000);
     psk_app_cost(app_priv, &poll_us, &frame_us, 0);
     printf("cost: PACKETS at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
+    /* PORT (protocol 11): the tab as the synthetic source leaves it - no
+     * switch - asking for its lists once a second. */
+    psk_select_tab(app_priv, PSK_TAB_PORT);
+    pump(1500);
+    psk_app_cost(app_priv, NULL, NULL, 1);
+    pump(3000);
+    psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+    printf("cost: PORT at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
     app_stop();
 }
 
@@ -5376,6 +5394,17 @@ static void clear_saved(void)
     if (d) {
         closedir(d);
     }
+}
+
+/* A summary line's row seam by its line (enum psk_sum_line). */
+static const char *sum_row_name(unsigned line)
+{
+    static char name[4][16];
+    static unsigned next;
+    char *n = name[next++ % 4];
+
+    snprintf(n, sizeof(name[0]), "sumrow%u", line);
+    return n;
 }
 
 static bool clickable_part(const char *name)
@@ -5490,20 +5519,25 @@ static void r4(bool portrait)
     }
     psk_select_tab(a, PSK_TAB_LIVE);
     pump(400);
-    ok = summary_on() && clickable_part("sumrow2") && clickable_part("sumrow3") && clickable_part("sumrow4") &&
-         !clickable_part("sumrow6") && !clickable_part("sumrow0") && !clickable_part("sumrow1") &&
+    /* The summary's rows by their line (PORT put its line after SEEN, so
+     * FINDINGS, MARKS, LIMITS and RECORD each moved one down). */
+    ok = summary_on() && clickable_part(sum_row_name(PSK_SUM_SEEN)) && clickable_part(sum_row_name(PSK_SUM_PORT)) &&
+         clickable_part(sum_row_name(PSK_SUM_FINDINGS)) && clickable_part(sum_row_name(PSK_SUM_MARKS)) &&
+         !clickable_part(sum_row_name(PSK_SUM_RECORD)) && !clickable_part(sum_row_name(PSK_SUM_DURATION)) &&
+         !clickable_part(sum_row_name(PSK_SUM_COVERAGE)) &&
          !lv_obj_has_flag(a->sum_chev[PSK_SUM_FINDINGS], LV_OBJ_FLAG_HIDDEN) &&
          lv_obj_has_flag(a->sum_chev[PSK_SUM_RECORD], LV_OBJ_FLAG_HIDDEN);
-    CHECK("R4: after STOP, SEEN, FINDINGS and MARKS lead on, with a chevron; RECORD only once written", ok);
-    CHECK("R4: a line that leads on is at least 40 px high, inside the body", target_ok(part("sumrow3"), 40, "a summary line"));
+    CHECK("R4: after STOP, SEEN, PORT, FINDINGS and MARKS lead on, with a chevron; RECORD only once written", ok);
+    CHECK("R4: a line that leads on is at least 40 px high, inside the body",
+          target_ok(part(sum_row_name(PSK_SUM_FINDINGS)), 40, "a summary line"));
     shot("r4-summary");
-    tap_obj(part("sumrow3"));
+    tap_obj(part(sum_row_name(PSK_SUM_FINDINGS)));
     pump(300);
     CHECK("R4: FINDINGS opens NETWORK at its findings",
           psk_net_shown(a) && in_page_view(a->nv_finds_panel, a->page[PSK_TAB_NETWORK]));
     app_packetshark.back(app_priv);
     pump(100);
-    tap_obj(part("sumrow4"));
+    tap_obj(part(sum_row_name(PSK_SUM_MARKS)));
     pump(600);
     CHECK("R4: MARKS opens the newest mark's evidence", psk_evp_shown(a));
     app_packetshark.back(app_priv);
@@ -5512,8 +5546,8 @@ static void r4(bool portrait)
     tap_last("SAVE");
     wait_for("SAVED · ", 5000);
     pump(300);
-    CHECK("R4: once written, RECORD leads to the saved captures", clickable_part("sumrow6"));
-    tap_obj(part("sumrow6"));
+    CHECK("R4: once written, RECORD leads to the saved captures", clickable_part(sum_row_name(PSK_SUM_RECORD)));
+    tap_obj(part(sum_row_name(PSK_SUM_RECORD)));
     pump(200);
     CHECK("R4: and opens them", psk_ssheet_shown(a));
     psk_ssheet_hide(a);
@@ -5728,6 +5762,726 @@ static void r5(bool portrait)
     clear_saved();
 }
 
+/* ---- PORT (protocol 11; docs/apps/packetshark/PORT.md §7, DS §59.14) ------------------------------------ *
+ *
+ * The tab and the keys in the screen's order (LIVE, PORT, NETWORK, PACKETS),
+ * AIR without PORT; LIVE's PORT line, asking for no list; the tab asking
+ * once a second while it shows and never otherwise; listening; a full
+ * identity and answer put into the model as the helper words them (the
+ * synthetic source has no switch): the headline, the chips, the tiles and
+ * their kinds, TO CHECK, NEIGHBOURS, IPv6, the limits; a tile's sheet, a
+ * packet from it and Back, LIST and Back, the headline's packet and Back,
+ * an event's sheet; Wi-Fi's words; the summary's line; both shapes, three
+ * text sizes, every theme, nothing clipped, every target a finger's. Alone
+ * with PACKETSHARK_ONLY=port (PACKETSHARK_SHAPE=portrait or landscape). */
+
+#define PORT_REQ 0x7f000000u
+
+/* A verdict word on PORT (amendment 7, rule 45; tests/psk_port_test.c's
+ * list): matched at the start of a word, as RFC 4861's DEFAULT router is no
+ * fault; EAP-Failure is a protocol message's name. */
+static int port_verdicts(lv_obj_t *obj)
+{
+    static const char *const never[] = { "MISSING", "UNANSWERED", "NOT ANSWERED", "NO REPLY", "NO ANSWER", "FAULT",
+                                         "BROKEN",  "FAILED",     "SCORE",        "CONFIDENCE", "HEALTH",  "LIKELY",
+                                         "PROBABLY", "DIAGNOS",   "MISCONFIG",    "%" };
+    int n = 0;
+    uint32_t i;
+
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        return 0;
+    }
+    if (lv_obj_check_type(obj, &lv_label_class)) {
+        char up[1400];
+        const char *t = lv_label_get_text(obj);
+        const char *f;
+        size_t k;
+
+        for (k = 0; t[k] && k + 1 < sizeof(up); k++) {
+            up[k] = (char)(t[k] >= 'a' && t[k] <= 'z' ? t[k] - 'a' + 'A' : t[k]);
+        }
+        up[k] = '\0';
+        for (i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
+            for (f = strstr(up, never[i]); f; f = strstr(f + 1, never[i])) {
+                if (f == up || !((f[-1] >= 'A' && f[-1] <= 'Z') || (f[-1] >= '0' && f[-1] <= '9'))) {
+                    printf("     '%s' on PORT: '%s'\n", never[i], t);
+                    n++;
+                    break;
+                }
+            }
+        }
+        for (f = strstr(up, "FAILURE"); f; f = strstr(f + 1, "FAILURE")) {
+            if (f - up < 4 || strncmp(f - 4, "EAP-", 4) != 0) {
+                printf("     'FAILURE' on PORT: '%s'\n", t);
+                n++;
+            }
+        }
+    }
+    for (i = 0; i < lv_obj_get_child_count(obj); i++) {
+        n += port_verdicts(lv_obj_get_child(obj, (int32_t)i));
+    }
+    return n;
+}
+
+/* An identity, totals and one whole answer to `port`, as the helper words
+ * them, put into the model and painted. Its packets are the capture's own
+ * (the buffer holds them). conflict: two routers disagree, a warning. */
+static void port_show(bool conflict)
+{
+    static uint32_t req = PORT_REQ;
+    struct psk_app *a = app();
+    struct psk_model *m = a->model;
+    uint32_t s = m->c.first_seq ? m->c.first_seq : 1;
+    struct ppc_evt e;
+    unsigned k;
+
+    /* Nothing older is waited for: the answer below is the newest. */
+    a->port_due = false;
+    a->port_asked = false;
+    m->want_port = ++req;
+
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT;
+    e.u.port.joined = PPC_PJ_TRIED | PPC_PJ_ALL;
+    e.u.port.lldp = 4;
+    e.u.port.stp = 6;
+    e.u.port.stp_tc = 1;
+    e.u.port.eapol = 4;
+    e.u.port.eap_req = 3;
+    e.u.port.nbrs = 2;
+    e.u.port.bridges = 1;
+    e.u.port.tagged = 12;
+    e.u.port.untagged = 4000;
+    e.u.port.vlans = 1;
+    e.u.port.ra = 5;
+    e.u.port.routers = 2;
+    e.u.port.prefixes = 1;
+    e.u.port.events_warn = conflict ? 1 : 0;
+    e.u.port.events_note = 2;
+    psk_model_apply(m, &e, mono_ms());
+
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_ID;
+    e.u.port_id.src = PPC_PS_LLDP;
+    e.u.port_id.seq = s + 10;
+    e.u.port_id.last_us = m->c.elapsed_ms * 1000u > 12000000u ? m->c.elapsed_ms * 1000u - 12000000u : 0;
+    e.u.port_id.ttl_s = 120;
+    snprintf(e.u.port_id.name, sizeof(e.u.port_id.name), "SW-ACCESS-12");
+    snprintf(e.u.port_id.chassis, sizeof(e.u.port_id.chassis), "00:1b:54:aa:bb:cc");
+    snprintf(e.u.port_id.port, sizeof(e.u.port_id.port), "Gi1/0/14");
+    snprintf(e.u.port_id.port_desc, sizeof(e.u.port_id.port_desc), "Floor 2 desk 14");
+    e.u.port_id.vlan = 20;
+    e.u.port_id.voice_vlan = 30;
+    e.u.port_id.poe = PPC_POE_ADVERTISED | PPC_POE_PSE | PPC_POE_SUPPORTED | PPC_POE_ENABLED | PPC_POE_CLASS | PPC_POE_ALLOC;
+    e.u.port_id.poe_class = 4;
+    e.u.port_id.poe_alloc_dw = 154;
+    e.u.port_id.nbrs = 2;
+    psk_model_apply(m, &e, mono_ms());
+
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_BEGIN;
+    e.u.port_head.req = req;
+    e.u.port_head.now_us = m->c.elapsed_ms * 1000u;
+    e.u.port_head.listen_ms = m->c.elapsed_ms;
+    e.u.port_head.joined = PPC_PJ_TRIED | PPC_PJ_ALL;
+    e.u.port_head.wired = 1;
+    psk_model_apply(m, &e, mono_ms());
+    for (k = 0; k < 2; k++) {
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_PORT_NBR;
+        e.u.port_nbr.proto = PPC_L2C_LLDP;
+        e.u.port_nbr.nflags = k ? 0 : PPC_PN_PRIMARY;
+        snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "%s", k ? "00:04:f2:11:22:33" : "00:1b:54:aa:bb:8e");
+        e.u.port_nbr.seq = s + 10 + k;
+        e.u.port_nbr.count = 4;
+        e.u.port_nbr.ttl_s = 120;
+        snprintf(e.u.port_nbr.chassis, sizeof(e.u.port_nbr.chassis), "00:1b:54:aa:bb:cc");
+        snprintf(e.u.port_nbr.port, sizeof(e.u.port_nbr.port), "Gi1/0/14");
+        snprintf(e.u.port_nbr.port_desc, sizeof(e.u.port_nbr.port_desc), "Floor 2 desk 14");
+        snprintf(e.u.port_nbr.name, sizeof(e.u.port_nbr.name), "%s", k ? "SEP0004F2112233" : "SW-ACCESS-12");
+        e.u.port_nbr.caps = k ? PPC_CAP_PHONE : PPC_CAP_BRIDGE | PPC_CAP_ROUTER;
+        e.u.port_nbr.pvid = 20;
+        e.u.port_nbr.voice_vlan = 30;
+        e.u.port_nbr.voice_prio = 5;
+        e.u.port_nbr.voice_dscp = 46;
+        e.u.port_nbr.poe = PPC_POE_ADVERTISED | PPC_POE_CLASS | PPC_POE_ALLOC;
+        e.u.port_nbr.poe_class = 4;
+        e.u.port_nbr.poe_alloc_dw = 154;
+        e.u.port_nbr.mau_type = k ? 0 : 30;
+        e.u.port_nbr.macphy = 0x07;
+        psk_model_apply(m, &e, mono_ms());
+    }
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_STP;
+    snprintf(e.u.port_stp.bridge, sizeof(e.u.port_stp.bridge), "8000.00:1b:54:aa:bb:cc");
+    snprintf(e.u.port_stp.root, sizeof(e.u.port_stp.root), "1000.00:1b:54:00:00:01");
+    snprintf(e.u.port_stp.mac, sizeof(e.u.port_stp.mac), "00:1b:54:aa:bb:8e");
+    e.u.port_stp.root_cost = 4;
+    e.u.port_stp.port_id = 0x800e;
+    e.u.port_stp.version = 2;
+    e.u.port_stp.bflags = 0x0c | PPC_STP_FLAG_FORWARDING;
+    e.u.port_stp.hello_ms = 2000;
+    e.u.port_stp.count = 6;
+    e.u.port_stp.tc = 1;
+    e.u.port_stp.seq = s + 12;
+    psk_model_apply(m, &e, mono_ms());
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_DOT1X;
+    e.u.port_dot1x.frames = 4;
+    e.u.port_dot1x.requests = 3;
+    e.u.port_dot1x.id_requests = 3;
+    e.u.port_dot1x.methods_n = 1;
+    e.u.port_dot1x.method[0] = 25;
+    snprintf(e.u.port_dot1x.auth_mac, sizeof(e.u.port_dot1x.auth_mac), "00:1b:54:aa:bb:8e");
+    e.u.port_dot1x.seq = s + 13;
+    psk_model_apply(m, &e, mono_ms());
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_VLAN;
+    e.u.port_vlan.vid = 30;
+    e.u.port_vlan.prios = 1u << 5;
+    e.u.port_vlan.frames = 12;
+    e.u.port_vlan.seq = s + 14;
+    psk_model_apply(m, &e, mono_ms());
+    for (k = 0; k < 2; k++) {
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_PORT_RTR;
+        snprintf(e.u.port_rtr.ip, sizeof(e.u.port_rtr.ip), "%s", k ? "fe80::2" : "fe80::1");
+        snprintf(e.u.port_rtr.mac, sizeof(e.u.port_rtr.mac), "%s", k ? "02:00:00:00:00:02" : "00:1b:54:00:00:01");
+        e.u.port_rtr.raflags = k && conflict ? PPC_RA_M | PPC_RA_O : PPC_RA_O;
+        e.u.port_rtr.rflags = k && conflict ? PPC_PR_CONFLICT : 0;
+        e.u.port_rtr.lifetime_s = 1800;
+        e.u.port_rtr.mtu = 1500;
+        e.u.port_rtr.prefixes_n = 1;
+        e.u.port_rtr.count = 3;
+        e.u.port_rtr.seq = s + 15 + k;
+        psk_model_apply(m, &e, mono_ms());
+    }
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_PFX;
+    snprintf(e.u.port_pfx.prefix, sizeof(e.u.port_pfx.prefix), "2001:db8:1::");
+    e.u.port_pfx.len = 64;
+    e.u.port_pfx.pflags = PPC_PFX_L | PPC_PFX_A;
+    e.u.port_pfx.valid_s = 2592000;
+    e.u.port_pfx.preferred_s = 604800;
+    snprintf(e.u.port_pfx.router, sizeof(e.u.port_pfx.router), "fe80::1");
+    e.u.port_pfx.routers = 1;
+    e.u.port_pfx.seq = s + 15;
+    psk_model_apply(m, &e, mono_ms());
+    {
+        static const struct {
+            uint8_t kind;
+            uint8_t sev;
+            const char *a;
+            const char *b;
+        } ev[] = {
+            { PPC_PK_RA_CONFLICT, PPC_NS_WARN, "fe80::2", "fe80::1" },
+            { PPC_PK_DOT1X_ASKED, PPC_NS_NOTE, "", "" },
+            { PPC_PK_VLAN_TAGGED, PPC_NS_NOTE, "", "" },
+        };
+
+        for (k = conflict ? 0 : 1; k < sizeof(ev) / sizeof(ev[0]); k++) {
+            memset(&e, 0, sizeof(e));
+            e.kind = PPC_EVT_PORT_EVT;
+            e.u.port_evt.kind = ev[k].kind;
+            e.u.port_evt.sev = ev[k].sev;
+            e.u.port_evt.count = 1;
+            e.u.port_evt.seq = s + 16 + k;
+            e.u.port_evt.seq2 = k == 0 ? s + 15 : 0;
+            e.u.port_evt.first_us = 2000000u + k;
+            e.u.port_evt.last_us = 3000000u;
+            snprintf(e.u.port_evt.a, sizeof(e.u.port_evt.a), "%s", ev[k].a);
+            snprintf(e.u.port_evt.b, sizeof(e.u.port_evt.b), "%s", ev[k].b);
+            snprintf(e.u.port_evt.mac, sizeof(e.u.port_evt.mac), "%s", k == 0 ? "02:00:00:00:00:02" : "00:1b:54:aa:bb:8e");
+            e.u.port_evt.v1 = k == 0 ? 1 : 30;
+            psk_model_apply(m, &e, mono_ms());
+        }
+    }
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_END;
+    e.u.port_head.req = req;
+    if (!(psk_model_apply(m, &e, mono_ms()) & PSK_CHANGED_PORTLIST)) {
+        printf("     the answer was not taken\n");
+    }
+    psk_port_paint(a);
+    if (psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_PORT) {
+        psk_dsheet_paint(a);
+    }
+    psk_live_paint(a, PSK_CHANGED_PORT);
+    pump(120);
+}
+
+/* The page says what the words module says of the model now. */
+static bool port_page_is_models(void)
+{
+    struct psk_app *a = app();
+    const struct psk_model *m = a->model;
+    struct psk_port_hero h;
+    struct psk_port_tile t;
+    char chips[PSK_PORT_CHIPS][24];
+    char b[1400];
+    unsigned i;
+    bool ok;
+
+    psk_port_hero(m, (unsigned)a->cfilter, &h);
+    ok = strcmp(label_of("portname"), h.name) == 0 && strcmp(label_of("portdesc"), h.desc) == 0 &&
+         strcmp(lv_label_get_text(a->pt_from_text), h.from) == 0 && (!h.port[0] || strcmp(label_of("portid"), h.port) == 0) &&
+         part_shown("portid") == (h.port[0] != '\0');
+    psk_port_chips(m, chips);
+    for (i = 0; i < PSK_PORT_CHIPS; i++) {
+        char n[16];
+
+        snprintf(n, sizeof(n), "portchip%u", i);
+        ok = ok && part_shown(n) == (chips[i][0] != '\0') && strcmp(lv_label_get_text(a->pt_chip_word[i]), chips[i]) == 0;
+    }
+    for (i = 0; i < PSK_PORT_TILES; i++) {
+        psk_port_tile(m, (unsigned)a->cfilter, i, &t);
+        ok = ok && strcmp(lv_label_get_text(a->pt_tile_title[i]), t.title) == 0 &&
+             strcmp(lv_label_get_text(a->pt_tile_tag[i]), psk_port_tag_word(t.tag)) == 0 &&
+             strstr(lv_label_get_text(a->pt_tile_value[i]), t.value) != NULL &&
+             strcmp(lv_label_get_text(a->pt_tile_sub[i]), t.sub) == 0;
+    }
+    ok = ok && strcmp(label_of("portlimits"), psk_port_limits(m, (unsigned)a->cfilter, b, sizeof(b))) == 0;
+    if (!ok) {
+        printf("     the page: '%s' / '%s' / '%s'\n", label_of("portid"), label_of("portname"),
+               lv_label_get_text(a->pt_from_text));
+    }
+    return ok;
+}
+
+/* Every PORT target a finger's (POCKETUI_TOUCH_MIN each way; the tiles
+ * PSK_PT_TILE_H high), inside the body and clear of the corners. */
+static int port_targets(void)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    unsigned i;
+
+    if (!lv_obj_has_flag(a->pt_from, LV_OBJ_FLAG_HIDDEN)) {
+        bad += !target_ok(in_view(a->pt_from), POCKETUI_TOUCH_MIN, "where it came from");
+    }
+    for (i = 0; i < PSK_PORT_CHIPS; i++) {
+        if (!lv_obj_has_flag(a->pt_chip[i], LV_OBJ_FLAG_HIDDEN)) {
+            bad += !target_ok(in_view(a->pt_chip[i]), POCKETUI_TOUCH_MIN, lv_label_get_text(a->pt_chip_word[i]));
+        }
+    }
+    for (i = 0; i < PSK_PORT_TILES; i++) {
+        bad += !target_ok(in_view(a->pt_tile[i]), PSK_PT_TILE_H, lv_label_get_text(a->pt_tile_title[i]));
+    }
+    for (i = 0; i < a->pt_nfinds; i++) {
+        bad += !target_ok(in_view(a->pt_find[i]), POCKETUI_TOUCH_MIN, "an event");
+    }
+    for (i = 0; i < PSK_PT_NBRS; i++) {
+        if (part_shown("portnbrs") && !lv_obj_has_flag(a->pt_nbr[i], LV_OBJ_FLAG_HIDDEN)) {
+            bad += !target_ok(in_view(a->pt_nbr[i]), POCKETUI_TOUCH_MIN, "a neighbour");
+        }
+    }
+    for (i = 0; i < PSK_PT_RTRS; i++) {
+        if (!lv_obj_has_flag(a->pt_rtr[i], LV_OBJ_FLAG_HIDDEN)) {
+            bad += !target_ok(in_view(a->pt_rtr[i]), POCKETUI_TOUCH_MIN, "a router");
+        }
+    }
+    lv_obj_scroll_to_y(a->page[PSK_TAB_PORT], 0, LV_ANIM_OFF);
+    pump(40);
+    return bad;
+}
+
+/* Nothing on PORT clipped, overlapping or cut by a box around it, at every
+ * text size; the port id as large as fits. Ends at Small. */
+static int port_sizes(const char *what)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    int k;
+
+    for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+        char where[96];
+        int n;
+        int32_t room;
+
+        pos_theme_select_text_size((enum pos_text_size)k);
+        pump(150);
+        psk_port_paint(a);
+        pump(60);
+        snprintf(where, sizeof(where), "PORT %s, %s", what, pos_text_size_name((enum pos_text_size)k));
+        lv_obj_scroll_to_y(a->page[PSK_TAB_PORT], 0, LV_ANIM_OFF);
+        n = audit_page() + dots_wrapped(app_body) + cut_on_screen(a, where);
+        room = lv_obj_get_content_width(a->pt_hero);
+        if (part_shown("portid") && a->pt_port_role != POS_STYLE_TITLE &&
+            pocketui_text_width(a->pt_port, lv_label_get_text(a->pt_port)) > room) {
+            printf("     %s: the port id is wider than the headline\n", where);
+            n++;
+        }
+        if (n) {
+            printf("     %s: %d issue(s)\n", where, n);
+        }
+        bad += n;
+        if (k == POS_TEXT_SIZE_LARGE) {
+            char s[64];
+
+            snprintf(s, sizeof(s), "port-%s-large", what);
+            shot(s);
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    pump(150);
+    psk_port_paint(a);
+    pump(60);
+    return bad;
+}
+
+/* The sheet's first line that goes where `go` says, or -1. */
+static int sheet_line(unsigned go)
+{
+    const struct psk_app *a = app();
+    unsigned i;
+
+    for (i = 0; i < a->ds_n; i++) {
+        if (a->ds_lines[i].go == go) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static void port_part(bool portrait)
+{
+    struct psk_app *a;
+    struct psk_model *m;
+    enum psk_tab order[PSK_TAB_COUNT];
+    lv_area_t t0;
+    lv_area_t t1;
+    lv_area_t t2;
+    lv_area_t t3;
+    char b[256];
+    const char *word = "";
+    uint32_t w;
+    int32_t y;
+    int k;
+    int ok;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+
+    /* the tabs and the keys */
+    lv_obj_update_layout(a->frame);
+    lv_obj_get_coords(part("tab0"), &t0);
+    lv_obj_get_coords(part("tab4"), &t1);
+    lv_obj_get_coords(part("tab3"), &t2);
+    lv_obj_get_coords(part("tab1"), &t3);
+    CHECK("PORT: four tabs as the screen has them: LIVE, PORT, NETWORK, PACKETS",
+          part_shown("tab4") && t0.x2 < t1.x1 && t1.x2 < t2.x1 && t2.x2 < t3.x1 && t0.y1 == t1.y1 &&
+              psk_screen_tabs(a, order) == 4 && order[1] == PSK_TAB_PORT && containing_in(part("tab4"), "PORT"));
+    CHECK("PORT: its tab is a 56 px navigation row inside the body",
+          target_ok(part("tab4"), PSK_TAB_H, "the PORT tab") && lv_area_get_height(&t1) == PSK_TAB_H);
+    ok = psk_key(a, '2') && a->cur == PSK_TAB_PORT && tab_lit(PSK_TAB_PORT);
+    ok = ok && psk_key(a, '3') && a->cur == PSK_TAB_NETWORK && psk_key(a, '4') && a->cur == PSK_TAB_PACKETS;
+    ok = ok && psk_key(a, '1') && a->cur == PSK_TAB_LIVE && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_PORT;
+    ok = ok && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_NETWORK && psk_key(a, LV_KEY_NEXT) &&
+         a->cur == PSK_TAB_PACKETS && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_LIVE;
+    CHECK("PORT: keys 1 to 4 and Tab follow the screen's order", ok);
+    psk_key(a, '2');
+    pump(100);
+    CHECK("PORT before a capture: it says where its contents come from, and asks the helper nothing",
+          psk_port_shown(a) && part_shown("portempty") && !part_shown("porthero") && m->want_port == 0);
+    shot("port-empty");
+    CHECK("PORT: Back from it is LIVE", app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_LIVE);
+    tap("air0");
+    pump(100);
+    ok = !part_shown("tab4") && psk_screen_tabs(a, order) == 3 && psk_key(a, '2') && a->cur == PSK_TAB_NETWORK &&
+         psk_key(a, '3') && a->cur == PSK_TAB_PACKETS && !psk_key(a, '4');
+    psk_select_tab(a, PSK_TAB_PORT);
+    CHECK("AIR chosen: no PORT tab, the keys as before (LIVE, NETWORK, PACKETS), PORT not selectable",
+          ok && a->cur != PSK_TAB_PORT);
+    psk_key(a, '1');
+    tap("synth0");
+    pump(100);
+    CHECK("Ethernet chosen again: PORT is back", part_shown("tab4"));
+
+    /* a capture: LIVE's line, then the tab asking */
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(1500);
+    {
+        unsigned sev = psk_port_live(m, (unsigned)a->cfilter, b, sizeof(b), &word);
+
+        ok = part_shown("portline") && strncmp(lv_label_get_text(a->port_text), b, 12) == 0 &&
+             containing_in(part("portline"), "PORT") && strcmp(lv_label_get_text(a->port_sev), word) == 0;
+        CHECK("LIVE: a PORT line first among the diagnosis lines, from the model's words",
+              ok && lv_obj_get_index(a->port_row) == 0 && lv_obj_get_parent(a->port_row) == a->diag_box);
+        (void)sev;
+    }
+    if (!m->have_port_id) {
+        CHECK("LIVE: listening, with the time listened", strncmp(lv_label_get_text(a->port_text), "LISTENING FOR THE SWITCH", 24) == 0);
+    }
+    CHECK("LIVE: the PORT line is a finger's target", target_ok(in_view(part("portline")), POCKETUI_TOUCH_MIN, "LIVE's PORT line"));
+    CHECK("LIVE alone asks the helper for no PORT list", m->want_port == 0);
+    shot("port-live");
+    tap_obj(part("portline"));
+    pump(300);
+    w = m->want_port;
+    CHECK("its tap opens PORT, which asks the helper for its lists", psk_port_shown(a) && tab_lit(PSK_TAB_PORT) && w != 0);
+    pump(1300);
+    CHECK("and asks again each second while it shows", m->want_port != w);
+    /* listening (the synthetic source has no switch; said as the model has it) */
+    m->have_port_id = false;
+    memset(&m->pid, 0, sizeof(m->pid));
+    psk_port_paint(a);
+    pump(60);
+    CHECK("listening: LISTENING FOR THE SWITCH, the time listened, what to expect",
+          strcmp(label_of("portname"), "LISTENING FOR THE SWITCH") == 0 && strstr(label_of("portdesc"), "LISTENED ") &&
+              strstr(label_of("portdesc"), "SWITCHES USUALLY ANNOUNCE EVERY 30 S") && !part_shown("portid") &&
+              !part_shown("portfrom") && port_page_is_models());
+    CHECK("listening: no BPDU and no 802.1X said as what was not seen, never as a fault",
+          containing_in(part("porttile4"), "NO BPDU SEEN") && containing_in(part("porttile4"), "ORDINARY FOR AN ACCESS PORT") &&
+              containing_in(part("porttile3"), "NO 802.1X SEEN") && port_verdicts(part("portpage")) == 0);
+    shot("port-listening");
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+    pump(200);
+    w = m->want_port;
+    pump(1400);
+    CHECK("PORT not showing: nothing more is asked", m->want_port == w);
+
+    /* stopped, and a full identity and answer */
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2500);
+    psk_select_tab(a, PSK_TAB_PORT);
+    pump(700);
+    port_show(false);
+    CHECK("heard: the port id large, the switch's name, its description, where it came from and its packet",
+          strcmp(label_of("portid"), "Gi1/0/14") == 0 && strcmp(label_of("portname"), "SW-ACCESS-12") == 0 &&
+              strcmp(label_of("portdesc"), "Floor 2 desk 14") == 0 &&
+              strstr(lv_label_get_text(a->pt_from_text), "ADVERTISED BY LLDP") &&
+              strstr(lv_label_get_text(a->pt_from_text), "PACKET ") && a->pt_seq == m->pid.seq &&
+              lv_obj_has_flag(a->pt_from, LV_OBJ_FLAG_CLICKABLE) && port_page_is_models());
+    CHECK("heard: the port id in HERO_48 where it fits (Small)", a->pt_port_role == POS_STYLE_HERO_48);
+    CHECK("heard: the chips VLAN 20, VOICE 30, POE 15.4 W, 802.1X ASKED",
+          strcmp(lv_label_get_text(a->pt_chip_word[0]), "VLAN 20") == 0 &&
+              strcmp(lv_label_get_text(a->pt_chip_word[1]), "VOICE 30") == 0 &&
+              strcmp(lv_label_get_text(a->pt_chip_word[2]), "POE 15.4 W") == 0 &&
+              strcmp(lv_label_get_text(a->pt_chip_word[3]), "802.1X ASKED") == 0);
+    ok = 1;
+    for (k = 0; k < PSK_PORT_TILES; k++) {
+        const char *tag = lv_label_get_text(a->pt_tile_tag[k]);
+
+        ok = ok && (strcmp(tag, "ADVERTISED") == 0 || strcmp(tag, "SEEN") == 0 || strcmp(tag, "INFERRED") == 0) &&
+             lv_obj_get_height(a->pt_tile[k]) >= PSK_PT_TILE_H;
+    }
+    CHECK("the six tiles, each saying its kind, at least 88 px high", ok &&
+                                                                            strcmp(label_of("portvalue1"), "VLAN 20") == 0 &&
+                                                                            strcmp(label_of("porttag1"), "ADVERTISED") == 0 &&
+                                                                            strcmp(label_of("porttag0"), "SEEN") == 0 &&
+                                                                            strcmp(label_of("portvalue2"), "15.4 W") == 0);
+    CHECK("TO CHECK: the events in three lines; NEIGHBOURS with a station; IPv6's routers",
+          part_shown("portfind0") && containing_in(part("portfind0"), "NOTE \xc2\xb7 ") && part_shown("portnbrs") &&
+              part_shown("portnbr1") && containing_in(part("portnbr1"), "A STATION") && part_shown("portrtr0") &&
+              part_shown("portrtr1") && containing_in(part("portv6"), "2001:db8:1::/64"));
+    CHECK("no verdict word on the page", port_verdicts(part("portpage")) == 0);
+    CHECK("every PORT target a finger's, inside the body", port_targets() == 0);
+    shot("port-full");
+    CHECK("every text size: nothing on PORT clipped, overlapping or cut, the port id as large as fits",
+          port_sizes("full") == 0);
+    {
+        int bad = 0;
+        int t;
+        int md;
+
+        for (t = 0; t < pos_theme_count(); t++) {
+            for (md = 0; md < POS_MODE_COUNT; md++) {
+                char why[96];
+                int n;
+
+                pos_theme_select(pos_theme_at(t)->id, pos_mode_name((enum pos_mode)md), why, sizeof(why));
+                pump(60);
+                n = audit_page();
+                if (n) {
+                    printf("     theme %s %s: %d issue(s)\n", pos_theme_at(t)->id, pos_mode_name((enum pos_mode)md), n);
+                }
+                bad += n;
+            }
+        }
+        {
+            char why[96];
+
+            pos_theme_select("doors", "normal", why, sizeof(why));
+            pump(60);
+        }
+        CHECK("every theme and display mode: nothing on PORT clipped or overlapping", bad == 0);
+    }
+
+    /* a tile's sheet, its packet and Back, its list and Back */
+    lv_obj_scroll_to_view_recursive(a->pt_tile[PSK_TILE_VLAN], LV_ANIM_OFF);
+    pump(60);
+    y = lv_obj_get_scroll_y(a->page[PSK_TAB_PORT]);
+    tap_obj(part("porttile1"));
+    pump(200);
+    port_show(false);
+    CHECK("a tile opens its sheet: each line says its kind, the advertised VLAN first",
+          psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_PORT && a->ds_port.tile == PSK_TILE_VLAN &&
+              strcmp(label_of("dtag0"), "ADVERTISED") == 0 && containing_in(part("dline0"), "PORT VLAN 20") &&
+              port_verdicts(a->dsheet) == 0);
+    shot("port-sheet");
+    k = sheet_line(PSK_GO_OPEN);
+    if (k >= 0) {
+        char n[16];
+
+        snprintf(n, sizeof(n), "dline%d", k);
+        tap_obj(part(n));
+    }
+    CHECK("its evidence opens the packet in INSPECT", k >= 0 && wait_packet(0, 1500) && psk_inspect_visible(a) &&
+                                                          a->origin.set && a->origin.tab == PSK_TAB_PORT);
+    shot("port-inspect");
+    ok = app_packetshark.back(app_priv) == 1;
+    pump(150);
+    CHECK("Back returns to PORT with its sheet as it was", ok && psk_port_shown(a) && psk_dsheet_shown(a) &&
+                                                                a->ds_kind == PSK_DIAG_PORT && a->ds_port.tile == PSK_TILE_VLAN);
+    port_show(false);
+    k = sheet_line(PSK_GO_HOST);
+    if (k >= 0) {
+        char n[16];
+
+        snprintf(n, sizeof(n), "dline%d", k);
+        tap_obj(part(n));
+        pump(400);
+    }
+    CHECK("LIST: the switch's packets in PACKETS, FILTER BY its MAC",
+          k >= 0 && a->cur == PSK_TAB_PACKETS && strcmp(a->host, "00:1b:54:aa:bb:8e") == 0 && a->origin.set);
+    shot("port-list");
+    ok = app_packetshark.back(app_priv) == 1;
+    pump(150);
+    CHECK("Back returns to PORT's sheet, the person's list as it was", ok && psk_port_shown(a) && psk_dsheet_shown(a) &&
+                                                                         a->host[0] == '\0');
+    ok = app_packetshark.back(app_priv) == 1;
+    pump(100);
+    CHECK("Back closes the sheet: PORT where it was scrolled",
+          ok && !psk_dsheet_shown(a) && psk_port_shown(a) && abs((int)(lv_obj_get_scroll_y(a->page[PSK_TAB_PORT]) - y)) <= 2);
+
+    /* the headline's packet */
+    lv_obj_scroll_to_y(a->page[PSK_TAB_PORT], 0, LV_ANIM_OFF);
+    port_show(false);
+    tap_obj(part("portfrom"));
+    CHECK("the headline's packet opens in INSPECT", wait_packet(0, 1500) && m->pkt.head.seq == m->pid.seq &&
+                                                        psk_inspect_visible(a));
+    ok = app_packetshark.back(app_priv) == 1;
+    pump(150);
+    CHECK("and Back is PORT again", ok && psk_port_shown(a));
+
+    /* an event: two routers disagree */
+    port_show(true);
+    CHECK("a warning event first, in the warning tone with ! CHECK; its tile marked with !",
+          containing_in(part("portfind0"), "! CHECK \xc2\xb7 IPV6 ROUTERS DISAGREE") &&
+              strncmp(label_of("portvalue5"), "! ", 2) == 0);
+    shot("port-conflict");
+    tap_obj(part("portfind0"));
+    pump(200);
+    port_show(true);
+    CHECK("its sheet: what was seen (SEEN), what it may mean (INFERRED), its packet and the one it differs from",
+          psk_dsheet_shown(a) && a->ds_port.what == PSK_PSH_EVENT &&
+              containing_in(part("dline0"), "! IPV6 ROUTERS DISAGREE") && strcmp(label_of("dtag0"), "SEEN") == 0 &&
+              strcmp(label_of("dtag1"), "INFERRED") == 0 && containing_in(part("dline1"), "WHAT IT MAY MEAN") &&
+              a->ds_lines[2].go == PSK_GO_OPEN && a->ds_lines[3].go == PSK_GO_OPEN && port_verdicts(a->dsheet) == 0);
+    shot("port-conflict-sheet");
+    k = sheet_line(PSK_GO_HOST);
+    CHECK("its sender listed by the router's IPv6 address", k >= 0 && strcmp(a->ds_lines[k].host, "fe80::2") == 0);
+    app_packetshark.back(app_priv);
+    pump(100);
+
+    /* Wi-Fi's words */
+    {
+        char was[PPC_IFACE_MAX];
+
+        snprintf(was, sizeof(was), "%s", m->iface);
+        snprintf(m->iface, sizeof(m->iface), "wlan0");
+        m->have_port_id = false;
+        memset(&m->pid, 0, sizeof(m->pid));
+        psk_port_paint(a);
+        psk_live_paint(a, PSK_CHANGED_PORT);
+        pump(60);
+        CHECK("Wi-Fi: switch protocols do not cross it; routers only, on LIVE too",
+              strcmp(label_of("portname"), "WI-FI") == 0 && strcmp(label_of("portdesc"), "SWITCH PROTOCOLS DO NOT CROSS WI-FI") == 0 &&
+                  strcmp(lv_label_get_text(a->port_text), "WI-FI \xc2\xb7 ROUTERS ONLY") == 0 &&
+                  containing_in(part("portlimits"), "Switch protocols do not cross Wi-Fi"));
+        shot("port-wifi");
+        snprintf(m->iface, sizeof(m->iface), "%s", was);
+    }
+
+    /* the summary's PORT line, a tap to PORT */
+    port_show(false);
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+    pump(300);
+    {
+        char n[16];
+
+        snprintf(n, sizeof(n), "sumrow%u", (unsigned)PSK_SUM_PORT);
+        ok = summary_on() && summary_says(PSK_SUM_PORT, "SW-ACCESS-12 \xc2\xb7 Gi1/0/14 \xc2\xb7 VLAN 20") &&
+             clickable_part(n);
+        CHECK("the summary after STOP: a PORT line, a tap to PORT", ok && target_ok(in_view(part(n)), 40, "the PORT line"));
+        shot("port-summary");
+        tap_obj(part(n));
+        pump(200);
+        CHECK("and it opens PORT", psk_port_shown(a));
+    }
+    (void)portrait;
+    app_stop();
+    CHECK("PORT: closing leaves no helper", no_child());
+
+    /* AIR: no PORT at all, LIVE and the summary as before */
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app();
+    tap("air0");
+    tap("START CAPTURE");
+    tap("LISTEN");
+    wait_for("CAPTURING", 3500);
+    pump(1500);
+    CHECK("AIR: no PORT tab and no PORT line on LIVE", a->model->air && !part_shown("tab4") && !part_shown("portline") &&
+                                                          !psk_key(a, '4'));
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2500);
+    psk_select_tab(a, PSK_TAB_LIVE);
+    pump(300);
+    {
+        char n[16];
+
+        snprintf(n, sizeof(n), "sumrow%u", (unsigned)PSK_SUM_PORT);
+        CHECK("AIR: no PORT line in the summary", summary_on() && !part_shown(n));
+    }
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(100);
+    psk_sheet_answer(a, true);
+    pump(400);
+    app_stop();
+    CHECK("AIR: closing leaves no helper", no_child());
+}
+
+/* The poll's cost with PORT showing at 8,000 pps, a full identity and
+ * answer on it (protocol 11): under the bound LIVE's own check holds. */
+static void port_cost(void)
+{
+    int64_t poll_us = 0;
+    int64_t frame_us = 0;
+    struct psk_app *a;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:8000:1", 1);
+    app_start();
+    a = app();
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(1000);
+    psk_select_tab(a, PSK_TAB_PORT);
+    pump(500);
+    port_show(true);
+    pump(1000);
+    psk_app_cost(app_priv, NULL, NULL, 1);
+    pump(3000);
+    psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+    printf("     PORT at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
+    CHECK("PORT showing at 8,000 pps: the poll's work stays under 4 ms", poll_us > 0 && poll_us < 4000);
+    app_stop();
+    CHECK("and no helper is left", no_child());
+}
+
 int main(void)
 {
     lv_indev_t *finger;
@@ -5774,8 +6528,30 @@ int main(void)
         /* PACKETSHARK_ONLY=n1: MARK and its evidence alone, both shapes
          * (make packetshark-n1-test). PACKETSHARK_ONLY=journey: the
          * capture's journey alone. PACKETSHARK_ONLY=cost: the poll's cost
-         * at 8,000 pps on LIVE and PACKETS, five times, as figures. */
+         * at 8,000 pps on LIVE, PACKETS and PORT, five times, as figures.
+         * PACKETSHARK_ONLY=port: PORT alone (PACKETSHARK_SHAPE as for n1). */
         const char *only = getenv("PACKETSHARK_ONLY");
+
+        if (only && strcmp(only, "port") == 0) {
+            const char *shape = getenv("PACKETSHARK_SHAPE");
+
+            if (!shape || strcmp(shape, "portrait") == 0) {
+                port_part(true);
+                port_cost();
+            }
+            if (!shape || strcmp(shape, "landscape") == 0) {
+                shot_orientation = "landscape";
+                use_display(POS_ROTATION_90);
+                port_part(false);
+                port_cost();
+            }
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (port): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
 
         if (only && strcmp(only, "cost") == 0) {
             int r;
@@ -5848,6 +6624,8 @@ int main(void)
     m12(true);
     r4(true);
     r5(true);
+    port_part(true);
+    port_cost();
     n1(true);
     faults();
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
@@ -5864,6 +6642,8 @@ int main(void)
     m12(false);
     r4(false);
     r5(false);
+    port_part(false);
+    port_cost();
     n1(false);
     shot_orientation = "portrait";
     use_display(POS_ROTATION_0);

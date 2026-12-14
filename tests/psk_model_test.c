@@ -146,6 +146,49 @@ static void port_state(void)
     line("state\tcapturing\tnone\teth0\t1000\t1");
     check("PORT: a new capture forgets the last one's port", !M.have_port && !M.have_port_id && M.pid.src == 0 &&
                                                                  M.pt.lldp == 0);
+
+    /* The same, as lines the helper writes (ppc_proto.c's PORT lines). */
+    {
+        char buf[PPC_LINE_MAX];
+        struct ppc_port_totals t;
+        struct ppc_evt_port_id id;
+        struct ppc_evt_port_head h;
+        struct ppc_evt_port_nbr nb;
+
+        memset(&t, 0, sizeof(t));
+        t.joined = PPC_PJ_TRIED | PPC_PJ_LLDP;
+        t.stp = 7;
+        ppc_evt_format_port(buf, sizeof(buf), &t);
+        ch = line(buf);
+        memset(&id, 0, sizeof(id));
+        id.src = PPC_PS_CDP;
+        id.seq = 99;
+        snprintf(id.name, sizeof(id.name), "sw-core");
+        snprintf(id.port, sizeof(id.port), "Te1/1/1");
+        id.vlan = 30;
+        ppc_evt_format_port_id(buf, sizeof(buf), &id);
+        ch |= line(buf);
+        check("PORT lines: the totals and the identity, parsed and applied",
+              ch == PSK_CHANGED_PORT && M.pt.stp == 7 && M.pid.src == PPC_PS_CDP && strcmp(M.pid.port, "Te1/1/1") == 0 &&
+                  M.pid.vlan == 30);
+        M.want_port = 41;
+        memset(&h, 0, sizeof(h));
+        h.req = 41;
+        h.listen_ms = 9000;
+        h.wired = 1;
+        ppc_evt_format_port_begin(buf, sizeof(buf), &h);
+        line(buf);
+        memset(&nb, 0, sizeof(nb));
+        nb.proto = PPC_L2C_CDP;
+        snprintf(nb.mac, sizeof(nb.mac), "02:00:00:00:00:41");
+        snprintf(nb.name, sizeof(nb.name), "sw-core");
+        ppc_evt_format_port_nbr(buf, sizeof(buf), &nb);
+        line(buf);
+        ppc_evt_format_port_end(buf, sizeof(buf), 41);
+        check("PORT lines: an answer, parsed and taken whole",
+              line(buf) == PSK_CHANGED_PORTLIST && M.port.nnbr == 1 && strcmp(M.port.nbr[0].name, "sw-core") == 0 &&
+                  M.port.head.listen_ms == 9000);
+    }
 }
 
 int main(void)

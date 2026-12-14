@@ -502,7 +502,7 @@ static void on_fit_style(lv_event_t *e)
  * column, and their lines then started further right; seen on Unit B). */
 static void fit_summary(struct psk_app *a)
 {
-    static const char *const words[] = { "DURATION", "COVERAGE", "SEEN", "FINDINGS", "MARKS", "LIMITS", "RECORD" };
+    static const char *const words[] = { "DURATION", "COVERAGE", "SEEN", "PORT", "FINDINGS", "MARKS", "LIMITS", "RECORD" };
     int32_t w = 0;
     unsigned i;
 
@@ -671,10 +671,11 @@ static void on_bar(lv_event_t *e)
 /* The least width of a tab in the wide shape: a finger's target. */
 #define PSK_TOUCH_W POCKETUI_TOUCH_MIN
 
-static const char *const tab_word[PSK_TAB_COUNT] = { "LIVE", "PACKETS", "INSPECT", "NETWORK" };
-/* The tabs as the screen has them (R4): LIVE, NETWORK, PACKETS. INSPECT has
- * a tab object for the seams, never shown: it is PACKETS' second page. */
-static const enum psk_tab tab_order[PSK_TAB_COUNT] = { PSK_TAB_LIVE, PSK_TAB_NETWORK, PSK_TAB_PACKETS,
+static const char *const tab_word[PSK_TAB_COUNT] = { "LIVE", "PACKETS", "INSPECT", "NETWORK", "PORT" };
+/* The tabs as the screen has them (R4, PORT): LIVE, PORT, NETWORK, PACKETS;
+ * PORT is not offered for AIR (psk_port_offered). INSPECT has a tab object
+ * for the seams, never shown: it is PACKETS' second page. */
+static const enum psk_tab tab_order[PSK_TAB_COUNT] = { PSK_TAB_LIVE, PSK_TAB_PORT, PSK_TAB_NETWORK, PSK_TAB_PACKETS,
                                                        PSK_TAB_INSPECT };
 
 static void build_tabs(struct psk_app *a)
@@ -1125,12 +1126,64 @@ static void build_protocols(struct psk_app *a, lv_obj_t *parent)
     pos_theme_watch(a->proto_paint);
 }
 
+/* PORT's line (protocol 11): the diagnosis lines' slab, first among them, a
+ * finger's target high (POCKETUI_TOUCH_MIN), full width in both shapes; a
+ * tap opens the PORT tab. Painted from the identity and the totals alone:
+ * LIVE asks the helper for no list. */
+static void on_port_line(lv_event_t *e)
+{
+    psk_select_tab(lv_event_get_user_data(e), PSK_TAB_PORT);
+}
+
+static void build_port_line(struct psk_app *a, lv_obj_t *parent)
+{
+    lv_obj_t *r = psk_box(parent);
+    lv_obj_t *left;
+    lv_obj_t *top;
+    lv_obj_t *chev;
+
+    pos_style_add(r, POS_STYLE_SLAB, 0);
+    pos_style_add(r, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(r, POCKETUI_RADIUS, 0);
+    lv_obj_set_width(r, LV_PCT(100));
+    lv_obj_set_height(r, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(r, POCKETUI_TOUCH_MIN, 0);
+    lv_obj_set_style_pad_hor(r, 12, 0);
+    lv_obj_set_style_pad_ver(r, 6, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 10, 0);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(r, on_port_line, LV_EVENT_CLICKED, a);
+    left = column(r, 2);
+    grow(left);
+    /* Its lines in the middle of the target: a row places its items by its
+     * content's height, so the column holds the target's height itself. */
+    lv_obj_set_style_min_height(left, POCKETUI_TOUCH_MIN - 12, 0);
+    lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_flag(left, LV_OBJ_FLAG_EVENT_BUBBLE);
+    top = row(left, 10);
+    lv_obj_add_flag(top, LV_OBJ_FLAG_EVENT_BUBBLE);
+    one_line(top, "PORT", POS_STYLE_CAPTION);
+    a->port_sev = one_line(top, "", POS_STYLE_CAPTION);
+    /* One line: a dots-mode label with an automatic height wraps. */
+    a->port_text = one_line(left, "", POS_STYLE_CAPTION);
+    lv_obj_set_width(a->port_text, LV_PCT(100));
+    lv_obj_set_height(a->port_text, pocketui_role_line_height(POS_STYLE_CAPTION));
+    chev = pocketui_label(r, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
+    pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
+    a->port_row = r;
+    lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+}
+
 /* SIGNALS (M7, mockup 01): the findings of the capture, each the way to its
  * packets. Six cells of 68 px, three to a row (the mockup drew four in a
  * line; M7 has five, M11.1 six: DS §59.11), DNS's on the first row, TCP's
  * on the second. A count above zero is drawn in status_warn, the colour
- * kept for findings (DS §59.2). Under them the DNS and TCP diagnosis
- * (M11.1): a line each with its severity, the way to its sheet. */
+ * kept for findings (DS §59.2). Under them PORT's line (protocol 11) and the
+ * DNS and TCP diagnosis (M11.1): a line each with its severity, the way to
+ * its tab or its sheet. */
 static void build_signals(struct psk_app *a, lv_obj_t *parent)
 {
     lv_obj_t *p = panel(parent, "SIGNALS \xc2\xb7 TAP TO LIST", NULL);
@@ -1196,6 +1249,7 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
         lv_obj_set_flex_flow(dg, LV_FLEX_FLOW_ROW_WRAP);
         lv_obj_set_style_pad_column(dg, PSK_GAP, 0);
         lv_obj_set_style_pad_row(dg, PSK_GAP, 0);
+        build_port_line(a, dg);
         for (k = 0; k < PSK_LIVE_DIAGS; k++) {
             unsigned cls = k == PSK_DIAG_DNS ? PPC_CLASS_DNS : PPC_CLASS_TCP;
             int hue = k < PSK_DIAG_KINDS ? psk_class_hue(cls) : -1;
@@ -1300,14 +1354,16 @@ bool psk_summary_shown(const struct psk_app *a)
            a->cur == PSK_TAB_LIVE && !a->ev_view;
 }
 
-/* Where a summary line leads (R4): SEEN and FINDINGS to NETWORK, MARKS to
- * the newest mark's evidence, RECORD to the saved captures once written;
- * the rest nowhere. */
+/* Where a summary line leads (R4): SEEN and FINDINGS to NETWORK, PORT to
+ * the PORT tab, MARKS to the newest mark's evidence, RECORD to the saved
+ * captures once written; the rest nowhere. */
 static bool sum_leads(const struct psk_app *a, unsigned line)
 {
     const struct psk_model *m = a->model;
 
     switch (line) {
+    case PSK_SUM_PORT:
+        return !m->air && psk_port_offered(a);
     case PSK_SUM_SEEN:
     case PSK_SUM_FINDINGS:
         return !a->simulated || m->have_net || m->air;
@@ -1330,6 +1386,8 @@ static void on_sum(lv_event_t *e)
     }
     if (i == PSK_SUM_MARKS) {
         psk_ev_go(a, 0);
+    } else if (i == PSK_SUM_PORT) {
+        psk_select_tab(a, PSK_TAB_PORT);
     } else if (i == PSK_SUM_RECORD) {
         psk_ssheet_show(a);
     } else {
@@ -1370,6 +1428,8 @@ static void paint_summary(struct psk_app *a)
     for (i = 0; i < PSK_SUM_LINES; i++) {
         bool leads = sum_leads(a, i);
 
+        /* A line with nothing to say is not shown: PORT's, for AIR. */
+        psk_set_hidden(a->sum_row[i], !s.text[i][0]);
         psk_text(a->sum_cap[i], s.caption[i]);
         psk_text(a->sum_text[i], s.text[i]);
         tone(a->sum_text[i], s.sev[i] == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
@@ -1514,6 +1574,7 @@ void psk_live_build(struct psk_app *a)
     psk_list_build(a, a->page[PSK_TAB_PACKETS]);
     psk_inspect_build(a, a->page[PSK_TAB_INSPECT]);
     psk_net_build(a, a->page[PSK_TAB_NETWORK]);
+    psk_port_build(a, a->page[PSK_TAB_PORT]); /* off the active screen until it shows */
     psk_evp_build(a, page(content));
     build_mark(a);
     build_bar(a);
@@ -1560,8 +1621,8 @@ void psk_shape(struct psk_app *a)
     lv_obj_set_ext_click_area(a->back, w ? PSK_TOP_REACH : 0);
     psk_back_reach_place(a);
     psk_set_hidden(a->tab[PSK_TAB_INSPECT], true); /* PACKETS' second page (R4) */
-    /* Wide: each tab as wide as its word (three now, R4), so the state's
-     * line keeps its room in the top row; tall: three equal thirds. */
+    /* Wide: each tab as wide as its word (four now, PORT), so the state's
+     * line keeps its room in the top row; tall: equal shares. */
     lv_obj_set_width(a->tabs, w ? LV_SIZE_CONTENT : LV_PCT(100));
     for (i = 0; i < PSK_TAB_COUNT; i++) {
         if (w) {
@@ -1690,6 +1751,7 @@ void psk_shape(struct psk_app *a)
         lv_obj_set_width(a->diag_row[i], w && i < PSK_DIAG_KINDS ? LV_PCT(49) : LV_PCT(100));
     }
     psk_net_shape(a);
+    psk_port_shape(a);
     psk_evp_shape(a);
     /* Wide: LIVE's three panels and the top row fit the body's height. */
     lv_obj_set_style_pad_row(a->live_r, w ? 12 : PSK_PANEL_GAP, 0);
@@ -1706,8 +1768,17 @@ void psk_paint_tabs(struct psk_app *a)
 {
     int i;
     bool inspect = a->insp_seq != 0 && psk_capture_present(a); /* a packet has been opened */
+    bool port = psk_port_offered(a);
+    int lit;
+
+    /* PORT is not offered for AIR (protocol 11): its tab goes, and a PORT
+     * that showed gives way to LIVE. */
+    if (!port && a->cur == PSK_TAB_PORT) {
+        a->cur = PSK_TAB_LIVE;
+    }
+    psk_set_hidden(a->tab[PSK_TAB_PORT], !port);
     /* INSPECT is PACKETS' second page: PACKETS' tab is lit for both (R4). */
-    int lit = a->cur == PSK_TAB_INSPECT ? (int)PSK_TAB_PACKETS : (int)a->cur;
+    lit = a->cur == PSK_TAB_INSPECT ? (int)PSK_TAB_PACKETS : (int)a->cur;
 
     for (i = 0; i < PSK_TAB_COUNT; i++) {
         bool active = i == lit;
@@ -1734,6 +1805,7 @@ void psk_paint_tabs(struct psk_app *a)
         }
         psk_set_hidden(a->page[i], !shown);
     }
+    psk_port_place(a);
     psk_evp_place(a);
 }
 
@@ -2347,6 +2419,29 @@ static void paint_counters(struct psk_app *a)
      * have nothing to read; the network's line becomes NEARBY's */
     for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
         psk_set_hidden(a->sig_cell[i], m->air);
+    }
+    /* PORT's line (protocol 11): from the identity and the totals, no list.
+     * AIR has no PORT. */
+    {
+        bool port = !m->air && psk_port_offered(a);
+        int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
+
+        psk_set_hidden(a->port_row, !port);
+        if (port) {
+            char t[96];
+            const char *word = "";
+            unsigned sev = psk_port_live(m, (unsigned)a->cfilter, t, sizeof(t), &word);
+
+            psk_text(a->port_text, t);
+            psk_text(a->port_sev, word);
+            psk_set_hidden(a->port_sev, !word[0]);
+            tone(a->port_sev, sev == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT
+                              : sev == PSK_SEV_OK ? POS_STYLE_STATUS_OK_TEXT
+                                                  : TONE_NONE);
+            if (lv_obj_get_style_height(a->port_text, LV_PART_MAIN) != lh) {
+                lv_obj_set_height(a->port_text, lh); /* a new text size: one line of it */
+            }
+        }
     }
     for (i = 0; i < PSK_LIVE_DIAGS; i++) {
         char t[96];

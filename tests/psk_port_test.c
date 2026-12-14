@@ -718,7 +718,7 @@ static void lists(void)
     psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_ACCESS, &t);
     check("ACCESS: the switch asks for 802.1X, this device does not answer it (SEEN)",
           strcmp(t.value, "802.1X ASKED") == 0 && t.tag == PSK_TAG_SEEN &&
-              strcmp(t.sub, "THE SWITCH ASKS FOR 802.1X \xc2\xb7 THIS DEVICE DOES NOT ANSWER IT \xc2\xb7 EAP-FAILURE SEEN") == 0);
+              strcmp(t.sub, "BY THE SWITCH \xc2\xb7 THIS DEVICE DOES NOT ANSWER IT \xc2\xb7 EAP-FAILURE SEEN") == 0);
     psk_port_chips(&M, chips);
     check("the 802.1X chip says it was asked", strcmp(chips[PSK_CHIP_DOT1X], "802.1X ASKED") == 0);
     memset(&r, 0, sizeof(r));

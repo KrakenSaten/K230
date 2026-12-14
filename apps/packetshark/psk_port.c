@@ -108,17 +108,24 @@ static struct psk_diag_line *add_line(struct psk_diag_line *out, unsigned *n, un
 
 /* A line that opens its packet: only while the buffer holds it. Says so
  * when it has left. */
-static void go_open(const struct psk_model *m, struct psk_diag_line *l, uint32_t seq)
+static void go_open_say(const struct psk_model *m, struct psk_diag_line *l, uint32_t seq, bool say)
 {
     char a[24];
 
     if (in_buffer(m, seq)) {
         l->go = PSK_GO_OPEN;
         l->seq = seq;
-        more(l->why, sizeof(l->why), " Packet #%s opens.", count(seq, a, sizeof(a)));
+        if (say) {
+            more(l->why, sizeof(l->why), " Packet #%s opens.", count(seq, a, sizeof(a)));
+        }
     } else if (seq) {
         more(l->why, sizeof(l->why), " Its packet has left the buffer.");
     }
+}
+
+static void go_open(const struct psk_model *m, struct psk_diag_line *l, uint32_t seq)
+{
+    go_open_say(m, l, seq, true);
 }
 
 /* A line that lists every packet to or from a sender: its MAC, or a
@@ -622,9 +629,11 @@ static void tile_access(const struct psk_model *m, unsigned state, struct psk_po
     char a[24];
 
     if (pt->eap_req) {
+        /* The switch asks (the value); the sheet says it whole, with what
+         * that may mean (INFERRED). */
         t->tag = PSK_TAG_SEEN;
         snprintf(t->value, sizeof(t->value), "802.1X ASKED");
-        snprintf(t->sub, sizeof(t->sub), "THE SWITCH ASKS FOR 802.1X" DOT "THIS DEVICE DOES NOT ANSWER IT");
+        snprintf(t->sub, sizeof(t->sub), "BY THE SWITCH" DOT "THIS DEVICE DOES NOT ANSWER IT");
         if (pt->eap_fail) {
             part(t->sub, sizeof(t->sub), "EAP-FAILURE SEEN");
         }
@@ -1790,12 +1799,12 @@ static unsigned sheet_event(const struct psk_model *m, const struct ppc_evt_port
         } else {
             snprintf(l->why, sizeof(l->why), "Seen once, at %s into the capture.", at(e->last_us, b, sizeof(b)));
         }
-        go_open(m, l, e->seq);
+        go_open_say(m, l, e->seq, false); /* the line names it already */
     }
     if (e->seq2 && (l = add_line(out, &n, max, PSK_SEV_NOTE, PSK_TAG_SEEN)) != NULL) {
         snprintf(l->text, sizeof(l->text), "WEIGHED AGAINST PACKET #%s", count(e->seq2, a, sizeof(a)));
         snprintf(l->why, sizeof(l->why), "The earlier packet it differs from.");
-        go_open(m, l, e->seq2);
+        go_open_say(m, l, e->seq2, false);
     }
     list_line(out, &n, max, event_host(m, e), "the sender's frames around it");
     l = add_line(out, &n, max, PSK_SEV_NOTE, PSK_TAG_NONE);
