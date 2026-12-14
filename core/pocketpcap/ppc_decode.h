@@ -16,7 +16,9 @@
  * Protocols: Ethernet II, 802.1Q/802.1ad (two tags), 802.3 length frames,
  * ARP, IPv4 (options, fragments), IPv6 (hop-by-hop, routing, fragment and
  * destination-options headers), TCP, UDP, ICMP, ICMPv6, IGMP, and by port
- * DNS, mDNS, LLMNR, DHCP, DHCPv6, NTP, NetBIOS-NS and SSDP.
+ * DNS, mDNS, LLMNR, DHCP, DHCPv6, NTP, NetBIOS-NS and SSDP. LLDP, CDP,
+ * spanning tree BPDUs and EAPOL are recognised by their ethertype or LLC/SNAP
+ * header (ppc_l2c_classify()) and named, not parsed (PPC_INFO_L2CTL).
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -30,14 +32,18 @@
  * caller) and return the offset where the transport payload begins: the
  * first byte after the last header the decoder understood. For ARP, ICMP and
  * the plumbing protocols it is where their message begins, so the HEADERS
- * rule can keep the message. Never more than f->cap_len. */
+ * rule can keep the message; for LLDP, CDP and BPDUs where the PDU begins
+ * (after LLC/SNAP); for EAPOL where its header and the EAP header end
+ * (ppc_l2c_keep_len()). Never more than f->cap_len. */
 uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *out);
 
 /* How many bytes of the frame to store (DESIGN_DECISIONS D7):
  *   FULL:    everything captured, at most 65535;
  *   HEADERS: up to payload_off, plus up to PPC_PLUMBING_MAX bytes of the
  *            message for ARP, ICMP, ICMPv6, DNS, mDNS, LLMNR, DHCP, DHCPv6,
- *            NTP and NetBIOS-NS. No other payload. */
+ *            NTP and NetBIOS-NS, and of the PDU for LLDP, CDP and BPDUs
+ *            (ADR-016 amendment 7, rule 43). No other payload: of EAPOL only
+ *            its header and the EAP header (payload_off). */
 uint32_t ppc_store_len(const struct ppc_record *r, uint32_t payload_off, uint32_t cap_len,
                        enum ppc_keep keep);
 

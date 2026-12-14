@@ -61,7 +61,9 @@ for f in "$T"/fx/*.pcap; do
         diff "$DATA/$name.expected" "$T/$name.rows" | head -10
     fi
     if command -v tcpdump >/dev/null 2>&1; then
-        want=$(tcpdump -nn -r "$f" 2>/dev/null | wc -l)
+        # One line per frame starts with its time: tcpdump continues some
+        # (CDP's TLVs) on lines of their own.
+        want=$(tcpdump -nn -r "$f" 2>/dev/null | grep -c '^[0-9]')
         have=$(grep -vc '^#' "$T/$name.rows")
         check "$name: tcpdump reads the same $want frames" "$([ "$want" = "$have" ] && echo 1 || echo 0)"
     fi

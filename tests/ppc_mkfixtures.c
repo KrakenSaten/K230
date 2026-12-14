@@ -15,6 +15,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "pocketpcap/ppc_pcapfile.h"
+#include "ppc_portframes.h"
 #include "ppc_testframes.h"
 
 #include <fcntl.h>
@@ -652,6 +653,97 @@ static void fixture_control(const char *dir)
     end();
 }
 
+/* ---- PORT: the switch's own protocols and IPv6's infrastructure ---------------------- */
+
+static void fixture_port(const char *dir)
+{
+    struct pf_lldp l = { 1, 0, "Gi1/0/14", 120, "sw-access-12.example.net", "desk 3.14",
+                         0x0014, 0x0004, 20, 30, 2, 0 };
+    struct pf_cdp c = { 1, "sw-access-12.example.net", "GigabitEthernet1/0/14", 0x28, 20, 30, 180, 2 };
+    struct pf_bpdu b = { 1, 2, 2, 0x3d, 0x8000, 0, 4, 0x8000, 1, 0x8001, 0, 0, NULL };
+    uint8_t a[16];
+    uint8_t t[16];
+    uint32_t ip;
+    uint32_t udp;
+    uint8_t d[10];
+
+    begin(dir, "port");
+    pf_lldp_frame(&F, &l);
+    emit();
+    l.ttl = 0;
+    pf_lldp_frame(&F, &l);
+    emit();
+    pf_cdp_frame(&F, &c);
+    emit();
+    pf_bpdu_frame(&F, &b); /* RSTP: designated, forwarding, a topology change */
+    emit();
+    b.root_prio = b.bridge_prio = 0x8000 + 20;
+    b.pvst_vlan = 20;
+    b.flags = 0x3c;
+    pf_bpdu_frame(&F, &b);
+    emit();
+    b.version = 3;
+    b.pvst_vlan = 0;
+    b.mstis = 2;
+    b.mst_name = "region-a";
+    pf_bpdu_frame(&F, &b);
+    emit();
+    b.version = 0;
+    b.type = 0x80;
+    pf_bpdu_frame(&F, &b);
+    emit();
+    /* 802.1X: the switch asks, a supplicant answers with its identity, which
+     * HEADERS never keeps (amendment 7, rule 43). */
+    pf_eapol_frame(&F, 1, 0, 1, 1, 1, NULL, 0, 0);
+    emit();
+    pf_eapol_frame(&F, 2, 0, 2, 1, 1, "alice@example.net", 17, 0);
+    emit();
+    pf_eapol_frame(&F, 1, 0, 1, 2, 25, "\x20", 1, 0);
+    emit();
+    pf_eapol_frame(&F, 1, 0, 4, 2, 0, NULL, 0, 0);
+    emit();
+    pf_eapol_frame(&F, 2, 1, 0, 0, 0, NULL, 0, 30);
+    emit();
+    /* IPv6: a router's RA, a DAD probe, an NA, DHCPv6 answers and a relay. */
+    pf_ra_frame(&F, 1, 0xc8, 1800, 1, 86400, 1500);
+    emit();
+    pf_ra_frame(&F, 2, 0, 0, 0, 0, 0);
+    emit();
+    pf_gua6(t, 0, 0x20);
+    pf_nsna_frame(&F, 135, 0x11, PF_UNSPEC, t, 0, 0, 255);
+    emit();
+    pf_nsna_frame(&F, 136, 0x20, t, t, 0x20, 0x60, 255);
+    emit();
+    pf_d6_frame(&F, 2, 0x123456, 0x31, 0x41, 0x100, 1);
+    emit();
+    pf_ll6(a, 0x41);
+    udp = pf_d6_begin(&F, 0x41, a, MAC_A, IP6_A, 1, &ip);
+    fb_put(&F, "\x07\x12\x34\x56", 4);
+    pf_duid_ll(d, 0x31);
+    pf_d6opt(&F, 1, d, 10);
+    pf_duid_ll(d, 0x41);
+    pf_d6opt(&F, 2, d, 10);
+    pf_d6opt(&F, 13, "\x00\x02no addresses", 14);
+    pf_d6_end(&F, ip, udp);
+    emit();
+    pf_ll6(a, 0x51);
+    udp = pf_d6_begin(&F, 0x51, a, PF_D6_MAC, PF_D6_GROUP, 0, &ip);
+    fb_u8(&F, 12);
+    fb_u8(&F, 0);
+    pf_gua6(t, 7, 1);
+    fb_put(&F, t, 16);
+    pf_ll6(t, 0x31);
+    fb_put(&F, t, 16);
+    fb_u16(&F, 9);
+    fb_u16(&F, 18);
+    fb_put(&F, "\x01\x11\x22\x33", 4);
+    pf_duid_ll(d, 0x31);
+    pf_d6opt(&F, 1, d, 10);
+    pf_d6_end(&F, ip, udp);
+    emit();
+    end();
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -665,5 +757,6 @@ int main(int argc, char **argv)
     fixture_truncated(argv[1]);
     fixture_tcp(argv[1]);
     fixture_control(argv[1]);
+    fixture_port(argv[1]);
     return failed;
 }

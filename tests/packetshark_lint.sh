@@ -231,6 +231,37 @@ hits=$(code $C/ppc_intel.c | grep -nE 'qname|->name\b|payload|->data\b|ppc_store
 check "nothing of a packet's bytes, a name or an address reaches the engine: counts, times and packet numbers" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
+# PORT (docs/apps/packetshark/PORT.md, ADR-016 amendment 7): the parsers of
+# the switch's protocols and of IPv6's infrastructure allocate nothing and
+# format with no printf; PORT's tables are one allocation, in ppc_port_new;
+# none of the three has an unbounded loop, a clock, libpcap or a socket. No
+# EAP data is read past its header, kept by HEADERS or shown as text.
+L2=$C/ppc_l2ctl.c
+hits=$(code $L2 $C/ppc_nd6.c | grep -nE '\b(malloc|calloc|realloc|free|v?s?n?printf|fprintf|puts)\(')
+check "PORT's parsers allocate nothing and call no printf (amendment 7)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $C/ppc_port.c | grep -nE '\b(malloc|calloc|realloc|v?s?n?printf|fprintf|puts)\(')
+check "PORT's tables allocate once, in ppc_port_new, and call no printf" \
+    "$([ "$(echo "$hits" | grep -c .)" = "1" ] &&
+       sed -n -E '/^struct ppc_port \*ppc_port_new\(/,/^}/p' $C/ppc_port.c | grep -q 'pt = calloc(1, sizeof(struct ppc_port));' &&
+       echo 1 || echo 0)"
+hits=$(code $L2 $C/ppc_nd6.c $C/ppc_port.c |
+       grep -nE '\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(pcap|sys/socket|netinet|arpa|unistd|time|net/)|\b(clock_gettime|gettimeofday|time|socket|setsockopt|recv|read)\(')
+check "PORT has no unbounded loop, no goto, no clock, nothing of libpcap or a socket" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+E=$(sed -n -E '/^int ppc_eapol_parse\(/,/^}/p' $L2)
+check "the EAPOL parser reads EAP's header by index, its type at p[8] the last byte, and copies nothing" \
+    "$(! echo "$E" | grep -qE 'memcpy|put_text|put_hex|strn?cpy|p *\+ *(9|[1-9][0-9])|p\[(9|[1-9][0-9]+)\]' &&
+       echo "$E" | grep -q 'out->eap_type = p\[8\];' && echo 1 || echo 0)"
+K=$(sed -n -E '/^uint32_t ppc_l2c_keep_len\(/,/^}/p' $L2)
+check "HEADERS keeps of EAPOL its header and at most 5 bytes of EAP's, never as plumbing (rule 43)" \
+    "$(echo "$K" | grep -q 'keep = 4;' && echo "$K" | grep -q '? 5u : 4u;' &&
+       sed -n -E '/^int ppc_is_plumbing\(/,/^}/p' $C/ppc_decode.c |
+         grep -q 'return r->a == PPC_L2C_LLDP || r->a == PPC_L2C_CDP || r->a == PPC_L2C_STP;' && echo 1 || echo 0)"
+D=$(sed -n -E '/^static void eapol_layer\(/,/^}/p' $C/ppc_dissect.c)
+check "INSPECT shows EAP's header and the size of what follows, never its bytes as text" \
+    "$(echo "$D" | grep -q 'payload_field(w, off + 8u' && ! echo "$D" | grep -qE 'pkt_text|hex_text|ppc_dns_name|%s.*p \+' &&
+       echo 1 || echo 0)"
 # R1.0: the session record's writer. No allocation, no file, no clock, no
 # socket; no text from a packet: a DHCP host name (->name) is never read,
 # a network name (->ssid) only to make its pseudonym under HEADERS or to
