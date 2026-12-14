@@ -1501,11 +1501,305 @@ static void sec_marks(struct jw *w, const struct ppc_report_in *in)
 
 /* ---- the record --------------------------------------------------------------------------- */
 
+/* ---- PORT (schema version 3; docs/apps/packetshark/PORT.md §6) ------------------------- */
+
+static const char *const port_kind_id[PPC_PK_COUNT] = {
+    "none",          "ipv6_second_router", "ipv6_routers_disagree", "ipv6_router_lifetime_zero",
+    "dhcpv6_second_server", "ipv6_address_claimed_twice", "ipv6_dad_for_claimed_address",
+    "stp_root_changed", "stp_topology_change", "stp_more_than_one_bridge", "neighbour_changed",
+    "more_than_one_switch", "neighbour_left", "vlan_advertisements_disagree", "tagged_frames_seen",
+    "dot1x_asked", "dot1x_failure",
+};
+
+static void cap_words(struct jw *w, const char *k, uint16_t caps)
+{
+    static const char *const word[11] = { "other",  "repeater", "bridge", "wlan_ap", "router", "telephone",
+                                          "docsis", "station",  "c_vlan", "s_vlan",  "tpmr" };
+    unsigned i;
+
+    k_arr(w, k);
+    for (i = 0; i < 11u; i++) {
+        if (caps & (1u << i)) {
+            v_str(w, word[i]);
+        }
+    }
+    close_(w, ']');
+}
+
+static void k_text(struct jw *w, const char *k, const char *s)
+{
+    if (s && *s) {
+        k_str(w, k, s);
+    } else {
+        k_null(w, k);
+    }
+}
+
+static void port_poe(struct jw *w, uint8_t poe, uint8_t cls, uint16_t req_dw, uint16_t alloc_dw)
+{
+    k_obj(w, "power");
+    k_bool(w, "advertised", (poe & PPC_POE_ADVERTISED) != 0);
+    k_bool(w, "pse", (poe & PPC_POE_PSE) != 0);
+    if (poe & PPC_POE_CLASS) {
+        k_u64(w, "class", cls);
+    } else {
+        k_null(w, "class");
+    }
+    if (poe & PPC_POE_REQ) {
+        k_u64(w, "requested_dw", req_dw);
+    } else {
+        k_null(w, "requested_dw");
+    }
+    if (poe & PPC_POE_ALLOC) {
+        k_u64(w, "allocated_dw", alloc_dw);
+    } else {
+        k_null(w, "allocated_dw");
+    }
+    close_(w, '}');
+}
+
+static void sec_port(struct jw *w, const struct ppc_report_in *in, unsigned *names_withheld)
+{
+    static struct ppc_evt_port_nbr nb;
+    static const char *const group[6] = { "stp", "pae", "lldp", "cdp", "pvst", "dhcpv6" };
+    struct ppc_port_totals t;
+    struct ppc_evt_port_stp st;
+    struct ppc_evt_port_dot1x dx;
+    struct ppc_evt_port_vlan vl;
+    struct ppc_evt_port_rtr rt;
+    struct ppc_evt_port_pfx pf;
+    struct ppc_evt_port_d6 d6;
+    struct ppc_evt_port_event ev;
+    uint32_t i;
+    unsigned j;
+
+    if (in->air || !in->port) {
+        k_null(w, "port");
+        return;
+    }
+    ppc_port_totals(in->port, &t);
+    k_obj(w, "port");
+    k_bool(w, "memberships_tried", (t.joined & PPC_PJ_TRIED) != 0);
+    k_arr(w, "groups_joined");
+    for (j = 0; j < 6u; j++) {
+        if (t.joined & (1u << j)) {
+            v_str(w, group[j]);
+        }
+    }
+    close_(w, ']');
+    k_obj(w, "totals");
+    k_u64(w, "lldp", t.lldp);
+    k_u64(w, "cdp", t.cdp);
+    k_u64(w, "bpdus", t.stp);
+    k_u64(w, "bpdus_topology_change", t.stp_tc);
+    k_u64(w, "eapol", t.eapol);
+    k_u64(w, "eap_requests", t.eap_req);
+    k_u64(w, "eap_failures", t.eap_fail);
+    k_u64(w, "unparsed", t.bad);
+    k_u64(w, "tagged_frames", t.tagged);
+    k_u64(w, "untagged_frames", t.untagged);
+    k_u64(w, "router_solicitations", t.rs);
+    k_u64(w, "router_advertisements", t.ra);
+    k_u64(w, "neighbor_solicitations", t.ns);
+    k_u64(w, "neighbor_advertisements", t.na);
+    k_u64(w, "dad_probes", t.dad);
+    k_u64(w, "dhcpv6_messages", t.d6_msgs);
+    k_u64(w, "dhcpv6_exchanges", t.d6_tx);
+    k_u64(w, "dhcpv6_exchanges_replied", t.d6_complete);
+    k_u64(w, "events_lost", t.events_lost);
+    k_u64(w, "entries_replaced", t.replaced);
+    k_u64(w, "times_unjudged", t.blinded);
+    close_(w, '}');
+    /* Neighbours: names only for infrastructure, or when the capture kept
+     * FULL (rule 44). */
+    k_arr(w, "neighbours");
+    for (i = 0; i < PPC_PORT_WIRE_NBRS && ppc_port_nbr(in->port, i, &nb) == 0; i++) {
+        int named = (nb.caps & PPC_CAP_INFRA) != 0 || in->keep == PPC_KEEP_FULL;
+
+        open_(w, '{');
+        k_str(w, "protocol", nb.proto == PPC_L2C_CDP ? "cdp" : "lldp");
+        k_bool(w, "primary", (nb.nflags & PPC_PN_PRIMARY) != 0);
+        k_bool(w, "infrastructure", (nb.caps & PPC_CAP_INFRA) != 0);
+        k_text(w, "mac", nb.mac);
+        cap_words(w, "capabilities", nb.caps);
+        cap_words(w, "capabilities_enabled", nb.caps_on);
+        if (named) {
+            k_text(w, "system_name", nb.name);
+            k_text(w, "chassis_id", nb.chassis);
+            k_text(w, "port_id", nb.port);
+            k_text(w, "port_description", nb.port_desc);
+            k_text(w, "system_description", nb.sys_desc);
+            k_text(w, "platform", nb.platform);
+            k_text(w, "management_address", nb.mgmt);
+            k_arr(w, "vlan_names");
+            for (j = 0; j < nb.vlans_n && j < PPC_L2C_VLANS; j++) {
+                open_(w, '{');
+                k_u64(w, "vlan", nb.vlan_id[j]);
+                k_text(w, "name", nb.vlan_name[j]);
+                close_(w, '}');
+            }
+            close_(w, ']');
+        } else {
+            k_str(w, "names", "withheld");
+            (*names_withheld)++;
+        }
+        if (nb.pvid) {
+            k_u64(w, "port_vlan", nb.pvid);
+        } else {
+            k_null(w, "port_vlan");
+        }
+        if (nb.voice_vlan) {
+            k_obj(w, "voice_vlan");
+            k_u64(w, "vlan", nb.voice_vlan);
+            k_u64(w, "priority", nb.voice_prio);
+            k_u64(w, "dscp", nb.voice_dscp);
+            close_(w, '}');
+        } else {
+            k_null(w, "voice_vlan");
+        }
+        port_poe(w, nb.poe, nb.poe_class, nb.poe_req_dw, nb.poe_alloc_dw);
+        k_u64(w, "ttl_s", nb.ttl_s);
+        k_bool(w, "shutdown", (nb.nflags & PPC_PN_SHUTDOWN) != 0);
+        k_bool(w, "expired", (nb.nflags & PPC_PN_EXPIRED) != 0);
+        k_bool(w, "changed", (nb.nflags & PPC_PN_CHANGED) != 0);
+        k_u64(w, "frames", nb.count);
+        k_u64(w, "first_ms", ms_of_us(in, nb.first_us));
+        k_u64(w, "last_ms", ms_of_us(in, nb.last_us));
+        k_ref(w, in, "evidence", nb.seq);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    k_arr(w, "bridges");
+    for (i = 0; i < PPC_PORT_WIRE_STP && ppc_port_stp(in->port, i, &st) == 0; i++) {
+        open_(w, '{');
+        k_text(w, "bridge", st.bridge);
+        k_text(w, "root", st.root);
+        k_u64(w, "root_cost", st.root_cost);
+        k_u64(w, "port_id", st.port_id);
+        k_str(w, "version", ppc_stp_version_word(st.version));
+        k_bool(w, "pvst", st.pvst != 0);
+        if (st.pvst_vlan) {
+            k_u64(w, "pvst_vlan", st.pvst_vlan);
+        } else {
+            k_null(w, "pvst_vlan");
+        }
+        k_u64(w, "bpdus", st.count);
+        k_u64(w, "topology_changes", st.tc);
+        k_u64(w, "first_ms", ms_of_us(in, st.first_us));
+        k_u64(w, "last_ms", ms_of_us(in, st.last_us));
+        k_ref(w, in, "evidence", st.seq);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    if (ppc_port_dot1x(in->port, &dx) == 0) {
+        k_obj(w, "dot1x");
+        k_u64(w, "frames", dx.frames);
+        k_u64(w, "starts", dx.starts);
+        k_u64(w, "logoffs", dx.logoffs);
+        k_u64(w, "keys", dx.keys);
+        k_u64(w, "requests", dx.requests);
+        k_u64(w, "identity_requests", dx.id_requests);
+        k_u64(w, "responses", dx.responses);
+        k_u64(w, "successes", dx.successes);
+        k_u64(w, "failures", dx.failures);
+        k_u64(w, "sent_by_this_device", dx.own);
+        k_arr(w, "methods_asked");
+        for (j = 0; j < dx.methods_n && j < PPC_PORT_EAP_METHODS; j++) {
+            v_str(w, ppc_eap_type_word(dx.method[j]));
+        }
+        close_(w, ']');
+        k_text(w, "authenticator", dx.auth_mac);
+        k_ref(w, in, "evidence", dx.seq);
+        close_(w, '}');
+    } else {
+        k_null(w, "dot1x");
+    }
+    k_arr(w, "vlans_seen");
+    for (i = 0; i < PPC_PORT_WIRE_VLANS && ppc_port_vlan(in->port, i, &vl) == 0; i++) {
+        open_(w, '{');
+        k_u64(w, "vlan", vl.vid);
+        k_u64(w, "frames", vl.frames);
+        k_u64(w, "priorities_mask", vl.prios);
+        k_u64(w, "advertised_mask", vl.advertised);
+        k_ref(w, in, "evidence", vl.seq);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    k_obj(w, "ipv6");
+    k_arr(w, "routers");
+    for (i = 0; i < PPC_PORT_WIRE_RTRS && ppc_port_rtr(in->port, i, &rt) == 0; i++) {
+        open_(w, '{');
+        k_text(w, "address", rt.ip);
+        k_text(w, "mac", rt.mac);
+        k_bool(w, "managed", (rt.raflags & PPC_RA_M) != 0);
+        k_bool(w, "other_config", (rt.raflags & PPC_RA_O) != 0);
+        k_u64(w, "router_lifetime_s", rt.lifetime_s);
+        k_u64(w, "mtu", rt.mtu);
+        k_u64(w, "prefixes", rt.prefixes_n);
+        k_text(w, "dns", rt.dns);
+        k_bool(w, "disagrees", (rt.rflags & PPC_PR_CONFLICT) != 0);
+        k_u64(w, "advertisements", rt.count);
+        k_ref(w, in, "evidence", rt.seq);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    k_arr(w, "prefixes");
+    for (i = 0; i < PPC_PORT_WIRE_PFX && ppc_port_pfx(in->port, i, &pf) == 0; i++) {
+        open_(w, '{');
+        k_text(w, "prefix", pf.prefix);
+        k_u64(w, "length", pf.len);
+        k_bool(w, "on_link", (pf.pflags & PPC_PFX_L) != 0);
+        k_bool(w, "autonomous", (pf.pflags & PPC_PFX_A) != 0);
+        k_u64(w, "valid_s", pf.valid_s);
+        k_u64(w, "preferred_s", pf.preferred_s);
+        k_u64(w, "routers", pf.routers);
+        k_ref(w, in, "evidence", pf.seq);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    k_arr(w, "dhcpv6_servers");
+    for (i = 0; i < PPC_PORT_WIRE_D6 && ppc_port_d6(in->port, i, &d6) == 0; i++) {
+        open_(w, '{');
+        k_u64(w, "duid_type", d6.duid_type);
+        k_u64(w, "duid_length", d6.duid_len);
+        k_text(w, "address", d6.ip);
+        k_text(w, "mac", d6.mac);
+        k_u64(w, "advertises", d6.advertises);
+        k_u64(w, "replies", d6.replies);
+        k_text(w, "dns", d6.dns);
+        k_ref(w, in, "evidence", d6.seq);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    close_(w, '}');
+    k_arr(w, "events");
+    for (i = 0; i < PPC_PORT_WIRE_EVENTS && ppc_port_event(in->port, i, &ev) == 0; i++) {
+        open_(w, '{');
+        k_str(w, "kind", ev.kind < PPC_PK_COUNT ? port_kind_id[ev.kind] : "unknown");
+        k_str(w, "severity", ev.sev == PPC_NS_WARN ? "warning" : "note");
+        k_u64(w, "count", ev.count);
+        k_u64(w, "first_ms", ms_of_us(in, ev.first_us));
+        k_u64(w, "last_ms", ms_of_us(in, ev.last_us));
+        k_text(w, "a", ev.a);
+        k_text(w, "b", ev.b);
+        k_text(w, "mac", ev.mac);
+        k_text(w, "mac2", ev.mac2);
+        k_u64(w, "v1", ev.v1);
+        k_u64(w, "v2", ev.v2);
+        k_ref(w, in, "evidence", ev.seq);
+        k_ref(w, in, "evidence_earlier", ev.seq2);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    close_(w, '}');
+}
+
 int ppc_report_write(const struct ppc_report_in *in, char *buf, size_t cap)
 {
     static struct store_facts f;
     struct jw w;
     unsigned withheld = 0;
+    unsigned names_withheld = 0;
 
     if (!buf || cap == 0) {
         return -1;
@@ -1529,11 +1823,15 @@ int ppc_report_write(const struct ppc_report_in *in, char *buf, size_t cap)
     sec_findings(&w, in, &f);
     sec_ethernet(&w, in);
     sec_air(&w, in, &withheld);
+    sec_port(&w, in, &names_withheld);
     sec_marks(&w, in);
     /* What the record leaves out, said in the record. */
     k_obj(&w, "privacy");
     k_str(&w, "packet_text", "none");
     k_str(&w, "host_names", "withheld");
+    /* PORT (rule 44): the one text from a packet a record may hold */
+    k_str(&w, "neighbour_names", in->keep == PPC_KEEP_FULL ? "names" : "infrastructure_only");
+    k_u64(&w, "neighbour_names_withheld", names_withheld);
     k_str(&w, "network_names", !in->air ? "none" : in->keep == PPC_KEEP_FULL ? "names" : "pseudonyms");
     k_str(&w, "stations", in->air ? "pseudonyms" : "addresses");
     k_u64(&w, "stations_withheld", withheld);

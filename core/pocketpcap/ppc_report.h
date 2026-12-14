@@ -47,6 +47,7 @@
 #include "ppc_evid.h"
 #include "ppc_intel.h"
 #include "ppc_net.h"
+#include "ppc_port.h"
 #include "ppc_proto.h"
 #include "ppc_signals.h"
 #include "ppc_stats.h"
@@ -60,7 +61,13 @@
  * (`loss_counted_at`) and where they cannot be (`losses_not_counted`), and
  * the limitations carry `losses_before_capture_not_counted`. No key of
  * version 1 changed its meaning. */
-#define PPC_REPORT_VERSION 2
+#define PPC_REPORT_VERSION 3
+/* Version 3 (PORT, ADR-016 amendment 7): a `port` object - the groups
+ * joined, the switch's own protocols, VLANs and IPv6's infrastructure,
+ * their events. Under rule 44 a neighbour's names are written only when
+ * it advertises an infrastructure capability (or the capture kept FULL);
+ * they are the one text from a packet a record holds. No key of version 2
+ * changed its meaning. */
 #define PPC_REPORT_MAX (192u * 1024u)
 /* Lists and how many of each are written, at most. */
 #define PPC_REPORT_DEVICES 64u
@@ -121,6 +128,7 @@ struct ppc_report_in {
     const struct ppc_evid *ev;
     const struct ppc_intel *intl;
     const struct ppc_air *airt;
+    const struct ppc_port *port;   /* PORT (version 3); NULL: not running */
     /* evidence references */
     ppc_report_locate_fn locate;
     void *ctx;
