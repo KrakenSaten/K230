@@ -227,8 +227,12 @@ enum ppc_reason {
     PPC_REASON_ERROR,  /* the source failed */
 };
 
-/* Capture-filter presets (ARCHITECTURE §7.1). Fixed strings: they compile on
- * the device because they compile in the host test. */
+/* Capture-filter presets (ARCHITECTURE §7.1). Fixed strings, whose text
+ * tests/ppc_proto_test.c checks. No host test compiles them with libpcap
+ * (the host build has no libpcap unless PACKETSHARK_PCAP=1, and nothing calls
+ * ppc_source_pcap_compile_check yet): a live source compiles the one asked
+ * for at START and refuses the capture if it does not compile. All four
+ * were applied on a live source on Unit A (PACKETSHARK.md §9.16). */
 enum ppc_cfilter {
     PPC_CFILTER_ALL = 0,
     PPC_CFILTER_IP,

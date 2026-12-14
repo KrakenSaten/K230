@@ -474,7 +474,7 @@ The key table is this milestone's reading of "keyboard keys": the design package
 make tools/capture/pos-capture packetshark-test
 make packetshark-san-test                  # ASan + UBSan, fuzz 60 s
 make tools/capture/pos-capture packetshark-n1-test   # MARK and its evidence alone (N1.0)
-make packetshark-intel-test                  # the intelligence engine's first slice (N1.1, host only)
+make packetshark-intel-test                  # the intelligence engine alone (N1.1; packetshark-test runs it too)
 # host build with a live source: point it at libpcap headers and a library
 make PACKETSHARK_PCAP=1 PACKETSHARK_PCAP_CFLAGS=-I<dir with pcap/pcap.h> \
      PACKETSHARK_PCAP_LIBS=<path to libpcap.so> tools/capture/pos-capture
