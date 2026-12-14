@@ -18,7 +18,11 @@ A=apps/packetshark
 ALL="$C/*.c $C/*.h $H $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h"
 
 # ---- receive only (ADR-016 rule 2, PRODUCT_SPEC S8) ------------------------------
-hits=$(code $ALL | grep -nE '\b(pcap_inject|pcap_sendpacket|sendto|sendmsg|sendmmsg)\(|PACKET_MR_|SOCK_RAW|AF_PACKET|ETH_P_ALL')
+# PORT's receive-side multicast memberships in the live source are the one
+# PACKET_MR_ allowed (amendment 7, rule 42).
+others=$(ls $ALL 2>/dev/null | grep -vx "$C/ppc_source_pcap.c")
+hits=$({ code $others; code $C/ppc_source_pcap.c | grep -v 'PACKET_MR_MULTICAST'; } |
+       grep -nE '\b(pcap_inject|pcap_sendpacket|sendto|sendmsg|sendmmsg)\(|PACKET_MR_|SOCK_RAW|AF_PACKET|ETH_P_ALL')
 check "nothing can transmit a frame: no inject, sendto, sendmsg or raw socket of our own" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
@@ -30,6 +34,45 @@ check "libpcap is included in one file only ($hits)" \
     "$([ "$hits" = "$C/ppc_source_pcap.c " ] && echo 1 || echo 0)"
 hits=$(code $C/ppc_source_pcap.c | grep -nE 'pcap_set_promisc\([^,]+, *1\)')
 check "promiscuous mode is never forced on: it is the caller's choice" "$([ -z "$hits" ] && echo 1 || echo 0)"
+
+# ---- PORT: receive-side memberships (ADR-016 amendment 7, rule 42) ---------------
+# Six link-layer groups on the capture socket, in the source's open, before
+# the helper drops its privileges; nothing else asked of the adapter.
+P=$C/ppc_source_pcap.c
+with_code() { # pattern files...: the files whose code (comments aside) matches
+    local pat=$1 f
+    shift
+    for f in "$@"; do code "$f" | grep -qE "$pat" && echo "$f"; done | tr '\n' ' '
+}
+hits=$(with_code 'PACKET_ADD_MEMBERSHIP|PACKET_DROP_MEMBERSHIP|PACKET_MR_|SOL_PACKET' \
+       $(ls $ALL tools/capture/*.c tools/capture/*.h 2>/dev/null | sort -u))
+check "PORT: link-layer memberships are asked for in the live source alone ($hits)" \
+    "$([ "$hits" = "$P " ] && echo 1 || echo 0)"
+hits=$(code $P | grep -oE '\bPACKET_[A-Z_]+' | sort -u | tr '\n' ' ')
+check "PORT: only PACKET_ADD_MEMBERSHIP of PACKET_MR_MULTICAST, never promiscuous, all-multicast or unicast ($hits)" \
+    "$([ "$hits" = "PACKET_ADD_MEMBERSHIP PACKET_MR_MULTICAST " ] &&
+       [ "$(code $P | grep -cE '\bsetsockopt\(')" = "1" ] &&
+       code $P | grep -qE 'setsockopt\(fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP, &mr, sizeof\(mr\)\)' &&
+       code $P | grep -qE 'mr\.mr_type = PACKET_MR_MULTICAST;' && code $P | grep -qE 'mr\.mr_alen = 6;' &&
+       code $P | grep -qE 'memcpy\(mr\.mr_address, port_groups\[i\], 6\);' && echo 1 || echo 0)"
+groups=$(code $P | awk '/port_groups\[6\]\[6\] = \{/ { on = 1; next } on && /^\};/ { on = 0 } on' | tr -d ' \t\n')
+check "PORT: the six groups of rule 42 in PPC_PJ_* order, and no other" \
+    "$([ "$groups" = "{0x01,0x80,0xc2,0x00,0x00,0x00},{0x01,0x80,0xc2,0x00,0x00,0x03},{0x01,0x80,0xc2,0x00,0x00,0x0e},{0x01,0x00,0x0c,0xcc,0xcc,0xcc},{0x01,0x00,0x0c,0xcc,0xcc,0xcd},{0x33,0x33,0x00,0x01,0x00,0x02}," ] &&
+       echo 1 || echo 0)"
+hits=$(code $ALL | grep -nE '\b(IFF_PROMISC|IFF_ALLMULTI|SIOCADDMULTI|SIOCSIFFLAGS|PACKET_MR_PROMISC|PACKET_MR_ALLMULTI)\b')
+check "PORT: no promiscuous or all-multicast flag and no interface-wide multicast address of our own" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+open_at=$(code $H | grep -nE 'e = ppc_source_open\(&h->src, spec, &o\);' | head -1 | cut -d: -f1)
+drop_at=$(code $H | grep -nE 'if \(drop_privileges\(h, why, sizeof\(why\)\) != 0\)' | head -1 | cut -d: -f1)
+check "PORT: the memberships are made in the source's open, on wired Ethernet only, before the helper drops its privileges" \
+    "$([ "$(code $P | grep -cE '\bport_join\(')" = "2" ] &&
+       code $P | awk '/^enum ppc_open_err ppc_source_open_live\(/ { on = 1 } on && /port_join\(/ { n++ } on && /^}/ { on = 0 }
+                      END { exit n == 1 ? 0 : 1 }' &&
+       code $P | grep -qE 'if \(!ps->air && pcap_datalink\(ps->p\) == DLT_EN10MB && !iface_wireless\(o->iface\)\)' &&
+       [ -n "$open_at" ] && [ -n "$drop_at" ] && [ "$open_at" -lt "$drop_at" ] && echo 1 || echo 0)"
+check "protocol 11 (PORT): port, port.id and the port.* lines" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 11 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')

@@ -375,6 +375,12 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
             return c->kind;
         }
         c->kind = PPC_CMD_AIR;
+    } else if (strcmp(f[0], "port") == 0) {
+        /* protocol 11 (PORT): the port's lists as they stand */
+        if (n != 2 || u32(f[1], &c->req) != 0) {
+            return c->kind;
+        }
+        c->kind = PPC_CMD_PORT;
     } else if (strcmp(f[0], "mark") == 0) {
         c->kind = n == 1 ? PPC_CMD_MARK : PPC_CMD_BAD;
     } else if (strcmp(f[0], "evid") == 0) {
@@ -639,6 +645,11 @@ int ppc_cmd_format_start_air(char *buf, size_t n, const char *iface, enum ppc_ke
 int ppc_cmd_format_air(char *buf, size_t n, uint32_t req)
 {
     return fmt(buf, n, "air\t%u", (unsigned)req);
+}
+
+int ppc_cmd_format_port(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "port\t%u", (unsigned)req);
 }
 
 int ppc_cmd_format_hold(char *buf, size_t n, int on)
@@ -1517,6 +1528,662 @@ int ppc_record_name_ok(const char *name)
     return ppc_save_name_ok(as_pcap);
 }
 
+/* ---- PORT (protocol 11) ------------------------------------------------------------------- */
+
+/* The `port` line's figures in struct order, all 32 bits. */
+#define PORT_LIST(X)                                                                                                   \
+    X(joined) X(lldp) X(cdp) X(stp) X(stp_tc) X(eapol) X(eap_req) X(eap_fail) X(bad) X(nbrs) X(bridges) X(tagged)    \
+    X(untagged) X(vlans) X(rs) X(ra) X(routers) X(prefixes) X(ns) X(na) X(dad) X(d6_msgs) X(d6_servers) X(d6_tx)      \
+    X(d6_complete) X(events_warn) X(events_note) X(events_lost) X(replaced) X(blinded)
+#define PORT_ONE(name) +1
+_Static_assert((0 PORT_LIST(PORT_ONE)) == PPC_PORT_FIELDS, "the port line names every figure of struct ppc_port_totals");
+_Static_assert(sizeof(struct ppc_port_totals) == PPC_PORT_FIELDS * 4, "struct ppc_port_totals: figures of 32 bits, no padding");
+#undef PORT_ONE
+
+#define POE_ALL (PPC_POE_ADVERTISED | PPC_POE_PSE | PPC_POE_SUPPORTED | PPC_POE_ENABLED | PPC_POE_CLASS | PPC_POE_ALLOC | \
+                 PPC_POE_REQ)
+#define PN_ALL (PPC_PN_PRIMARY | PPC_PN_SHUTDOWN | PPC_PN_EXPIRED | PPC_PN_CHANGED)
+#define PR_ALL (PPC_PR_ZERO | PPC_PR_CONFLICT)
+#define PJ_ALL (PPC_PJ_ALL | PPC_PJ_TRIED)
+
+/* A text field of a PORT line: at most srcmax bytes of src (a fixed array
+ * need not end in a NUL), cut to n - 1, printable ASCII, "-" when empty. */
+static void port_text(char *dst, size_t n, const char *src, size_t srcmax)
+{
+    size_t len = strnlen(src, srcmax);
+
+    snprintf(dst, n, "%.*s", (int)len, src);
+    if (!dst[0]) {
+        snprintf(dst, n, "-");
+    }
+    ppc_sanitize(dst);
+}
+
+/* The same into a struct's array, from a line: "-" is empty; too long is
+ * refused; what is not printable ASCII becomes a dot. */
+static int port_text_in(char *dst, size_t n, char *src)
+{
+    none_dash(src);
+    if (copy(dst, n, src) != 0) {
+        return -1;
+    }
+    ppc_sanitize(dst);
+    return 0;
+}
+
+/* An IPv6 address as text: lower-case hex digits, colons and dots (an
+ * embedded IPv4 address), at least one colon; or nothing. */
+static int addr6_ok(const char *s)
+{
+    size_t len = strnlen(s, PPC_ADDR_TEXT);
+    size_t i;
+    int colon = 0;
+
+    if (len >= PPC_ADDR_TEXT) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        char c = s[i];
+
+        if (c == ':') {
+            colon = 1;
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || c == '.')) {
+            return 0;
+        }
+    }
+    return len == 0 || colon;
+}
+
+/* A management address: IPv4, IPv6 or a MAC, as the helper writes them. */
+static int mgmt_ok(const char *s)
+{
+    return addr_ok(s, PPC_ADDR_TEXT, 0) || addr6_ok(s);
+}
+
+static int mac_ok(const char *s)
+{
+    return strnlen(s, PPC_MAC_TEXT) < PPC_MAC_TEXT && addr_ok(s, PPC_MAC_TEXT, 1);
+}
+
+/* "8000.aa:bb:cc:dd:ee:ff": four hex digits, a dot, a MAC. */
+static int bridge_ok(const char *s)
+{
+    size_t i;
+
+    if (strnlen(s, PPC_BRIDGE_TEXT) != 22) {
+        return 0;
+    }
+    for (i = 0; i < 22; i++) {
+        char c = s[i];
+
+        if (i == 4) {
+            if (c != '.') {
+                return 0;
+            }
+        } else if (i > 4 && (i - 5) % 3 == 2) {
+            if (c != ':') {
+                return 0;
+            }
+        } else if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+const char *ppc_bridge_text(const uint8_t id[8], char *buf, size_t n)
+{
+    if (buf && n) {
+        snprintf(buf, n, "%02x%02x.%02x:%02x:%02x:%02x:%02x:%02x", id[0], id[1], id[2], id[3], id[4], id[5], id[6],
+                 id[7]);
+    }
+    return buf;
+}
+
+/* A number from a line held to its field's width. */
+static int u16in(const char *s, uint16_t *out)
+{
+    uint32_t v;
+
+    if (u32(s, &v) != 0 || v > 0xffffu) {
+        return -1;
+    }
+    *out = (uint16_t)v;
+    return 0;
+}
+
+static int u8in(const char *s, uint8_t *out, unsigned max)
+{
+    uint32_t v;
+
+    if (u32(s, &v) != 0 || v > max) {
+        return -1;
+    }
+    *out = (uint8_t)v;
+    return 0;
+}
+
+/* A neighbour's 802.1 VLAN names as one field: "<id>:<name>" for each,
+ * joined by commas, or "-" for none. A name is printable ASCII with its
+ * commas made dots, so neither a tab nor the list's own comma can come from
+ * it; the first colon of an item ends its id, so a name may hold colons. */
+static int vlans_text(char *dst, size_t n, const struct ppc_evt_port_nbr *x)
+{
+    size_t o = 0;
+    unsigned i;
+
+    if (x->vlans_n > PPC_L2C_VLANS) {
+        return -1;
+    }
+    if (x->vlans_n == 0) {
+        snprintf(dst, n, "-");
+        return 0;
+    }
+    for (i = 0; i < x->vlans_n; i++) {
+        char nm[PPC_L2C_VNAME];
+        char *p;
+        int k;
+
+        snprintf(nm, sizeof(nm), "%.*s", (int)strnlen(x->vlan_name[i], PPC_L2C_VNAME), x->vlan_name[i]);
+        ppc_sanitize(nm);
+        for (p = nm; *p; p++) {
+            if (*p == ',') {
+                *p = '.';
+            }
+        }
+        k = snprintf(dst + o, n - o, "%s%u:%s", i ? "," : "", (unsigned)x->vlan_id[i], nm);
+        if (k < 0 || (size_t)k >= n - o) {
+            return -1;
+        }
+        o += (size_t)k;
+    }
+    return 0;
+}
+
+static int vlans_in(char *s, struct ppc_evt_port_nbr *x)
+{
+    if (strcmp(s, "-") == 0) {
+        return 0;
+    }
+    for (;;) {
+        char *comma = strchr(s, ',');
+        char *colon;
+
+        if (comma) {
+            *comma = '\0';
+        }
+        colon = strchr(s, ':');
+        if (!colon || x->vlans_n >= PPC_L2C_VLANS) {
+            return -1;
+        }
+        *colon = '\0';
+        if (u16in(s, &x->vlan_id[x->vlans_n]) != 0 ||
+            copy(x->vlan_name[x->vlans_n], sizeof(x->vlan_name[x->vlans_n]), colon + 1) != 0) {
+            return -1;
+        }
+        ppc_sanitize(x->vlan_name[x->vlans_n]);
+        x->vlans_n++;
+        if (!comma) {
+            return 0;
+        }
+        s = comma + 1;
+    }
+}
+
+/* The EAP methods an authenticator asked for, as decimal types joined by
+ * commas ("1,25"), or "-". */
+static int methods_text(char *dst, size_t n, const struct ppc_evt_port_dot1x *x)
+{
+    size_t o = 0;
+    unsigned i;
+
+    if (x->methods_n > PPC_PORT_EAP_METHODS) {
+        return -1;
+    }
+    if (x->methods_n == 0) {
+        snprintf(dst, n, "-");
+        return 0;
+    }
+    for (i = 0; i < x->methods_n; i++) {
+        int k = snprintf(dst + o, n - o, "%s%u", i ? "," : "", (unsigned)x->method[i]);
+
+        if (k < 0 || (size_t)k >= n - o) {
+            return -1;
+        }
+        o += (size_t)k;
+    }
+    return 0;
+}
+
+static int methods_in(char *s, struct ppc_evt_port_dot1x *x)
+{
+    if (strcmp(s, "-") == 0) {
+        return 0;
+    }
+    for (;;) {
+        char *comma = strchr(s, ',');
+
+        if (comma) {
+            *comma = '\0';
+        }
+        if (x->methods_n >= PPC_PORT_EAP_METHODS || u8in(s, &x->method[x->methods_n], 255u) != 0) {
+            return -1;
+        }
+        x->methods_n++;
+        if (!comma) {
+            return 0;
+        }
+        s = comma + 1;
+    }
+}
+
+int ppc_evt_format_port(char *buf, size_t n, const struct ppc_port_totals *t)
+{
+    size_t o;
+    int k;
+
+    if (!buf || n < 8) {
+        return -1;
+    }
+    memcpy(buf, "port", 4);
+    o = 4;
+#define PORT_OUT(name)                                                                                                 \
+    k = snprintf(buf + o, n - o, "\t%u", (unsigned)t->name);                                                          \
+    if (k < 0 || (size_t)k >= n - o) {                                                                                 \
+        buf[0] = '\0';                                                                                                 \
+        return -1;                                                                                                     \
+    }                                                                                                                  \
+    o += (size_t)k;
+    PORT_LIST(PORT_OUT)
+#undef PORT_OUT
+    if (o + 2 > n || o + 1 >= PPC_LINE_MAX) {
+        buf[0] = '\0';
+        return -1;
+    }
+    buf[o++] = '\n';
+    buf[o] = '\0';
+    return (int)o;
+}
+
+int ppc_evt_format_port_id(char *buf, size_t n, const struct ppc_evt_port_id *id)
+{
+    char name[PPC_L2C_NAME];
+    char chassis[PPC_L2C_ID];
+    char port[PPC_L2C_ID];
+    char desc[PPC_L2C_DESC];
+
+    if (id->src > PPC_PS_CDP || (id->poe & ~POE_ALL)) {
+        return -1;
+    }
+    port_text(name, sizeof(name), id->name, sizeof(id->name));
+    port_text(chassis, sizeof(chassis), id->chassis, sizeof(id->chassis));
+    port_text(port, sizeof(port), id->port, sizeof(id->port));
+    port_text(desc, sizeof(desc), id->port_desc, sizeof(id->port_desc));
+    return fmt(buf, n, "port.id\t%u\t%u\t%llu\t%u\t%s\t%s\t%s\t%s\t%u\t%u\t%u\t%u\t%u\t%u\n", (unsigned)id->src,
+               (unsigned)id->seq, (unsigned long long)id->last_us, (unsigned)id->ttl_s, name, chassis, port, desc,
+               (unsigned)id->vlan, (unsigned)id->voice_vlan, (unsigned)id->poe, (unsigned)id->poe_class,
+               (unsigned)id->poe_alloc_dw, (unsigned)id->nbrs);
+}
+
+int ppc_evt_format_port_begin(char *buf, size_t n, const struct ppc_evt_port_head *h)
+{
+    if ((h->joined & ~PJ_ALL) || h->cfilter >= PPC_CFILTER_COUNT || h->wired > 1u) {
+        return -1;
+    }
+    return fmt(buf, n, "port.begin\t%u\t%llu\t%llu\t%u\t%s\t%u\n", (unsigned)h->req, (unsigned long long)h->now_us,
+               (unsigned long long)h->listen_ms, (unsigned)h->joined, ppc_cfilter_id((enum ppc_cfilter)h->cfilter),
+               (unsigned)h->wired);
+}
+
+int ppc_evt_format_port_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "port.end\t%u\n", (unsigned)req);
+}
+
+int ppc_evt_format_port_nbr(char *buf, size_t n, const struct ppc_evt_port_nbr *x)
+{
+    char chassis[PPC_L2C_ID];
+    char port[PPC_L2C_ID];
+    char port_desc[PPC_L2C_DESC];
+    char name[PPC_L2C_NAME];
+    char sys_desc[PPC_L2C_DESC];
+    char platform[PPC_L2C_PLAT];
+    char vtp[PPC_L2C_VTP];
+    char vlans[PPC_L2C_VLANS * (6 + PPC_L2C_VNAME)];
+
+    if ((x->proto != PPC_L2C_LLDP && x->proto != PPC_L2C_CDP) || (x->nflags & ~PN_ALL) || !x->mac[0] ||
+        !mac_ok(x->mac) || strnlen(x->mgmt, sizeof(x->mgmt)) >= sizeof(x->mgmt) || !mgmt_ok(x->mgmt) ||
+        (x->poe & ~POE_ALL) || x->macphy > 7u || x->duplex > 2u || x->med_class > 4u ||
+        vlans_text(vlans, sizeof(vlans), x) != 0) {
+        return -1;
+    }
+    port_text(chassis, sizeof(chassis), x->chassis, sizeof(x->chassis));
+    port_text(port, sizeof(port), x->port, sizeof(x->port));
+    port_text(port_desc, sizeof(port_desc), x->port_desc, sizeof(x->port_desc));
+    port_text(name, sizeof(name), x->name, sizeof(x->name));
+    port_text(sys_desc, sizeof(sys_desc), x->sys_desc, sizeof(x->sys_desc));
+    port_text(platform, sizeof(platform), x->platform, sizeof(x->platform));
+    port_text(vtp, sizeof(vtp), x->vtp, sizeof(x->vtp));
+    return fmt(buf, n,
+               "port.nbr\t%u\t%u\t%s\t%u\t%u\t%llu\t%llu\t%u\t%u\t%s\t%u\t%s\t%s\t%s\t%s\t%s\t%u\t%u\t%s\t%u\t%u\t%u\t%u"
+               "\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%s\n",
+               (unsigned)x->proto, (unsigned)x->nflags, x->mac, (unsigned)x->seq, (unsigned)x->count,
+               (unsigned long long)x->first_us, (unsigned long long)x->last_us, (unsigned)x->ttl_s,
+               (unsigned)x->chassis_sub, chassis, (unsigned)x->port_sub, port, port_desc, name, sys_desc, platform,
+               (unsigned)x->caps, (unsigned)x->caps_on, dash(x->mgmt), (unsigned)x->pvid, (unsigned)x->voice_vlan,
+               (unsigned)x->voice_prio, (unsigned)x->voice_dscp, vlans, (unsigned)x->poe, (unsigned)x->poe_class,
+               (unsigned)x->poe_req_dw, (unsigned)x->poe_alloc_dw, (unsigned)x->mau_type, (unsigned)x->macphy,
+               (unsigned)x->duplex, (unsigned)x->max_frame, (unsigned)x->med_class, vtp);
+}
+
+int ppc_evt_format_port_stp(char *buf, size_t n, const struct ppc_evt_port_stp *x)
+{
+    char mst[PPC_L2C_MST];
+
+    if (!bridge_ok(x->bridge) || (x->root[0] && !bridge_ok(x->root)) || !mac_ok(x->mac) || x->pvst > 1u) {
+        return -1;
+    }
+    port_text(mst, sizeof(mst), x->mst_name, sizeof(x->mst_name));
+    return fmt(buf, n, "port.stp\t%s\t%s\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%llu\t%llu\t%s\t%u\n",
+               x->bridge, dash(x->root), dash(x->mac), (unsigned)x->root_cost, (unsigned)x->port_id,
+               (unsigned)x->version, (unsigned)x->bflags, (unsigned)x->pvst, (unsigned)x->pvst_vlan,
+               (unsigned)x->hello_ms, (unsigned)x->max_age_ms, (unsigned)x->fwd_delay_ms, (unsigned)x->count,
+               (unsigned)x->tc, (unsigned)x->seq, (unsigned long long)x->first_us, (unsigned long long)x->last_us, mst,
+               (unsigned)x->mst_rev);
+}
+
+int ppc_evt_format_port_dot1x(char *buf, size_t n, const struct ppc_evt_port_dot1x *x)
+{
+    char methods[PPC_PORT_EAP_METHODS * 4];
+
+    if (!mac_ok(x->auth_mac) || methods_text(methods, sizeof(methods), x) != 0) {
+        return -1;
+    }
+    return fmt(buf, n, "port.dot1x\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%s\t%s\t%u\t%llu\t%llu\n",
+               (unsigned)x->frames, (unsigned)x->starts, (unsigned)x->logoffs, (unsigned)x->keys,
+               (unsigned)x->requests, (unsigned)x->id_requests, (unsigned)x->responses, (unsigned)x->successes,
+               (unsigned)x->failures, (unsigned)x->own, methods, dash(x->auth_mac), (unsigned)x->seq,
+               (unsigned long long)x->first_us, (unsigned long long)x->last_us);
+}
+
+int ppc_evt_format_port_vlan(char *buf, size_t n, const struct ppc_evt_port_vlan *x)
+{
+    if (x->advertised > 0x0fu) {
+        return -1;
+    }
+    return fmt(buf, n, "port.vlan\t%u\t%u\t%u\t%u\t%u\t%llu\n", (unsigned)x->vid, (unsigned)x->prios,
+               (unsigned)x->advertised, (unsigned)x->frames, (unsigned)x->seq, (unsigned long long)x->last_us);
+}
+
+int ppc_evt_format_port_rtr(char *buf, size_t n, const struct ppc_evt_port_rtr *x)
+{
+    if (!x->ip[0] || !addr6_ok(x->ip) || !mac_ok(x->mac) || !addr6_ok(x->dns) || (x->rflags & ~PR_ALL)) {
+        return -1;
+    }
+    return fmt(buf, n, "port.rtr\t%s\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%s\t%u\t%u\t%llu\t%llu\n", x->ip, dash(x->mac),
+               (unsigned)x->raflags, (unsigned)x->rflags, (unsigned)x->hop_limit, (unsigned)x->lifetime_s,
+               (unsigned)x->mtu, (unsigned)x->prefixes_n, (unsigned)x->dns_n, dash(x->dns), (unsigned)x->count,
+               (unsigned)x->seq, (unsigned long long)x->first_us, (unsigned long long)x->last_us);
+}
+
+int ppc_evt_format_port_pfx(char *buf, size_t n, const struct ppc_evt_port_pfx *x)
+{
+    if (!x->prefix[0] || !addr6_ok(x->prefix) || x->len > 128u || !addr6_ok(x->router)) {
+        return -1;
+    }
+    return fmt(buf, n, "port.pfx\t%s\t%u\t%u\t%u\t%u\t%s\t%u\t%u\t%llu\n", x->prefix, (unsigned)x->len,
+               (unsigned)x->pflags, (unsigned)x->valid_s, (unsigned)x->preferred_s, dash(x->router),
+               (unsigned)x->routers, (unsigned)x->seq, (unsigned long long)x->last_us);
+}
+
+int ppc_evt_format_port_d6(char *buf, size_t n, const struct ppc_evt_port_d6 *x)
+{
+    if (!addr6_ok(x->ip) || !mac_ok(x->mac) || !addr6_ok(x->dns)) {
+        return -1;
+    }
+    return fmt(buf, n, "port.d6\t%u\t%u\t%s\t%s\t%u\t%u\t%s\t%u\t%llu\n", (unsigned)x->duid_type, (unsigned)x->duid_len,
+               dash(x->ip), dash(x->mac), (unsigned)x->advertises, (unsigned)x->replies, dash(x->dns),
+               (unsigned)x->seq, (unsigned long long)x->first_us);
+}
+
+int ppc_evt_format_port_evt(char *buf, size_t n, const struct ppc_evt_port_event *x)
+{
+    char a[PPC_ADDR_TEXT];
+    char b[PPC_ADDR_TEXT];
+
+    if (x->kind == PPC_PK_NONE || x->kind >= PPC_PK_COUNT || x->sev > PPC_NS_WARN || !mac_ok(x->mac) ||
+        !mac_ok(x->mac2)) {
+        return -1;
+    }
+    /* a and b are what the kind says: an address, a bridge id, a port or a
+     * name taken from a frame; free text, so made printable and cut */
+    port_text(a, sizeof(a), x->a, sizeof(x->a));
+    port_text(b, sizeof(b), x->b, sizeof(x->b));
+    return fmt(buf, n, "port.evt\t%u\t%u\t%u\t%u\t%u\t%llu\t%llu\t%s\t%s\t%s\t%s\t%u\t%u\n", (unsigned)x->kind,
+               (unsigned)x->sev, (unsigned)x->count, (unsigned)x->seq, (unsigned)x->seq2,
+               (unsigned long long)x->first_us, (unsigned long long)x->last_us, a, b, dash(x->mac), dash(x->mac2),
+               (unsigned)x->v1, (unsigned)x->v2);
+}
+
+/* The PORT lines, from f[0] "port" or "port.*". Each has at least its
+ * fields; words after them are ignored, so a later helper may add fields at
+ * a line's end. An unknown "port.*" word is not an event (NONE). */
+static enum ppc_evt_kind port_parse(char **f, int n, struct ppc_evt *e)
+{
+    int i;
+
+    if (strcmp(f[0], "port") == 0) {
+        struct ppc_port_totals *t = &e->u.port;
+        int k = 1;
+
+        if (n < 1 + PPC_PORT_FIELDS) {
+            return PPC_EVT_BAD;
+        }
+#define PORT_IN(name)                                                                                                  \
+    if (u32(f[k++], &t->name) != 0) {                                                                                  \
+        return PPC_EVT_BAD;                                                                                            \
+    }
+        PORT_LIST(PORT_IN)
+#undef PORT_IN
+        if (t->joined & ~PJ_ALL) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_PORT;
+    }
+    if (strcmp(f[0], "port.id") == 0) {
+        struct ppc_evt_port_id *x = &e->u.port_id;
+
+        if (n < 15 || u8in(f[1], &x->src, PPC_PS_CDP) != 0 || u32(f[2], &x->seq) != 0 || u64(f[3], &x->last_us) != 0 ||
+            u16in(f[4], &x->ttl_s) != 0 || port_text_in(x->name, sizeof(x->name), f[5]) != 0 ||
+            port_text_in(x->chassis, sizeof(x->chassis), f[6]) != 0 || port_text_in(x->port, sizeof(x->port), f[7]) != 0 ||
+            port_text_in(x->port_desc, sizeof(x->port_desc), f[8]) != 0 || u16in(f[9], &x->vlan) != 0 ||
+            u16in(f[10], &x->voice_vlan) != 0 || u8in(f[11], &x->poe, POE_ALL) != 0 ||
+            u8in(f[12], &x->poe_class, 255u) != 0 || u16in(f[13], &x->poe_alloc_dw) != 0 ||
+            u8in(f[14], &x->nbrs, 255u) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_PORT_ID;
+    }
+    if (strcmp(f[0], "port.begin") == 0) {
+        struct ppc_evt_port_head *h = &e->u.port_head;
+        int cf;
+
+        if (n < 7 || u32(f[1], &h->req) != 0 || u64(f[2], &h->now_us) != 0 || u64(f[3], &h->listen_ms) != 0 ||
+            u8in(f[4], &h->joined, PJ_ALL) != 0 || (h->joined & ~PJ_ALL) || u8in(f[6], &h->wired, 1u) != 0) {
+            return PPC_EVT_BAD;
+        }
+        cf = ppc_cfilter_parse(f[5]);
+        if (cf < 0) {
+            return PPC_EVT_BAD;
+        }
+        h->cfilter = (uint8_t)cf;
+        return PPC_EVT_PORT_BEGIN;
+    }
+    if (strcmp(f[0], "port.end") == 0) {
+        if (n < 2 || u32(f[1], &e->u.port_head.req) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_PORT_END;
+    }
+    if (strcmp(f[0], "port.nbr") == 0) {
+        struct ppc_evt_port_nbr *x = &e->u.port_nbr;
+
+        if (n < 35) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[19]);
+        if (u8in(f[1], &x->proto, PPC_L2C_CDP) != 0 || x->proto < PPC_L2C_LLDP || u8in(f[2], &x->nflags, PN_ALL) != 0 ||
+            (x->nflags & ~PN_ALL) || !f[3][0] || !mac_ok(f[3]) || u32(f[4], &x->seq) != 0 ||
+            u32(f[5], &x->count) != 0 || u64(f[6], &x->first_us) != 0 || u64(f[7], &x->last_us) != 0 ||
+            u16in(f[8], &x->ttl_s) != 0 || u8in(f[9], &x->chassis_sub, 255u) != 0 ||
+            port_text_in(x->chassis, sizeof(x->chassis), f[10]) != 0 || u8in(f[11], &x->port_sub, 255u) != 0 ||
+            port_text_in(x->port, sizeof(x->port), f[12]) != 0 ||
+            port_text_in(x->port_desc, sizeof(x->port_desc), f[13]) != 0 ||
+            port_text_in(x->name, sizeof(x->name), f[14]) != 0 ||
+            port_text_in(x->sys_desc, sizeof(x->sys_desc), f[15]) != 0 ||
+            port_text_in(x->platform, sizeof(x->platform), f[16]) != 0 || u16in(f[17], &x->caps) != 0 ||
+            u16in(f[18], &x->caps_on) != 0 || !mgmt_ok(f[19]) || copy(x->mgmt, sizeof(x->mgmt), f[19]) != 0 ||
+            u16in(f[20], &x->pvid) != 0 || u16in(f[21], &x->voice_vlan) != 0 || u8in(f[22], &x->voice_prio, 255u) != 0 ||
+            u8in(f[23], &x->voice_dscp, 255u) != 0 || vlans_in(f[24], x) != 0 || u8in(f[25], &x->poe, POE_ALL) != 0 ||
+            (x->poe & ~POE_ALL) || u8in(f[26], &x->poe_class, 255u) != 0 || u16in(f[27], &x->poe_req_dw) != 0 ||
+            u16in(f[28], &x->poe_alloc_dw) != 0 || u16in(f[29], &x->mau_type) != 0 || u8in(f[30], &x->macphy, 7u) != 0 ||
+            u8in(f[31], &x->duplex, 2u) != 0 || u16in(f[32], &x->max_frame) != 0 ||
+            u8in(f[33], &x->med_class, 4u) != 0 || port_text_in(x->vtp, sizeof(x->vtp), f[34]) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->mac, sizeof(x->mac), f[3]);
+        return PPC_EVT_PORT_NBR;
+    }
+    if (strcmp(f[0], "port.stp") == 0) {
+        struct ppc_evt_port_stp *x = &e->u.port_stp;
+
+        if (n < 20) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[2]);
+        none_dash(f[3]);
+        if (!bridge_ok(f[1]) || (f[2][0] && !bridge_ok(f[2])) || !mac_ok(f[3]) || u32(f[4], &x->root_cost) != 0 ||
+            u16in(f[5], &x->port_id) != 0 || u8in(f[6], &x->version, 255u) != 0 || u8in(f[7], &x->bflags, 255u) != 0 ||
+            u8in(f[8], &x->pvst, 1u) != 0 || u16in(f[9], &x->pvst_vlan) != 0 || u16in(f[10], &x->hello_ms) != 0 ||
+            u16in(f[11], &x->max_age_ms) != 0 || u16in(f[12], &x->fwd_delay_ms) != 0 || u32(f[13], &x->count) != 0 ||
+            u32(f[14], &x->tc) != 0 || u32(f[15], &x->seq) != 0 || u64(f[16], &x->first_us) != 0 ||
+            u64(f[17], &x->last_us) != 0 || port_text_in(x->mst_name, sizeof(x->mst_name), f[18]) != 0 ||
+            u16in(f[19], &x->mst_rev) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->bridge, sizeof(x->bridge), f[1]);
+        copy(x->root, sizeof(x->root), f[2]);
+        copy(x->mac, sizeof(x->mac), f[3]);
+        return PPC_EVT_PORT_STP;
+    }
+    if (strcmp(f[0], "port.dot1x") == 0) {
+        struct ppc_evt_port_dot1x *x = &e->u.port_dot1x;
+        uint32_t *c[] = { &x->frames,    &x->starts,    &x->logoffs,   &x->keys,     &x->requests,
+                          &x->id_requests, &x->responses, &x->successes, &x->failures, &x->own };
+
+        if (n < 16) {
+            return PPC_EVT_BAD;
+        }
+        for (i = 0; i < 10; i++) {
+            if (u32(f[1 + i], c[i]) != 0) {
+                return PPC_EVT_BAD;
+            }
+        }
+        none_dash(f[12]);
+        if (methods_in(f[11], x) != 0 || !mac_ok(f[12]) || u32(f[13], &x->seq) != 0 || u64(f[14], &x->first_us) != 0 ||
+            u64(f[15], &x->last_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->auth_mac, sizeof(x->auth_mac), f[12]);
+        return PPC_EVT_PORT_DOT1X;
+    }
+    if (strcmp(f[0], "port.vlan") == 0) {
+        struct ppc_evt_port_vlan *x = &e->u.port_vlan;
+
+        if (n < 7 || u16in(f[1], &x->vid) != 0 || u8in(f[2], &x->prios, 255u) != 0 ||
+            u8in(f[3], &x->advertised, 0x0fu) != 0 || u32(f[4], &x->frames) != 0 || u32(f[5], &x->seq) != 0 ||
+            u64(f[6], &x->last_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_PORT_VLAN;
+    }
+    if (strcmp(f[0], "port.rtr") == 0) {
+        struct ppc_evt_port_rtr *x = &e->u.port_rtr;
+
+        if (n < 15) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[2]);
+        none_dash(f[10]);
+        if (!f[1][0] || !addr6_ok(f[1]) || !mac_ok(f[2]) || u8in(f[3], &x->raflags, 255u) != 0 ||
+            u8in(f[4], &x->rflags, PR_ALL) != 0 || (x->rflags & ~PR_ALL) || u8in(f[5], &x->hop_limit, 255u) != 0 ||
+            u16in(f[6], &x->lifetime_s) != 0 || u32(f[7], &x->mtu) != 0 || u8in(f[8], &x->prefixes_n, 255u) != 0 ||
+            u8in(f[9], &x->dns_n, 255u) != 0 || !addr6_ok(f[10]) || u32(f[11], &x->count) != 0 ||
+            u32(f[12], &x->seq) != 0 || u64(f[13], &x->first_us) != 0 || u64(f[14], &x->last_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->ip, sizeof(x->ip), f[1]);
+        copy(x->mac, sizeof(x->mac), f[2]);
+        copy(x->dns, sizeof(x->dns), f[10]);
+        return PPC_EVT_PORT_RTR;
+    }
+    if (strcmp(f[0], "port.pfx") == 0) {
+        struct ppc_evt_port_pfx *x = &e->u.port_pfx;
+
+        if (n < 10) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[6]);
+        if (!f[1][0] || !addr6_ok(f[1]) || u8in(f[2], &x->len, 128u) != 0 || u8in(f[3], &x->pflags, 255u) != 0 ||
+            u32(f[4], &x->valid_s) != 0 || u32(f[5], &x->preferred_s) != 0 || !addr6_ok(f[6]) ||
+            u8in(f[7], &x->routers, 255u) != 0 || u32(f[8], &x->seq) != 0 || u64(f[9], &x->last_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->prefix, sizeof(x->prefix), f[1]);
+        copy(x->router, sizeof(x->router), f[6]);
+        return PPC_EVT_PORT_PFX;
+    }
+    if (strcmp(f[0], "port.d6") == 0) {
+        struct ppc_evt_port_d6 *x = &e->u.port_d6;
+
+        if (n < 10) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[3]);
+        none_dash(f[4]);
+        none_dash(f[7]);
+        if (u16in(f[1], &x->duid_type) != 0 || u8in(f[2], &x->duid_len, 255u) != 0 || !addr6_ok(f[3]) ||
+            !mac_ok(f[4]) || u32(f[5], &x->advertises) != 0 || u32(f[6], &x->replies) != 0 || !addr6_ok(f[7]) ||
+            u32(f[8], &x->seq) != 0 || u64(f[9], &x->first_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->ip, sizeof(x->ip), f[3]);
+        copy(x->mac, sizeof(x->mac), f[4]);
+        copy(x->dns, sizeof(x->dns), f[7]);
+        return PPC_EVT_PORT_D6;
+    }
+    if (strcmp(f[0], "port.evt") == 0) {
+        struct ppc_evt_port_event *x = &e->u.port_evt;
+
+        if (n < 14) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[10]);
+        none_dash(f[11]);
+        if (u8in(f[1], &x->kind, PPC_PK_COUNT - 1u) != 0 || x->kind == PPC_PK_NONE ||
+            u8in(f[2], &x->sev, PPC_NS_WARN) != 0 || u32(f[3], &x->count) != 0 || u32(f[4], &x->seq) != 0 ||
+            u32(f[5], &x->seq2) != 0 || u64(f[6], &x->first_us) != 0 || u64(f[7], &x->last_us) != 0 ||
+            port_text_in(x->a, sizeof(x->a), f[8]) != 0 || port_text_in(x->b, sizeof(x->b), f[9]) != 0 ||
+            !mac_ok(f[10]) || !mac_ok(f[11]) || u32(f[12], &x->v1) != 0 || u32(f[13], &x->v2) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(x->mac, sizeof(x->mac), f[10]);
+        copy(x->mac2, sizeof(x->mac2), f[11]);
+        return PPC_EVT_PORT_EVT;
+    }
+    return PPC_EVT_NONE;
+}
+
 enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
 {
     char buf[PPC_LINE_MAX];
@@ -2261,6 +2928,13 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
             return e->kind;
         }
         e->kind = PPC_EVT_REOPENED;
+    } else if (strcmp(f[0], "port") == 0 || strncmp(f[0], "port.", 5) == 0) {
+        enum ppc_evt_kind k = port_parse(f, n, e);
+
+        if (k == PPC_EVT_BAD || k == PPC_EVT_NONE) {
+            memset(e, 0, sizeof(*e)); /* nothing half-filled is left behind */
+        }
+        e->kind = k;
     } else {
         e->kind = PPC_EVT_NONE;
     }

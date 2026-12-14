@@ -46,6 +46,11 @@ enum ppc_open_err ppc_source_open(struct ppc_source *s, const char *spec,
     }
 }
 
+uint8_t ppc_source_joined(const struct ppc_source *s)
+{
+    return s ? s->joined : 0;
+}
+
 void ppc_source_close(struct ppc_source *s)
 {
     if (s && s->ops && s->ops->close) {

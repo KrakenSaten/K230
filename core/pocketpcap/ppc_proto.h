@@ -18,7 +18,9 @@
  * monitoring on a USB adapter, since protocol 8: start's air plan, the air
  * command, the medium, air and air.* lines, and four evidence kinds;
  * ADR-016 amendment 4; the session record SAVE writes beside the capture,
- * and the record line, since protocol 9, R1.0):
+ * and the record line, since protocol 9, R1.0; PORT, what the switch's own
+ * protocols and IPv6's infrastructure messages say about the port, the port
+ * command and the port lines, since protocol 11, ADR-016 amendment 7):
  *
  *   shell -> helper
  *     start <iface> <headers|full> <promisc 0|1> <cfilter> <limit_s> [air <plan>]
@@ -60,6 +62,10 @@
  *                                     five in.cmp and in.end, queued whole
  *     air <req>                       the access points, stations and
  *                                     channels as they stand (protocol 8)
+ *     port <req>                      the port's neighbours, bridges, 802.1X,
+ *                                     VLANs, routers, prefixes, DHCPv6
+ *                                     servers and events as they stand
+ *                                     (protocol 11, PORT)
  *     stats                           one snapshot now
  *     quit
  *
@@ -172,6 +178,56 @@
  *                                     stations (most frames first) and every
  *                                     channel. Stations appear by pseudonym
  *                                     only (ADR-016 amendment 4, rule 24)
+ *     port <PPC_PORT_FIELDS figures of struct ppc_port_totals, in its order>
+ *                                     PORT's totals (protocol 11), once a
+ *                                     second while capturing, on stop, and
+ *                                     before each answer below
+ *     port.id <src> <seq> <last_us> <ttl_s> <name|-> <chassis|-> <port|->
+ *             <port_desc|-> <vlan> <voice_vlan> <poe> <poe_class>
+ *             <poe_alloc_dw> <nbrs>
+ *                                     what PORT headlines (src 0 nothing
+ *                                     heard yet, 1 LLDP, 2 CDP), queued whole
+ *                                     whenever it changes and once after START
+ *     port.begin <req> <now_us> <listen_ms> <joined> <cfilter> <wired 0|1>
+ *     port.nbr <proto> <nflags> <mac> <seq> <count> <first_us> <last_us> <ttl_s>
+ *              <chassis_sub> <chassis|-> <port_sub> <port|-> <port_desc|->
+ *              <name|-> <sys_desc|-> <platform|-> <caps> <caps_on> <mgmt|->
+ *              <pvid> <voice_vlan> <voice_prio> <voice_dscp> <vlans|-> <poe>
+ *              <poe_class> <poe_req_dw> <poe_alloc_dw> <mau_type> <macphy>
+ *              <duplex> <max_frame> <med_class> <vtp|->
+ *                                     vlans is <id>:<name> for each 802.1 VLAN
+ *                                     name, joined by commas (a name's own
+ *                                     commas are sent as dots; its first colon
+ *                                     ends the id)
+ *     port.stp <bridge> <root|-> <mac|-> <root_cost> <port_id> <version> <bflags>
+ *              <pvst> <pvst_vlan> <hello_ms> <max_age_ms> <fwd_delay_ms> <count>
+ *              <tc> <seq> <first_us> <last_us> <mst_name|-> <mst_rev>
+ *                                     bridge and root as PPC_BRIDGE_TEXT
+ *     port.dot1x <frames> <starts> <logoffs> <keys> <requests> <id_requests>
+ *                <responses> <successes> <failures> <own> <methods|->
+ *                <auth_mac|-> <seq> <first_us> <last_us>
+ *                                     methods: EAP types in decimal joined by
+ *                                     commas; never an identity or method data
+ *     port.vlan <vid> <prios> <advertised> <frames> <seq> <last_us>
+ *     port.rtr <ip> <mac|-> <raflags> <rflags> <hop_limit> <lifetime_s> <mtu>
+ *              <prefixes_n> <dns_n> <dns|-> <count> <seq> <first_us> <last_us>
+ *     port.pfx <prefix> <len> <pflags> <valid_s> <preferred_s> <router|->
+ *              <routers> <seq> <last_us>
+ *     port.d6 <duid_type> <duid_len> <ip|-> <mac|-> <advertises> <replies>
+ *             <dns|-> <seq> <first_us>
+ *     port.evt <kind> <sev> <count> <seq> <seq2> <first_us> <last_us> <a|-> <b|->
+ *              <mac|-> <mac2|-> <v1> <v2>
+ *                                     a and b as enum ppc_port_kind says: an
+ *                                     address, a bridge id, a port or a name,
+ *                                     as printable text
+ *     port.end <req>                  the answer to `port`, queued whole: at
+ *                                     most PPC_PORT_WIRE_NBRS neighbours,
+ *                                     _STP bridges, one dot1x, _VLANS, _RTRS,
+ *                                     _PFX, _D6 and _EVENTS. Every figure in
+ *                                     decimal; text from a frame is printable
+ *                                     ASCII cut to its field; a PORT line may
+ *                                     carry words after its fields, which an
+ *                                     older app ignores
  *     saved <run|done|fail> <packets> <total> <bytes> <name|code>
  *                                     SAVE's progress and outcome (M8); name is
  *                                     the file's name, without its folder
