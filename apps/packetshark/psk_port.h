@@ -1,6 +1,6 @@
 /*
  * PacketShark PORT in words (docs/apps/packetshark/PORT.md §1, §7; ADR-016
- * amendment 7, proposed): what the PORT tab, LIVE's PORT line and the
+ * amendment 7, accepted 2026-12-15): what the PORT tab, LIVE's PORT line and the
  * session summary say of the switch port this capture listens on, from the
  * model alone - the identity the helper headlines (port.id), its totals
  * (port) and the newest whole answer to `port`.

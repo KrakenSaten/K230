@@ -3,7 +3,7 @@
 **Status: planned, not run.** Nothing about PORT on the unit is VERIFIED
 until this gate has run and its results are written here. Spec:
 [../apps/packetshark/PORT.md](../apps/packetshark/PORT.md). Rules:
-[ADR-016 amendment 7](../decisions/ADR-016-amendment-7-port.md) (proposed).
+[ADR-016 amendment 7](../decisions/ADR-016-amendment-7-port.md) (accepted 2026-12-15).
 
 ## Who, where, what
 

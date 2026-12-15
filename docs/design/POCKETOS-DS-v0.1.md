@@ -5655,7 +5655,7 @@ said where the figures are, in the warning colour, never only in a summary.
 
 **Proposed 2026-12-14** with PacketShark PORT (protocol 11,
 [../apps/packetshark/PORT.md](../apps/packetshark/PORT.md) §7; ADR-016
-amendment 7, proposed), for the product owner's decision. No mockup was
+amendment 7, accepted 2026-12-15), for the product owner's decision. No mockup was
 drawn: the app test's screenshots (`PACKETSHARK_SHOTS`, part `port`) are the
 reference. Only existing parts, roles and tokens; no new colour, font, size or
 role.

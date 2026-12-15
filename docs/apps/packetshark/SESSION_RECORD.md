@@ -51,7 +51,7 @@ The folder is synced after a removal. The log says how many were removed and how
 
 ## 3. The schema (`doors.packetshark.session`, version 3)
 
-Version 3 (PORT, ADR-016 amendment 7, proposed) adds `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 3.
+Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) adds `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 3.
 
 One JSON object, compact (no whitespace), integers only, keys in a fixed order, ending in a newline. A key is never omitted: what is not known or does not apply is `null` (or an empty list). The same tables give the same bytes. A consumer reads `schema` and `schema_version` first; a later version may add keys, and changes a key's meaning only with a new version number.
 

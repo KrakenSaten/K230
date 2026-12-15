@@ -1,10 +1,11 @@
 # ADR-016 amendment 7: PORT, the switch's own protocols
 
-Status: **Proposed**, 2026-12-14, for the product owner's decision. ADR-016 is
-accepted subject to its security constraints, and changing what the helper
-asks of the kernel or what HEADERS keeps is a change to it. This amendment is
-that change, kept in its own file. Until it is accepted, PORT's memberships
-and its HEADERS rule stay on its development branch.
+Status: **Accepted** by the product owner, 2026-12-15, as written (proposed
+2026-12-14). ADR-016 is accepted subject to its security constraints, and
+changing what the helper asks of the kernel or what HEADERS keeps is a change
+to it. This amendment is that change, kept in its own file. Its rules are
+conditions of the acceptance. Rule 42 still holds PORT back from being called
+hardware-supported until gate H-PORT P1 to P3 pass on the unit.
 
 Context: [docs/apps/packetshark/PORT.md](../apps/packetshark/PORT.md).
 
@@ -145,4 +146,5 @@ spanning tree and a network without IPv6 are ordinary.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-14 | Proposed with PORT's implementation (branch `feature/packetshark-port`) | AI engineering partner |
-| 2026-12-15 | Checked against the implementation (rules 42 to 45: memberships, HEADERS, the record, the words); host verification added. **Awaits the owner's decision**; PORT is not to be offered on a unit before it is accepted and H-PORT P1 to P3 pass | AI engineering partner |
+| 2026-12-15 | Checked against the implementation (rules 42 to 45: memberships, HEADERS, the record, the words); host verification added | AI engineering partner |
+| 2026-12-15 | **Accepted as written.** H-PORT is to be planned; PORT is not called hardware-supported before P1 to P3 pass (rule 42) | Product owner |
