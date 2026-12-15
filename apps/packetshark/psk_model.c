@@ -81,6 +81,18 @@ void psk_model_clear_packets(struct psk_model *m)
     /* FLOW (protocol 12): its lists name packets and its totals a capture
      * that is gone; all of it goes with the helper. */
     psk_model_clear_flow(m);
+    /* EVIDENCE OUT (protocol 13): a view's expression and an export are
+     * this helper's; nothing of them outlives it. */
+    m->want_vexpr = 0;
+    m->have_vexpr = false;
+    memset(&m->vx, 0, sizeof(m->vx));
+    m->want_xcount = 0;
+    m->have_xcount = false;
+    memset(&m->xc, 0, sizeof(m->xc));
+    m->xc_fail[0] = '\0';
+    m->want_export = 0;
+    m->xp_phase = PSK_XP_NONE;
+    memset(&m->xp, 0, sizeof(m->xp));
 }
 
 void psk_model_clear_flow(struct psk_model *m)
@@ -748,6 +760,39 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             }
         }
         return PSK_CHANGED_PINS;
+    case PPC_EVT_VEXPR:
+        /* The view's expression (protocol 13): only the answer to the vexpr
+         * asked last, by the view id it named. */
+        if (m->want_vexpr == 0 || e->u.vexpr.view_id != m->want_vexpr) {
+            return 0;
+        }
+        m->vx = e->u.vexpr;
+        m->have_vexpr = true;
+        return PSK_CHANGED_VEXPR;
+    case PPC_EVT_XCOUNT:
+        if (m->want_xcount == 0 || e->u.xcount.req != m->want_xcount) {
+            return 0;
+        }
+        m->xc = e->u.xcount;
+        m->xc_fail[0] = '\0';
+        m->have_xcount = true;
+        return PSK_CHANGED_EXPORT;
+    case PPC_EVT_EXPORT:
+        if (m->want_xcount && e->u.export_.req == m->want_xcount && e->u.export_.phase == PPC_XP_FAIL) {
+            /* the count was refused: its code says why */
+            memset(&m->xc, 0, sizeof(m->xc));
+            snprintf(m->xc_fail, sizeof(m->xc_fail), "%.*s", (int)sizeof(m->xc_fail) - 1, e->u.export_.name);
+            m->have_xcount = true;
+            return PSK_CHANGED_EXPORT;
+        }
+        if (m->want_export == 0 || e->u.export_.req != m->want_export) {
+            return 0;
+        }
+        m->xp = e->u.export_;
+        m->xp_phase = e->u.export_.phase == PPC_XP_DONE   ? PSK_XP_DONE
+                      : e->u.export_.phase == PPC_XP_FAIL ? PSK_XP_FAIL
+                                                          : PSK_XP_RUN;
+        return PSK_CHANGED_EXPORT;
     case PPC_EVT_BYE:
     case PPC_EVT_NONE:
     case PPC_EVT_BAD:

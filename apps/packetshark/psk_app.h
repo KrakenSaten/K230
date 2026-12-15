@@ -31,6 +31,7 @@
 #include "psk_saves.h"
 #include "psk_session.h"
 #include "psk_summary.h"
+#include "psk_xout.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -113,6 +114,16 @@
 #define PSK_MARK_WAIT_MS 1500
 #define PSK_CLIENT_TEXT 28
 #define PSK_TOKEN_TEXT 33
+/* EVIDENCE OUT (docs/apps/packetshark/EVIDENCE.md §4, DS §59.16): the
+ * CAPTURES page's rows (the newest files), the EXPORT sheet's lines, the
+ * filter sheet's quick terms and its three filters. */
+#define PSK_CAP_ROWS 16
+#define PSK_XS_HOLDS 5
+#define PSK_XS_PRIV 3
+#define PSK_XS_WHERE 2
+#define PSK_XS_OUT 3
+#define PSK_FS_TERMS PSK_XO_TERMS
+#define PSK_FS_FILTERS 3
 
 /* The pages (R4, PORT, FLOW): LIVE, PORT, NETWORK, FLOWS and PACKETS have a
  * tab each, in that order on the screen; INSPECT is PACKETS' second page in
@@ -176,6 +187,86 @@ struct psk_origin {
     bool to_flows;
     uint8_t fl_seg;
     char fl_host[PPC_HOST_TEXT];
+    /* EVIDENCE OUT (protocol 13): the display filter's expression as it was,
+     * which a way to packets lets go and Back puts back */
+    char vexpr[PPC_EXPR_LINE];
+};
+
+/* The EXPORT sheet (EVIDENCE OUT, ui/psk_xsheet.c): what it holds now, and
+ * its objects, kept on a screen of their own while it does not show. */
+struct psk_xsui {
+    lv_obj_t *park;
+    lv_obj_t *sheet;
+    lv_obj_t *title;
+    lv_obj_t *head;
+    lv_obj_t *detail;
+    lv_obj_t *warn;
+    lv_obj_t *note;
+    lv_obj_t *scopes;
+    lv_obj_t *scope[PSK_XO_SCOPES];
+    lv_obj_t *scope_word[PSK_XO_SCOPES];
+    lv_obj_t *fmt[PPC_XF_COUNT];
+    lv_obj_t *fmt_word[PPC_XF_COUNT];
+    lv_obj_t *fmt_sub;
+    lv_obj_t *tables_cap;
+    lv_obj_t *tables;
+    lv_obj_t *table[PPC_XT_COUNT];
+    lv_obj_t *table_word[PPC_XT_COUNT];
+    lv_obj_t *table_sub;
+    lv_obj_t *holds[PSK_XS_HOLDS];
+    lv_obj_t *priv[PSK_XS_PRIV];
+    lv_obj_t *where[PSK_XS_WHERE];
+    lv_obj_t *outcome;
+    lv_obj_t *out[PSK_XS_OUT];
+    lv_obj_t *to_caps;        /* written: a slab to CAPTURES */
+    lv_obj_t *to_caps_text;
+    lv_obj_t *close;
+    lv_obj_t *go;             /* EXPORT, the primary */
+    int32_t line_h;           /* the value role's line when it was painted */
+    uint8_t phase_seen;       /* the export's phase last painted (enum psk_xp) */
+    struct psk_xo_sheet x;
+    bool counted;             /* `spec` was asked to be counted */
+    struct ppc_export_spec spec;
+};
+
+/* CAPTURES (EVIDENCE OUT, ui/psk_captures.c): LIVE's face that lists the
+ * captures folder, kept on a screen of its own while it does not show; and
+ * a file's sheet over it. */
+struct psk_capui {
+    lv_obj_t *park;
+    lv_obj_t *page;
+    lv_obj_t *title;
+    lv_obj_t *close;
+    lv_obj_t *cols;
+    lv_obj_t *l;
+    lv_obj_t *r;
+    lv_obj_t *head;
+    lv_obj_t *free;
+    lv_obj_t *shows;
+    lv_obj_t *show[PSK_FILES_SHOWS];
+    lv_obj_t *show_word[PSK_FILES_SHOWS];
+    lv_obj_t *note;
+    lv_obj_t *none;
+    lv_obj_t *more;
+    lv_obj_t *row[PSK_CAP_ROWS];
+    lv_obj_t *row_when[PSK_CAP_ROWS];
+    lv_obj_t *row_what[PSK_CAP_ROWS];
+    int32_t line_h;
+    /* a file's sheet */
+    lv_obj_t *s_park;
+    lv_obj_t *sheet;
+    lv_obj_t *s_title;
+    lv_obj_t *s_name;
+    lv_obj_t *s_when;
+    lv_obj_t *s_what;
+    lv_obj_t *s_opens;
+    lv_obj_t *s_leaves;
+    lv_obj_t *s_note;
+    lv_obj_t *s_open;
+    lv_obj_t *s_export;
+    lv_obj_t *s_delete;
+    lv_obj_t *s_close;
+    struct psk_file file;     /* the file the sheet shows */
 };
 
 /* FLOWS' objects (ui/psk_flowview.c, ui/psk_flowmap.c): the page, kept on a
@@ -294,6 +385,9 @@ struct psk_flowui {
     lv_obj_t *s_last_text;
     lv_obj_t *s_all;
     lv_obj_t *s_all_text;
+    lv_obj_t *s_export;      /* EVIDENCE OUT: EXPORT… this flow, a stopped capture's */
+    lv_obj_t *s_export_title;
+    lv_obj_t *s_export_text;
     lv_obj_t *s_limits;
     lv_obj_t *s_close;
     struct psk_flow_sheet words; /* what the sheet shows now */
@@ -333,6 +427,7 @@ enum psk_action {
     PSK_ACT_DISCARD,
     PSK_ACT_LIVE,       /* PACKETS: back to the newest packets (FOLLOW on) */
     PSK_ACT_FILTER_BY,  /* INSPECT: filter on the selected field */
+    PSK_ACT_EXPORT,     /* PACKETS of a stopped capture: EXPORT… the packets shown (EVIDENCE OUT) */
 };
 
 /* Stop-after choices, minutes; 0 is no limit. */
@@ -490,8 +585,16 @@ struct psk_app {
     lv_obj_t *sum_chev[PSK_SUM_LINES];
     lv_obj_t *sum_cap[PSK_SUM_LINES];
     lv_obj_t *sum_text[PSK_SUM_LINES];
-    lv_obj_t *saves_row; /* setup: the saved captures (M8) */
+    /* EVIDENCE OUT: under the summary, its two ways on, EXPORT… (the whole
+     * capture or a part) and CAPTURES (the folder) */
+    lv_obj_t *sum_ways;
+    lv_obj_t *sum_export;
+    lv_obj_t *sum_export_text;
+    lv_obj_t *sum_files;
+    lv_obj_t *sum_files_text;
+    lv_obj_t *saves_row; /* setup: CAPTURES, the folder (M8; EVIDENCE OUT) */
     lv_obj_t *saves_val;
+    lv_obj_t *saves_title;
 
     /* LIVE: the helper stopped */
     lv_obj_t *error;
@@ -603,6 +706,31 @@ struct psk_app {
     bool fs_pinnedv;
     bool fs_to_packets;  /* opened from LIVE: SHOW goes to PACKETS */
     int fs_shown;        /* the class choice outlined, -1 none */
+    /* EVIDENCE OUT (protocol 13): the EXPRESSION, its field (the system
+     * touch keyboard types into it), APPLY and CLEAR, what the helper said
+     * of it, quick terms from the context, the words, and the three filters
+     * told apart */
+    lv_obj_t *fs_expr;       /* the text area */
+    lv_obj_t *fs_apply;
+    lv_obj_t *fs_eclear;
+    lv_obj_t *fs_enote;      /* vexpr.ok's or vexpr.bad's words */
+    lv_obj_t *fs_terms;
+    lv_obj_t *fs_term[PSK_FS_TERMS];
+    lv_obj_t *fs_term_word[PSK_FS_TERMS];
+    char fs_term_text[PSK_FS_TERMS][PSK_XO_TERM];
+    lv_obj_t *fs_help;
+    lv_obj_t *fs_filters;
+    lv_obj_t *fs_fkey[PSK_FS_FILTERS];
+    lv_obj_t *fs_fval[PSK_FS_FILTERS];
+    bool fs_close_on_ok;     /* SHOW waits for vexpr.ok before the sheet goes */
+    lv_obj_t *fs_park;       /* the sheet's screen while it does not show */
+    /* The display filter's expression as the helper last took it
+     * (canonical), "" for none; the view id a vexpr was sent for, 0 none;
+     * a cleared expression still to be sent with the next view. */
+    char vexpr[PPC_EXPR_LINE];
+    uint32_t vx_wait;
+    bool vx_clear_due;
+    bool vx_bad;
 
     /* the capture bar */
     lv_obj_t *bar;
@@ -616,6 +744,13 @@ struct psk_app {
     lv_obj_t *sheet_safe;
     lv_obj_t *sheet_go;
     enum psk_sheet sheet_kind;
+    /* SAVE's format (EVIDENCE OUT, protocol 13): PCAPNG, the default, or
+     * classic PCAP, chosen on its sheet */
+    lv_obj_t *sheet_fmts;
+    lv_obj_t *sheet_fmt[2];
+    lv_obj_t *sheet_fmt_word[2];
+    lv_obj_t *sheet_fmt_sub;
+    uint8_t save_format;     /* enum ppc_export_format: PPC_XF_PCAPNG or PPC_XF_PCAP */
 
     /* A turn of the display while packets are in memory (app.h
      * pocketos_shell_hold_turn): the shell holds it off while turn_held,
@@ -625,21 +760,21 @@ struct psk_app {
     bool turn_told;
     int64_t turn_now_ms;
 
-    /* the saved captures (M8): the newest few, read from the folder */
-    lv_obj_t *ssheet;
-    lv_obj_t *ss_row[PSK_SAVES_ROWS];
-    lv_obj_t *ss_name[PSK_SAVES_ROWS];
-    lv_obj_t *ss_sub[PSK_SAVES_ROWS];
-    lv_obj_t *ss_note;
-    struct psk_saved saves[PSK_SAVES_ROWS];
-    int nsaves;
-    uint32_t saves_count;
-    uint64_t saves_bytes;
-    char del_name[PPC_SAVE_NAME];
-    lv_obj_t *ss_open[PSK_SAVES_ROWS];   /* R5: OPEN, beside DELETE */
-    lv_obj_t *ss_del[PSK_SAVES_ROWS];
+    /* CAPTURES (M8's saved captures, grown into EVIDENCE OUT's workspace):
+     * the newest files of the folder, captures and exports, read from it
+     * by name, size and date (psk_saves.c); LIVE's fourth face */
+    bool cap_view;           /* CAPTURES is what LIVE shows */
+    uint8_t cap_show;        /* enum psk_files_show */
+    struct psk_file files[PSK_CAP_ROWS];
+    int nfiles;
+    struct psk_files_totals ftot;
+    struct psk_capui cap;
+    char del_name[PPC_EXPORT_NAME]; /* the file DELETE asks about */
     /* R5: the saved capture this helper reopens, "" when it captures */
     char reopen_name[PPC_SAVE_NAME];
+    bool reopen_export;      /* EXPORT… on a capture: the EXPORT sheet once it is reopened */
+    /* the EXPORT sheet (EVIDENCE OUT) */
+    struct psk_xsui xs;
 
     /* the diagnosis sheet (M11.1): DNS or TCP, its lines, each a way to the
      * packets it counts or the packet it names */
@@ -774,6 +909,9 @@ struct psk_app {
     lv_obj_t *pt_rtr_l2[PSK_PT_RTRS];
     lv_obj_t *pt_v6_text;
     lv_obj_t *pt_limits;
+    lv_obj_t *pt_export;      /* EVIDENCE OUT: EXPORT… PORT, a stopped capture's */
+    lv_obj_t *pt_export_title;
+    lv_obj_t *pt_export_text;
 
     /* FLOWS (protocol 12; docs/apps/packetshark/FLOW.md §5, DS §59.15): the
      * tab between NETWORK and PACKETS. Its lists - the list's page, the
@@ -862,6 +1000,7 @@ struct psk_app {
     uint32_t ev_row_seq[PSK_EV_ROWS]; /* the packet a tap opens; 0: none, it has left the buffer */
     bool ev_row_can[PSK_EV_ROWS];
     lv_obj_t *ev_list;
+    lv_obj_t *ev_export;  /* EVIDENCE OUT: EXPORT… the two minutes around the mark */
     lv_obj_t *ev_limits_panel;
     lv_obj_t *ev_limits;
 
@@ -1038,12 +1177,40 @@ void psk_flow_packets(struct psk_app *a);
 void psk_its_flow(struct psk_app *a);
 /* INSPECT is on screen: its tab, or beside the list in the wide shape. */
 bool psk_inspect_visible(const struct psk_app *a);
-/* The saved captures (M8). */
+/* CAPTURES (M8's saved captures; EVIDENCE OUT): the folder read again, the
+ * files of the switch's kind. */
 void psk_saves_refresh(struct psk_app *a);
-void psk_saved_delete_ask(struct psk_app *a, int index);
+/* DELETE on a file's sheet: its question (a capture with its record, an
+ * export alone). */
+void psk_file_delete_ask(struct psk_app *a, const struct psk_file *f);
 /* R5: reopen a saved capture, read-only and offline (ADR-016 amendment 6,
- * accepted 2026-12-02): a new helper replays it; nothing is written or sent. */
-void psk_reopen(struct psk_app *a, int index);
+ * accepted 2026-12-02): a new helper replays it; nothing is written or sent.
+ * A reopened capture on the screen is closed first (its file stays);
+ * export: the EXPORT sheet, the whole capture, once it has been read. */
+void psk_reopen_file(struct psk_app *a, const char *name, bool export);
+/* A capture's OPEN and EXPORT… now: enum psk_xo_open_state. */
+unsigned psk_file_open_state(const struct psk_app *a, const struct psk_file *f);
+/* EVIDENCE OUT (docs/apps/packetshark/EVIDENCE.md, DS §59.16). Whether an
+ * export can be asked for now (a stopped or reopened capture); the EXPORT
+ * sheet from an entry, its scope set (NULL: the whole capture); and each
+ * entry's own: PACKETS (the packets shown), a flow's sheet, a device's, a
+ * finding's (NETWORK's event, PORT's TO CHECK), PORT, a mark. */
+bool psk_export_offered(const struct psk_app *a);
+void psk_export_open(struct psk_app *a, unsigned from, const struct psk_xo_scope *entry);
+void psk_export_packets(struct psk_app *a);
+void psk_export_flow(struct psk_app *a);
+void psk_export_mark(struct psk_app *a);
+/* The EXPORT sheet's choices and its button; each a new count. */
+void psk_export_pick(struct psk_app *a, unsigned pick);
+void psk_export_format(struct psk_app *a, unsigned format);
+void psk_export_table(struct psk_app *a, unsigned table);
+void psk_export_go(struct psk_app *a);
+/* CAPTURES on LIVE, or LIVE again; and the switch. */
+void psk_cap_show(struct psk_app *a, bool on);
+void psk_cap_switch(struct psk_app *a, unsigned show);
+/* The display filter's expression (protocol 13): sent as the view's
+ * (`vexpr`), its answer taken in the poll. "" clears it. */
+void psk_vexpr_apply(struct psk_app *a, const char *text);
 /* A reopened capture is on the screen (or being read). */
 bool psk_reopened(const struct psk_app *a);
 /* A key from the keyboard (M9). Returns true when it was used. */
@@ -1168,12 +1335,33 @@ void psk_dsheet_show(struct psk_app *a, unsigned kind);
 void psk_dsheet_paint(struct psk_app *a);
 void psk_dsheet_hide(struct psk_app *a);
 bool psk_dsheet_shown(const struct psk_app *a);
-/* The saved captures' sheet (M8). */
+/* ui/psk_captures.c: CAPTURES (EVIDENCE OUT), LIVE's face that lists the
+ * captures folder, placed as a mark's evidence is; and a file's sheet (M8's
+ * saved captures' sheet, now one file's: OPEN, EXPORT…, DELETE). */
+void psk_cap_build(struct psk_app *a, lv_obj_t *page);
+void psk_cap_shape(struct psk_app *a);
+void psk_cap_place(struct psk_app *a);
+void psk_cap_destroy(struct psk_app *a);
+void psk_cap_paint(struct psk_app *a);
+bool psk_cap_shown(const struct psk_app *a);
 void psk_ssheet_build(struct psk_app *a);
-void psk_ssheet_show(struct psk_app *a);
+void psk_ssheet_show(struct psk_app *a, const struct psk_file *f);
 void psk_ssheet_hide(struct psk_app *a);
 bool psk_ssheet_shown(const struct psk_app *a);
 void psk_ssheet_paint(struct psk_app *a);
+/* ui/psk_xsheet.c: the EXPORT sheet (EVIDENCE OUT), over the app as the
+ * other sheets, its objects off the active screen while it does not show. */
+void psk_xsheet_build(struct psk_app *a);
+void psk_xsheet_show(struct psk_app *a, bool on);
+bool psk_xsheet_shown(const struct psk_app *a);
+void psk_xsheet_paint(struct psk_app *a);
+void psk_xsheet_destroy(struct psk_app *a);
+/* The filter sheet's EXPRESSION: painted again when the helper answers. */
+void psk_fsheet_expr_paint(struct psk_app *a);
+/* A wrapping label's text with its lines broken at spaces only, never inside
+ * an address, a figure or a count's groups (this LVGL breaks lines at a dot,
+ * a colon or a dash; DS §46.5, §59.15); a " · " at a break is left out. */
+void psk_fit_words(lv_obj_t *lb, const char *text);
 
 /* ui/psk_list.c */
 void psk_list_build(struct psk_app *a, lv_obj_t *page);

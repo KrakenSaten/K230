@@ -23,6 +23,7 @@
 
 #include "pocketpcap/ppc_proto.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -48,5 +49,54 @@ int psk_saves_delete(const char *name);
 /* "JUST NOW", "12 MIN AGO", "3 H AGO", "5 D AGO"; "" when either clock
  * reading is from before the clock was set. */
 const char *psk_saves_age(int64_t mtime, int64_t now, char *buf, size_t buflen);
+
+/* ---- CAPTURES: captures and exports together (EVIDENCE OUT, protocol 13;
+ * docs/apps/packetshark/EVIDENCE.md §3, §4) ---------------------------------
+ *
+ * The CAPTURES workspace lists both kinds of file the helper makes in the
+ * folder: a capture (ppc_save_name_ok: "capture-...pcapng" once SAVE writes
+ * pcapng, "capture-...pcap" from a classic save or one made before) and an
+ * export (ppc_export_name_ok: "export-<stamp>-<scope>.pcapng|pcap|csv|html").
+ * The same rules as the saved captures': names the helper makes only,
+ * single-name regular files only, never through a link; names, sizes and
+ * dates are read, no byte of a file. A capture is deleted with its session
+ * record; an export alone (it has none). */
+
+enum psk_file_kind { PSK_FILE_CAPTURE = 0, PSK_FILE_EXPORT };
+
+/* What the workspace shows: every file, captures only, or exports only. */
+enum psk_files_show { PSK_FILES_ALL = 0, PSK_FILES_CAPTURES, PSK_FILES_EXPORTS, PSK_FILES_SHOWS };
+
+struct psk_file {
+    char name[PPC_EXPORT_NAME];
+    uint8_t kind;   /* enum psk_file_kind */
+    uint8_t format; /* enum ppc_export_format, as the name's extension says */
+    uint8_t scope;  /* an export's: enum ppc_export_scope, as its name says; PPC_XS_ALL for a capture */
+    bool record;    /* a capture whose session record (.json) is beside it */
+    uint64_t bytes;
+    int64_t mtime;  /* seconds since 1970 */
+};
+
+struct psk_files_totals {
+    uint32_t captures;   /* every capture in the folder, shown or not */
+    uint32_t exports;
+    uint64_t bytes;      /* both kinds together */
+    bool free_known;     /* the folder exists and its file system said */
+    uint64_t free_bytes; /* what an unprivileged writer may still use */
+};
+
+/* What a name is: a capture or an export the helper makes, its format and
+ * (an export's) scope; the size and date are not read. 0, or -1 when the
+ * name is neither. */
+int psk_file_of(const char *name, struct psk_file *out);
+
+/* The newest `max` files of `show` (enum psk_files_show), newest first;
+ * returns how many were put in out. t (may be NULL) gets the folder's
+ * totals and its free space. A folder that is not there is an empty one. */
+int psk_files_list(struct psk_file *out, int max, unsigned show, struct psk_files_totals *t);
+
+/* Delete one file of the workspace by name: a capture with its session
+ * record (psk_saves_delete), an export alone. 0, or -1 as psk_saves_delete. */
+int psk_files_delete(const char *name);
 
 #endif
