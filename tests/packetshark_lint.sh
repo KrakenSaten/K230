@@ -314,6 +314,46 @@ check "the record's writer is in the helper alone ($hits)" \
 check "the record's test switch is in the test build alone" \
     "$([ "$(code $H | grep -c 'POS_CAPTURE_TEST_RECORD_FAIL')" = "1" ] &&
        sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'getenv("POS_CAPTURE_TEST_RECORD_FAIL")' && echo 1 || echo 0)"
+# FLOW (protocol 12, docs/apps/packetshark/FLOW.md): its tables are one
+# allocation at START, before the privilege drop, never for AIR; it counts
+# the frames the store keeps, after the shed check; HOLD and shedding make it
+# blind; its answers are queued whole after its totals and log nothing; its
+# lines have exactly their fields; the record writes no name a DNS answer
+# gave; the MIRROR fixture is the synthetic source's option alone.
+# a helper's function by its definition (never a call or a declaration)
+fbody() { sed -n -E "/^static [a-z ]+\*?$1\([^;]*$/,/^}/p" $H; }
+check "FLOW: one allocation at START, before the privilege drop, none for AIR" \
+    "$(fbody cmd_start | grep -n 'h->flow = c->air ? NULL : ppc_flow_new();\|drop_privileges(h, why, sizeof(why))' | cut -d: -f2- |
+       tr '\n' ' ' | grep -q 'h->flow = c->air ? NULL : ppc_flow_new();.*drop_privileges(h, why, sizeof(why))' &&
+       [ "$(code $H | grep -c 'ppc_flow_new(')" = "1" ] && echo 1 || echo 0)"
+check "FLOW: fed the frames the store keeps, after the shed check, with their findings set" \
+    "$(fbody on_frame | grep -n 'if (h->shed) {\|r.signal = ppc_signals_frame(\|ppc_flow_frame(h->flow, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);\|ppc_store_add(&h->store, &r, f->data, ppc_store_len' |
+       cut -d: -f2- | tr '\n' ' ' |
+       grep -q 'if (h->shed) {.*if (h->shed) {.*r.signal = ppc_signals_frame(.*ppc_flow_frame(h->flow.*ppc_store_add(&h->store, &r, f->data, ppc_store_len' &&
+       [ "$(code $H | grep -c 'ppc_flow_frame(')" = "1" ] && echo 1 || echo 0)"
+check "FLOW: blind on HOLD, while shedding and when the kernel dropped frames" \
+    "$(fbody cmd_hold | grep -q 'ppc_flow_blind(h->flow);' && fbody ingest | grep -A20 'h->shed = 1;' | grep -q 'ppc_flow_blind(h->flow);' &&
+       fbody read_drops | grep -q 'ppc_flow_blind(h->flow);' && echo 1 || echo 0)"
+check "FLOW: its answers queued whole after its totals, logging nothing" \
+    "$(fbody flow_answer | grep -n 'say_flow(h, 0);\|memcpy(h->out + h->out_len, buf, len);' | cut -d: -f2 | tr '\n' ' ' |
+       grep -q 'say_flow(h, 0);.*memcpy(h->out + h->out_len, buf, len);' &&
+       for f in cmd_flows cmd_flow cmd_talkers cmd_services; do fbody $f | grep -q 'flow_answer(h, buf, len);' || exit 0; done &&
+       ! { fbody flow_answer; fbody cmd_flows; fbody cmd_flow; fbody cmd_flowof; fbody cmd_talkers; fbody cmd_services; } |
+           code /dev/stdin | grep -q 'LOG_' && echo 1 || echo 0)"
+check "protocol 12: every FLOW line has exactly its fields (no line taken with more or fewer)" \
+    "$(sed -n -E '/^static enum ppc_evt_kind flow_evt_parse\([^;]*$/,/^}/p' $C/ppc_proto.c | grep -q 'n != 1 + ROW_FIELDS' &&
+       ! sed -n -E '/^static enum ppc_evt_kind flow_evt_parse\([^;]*$/,/^}/p' $C/ppc_proto.c | code /dev/stdin | grep -qE '\bn < ' &&
+       ! sed -n -E '/^static enum ppc_cmd_kind flow_cmd_parse\([^;]*$/,/^}/p' $C/ppc_proto.c | code /dev/stdin | grep -qE '\bn < ' &&
+       echo 1 || echo 0)"
+hits=$(sed -n -E '/^static void (flow_entry|sec_flows)\(/,/^}/p' $C/ppc_report.c | code /dev/stdin | grep -nE '(\.|->)name\b|name\[')
+check "the record writes no name a DNS answer gave (a flow's or a talker's), and says it withheld them" \
+    "$([ -z "$hits" ] && [ "$(sed -n -E '/^static void (flow_entry|sec_flows)\(/,/^}/p' $C/ppc_report.c | grep -c .)" -gt 100 ] &&
+       grep -q 'k_str(&w, "flow_names", "withheld");' $C/ppc_report.c && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(grep -rlE ':mirror|"mirror"' $A ui/shell platforms/k230/rootfs_overlay 2>/dev/null | tr '\n' ' ')
+check "FLOW's MIRROR fixture is the synthetic source's option alone: nothing in the app or the image offers it ($hits)" \
+    "$([ -z "$hits" ] && grep -q 'strcmp(tok, "mirror") == 0' $C/ppc_source_synth.c && echo 1 || echo 0)"
+
 # N1.2: the engine is linked into the helper alone. The shell reads its
 # comparisons as protocol 7 lines and never links it; Companion's
 # capture.status says nothing of them (D7).

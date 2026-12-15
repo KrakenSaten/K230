@@ -49,9 +49,9 @@ The folder is synced after a removal. The log says how many were removed and how
 
 **The system call filter is unchanged.** The record is written with the calls SAVE already makes through the folder's descriptor (`openat`, `write`, `fsync`, `close`, `renameat`/`renameat2`, `unlinkat`, `fstatat`); the folder's `fsync` is the same call. The sweep of abandoned parts runs at START before the filter is installed. Sorting uses a small Shell sort of its own, not `qsort()`, which in glibc may call `sysinfo()`.
 
-## 3. The schema (`doors.packetshark.session`, version 3)
+## 3. The schema (`doors.packetshark.session`, version 4)
 
-Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) adds `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 3.
+Version 4 (FLOW, [FLOW.md](FLOW.md) §4) adds `flows` (§3.10b) after `port`, and `privacy.flow_names`; no key of version 3 changed its meaning. Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) added `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 4.
 
 One JSON object, compact (no whitespace), integers only, keys in a fixed order, ending in a newline. A key is never omitted: what is not known or does not apply is `null` (or an empty list). The same tables give the same bytes. A consumer reads `schema` and `schema_version` first; a later version may add keys, and changes a key's meaning only with a new version number.
 
@@ -71,6 +71,7 @@ One JSON object, compact (no whitespace), integers only, keys in a fixed order, 
 | `ethernet` | object or `null` | §3.8; `null` for AIR |
 | `air` | object or `null` | §3.9; `null` for Ethernet |
 | `marks` | object or `null` | §3.10; `null` when the evidence history could not start |
+| `flows` | object or `null` | §3.10b (version 4), after `port`; `null` for AIR and without FLOW |
 | `privacy` | object | §3.11 |
 
 ### 3.2 `session`
@@ -143,9 +144,21 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 - `ipv6`: `routers` (address, MAC, `managed`, `other_config`, `router_lifetime_s`, `mtu`, `prefixes`, `dns`, `disagrees`, `advertisements`, `evidence`), `prefixes` (`prefix`, `length`, `on_link`, `autonomous`, `valid_s`, `preferred_s`, `routers`, `evidence`), `dhcpv6_servers` (`duid_type` and `duid_length` only, `address`, `mac`, `advertises`, `replies`, `dns`, `evidence`);
 - `events` (at most 12): `kind`, `severity`, `count`, `first_ms`, `last_ms`, `a`, `b`, `mac`, `mac2`, `v1`, `v2`, `evidence`, `evidence_earlier`.
 
+### 3.10b `flows` (version 4)
+
+`null` for AIR and when FLOW could not start. Otherwise ([FLOW.md](FLOW.md) §4):
+
+- `seen_here: "this_device_and_broadcast_multicast"`, `other_stations_unicast: "only_through_a_mirror_port"`, `counts: "as_seen_never_complete"`: what one interface sees, said every time;
+- `totals`: `flows`, `active`, `ended`, `tcp`, `udp`, `icmp`, `other_ip`, `this_device`, `between_others`, `group`, `flows_replaced`, `hosts`, `hosts_replaced`, `services`, `bytes`, `packets`, `peak_bps`, `later_fragments`, `frames_in_no_flow`, `addresses_named` (a count; the names are not written), `times_unseen`;
+- `top` `{by: "bytes", total, listed, items}` (at most 32, the most bytes first): `id`, `ip_version`, `l4`, `protocol`, `service` `{id, word, inferred: true}` (a port says what usually runs there, not what the flow carries), `a`, `a_port`, `b`, `b_port` (ports `null` without them), `initiator_kind` (`"seen"`: a sent the SYN; `"inferred"`: the first packet or the ephemeral port; `"unknown"`), `bytes_ab`, `bytes_ba`, `packets_ab`, `packets_ba`, `first_ms`, `last_ms`, `active_s`, `state` (`"active"`, `"ended"`), `ended_kind` (`"seen"`: FIN both ways or a reset; `"inferred"`: silent past 120 s; `null`), `tcp_state` (`syn_sent`, `syn_answered`, `open`, `closing`, `closed`, `reset`; `null` for other protocols), `flags` (`this_device`, `group`, `midstream`, `partial`, `retransmissions`, `reset`), `retransmissions`, `resets`, `handshake_us`, `peak_bps`, `evidence` `{first, last, syn, end}`;
+- `talkers` `{total, listed, items}` (at most 16, by bytes): `address`, `this_device`, `group`, `bytes_out`, `bytes_in`, `packets_out`, `packets_in`, `flows`, `peers`, `first_ms`, `last_ms`. **No name**;
+- `services` (every service seen, by bytes): `id`, `word`, `inferred: true`, `bytes`, `packets`, `flows`, `permille`.
+
+No name a DNS answer gave is written anywhere (`privacy.flow_names: "withheld"`): the app shows them during the session, the record keeps addresses alone.
+
 ### 3.11 `privacy`
 
-What the record leaves out, said in the record: `packet_text: "none"`, `host_names: "withheld"`, `network_names` (`"none"` for Ethernet, `"pseudonyms"` for AIR under HEADERS, `"names"` under FULL), `stations` (`"addresses"` or `"pseudonyms"`), `stations_withheld` (AIR entries that were not a pseudonym's form and were not written; 0 in every capture so far), since version 3 `neighbour_names` (`"infrastructure_only"`, or `"names"` under FULL) and `neighbour_names_withheld`, `verdicts: "none"`.
+What the record leaves out, said in the record: `packet_text: "none"`, `host_names: "withheld"`, `network_names` (`"none"` for Ethernet, `"pseudonyms"` for AIR under HEADERS, `"names"` under FULL), `stations` (`"addresses"` or `"pseudonyms"`), `stations_withheld` (AIR entries that were not a pseudonym's form and were not written; 0 in every capture so far), since version 3 `neighbour_names` (`"infrastructure_only"`, or `"names"` under FULL) and `neighbour_names_withheld`, since version 4 `flow_names: "withheld"`, `verdicts: "none"`.
 
 ### 3.12 Evidence references
 
@@ -162,7 +175,7 @@ A finding about a packet that has expired keeps its finding: what was seen was s
 
 ### 3.13 Bounds
 
-At most `PPC_REPORT_MAX` (192 KiB). The lists are bounded (64 devices, 32 events, 8 servers, 8 leases, 64 access points, 64 stations, 48 channels, 8 marks of 24 rows and 10 comparisons). With every table full the record is 126 KB (Ethernet) or 133 KB (AIR) (`tests/ppc_report_test.c`). Typical records: 12 to 32 KB. A record that would not fit is refused whole, never cut.
+At most `PPC_REPORT_MAX` (192 KiB). The lists are bounded (64 devices, 32 events, 8 servers, 8 leases, 64 access points, 64 stations, 48 channels, 8 marks of 24 rows and 10 comparisons, 32 flows, 16 talkers). With every table full the record is 153 KB (Ethernet, FLOW's object 27 KB of it, leaving 40 KB for a full PORT) or 134 KB (AIR) (`tests/ppc_report_test.c`). Typical records: 12 to 40 KB. A record that would not fit is refused whole, never cut.
 
 ## 4. The summary after STOP (R1.1)
 

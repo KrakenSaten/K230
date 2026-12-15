@@ -1245,6 +1245,102 @@ static void test_list(void)
     check("every row's text printable, its words in range", ok);
 }
 
+static unsigned ref_sort;
+
+/* The list's order, written out again for qsort: the reference. */
+static int ref_cmp(const void *x, const void *y)
+{
+    const struct ppc_evt_flow_row *a = x;
+    const struct ppc_evt_flow_row *b = y;
+    uint64_t ka = ref_sort == PPC_FS_START ? a->first_us : a->bytes_ab + a->bytes_ba;
+    uint64_t kb = ref_sort == PPC_FS_START ? b->first_us : b->bytes_ab + b->bytes_ba;
+
+    if (ka != kb) {
+        return ref_sort == PPC_FS_START ? (ka < kb ? -1 : 1) : (ka > kb ? -1 : 1);
+    }
+    return a->id < b->id ? -1 : a->id > b->id ? 1 : 0;
+}
+
+/* Pages deeper than the first rows: counted first, then selected from the
+ * nearer end (the back half in the reverse order). Every page of 300 flows
+ * in two orders, with ties, against a qsort of every row. */
+static void test_deep_pages(void)
+{
+    static struct ppc_evt_flow_row ref[300];
+    static struct ppc_evt_flow_row page[PPC_FLOW_WIRE_ROWS];
+    static const uint32_t offsets[] = { 0, 1, 23, 40, 41, 64, 100, 149, 150, 151, 200, 276, 277, 299 };
+    struct ppc_flow_query q = Q();
+    uint32_t total = 0;
+    uint32_t i;
+    unsigned s;
+    int ok = 1;
+
+    fresh();
+    for (i = 0; i < 300; i++) {
+        udp4(IP_A, IP_C, 20000 + i, 7000, 10u * (i % 37u));
+        feed(S + (uint64_t)((i * 7919u) % 300u) * MS);
+    }
+    for (i = 0; i < 300; i++) {
+        struct ppc_evt_flow_detail d;
+
+        ok &= ppc_flow_get(FL, i + 1u, &d, NULL, NULL) == 0;
+        ref[i] = d.row;
+    }
+    check("300 flows, ids 1 to 300", ok && T().flows == 300);
+    for (s = 0; s < 2; s++) {
+        ref_sort = s ? PPC_FS_START : PPC_FS_BYTES;
+        qsort(ref, 300, sizeof(ref[0]), ref_cmp);
+        q.sort = (uint8_t)ref_sort;
+        ok = 1;
+        for (i = 0; i < sizeof(offsets) / sizeof(offsets[0]); i++) {
+            uint32_t want = 300u - offsets[i] < PPC_FLOW_WIRE_ROWS ? 300u - offsets[i] : PPC_FLOW_WIRE_ROWS;
+            uint32_t n;
+            uint32_t j;
+
+            q.offset = offsets[i];
+            n = ppc_flow_list(FL, &q, page, PPC_FLOW_WIRE_ROWS, &total);
+            ok &= n == want && total == 300;
+            for (j = 0; j < n && j < want; j++) {
+                ok &= page[j].id == ref[offsets[i] + j].id;
+            }
+        }
+        for (i = 0; i < 300; i += 24) {
+            uint32_t n;
+            uint32_t j;
+
+            q.offset = i;
+            n = ppc_flow_list(FL, &q, page, 24, &total);
+            for (j = 0; j < n; j++) {
+                ok &= page[j].id == ref[i + j].id;
+            }
+            ok &= n == (300u - i < 24u ? 300u - i : 24u);
+        }
+        check(s ? "every deep page by the first packet (oldest first) is the reference's"
+                : "every deep page by bytes, ties by id, front and back half, is the reference's",
+              ok);
+    }
+    q.sort = PPC_FS_BYTES;
+    q.offset = 0;
+    check("a whole list of 300 rows at once is the reference's order",
+          ppc_flow_list(FL, &q, ref, 300, &total) == 300 && total == 300 &&
+              (ref_sort = PPC_FS_BYTES, 1));
+    {
+        static struct ppc_evt_flow_row again[300];
+
+        memcpy(again, ref, sizeof(again));
+        qsort(again, 300, sizeof(again[0]), ref_cmp);
+        check("(sorted already)", memcmp(again, ref, sizeof(again)) == 0);
+    }
+    q.offset = 299;
+    check("the last row alone", ppc_flow_list(FL, &q, page, 24, &total) == 1 && page[0].id == ref[299].id);
+    q.offset = 300;
+    check("a deep page past the end: none, the total told", ppc_flow_list(FL, &q, page, 24, &total) == 0 &&
+                                                               total == 300);
+    q.offset = 100;
+    q.service = PPC_SVC_DNS;
+    check("a deep page of a query that keeps nothing", ppc_flow_list(FL, &q, page, 24, &total) == 0 && total == 0);
+}
+
 static void test_flowof_filter(void)
 {
     struct ppc_record recs[32];
@@ -1469,6 +1565,7 @@ int main(void)
     test_series();
     test_sums();
     test_list();
+    test_deep_pages();
     test_flowof_filter();
     test_blind();
     test_eviction();

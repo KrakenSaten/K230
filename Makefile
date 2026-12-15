@@ -2552,6 +2552,7 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
     bash tests/pos_capture_record_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
     bash tests/pos_capture_reopen_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
+    bash tests/pos_capture_flow_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     bash tests/packetshark_lint.sh
@@ -2639,6 +2640,17 @@ packetshark-san-test:
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_reopen_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_flow_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+
+# FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the
+# helper's answers on the synthetic source and its MIRROR fixture, the record's
+# flows object.
+packetshark-flow-wire-test: tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_proto_test tests/ppc_report_test \
+                            tests/ppc_reread_test
+	./tests/ppc_proto_test && ./tests/ppc_report_test && ./tests/ppc_reread_test && \
+	    bash tests/pos_capture_flow_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
+	    bash tests/packetshark_lint.sh
 
 # FLOW's engine (docs/apps/packetshark/FLOW.md §6): its cost per frame over
 # 64, 1,024 and 10,000 concurrent flows with churn, a tick and a list of a
@@ -2675,7 +2687,7 @@ packetshark-join-test: tools/capture/pos-capture tests/ppc_join_drv
 	bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture
 
 .PHONY: packetshark-test packetshark-n1-test packetshark-san-test packetshark-intel-test packetshark-priv-test \
-        packetshark-join-test packetshark-flow-bench
+        packetshark-join-test packetshark-flow-bench packetshark-flow-wire-test
 
 # Browser (docs/apps/BROWSER.md, ADR-009 accepted).
 #
