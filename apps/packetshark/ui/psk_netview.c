@@ -107,10 +107,31 @@ static void on_find(lv_event_t *e)
     struct psk_app *a = lv_event_get_user_data(e);
     int i = index_of(e);
 
+    if (a->nv_press_obj && a->nv_press_obj == lv_event_get_current_target(e)) {
+        /* the finding pressed, though the rows moved since */
+        struct psk_find_entry f = a->nv_press;
+
+        a->nv_press_obj = NULL;
+        psk_finding_open(a, &f);
+        return;
+    }
+    a->nv_press_obj = NULL;
     if (i < 0 || (unsigned)i >= a->nv_nfinds) {
         return;
     }
     psk_finding_open(a, &a->nv_finds[i]);
+}
+
+static void on_find_press(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+    int i = index_of(e);
+
+    a->nv_press_obj = NULL;
+    if (lv_event_get_code(e) == LV_EVENT_PRESSED && i >= 0 && (unsigned)i < a->nv_nfinds) {
+        a->nv_press = a->nv_finds[i];
+        a->nv_press_obj = lv_event_get_current_target(e);
+    }
 }
 
 static void on_diag(lv_event_t *e)
@@ -252,6 +273,9 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
     a->nv_find_none = wrapping(p, POS_STYLE_CAPTION);
     for (i = 0; i < PSK_NV_FINDS; i++) {
         lv_obj_t *left = slab_row(p, &a->nv_find[i], on_find, a, i);
+
+        lv_obj_add_event_cb(a->nv_find[i], on_find_press, LV_EVENT_PRESSED, a);
+        lv_obj_add_event_cb(a->nv_find[i], on_find_press, LV_EVENT_PRESS_LOST, a);
 
         a->nv_find_text[i] = wrapping(left, POS_STYLE_VALUE);
         a->nv_find_sub[i] = wrapping(left, POS_STYLE_CAPTION);

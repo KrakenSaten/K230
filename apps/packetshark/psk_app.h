@@ -23,6 +23,7 @@
 #include "pocketui.h"
 #include "psk_air.h"
 #include "psk_ev.h"
+#include "psk_flow.h"
 #include "psk_model.h"
 #include "psk_net.h"
 #include "psk_port.h"
@@ -113,12 +114,33 @@
 #define PSK_CLIENT_TEXT 28
 #define PSK_TOKEN_TEXT 33
 
-/* The pages (R4, PORT): LIVE, PORT, NETWORK and PACKETS have a tab each, in
- * that order on the screen; INSPECT is PACKETS' second page in the tall
- * shape (its tab stays PACKETS) and lies beside the list in the wide one.
- * PORT has no tab on an AIR capture. The values keep their order before R4
- * and PORT is appended (the test seams "tab0".."tab4" follow them). */
-enum psk_tab { PSK_TAB_LIVE = 0, PSK_TAB_PACKETS, PSK_TAB_INSPECT, PSK_TAB_NETWORK, PSK_TAB_PORT, PSK_TAB_COUNT };
+/* The pages (R4, PORT, FLOW): LIVE, PORT, NETWORK, FLOWS and PACKETS have a
+ * tab each, in that order on the screen; INSPECT is PACKETS' second page in
+ * the tall shape (its tab stays PACKETS) and lies beside the list in the
+ * wide one. PORT and FLOWS have no tab on an AIR capture. The values keep
+ * their order before R4, PORT and FLOWS are appended (the test seams
+ * "tab0".."tab5" follow them). */
+enum psk_tab {
+    PSK_TAB_LIVE = 0,
+    PSK_TAB_PACKETS,
+    PSK_TAB_INSPECT,
+    PSK_TAB_NETWORK,
+    PSK_TAB_PORT,
+    PSK_TAB_FLOWS,
+    PSK_TAB_COUNT
+};
+
+/* FLOWS (protocol 12; docs/apps/packetshark/FLOW.md §5, DS §59.15): its
+ * segments, the rows of its lists, and the flow sheet's timeline. */
+enum psk_flow_seg { PSK_FSEG_CONV = 0, PSK_FSEG_TALK, PSK_FSEG_SVC, PSK_FSEGS };
+#define PSK_FL_ROWS PPC_FLOW_WIRE_ROWS
+#define PSK_FL_TALK PPC_FLOW_WIRE_TALKERS
+#define PSK_FL_SVC PPC_FLOW_WIRE_SVC
+#define PSK_FL_MAP_H 360      /* the map's own height, portrait */
+#define PSK_FL_MAP_H_WIDE 306 /* and in the wide shape's left column */
+#define PSK_FL_SEG_H 56       /* a segment: a navigation row (DS §59.1) */
+#define PSK_FL_ROW_H 64       /* a list's row: a finger's target */
+#define PSK_FL_SPARK_H 44     /* a direction's last minute */
 
 /* Where a way to packets was taken from (R4), so Back returns there as it
  * was: the page, the sheet it had open, how far it was scrolled, and the
@@ -144,6 +166,137 @@ struct psk_origin {
     bool follow;
     uint32_t top_seq;
     uint32_t sel_seq;
+    /* FLOW (protocol 12): the list's flow criterion as it was, the flow
+     * sheet open then (its flow, 0 none), and FLOWS' own list as it was
+     * when the way led to FLOWS itself (to_flows: a device's or a router's
+     * flows), so Back from FLOWS returns to the sheet it came from. */
+    uint32_t flowf;
+    char flowf_words[128];
+    uint32_t fw_id;
+    bool to_flows;
+    uint8_t fl_seg;
+    char fl_host[PPC_HOST_TEXT];
+};
+
+/* FLOWS' objects (ui/psk_flowview.c, ui/psk_flowmap.c): the page, kept on a
+ * screen of its own while it does not show, and the flow sheet. */
+struct psk_flowui {
+    lv_obj_t *park;      /* a screen that is never loaded */
+    lv_obj_t *empty;     /* FLOWS without a capture */
+    lv_obj_t *cols;
+    lv_obj_t *l;
+    lv_obj_t *r;
+    /* TRAFFIC MAP: the headline figures, the map, its caption and legend */
+    lv_obj_t *hero;
+    lv_obj_t *active;
+    lv_obj_t *active_cap;
+    lv_obj_t *rate;
+    lv_obj_t *rate_cap;
+    lv_obj_t *line;
+    lv_obj_t *map;       /* ui/psk_flowmap.c, a custom-draw object */
+    lv_obj_t *node[PSK_MAP_NODES];      /* each a finger's target: FLOWS of that address */
+    lv_obj_t *node_label[PSK_MAP_NODES];
+    char node_addr[PSK_MAP_NODES][PPC_ADDR_TEXT]; /* each node's address whole (its label may be cut) */
+    /* What the finger pressed: the map's nodes, the conversations and the
+     * talkers are ordered again each second, and a tap opens what was under
+     * the finger when it went down, not what came to its place since. */
+    lv_obj_t *press_obj;
+    char press_addr[PPC_ADDR_TEXT];
+    struct ppc_evt_flow_row press_row;
+    lv_obj_t *map_cap;
+    lv_obj_t *legend;
+    lv_obj_t *legend_word[PPC_CLASS_COUNT];
+    /* the segments */
+    lv_obj_t *segs;
+    lv_obj_t *seg[PSK_FSEGS];
+    lv_obj_t *seg_label[PSK_FSEGS];
+    bool seg_on[PSK_FSEGS];
+    /* CONVERSATIONS */
+    lv_obj_t *conv;
+    lv_obj_t *sorts;
+    lv_obj_t *sort[PSK_FSORTS];
+    lv_obj_t *sort_word[PSK_FSORTS];
+    lv_obj_t *filts;
+    lv_obj_t *filt[PSK_FFILTS];
+    lv_obj_t *filt_word[PSK_FFILTS];
+    int8_t sort_lit;
+    int8_t filt_lit;
+    lv_obj_t *only;      /* the list filtered to an address: a slab that clears it */
+    lv_obj_t *only_text;
+    lv_obj_t *list_none;
+    lv_obj_t *row[PSK_FL_ROWS];
+    lv_obj_t *row_bar[PSK_FL_ROWS];
+    lv_obj_t *row_title[PSK_FL_ROWS];
+    lv_obj_t *row_fig[PSK_FL_ROWS];
+    uint32_t row_id[PSK_FL_ROWS];
+    lv_obj_t *pager;
+    lv_obj_t *prev;
+    lv_obj_t *next;
+    lv_obj_t *page_text;
+    /* TALKERS */
+    lv_obj_t *talk;
+    lv_obj_t *talk_none;
+    lv_obj_t *trow[PSK_FL_TALK];
+    lv_obj_t *trow_l1[PSK_FL_TALK];
+    lv_obj_t *trow_l2[PSK_FL_TALK];
+    lv_obj_t *trow_out[PSK_FL_TALK];
+    lv_obj_t *trow_in[PSK_FL_TALK];
+    /* SERVICES */
+    lv_obj_t *svc;
+    lv_obj_t *svc_none;
+    lv_obj_t *srow[PSK_FL_SVC];
+    lv_obj_t *srow_l1[PSK_FL_SVC];
+    lv_obj_t *srow_tag[PSK_FL_SVC]; /* its kind: INFERRED, or SEEN for ICMP and IP */
+    lv_obj_t *srow_l2[PSK_FL_SVC];
+    lv_obj_t *srow_bar[PSK_FL_SVC];
+    /* WHAT THIS CAN AND CANNOT TELL */
+    lv_obj_t *limits;
+    int32_t line_h;      /* the value role's line when the page was last painted (a text size changed) */
+    int64_t paint_s;     /* the capture's second it was last painted for */
+
+    /* the flow sheet: tall, over the page it was opened from; wide, over
+     * FLOWS' right column, the map beside it */
+    lv_obj_t *sheet;
+    lv_obj_t *s_title;
+    lv_obj_t *s_sub;
+    lv_obj_t *s_wait;
+    lv_obj_t *s_body;
+    lv_obj_t *s_end[2];
+    lv_obj_t *s_end_addr[2];
+    lv_obj_t *s_end_role[2];
+    lv_obj_t *s_end_why[2];
+    lv_obj_t *s_svc;
+    lv_obj_t *s_svc_text;
+    lv_obj_t *s_svc_why;
+    lv_obj_t *s_name;
+    lv_obj_t *s_name_text;
+    lv_obj_t *s_name_why;
+    lv_obj_t *s_name_chev;
+    lv_obj_t *s_dir_cap[2];
+    lv_obj_t *s_dir_fig[2];
+    lv_obj_t *s_dir_bar[2];  /* bytes each way */
+    lv_obj_t *s_pkt_bar[2];  /* packets each way */
+    lv_obj_t *s_spark_panel;
+    lv_obj_t *s_spark[2];    /* ui/psk_flowmap.c: the last minute, each way */
+    lv_obj_t *s_spark_dir[2]; /* which way, over each */
+    lv_obj_t *s_spark_cap;
+    lv_obj_t *s_tl_panel;
+    lv_obj_t *s_tl[PSK_FLOW_TL];
+    lv_obj_t *s_tl_text[PSK_FLOW_TL];
+    lv_obj_t *s_tl_chev[PSK_FLOW_TL];
+    lv_obj_t *s_state;
+    lv_obj_t *s_state_why;
+    lv_obj_t *s_partial;
+    lv_obj_t *s_marks;
+    lv_obj_t *s_first;
+    lv_obj_t *s_first_text;
+    lv_obj_t *s_last;
+    lv_obj_t *s_last_text;
+    lv_obj_t *s_all;
+    lv_obj_t *s_all_text;
+    lv_obj_t *s_limits;
+    lv_obj_t *s_close;
+    struct psk_flow_sheet words; /* what the sheet shows now */
 };
 
 /* What LIVE shows. */
@@ -310,6 +463,8 @@ struct psk_app {
     bool sig_words_wrap;   /* tall: the findings' words on two lines, as one does not fit its cell */
     bool fit_due;          /* LIVE's fits to be made again once it is shown: its shape or the text
                             * size changed, which a quiet capture would not repaint */
+    bool state_due;        /* the same for the state's line, on every view (the wide top row) */
+    bool top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
     lv_obj_t *later;     /* what leaving does to the capture */
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
     lv_obj_t *sig_cell[PPC_SIGNAL_COUNT];
@@ -324,6 +479,10 @@ struct psk_app {
     lv_obj_t *port_row;
     lv_obj_t *port_sev;
     lv_obj_t *port_text;
+    /* FLOWS' line (protocol 12), after PORT's: from the totals alone, a tap
+     * to the FLOWS tab; not on an AIR capture */
+    lv_obj_t *flow_row;
+    lv_obj_t *flow_text;
     /* the session summary (R1.1): on LIVE above its panels once the capture
      * has stopped; its lines from psk_summary() */
     lv_obj_t *summary;
@@ -351,6 +510,8 @@ struct psk_app {
     bool pinned_only;
     uint8_t sigmask;     /* PPC_SIG_* bits: only packets with one of these findings; 0: any */
     uint8_t diagf;       /* enum ppc_diag_code: only packets with this diagnosis; 0: any (M11.1) */
+    uint32_t flowf;      /* one flow's packets, both ways (protocol 12): its id; 0: any */
+    char flowf_words[128]; /* that flow in the filter's words */
     bool marks_due;      /* the rail's finding marks are to be asked for */
     int64_t marks_sent_ms;
     bool follow;         /* the list keeps to the newest packets */
@@ -412,6 +573,8 @@ struct psk_app {
     lv_obj_t *in_end_sub[2];
     struct psk_layerrow layer[PSK_LAYERS];
     struct psk_fieldrow field[PSK_FIELDS];
+    lv_obj_t *in_flow;      /* ITS FLOW (protocol 12): a slab to the packet's flow's sheet */
+    lv_obj_t *in_flow_text;
     lv_obj_t *in_bytes_row;
     lv_obj_t *in_bytes_tri;
     lv_obj_t *in_bytes_sum;
@@ -431,6 +594,9 @@ struct psk_app {
     uint8_t fs_diagv;    /* the diagnosis a diagnosis line chose (M11.1); cleared by the Findings row */
     lv_obj_t *fs_host_row;
     lv_obj_t *fs_port_row;
+    lv_obj_t *fs_flow_row;  /* the list's flow (protocol 12): shown while one is in the draft */
+    lv_obj_t *fs_flow;
+    uint32_t fs_flowv;
     uint8_t fs_classes;
     char fs_hostv[PPC_HOST_TEXT];
     uint16_t fs_portv;
@@ -519,6 +685,9 @@ struct psk_app {
     lv_obj_t *nv_find_lim[PSK_NV_FINDS];  /* its limits and what else it could be */
     int nv_find_tone[PSK_NV_FINDS];
     struct psk_find_entry nv_finds[PSK_NV_FINDS];
+    struct psk_find_entry nv_press; /* the finding under the finger when it went down: what its row opens,
+                                     * though a new warning moves the rows before the finger lifts */
+    lv_obj_t *nv_press_obj;
     unsigned nv_nfinds;
     unsigned nv_total;   /* findings in all, shown or not */
     lv_obj_t *nv_empty;  /* NETWORK without a capture */
@@ -605,6 +774,32 @@ struct psk_app {
     lv_obj_t *pt_rtr_l2[PSK_PT_RTRS];
     lv_obj_t *pt_v6_text;
     lv_obj_t *pt_limits;
+
+    /* FLOWS (protocol 12; docs/apps/packetshark/FLOW.md §5, DS §59.15): the
+     * tab between NETWORK and PACKETS. Its lists - the list's page, the
+     * map's page when the list asks another question, the talkers and, on
+     * SERVICES, the services - are asked for once a second while it or a
+     * flow sheet shows, never otherwise; a flow sheet asks for its flow once
+     * a second while it shows. The page waits on a screen of its own while
+     * it does not show (ui/psk_flowview.c). */
+    bool flow_due;
+    bool flow_asked;
+    int64_t flow_sent_ms;
+    uint8_t fl_seg;           /* enum psk_flow_seg */
+    uint8_t fl_sort;          /* enum psk_flow_sort_chip */
+    uint8_t fl_filt;          /* enum psk_flow_filt_chip */
+    char fl_host[PPC_HOST_TEXT]; /* the list filtered to an address (a map node, a way in); "" any */
+    uint32_t fl_offset;       /* the page's first row */
+    bool fl_map_apart;        /* the map's page is asked for apart: the list asks another question */
+    uint32_t fw_id;           /* the flow sheet's flow; 0: no sheet */
+    struct ppc_evt_flow_row fw_row; /* that flow as its row said, until its detail is here */
+    bool fw_due;
+    bool fw_asked;
+    bool fw_gone;             /* the helper said the flow has left its table */
+    int64_t fw_sent_ms;
+    uint32_t fo_seq;          /* ITS FLOW: the packet whose flow was asked for; 0 none */
+    char fo_note[64];         /* "IN NO FLOW THE TABLE HOLDS" */
+    struct psk_flowui fl;
 
     /* marks and their evidence (N1.0): MARK on LIVE, and LIVE's third face */
     lv_obj_t *mark_strip;
@@ -749,7 +944,22 @@ struct psk_app {
  * "porttile0".."porttile5", "porttag0".."porttag5", "portvalue0"..
  * "portvalue5", "portfinds", "portfind0".."portfind7", "portnbrs",
  * "portnbr0".."portnbr7", "portv6", "portrtr0".."portrtr3", "portlimits",
- * "dtag0".."dtag9" (a sheet line's kind). */
+ * "dtag0".."dtag9" (a sheet line's kind). FLOW: "tab5" (FLOWS), "sum8" and
+ * "sumrow8" (the summary gained a line, PSK_SUM_FLOWS after PORT),
+ * "flowline" and "flowlinetext" (LIVE's), "itsflow" (INSPECT's), "fsflow"
+ * (the filter sheet's flow), "flowpage", "flowempty", "flowhero",
+ * "flowactive", "flowrate", "flowheadline", "flowmap", "flowmapcap",
+ * "flowlegend", "flownode0".."flownode8", "flowsegs", "flowseg0".."flowseg2",
+ * "flowconv", "flowsorts", "flowsort0".."flowsort3", "flowfilts",
+ * "flowfilt0".."flowfilt4", "flowonly", "flownone", "flowrow0".."flowrow23",
+ * "flowtitle0".., "flowfig0".., "flowpager", "flowprev", "flownext",
+ * "flowpagetext", "flowtalk", "flowtalknone", "flowtalk0".."flowtalk15",
+ * "flowsvc", "flowsvcnone", "flowsvc0".."flowsvc15", "flowlimits", and the
+ * flow sheet's "flowsheet", "flowsheettitle", "flowsheetsub",
+ * "flowsheetwait", "flowend0", "flowend1", "flowsheetsvc", "flowsheetname",
+ * "flowdir0", "flowdir1", "flowspark", "flowtimeline", "flowtl0".."flowtl3",
+ * "flowstate", "flowpartial", "flowmarks", "flowfirst", "flowlast",
+ * "flowall", "flowsheetlimits", "flowclose". */
 lv_obj_t *psk_app_part(void *priv, const char *name);
 void psk_app_cost(void *priv, int64_t *worst_poll_us, int64_t *worst_frame_us, int reset);
 
@@ -775,6 +985,10 @@ void psk_show_signal(struct psk_app *a, unsigned index);
 /* The same with a diagnosis to show (enum ppc_diag_code, 0: any; M11.1). */
 void psk_set_view_diag(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
                        unsigned signals, unsigned diag);
+/* The same with one flow's packets, both ways (protocol 12; flow 0: any)
+ * and that flow in words for the list's head. */
+void psk_set_view_flow(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
+                       unsigned signals, unsigned diag, uint32_t flow, const char *flow_words);
 /* A diagnosis line's way: its packets in PACKETS, or its packet in INSPECT. */
 void psk_diag_go(struct psk_app *a, const struct psk_diag_line *l);
 /* R4: remember where a way to packets is taken from (psk_origin); Back
@@ -790,14 +1004,38 @@ void psk_device_open(struct psk_app *a, const char *mac);
 void psk_tab_tapped(struct psk_app *a, enum psk_tab t);
 /* PORT (protocol 11): whether the tab is offered - not for AIR, the capture
  * on the screen's or, on setup, the chosen adapter's; the tabs as the
- * screen has them (n of them, at most PSK_TAB_COUNT), which the keys 1 to 4
- * and Tab follow. */
+ * screen has them (n of them, at most PSK_TAB_COUNT), which the keys 1 to 5
+ * and Tab follow (FLOW: LIVE, PORT, NETWORK, FLOWS, PACKETS). */
 bool psk_port_offered(const struct psk_app *a);
 unsigned psk_screen_tabs(const struct psk_app *a, enum psk_tab *out);
 /* A PORT sheet (a tile, an event, a neighbour or a router), and a packet
  * opened from PORT's headline: Back returns to PORT as it was (R4). */
 void psk_port_open(struct psk_app *a, const struct psk_port_ref *r);
 void psk_port_packet(struct psk_app *a, uint32_t seq);
+/* FLOW (protocol 12): whether FLOWS is offered (not for AIR, as PORT). */
+bool psk_flows_offered(const struct psk_app *a);
+/* FLOWS filtered to an address, from a sheet's line (a device's, a
+ * router's): Back from FLOWS returns to that sheet (R4). */
+void psk_flows_for(struct psk_app *a, const char *host);
+/* FLOWS' list questions: a segment, a sort, a filter, an address (a map
+ * node; "" any), a page. Each asks again at once. */
+void psk_flows_seg(struct psk_app *a, unsigned seg);
+void psk_flows_sort(struct psk_app *a, unsigned sort);
+void psk_flows_filt(struct psk_app *a, unsigned filt);
+void psk_flows_host(struct psk_app *a, const char *host);
+void psk_flows_page(struct psk_app *a, int step);
+/* A flow's sheet, by its id; the row it was tapped in says what it can
+ * until the detail is here (NULL: nothing yet). */
+void psk_flow_open(struct psk_app *a, uint32_t id, const struct ppc_evt_flow_row *row);
+void psk_flow_close(struct psk_app *a);
+/* The sheet's evidence: its first or last packet in INSPECT, a timeline's
+ * or the naming DNS answer's packet; every packet of it in PACKETS (the
+ * view's flow criterion). Back returns to the sheet (R4). */
+void psk_flow_packet(struct psk_app *a, uint32_t seq);
+void psk_flow_packets(struct psk_app *a);
+/* INSPECT's ITS FLOW: the flow of the packet shown (flowof), whose sheet
+ * opens when the helper answers. */
+void psk_its_flow(struct psk_app *a);
 /* INSPECT is on screen: its tab, or beside the list in the wide shape. */
 bool psk_inspect_visible(const struct psk_app *a);
 /* The saved captures (M8). */
@@ -888,6 +1126,30 @@ void psk_port_place(struct psk_app *a);
 void psk_port_destroy(struct psk_app *a);
 void psk_port_paint(struct psk_app *a);
 bool psk_port_shown(const struct psk_app *a);
+/* ui/psk_flowview.c: the FLOWS tab (protocol 12, DS §59.15), built off the
+ * active screen and placed as PORT is; and the flow sheet. */
+void psk_flows_build(struct psk_app *a, lv_obj_t *page);
+void psk_flows_shape(struct psk_app *a);
+void psk_flows_place(struct psk_app *a);
+void psk_flows_destroy(struct psk_app *a);
+void psk_flows_paint(struct psk_app *a);
+bool psk_flows_shown(const struct psk_app *a);
+void psk_fw_build(struct psk_app *a);
+void psk_fw_paint(struct psk_app *a);
+void psk_fw_show(struct psk_app *a, bool on);
+bool psk_fw_shown(const struct psk_app *a);
+/* Where the sheet lies: over FLOWS' right column in the wide shape, over
+ * the page otherwise. */
+void psk_fw_place(struct psk_app *a);
+/* ui/psk_flowmap.c: the map (a custom-draw object, its nodes the view's
+ * own targets laid over it) and a direction's last minute. */
+lv_obj_t *psk_flowmap_create(lv_obj_t *parent);
+/* The map to draw; returns whether it differs from the one drawn. */
+bool psk_flowmap_set(lv_obj_t *map, const struct psk_flow_map *mp, int selected);
+/* Where node i's circle is, in the map's own coordinates, and its radius. */
+void psk_flowmap_node_at(lv_obj_t *map, unsigned i, int32_t *x, int32_t *y, int32_t *r);
+lv_obj_t *psk_spark_create(lv_obj_t *parent);
+void psk_spark_set(lv_obj_t *spark, const struct ppc_evt_flow_series *x, uint32_t max, unsigned cls);
 /* ui/psk_evidence.c: a mark's evidence (N1.0), LIVE's third face. */
 void psk_evp_build(struct psk_app *a, lv_obj_t *page);
 void psk_evp_shape(struct psk_app *a);

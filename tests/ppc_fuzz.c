@@ -14,7 +14,8 @@
  *
  * Each input is checked, not only survived: the payload offset and the
  * stored length never exceed the bytes, and every text is terminated,
- * printable and free of tabs and newlines.
+ * printable and free of tabs and newlines. FLOW's engine takes every
+ * input too, its sums and bounds checked as its tables fill and let go.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -24,6 +25,7 @@
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_dissect.h"
+#include "pocketpcap/ppc_flow.h"
 #include "pocketpcap/ppc_format.h"
 #include "pocketpcap/ppc_l2ctl.h"
 #include "pocketpcap/ppc_nd6.h"
@@ -220,6 +222,117 @@ static void port_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
     }
 }
 
+/* FLOW (docs/apps/packetshark/FLOW.md): the engine on every frame,
+ * whatever the decoder made of it, its tables kept across inputs so flows,
+ * talkers and names are found, made and let go. After each frame its own
+ * flow is in the table; every few frames a tick, the lists in every order
+ * and the totals are checked: counts inside the tables, the services'
+ * sums equal to the totals, shares at most 1000 permille, orders kept,
+ * text printable. */
+static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r, uint32_t pay)
+{
+    static const uint8_t self[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0a };
+    static struct ppc_flow *fl;
+    static uint32_t fseq;
+    struct ppc_record x = *r;
+
+    if (!fl) {
+        if (!(fl = ppc_flow_new())) {
+            abort();
+        }
+        ppc_flow_set_self(fl, self);
+    }
+    x.seq = ++fseq;
+    ppc_flow_frame(fl, &x, data, n, pay, fseq);
+    if (!(x.flags & PPC_F_AIR) && (x.l3 == PPC_L3_IPV4 || x.l3 == PPC_L3_IPV6) &&
+        (memcmp(x.src, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", x.l3 == PPC_L3_IPV6 ? 16 : 4) != 0 ||
+         memcmp(x.dst, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", x.l3 == PPC_L3_IPV6 ? 16 : 4) != 0)) {
+        struct ppc_filter f;
+
+        memset(&f, 0, sizeof(f));
+        if (ppc_flow_filter(fl, ppc_flow_of(fl, &x), &f) != 0 || !ppc_filter_match(&f, &x)) {
+            fuzz_fail("a frame's own flow is not in the table, or its filter does not keep it");
+        }
+    }
+    if ((fseq & 127u) == 0) {
+        static struct ppc_evt_flow_row rows[PPC_FLOW_WIRE_ROWS];
+        static struct ppc_evt_flow_talker tk[PPC_FLOW_WIRE_TALKERS];
+        static struct ppc_evt_flow_svc sv[PPC_SVC_COUNT];
+        struct ppc_evt_flow_detail d;
+        struct ppc_evt_flow_series ab;
+        struct ppc_evt_flow_series ba;
+        struct ppc_flow_totals t;
+        struct ppc_flow_query q;
+        uint64_t sb = 0;
+        uint64_t sp = 0;
+        uint32_t permille = 0;
+        uint32_t total = 0;
+        uint32_t m;
+        uint32_t i;
+        unsigned s;
+
+        ppc_flow_tick(fl, x.rel_ns + ((fseq & 1023u) == 0 ? 200ull * 1000000000ull : 0));
+        ppc_flow_totals(fl, &t);
+        if (t.active + t.ended > PPC_FLOW_MAX || t.active + t.ended > t.flows || t.hosts > PPC_FLOW_HOSTS ||
+            t.names > PPC_FLOW_NAMES || t.services > PPC_SVC_COUNT || t.tcp + t.udp + t.icmp + t.other != t.flows ||
+            t.others > t.flows || t.own > t.flows || t.group > t.flows || t.replaced > t.flows ||
+            t.fragments > t.packets || t.rate_bps > t.peak_bps) {
+            fuzz_fail("FLOW's totals out of range");
+        }
+        m = ppc_flow_services(fl, sv, PPC_SVC_COUNT, &total);
+        for (i = 0; i < m; i++) {
+            if (sv[i].service >= PPC_SVC_COUNT || sv[i].flows == 0 || (i && sv[i].bytes > sv[i - 1].bytes)) {
+                fuzz_fail("a service row out of range or order");
+            }
+            sb += sv[i].bytes;
+            sp += sv[i].packets;
+            permille += sv[i].permille;
+        }
+        if (m != total || total != t.services || sb != t.bytes || sp != t.packets || permille > 1000u) {
+            fuzz_fail("the services do not add up to the flows");
+        }
+        memset(&q, 0, sizeof(q));
+        for (s = 0; s <= PPC_FS_COUNT; s++) {
+            q.sort = (uint8_t)s;
+            q.l4 = (uint8_t)(s == 1 ? 6 : s == 2 ? 17 : s == 3 ? 1 : s == 4 ? 255 : 0);
+            q.scope = (uint8_t)(s % PPC_FSC_COUNT);
+            q.state = (uint8_t)(s % PPC_FST_COUNT);
+            /* first pages, and deep ones from either end */
+            q.offset = (s & 1u) ? (fseq >> 7) % 8u : ((fseq * 2654435761u) >> 20) % (total + 8u);
+            m = ppc_flow_list(fl, &q, rows, PPC_FLOW_WIRE_ROWS, &total);
+            if (m > PPC_FLOW_WIRE_ROWS || m > total || total > PPC_FLOW_MAX ||
+                m != (q.offset < total ? (total - q.offset < PPC_FLOW_WIRE_ROWS ? total - q.offset : PPC_FLOW_WIRE_ROWS)
+                                       : 0)) {
+                fuzz_fail("a flow list out of range");
+            }
+            for (i = 0; i < m; i++) {
+                if (!text_ok(rows[i].a, sizeof(rows[i].a)) || !text_ok(rows[i].b, sizeof(rows[i].b)) ||
+                    !text_ok(rows[i].name, sizeof(rows[i].name)) || rows[i].service >= PPC_SVC_COUNT ||
+                    rows[i].tcp >= PPC_FT_COUNT || rows[i].first_us > rows[i].last_us ||
+                    (s == PPC_FS_BYTES && i && rows[i].bytes_ab + rows[i].bytes_ba > rows[i - 1].bytes_ab + rows[i - 1].bytes_ba) ||
+                    ppc_flow_get(fl, rows[i].id, &d, &ab, &ba) != 0 || d.row.id != rows[i].id ||
+                    ab.n > PPC_FLOW_SERIES_N || ba.n != ab.n || d.init_reason > 3 ||
+                    ((rows[i].flags & PPC_FF_TRACKED) != 0) != (ab.n > 0)) {
+                    fuzz_fail("a flow row out of range or order");
+                }
+            }
+        }
+        m = ppc_flow_talkers(fl, fseq % 5u, tk, PPC_FLOW_WIRE_TALKERS, &total);
+        if (m > PPC_FLOW_WIRE_TALKERS || total != t.hosts) {
+            fuzz_fail("the talkers out of range");
+        }
+        for (i = 0; i < m; i++) {
+            if (!text_ok(tk[i].ip, sizeof(tk[i].ip)) || !text_ok(tk[i].name, sizeof(tk[i].name)) ||
+                tk[i].bytes_out + tk[i].bytes_in > 2u * t.bytes || tk[i].peers > 255u) {
+                fuzz_fail("a talker row out of range");
+            }
+        }
+        if ((fseq & 4095u) == 0) {
+            ppc_flow_blind(fl);
+        }
+    }
+}
+
 static int one(const uint8_t *data, size_t size)
 {
     struct ppc_frame f;
@@ -316,6 +429,7 @@ static int one(const uint8_t *data, size_t size)
         }
     }
     port_one(data, f.cap_len, &r, pay, keep, (size & 2u) != 0);
+    flow_one(data, f.cap_len, &r, pay);
     ppc_format_row(&r, data, keep, &t);
     ds_kept = keep;
     ppc_dissect(&r, data, keep, ds_item, NULL);

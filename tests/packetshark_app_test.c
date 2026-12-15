@@ -36,7 +36,12 @@
  *   - a turn of the display while packets are in memory: held off, the
  *     TURN sheet, KEEP CAPTURE, TURN NOW, DISCARD and leaving letting it go
  *     (turn_journey(), alone with PACKETSHARK_ONLY=turn); a helper of
- *     another protocol refused and said with both numbers (faults()).
+ *     another protocol refused and said with both numbers (faults());
+ *   - FLOWS (protocol 12): five tabs and their keys, the map, the
+ *     segments, the sorts and filters, paging, a flow's sheet and its
+ *     evidence, ITS FLOW, a device's and a router's flows, the summary's
+ *     line, both shapes, three text sizes, every theme (flows_part(), alone
+ *     with PACKETSHARK_ONLY=flows; its cost with flows_cost()).
  * PACKETSHARK_SHOTS=<dir> keeps a picture of each state (mockups 04, 05, 07).
  *
  * Needs: PACKETSHARK_HELPER, the path of tools/capture/pos-capture.
@@ -64,6 +69,7 @@
  * children draw (as tests/pocketui_layout_test.c reaches lv_obj_private.h). */
 #include "src/core/lv_obj_draw_private.h"
 
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <malloc.h>
@@ -79,6 +85,10 @@
 
 #define PANEL_W 568
 #define PANEL_H 1232
+/* The session record SAVE writes beside a capture: schema 4 with FLOW's
+ * flows object (docs/apps/packetshark/FLOW.md §4), read back by R5. */
+#define RECORD_SCHEMA 4
+#define RECORD_SCHEMA_TEXT "4"
 #define PANEL_CORNER 30
 #define STATUS_H                                                                                  \
     chrome_height(chrome_resolve(app_packetshark.chrome,                                          \
@@ -2146,6 +2156,41 @@ static bool box_ok(const char *part, int32_t x, int32_t y, int32_t w, int32_t h)
     return true;
 }
 
+/* The tall tab row (DS §59.1, §59.15): the tabs as the screen has them from
+ * x 20 to 548, 8 px apart, 56 px high, at y; four or fewer in equal shares
+ * (AIR's three, as ever), five sharing the row by their words' lengths, so
+ * NETWORK and PACKETS stay whole at Large; each at least a finger wide. */
+static bool tabs_row_ok(int32_t y)
+{
+    struct psk_app *a = app_priv;
+    enum psk_tab order[PSK_TAB_COUNT];
+    unsigned n = psk_screen_tabs(a, order);
+    unsigned sum = 0;
+    unsigned i;
+    int32_t x = 20;
+    bool ok = true;
+
+    for (i = 0; i < n; i++) {
+        sum += n >= 5 ? (unsigned)strlen(lv_label_get_text(a->tab_label[order[i]])) : 1u;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned g = n >= 5 ? (unsigned)strlen(lv_label_get_text(a->tab_label[order[i]])) : 1u;
+        int32_t want = (int32_t)((528 - (int32_t)(n - 1u) * 8) * (int32_t)g / (int32_t)sum);
+        lv_area_t t;
+
+        lv_obj_update_layout(a->tab[order[i]]);
+        lv_obj_get_coords(a->tab[order[i]], &t);
+        if (abs((int)(t.x1 - x)) > 3 || abs((int)(lv_area_get_width(&t) - want)) > 3 || t.y1 != y ||
+            lv_area_get_height(&t) != PSK_TAB_H || lv_area_get_width(&t) < POCKETUI_TOUCH_MIN) {
+            printf("     tab %s: %d,%d %dx%d, expected x %d width %d\n", lv_label_get_text(a->tab_label[order[i]]),
+                   (int)t.x1, (int)t.y1, (int)lv_area_get_width(&t), (int)lv_area_get_height(&t), (int)x, (int)want);
+            ok = false;
+        }
+        x = t.x2 + 1 + 8;
+    }
+    return ok && abs((int)(x - 8 - 548)) <= 3;
+}
+
 #if LV_USE_SNAPSHOT
 /* How many pixels of the graph are exactly this colour, in rows y0..y1 of it
  * (y1 < 0: to the bottom). */
@@ -2279,17 +2324,17 @@ static void m4_live(bool portrait)
     pump(3200);
     if (portrait) {
         /* PORT (protocol 11) made the tab row four equal tabs in mockup 01's
-         * row (LIVE, PORT, NETWORK, PACKETS: 126 px each, 8 px apart, from
-         * x 20 to 548); everything else keeps the mockup's boxes. */
+         * row; FLOW (DS §59.15) five, sharing it by their words (LIVE, PORT,
+         * NETWORK, FLOWS, PACKETS, 8 px apart, from x 20 to 548);
+         * everything else keeps the mockup's boxes. */
         bool ok = box_ok("status", 20, 166, 528, 36) & box_ok("traffic", 20, 228, 528, 374) &
                   box_ok("graph", 40, 320, 418, 209) & box_ok("protocols", 20, 624, 528, 240) &
                   box_ok("proto0", 40, 642, 236, 52) & box_ok("proto1", 292, 642, 236, 52) &
                   box_ok("proto6", 40, 798, 236, 52) & box_ok("proto7", 292, 798, 236, 52) &
-                  box_ok("session", 20, 886, 528, 84) & box_ok("tab0", 20, 96, 126, 56) &
-                  box_ok("tab4", 154, 96, 126, 56) & box_ok("tab3", 288, 96, 126, 56) & box_ok("tab1", 422, 96, 126, 56) &
-                  box_ok("bar0", 20, 1138, 170, 64) & box_ok("bar2", 377, 1138, 171, 64);
+                  box_ok("session", 20, 886, 528, 84) & tabs_row_ok(96) & box_ok("bar0", 20, 1138, 170, 64) &
+                  box_ok("bar2", 377, 1138, 171, 64);
 
-        CHECK("LIVE matches the boxes of mockup 01 within 2 px (signals excepted; four tabs in its tab row, PORT)", ok);
+        CHECK("LIVE matches the boxes of mockup 01 within 2 px (signals excepted; five tabs in its tab row, FLOW)", ok);
     }
 #if LV_USE_SNAPSHOT
     {
@@ -3440,8 +3485,8 @@ static void m7_m9(bool portrait)
     psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
     pump(600);
 
-    /* Keys (M9), in the tabs' order on the screen (R4, PORT: LIVE, PORT,
-     * NETWORK, PACKETS). */
+    /* Keys (M9), in the tabs' order on the screen (R4, PORT, FLOW: LIVE,
+     * PORT, NETWORK, FLOWS, PACKETS). */
     psk_key(a, '1');
     CHECK("key 1: LIVE", a->cur == PSK_TAB_LIVE);
     psk_key(a, '2');
@@ -3450,14 +3495,19 @@ static void m7_m9(bool portrait)
     psk_key(a, LV_KEY_NEXT);
     CHECK("Tab from PORT: NETWORK (PORT)", a->cur == PSK_TAB_NETWORK && psk_net_shown(a));
     psk_key(a, LV_KEY_NEXT);
-    CHECK("Tab from NETWORK: PACKETS (R4)", a->cur == PSK_TAB_PACKETS);
+    CHECK("Tab from NETWORK: FLOWS (FLOW)", a->cur == PSK_TAB_FLOWS && psk_flows_shown(a));
+    psk_key(a, LV_KEY_NEXT);
+    CHECK("Tab from FLOWS: PACKETS (R4, FLOW)", a->cur == PSK_TAB_PACKETS);
     psk_key(a, '3');
     pump(200);
     CHECK("key 3: NETWORK (PORT)", a->cur == PSK_TAB_NETWORK && psk_net_shown(a));
-    psk_key(a, '1');
     psk_key(a, '4');
+    pump(200);
+    CHECK("key 4: FLOWS (FLOW)", a->cur == PSK_TAB_FLOWS && psk_flows_shown(a));
+    psk_key(a, '1');
+    psk_key(a, '5');
     pump(600);
-    CHECK("key 4: PACKETS (PORT)", a->cur == PSK_TAB_PACKETS);
+    CHECK("key 5: PACKETS (FLOW)", a->cur == PSK_TAB_PACKETS);
     a->insp_seq = 0;
     a->model->have_pkt = false;
     psk_key(a, LV_KEY_DOWN);
@@ -3819,7 +3869,7 @@ static void back_reach_capture(const char *panel)
     fy = s.y2 + PSK_TOP_REACH;
 
     at[0] = content_top(a->page[PSK_TAB_LIVE]);
-    psk_key(a, '4'); /* PACKETS (R4, PORT: the tabs' order) */
+    psk_key(a, '5'); /* PACKETS (R4, PORT, FLOW: the tabs' order) */
     pump(100);
     lv_obj_update_layout(a->frame);
     at[1] = a->cur == PSK_TAB_PACKETS ? content_top(a->page[PSK_TAB_PACKETS]) : -1;
@@ -3876,7 +3926,7 @@ static void back_reach_capture(const char *panel)
             pump(100);
             snprintf(what, sizeof(what), "%s, LIVE capturing, %s", panel, size);
             cut[0] += a->cur == PSK_TAB_LIVE && !psk_evp_shown(a) && !psk_net_shown(a) ? cut_on_screen(a, what) : 1;
-            psk_key(a, '4'); /* PACKETS (R4, PORT) */
+            psk_key(a, '5'); /* PACKETS (R4, PORT, FLOW) */
             pump(100);
             snprintf(what, sizeof(what), "%s, PACKETS and INSPECT, %s", panel, size);
             cut[1] += a->cur == PSK_TAB_PACKETS ? cut_on_screen(a, what) : 1;
@@ -4015,7 +4065,21 @@ static void open_finding(const char *title, const struct ppc_evt_net_event *seen
 
     if (r) {
         tap_obj(r);
-        return;
+        if (psk_dsheet_shown(app()) && !containing_in(app()->dsheet, title)) {
+            /* A new warning moved the rows after the row was found and
+             * before the finger went down (what is pressed is what opens):
+             * as a person would, back and press it where it is now. */
+            printf("     the rows moved before the finger went down on '%s': pressed again\n", title);
+            app_packetshark.back(app_priv);
+            pump(60);
+            r = finding_row(title);
+            if (r) {
+                tap_obj(r);
+                return;
+            }
+        } else {
+            return;
+        }
     }
     if (seen && seen->kind) {
         /* the very finding opened before, as its row would open it */
@@ -5428,11 +5492,16 @@ static void n1(bool portrait)
               !part_shown("mark") && part_shown("marks") && containing_in(part("marks"), "3") &&
                   target_ok(part("marks"), 56, "the count of marks") && shown("SAVE") && shown("NEW CAPTURE") &&
                   shown("DISCARD"));
-        fits = containing_in(part("top"), "SYNTH0 · BY YOU · ") != NULL && !containing_in(part("top"), "...");
+        /* Where and why whole; how long too where the row has room for it
+         * (FLOW's fifth tab took 76 px of the row: §59.14's rule shortens
+         * the line from its end, DS §59.15). */
+        fits = containing_in(part("top"), "SYNTH0 · BY YOU") != NULL && !containing_in(part("top"), "...");
         if (!fits) {
             dump_in(part("top"));
         }
-        CHECK("and the state's line has its room back: where, why and how long, not cut", fits);
+        printf("     the state's line after STOP: '%s'\n", lv_label_get_text(a->status_text));
+        CHECK("and the state's line has its room back: where and why (how long where the row has room), not cut",
+              fits);
         CHECK("M marks nothing there", !psk_key(a, 'm') && (pump(300), m->nmarks == held) && !a->mark_wait);
         shot("n1-stopped");
         psk_evp_show(a, false);
@@ -5579,6 +5648,10 @@ static void n1(bool portrait)
     CHECK("and no helper is left", no_child());
 }
 
+/* FLOWS' answers for a helper without the flow engine (below). */
+static void fpump(int ms);
+static void flows_serve_start(bool helper_answers, bool paints);
+
 /* The poll's cost at 8,000 pps on LIVE and on PACKETS, as figures: no
  * check, so a branch can be measured beside master on the same host
  * (PACKETSHARK_ONLY=cost). */
@@ -5610,6 +5683,17 @@ static void cost_once(void)
     pump(3000);
     psk_app_cost(app_priv, &poll_us, &frame_us, 0);
     printf("cost: PORT at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
+    /* FLOWS (protocol 12): the tab with the engine's flows (or, from a
+     * helper without the engine, a page of 24 put into the model and painted
+     * by the poll), asking for its lists once a second. */
+    flows_serve_start(((struct psk_app *)app_priv)->model->have_flow, false);
+    psk_select_tab(app_priv, PSK_TAB_FLOWS);
+    fpump(1500);
+    psk_app_cost(app_priv, NULL, NULL, 1);
+    fpump(3000);
+    psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+    printf("cost: FLOWS at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
+    flows_serve_start(true, true);
     app_stop();
 }
 
@@ -5764,15 +5848,18 @@ static void r4(bool portrait)
     }
     psk_select_tab(a, PSK_TAB_LIVE);
     pump(400);
-    /* The summary's rows by their line (PORT put its line after SEEN, so
-     * FINDINGS, MARKS, LIMITS and RECORD each moved one down). */
+    /* The summary's rows by their line (PORT put its line after SEEN, and
+     * FLOW its own after PORT's, so FINDINGS, MARKS, LIMITS and RECORD each
+     * moved down). */
     ok = summary_on() && clickable_part(sum_row_name(PSK_SUM_SEEN)) && clickable_part(sum_row_name(PSK_SUM_PORT)) &&
+         /* FLOWS leads once the helper has counted flows (a helper without the engine sends none) */
+         clickable_part(sum_row_name(PSK_SUM_FLOWS)) == (m->have_flow && m->ft.flows > 0) &&
          clickable_part(sum_row_name(PSK_SUM_FINDINGS)) && clickable_part(sum_row_name(PSK_SUM_MARKS)) &&
          !clickable_part(sum_row_name(PSK_SUM_RECORD)) && !clickable_part(sum_row_name(PSK_SUM_DURATION)) &&
          !clickable_part(sum_row_name(PSK_SUM_COVERAGE)) &&
          !lv_obj_has_flag(a->sum_chev[PSK_SUM_FINDINGS], LV_OBJ_FLAG_HIDDEN) &&
          lv_obj_has_flag(a->sum_chev[PSK_SUM_RECORD], LV_OBJ_FLAG_HIDDEN);
-    CHECK("R4: after STOP, SEEN, PORT, FINDINGS and MARKS lead on, with a chevron; RECORD only once written", ok);
+    CHECK("R4: after STOP, SEEN, PORT, FLOWS, FINDINGS and MARKS lead on, with a chevron; RECORD only once written", ok);
     CHECK("R4: a line that leads on is at least 40 px high, inside the body",
           target_ok(part(sum_row_name(PSK_SUM_FINDINGS)), 40, "a summary line"));
     shot("r4-summary");
@@ -5911,13 +5998,13 @@ static void r5(bool portrait)
     tap_obj(k >= 0 ? a->ss_open[k] : NULL);
     ok = wait_reopened(6000);
     CHECK("R5: OPEN reopens it: a stopped capture of the file's packets, its record read and its own",
-          ok && m->ro.rec == 1 && m->ro.version == 3 && strcmp(m->ro.name, pcap) == 0 && m->c.seen == packets &&
+          ok && m->ro.rec == 1 && m->ro.version == RECORD_SCHEMA && strcmp(m->ro.name, pcap) == 0 && m->c.seen == packets &&
               !psk_ssheet_shown(a));
     pump(400);
     CHECK("R5: the header says a saved capture is reopened", hint_is("REOPENED · SAVED CAPTURE"));
     CHECK("R5: the banner names the file and says HEADERS ONLY",
           containing_in(app_body, "REOPENED · HEADERS ONLY · ") != NULL);
-    ok = summary_on() && summary_says(PSK_SUM_RECORD, "RECORD READ (SCHEMA 3)") &&
+    ok = summary_on() && summary_says(PSK_SUM_RECORD, "RECORD READ (SCHEMA " RECORD_SCHEMA_TEXT ")") &&
          summary_says(PSK_SUM_LIMITS, "REOPENED FROM A FILE") && summary_says(PSK_SUM_COVERAGE, "PACKETS IN THE FILE") &&
          summary_says(PSK_SUM_DURATION, "STOPPED BY YOU");
     CHECK("R5: the summary takes how it was made and seen from the record", ok);
@@ -6416,17 +6503,19 @@ static void port_part(bool portrait)
     lv_obj_get_coords(part("tab4"), &t1);
     lv_obj_get_coords(part("tab3"), &t2);
     lv_obj_get_coords(part("tab1"), &t3);
-    CHECK("PORT: four tabs as the screen has them: LIVE, PORT, NETWORK, PACKETS",
+    CHECK("PORT: the tabs as the screen has them: LIVE, PORT, NETWORK, (FLOWS,) PACKETS",
           part_shown("tab4") && t0.x2 < t1.x1 && t1.x2 < t2.x1 && t2.x2 < t3.x1 && t0.y1 == t1.y1 &&
-              psk_screen_tabs(a, order) == 4 && order[1] == PSK_TAB_PORT && containing_in(part("tab4"), "PORT"));
+              psk_screen_tabs(a, order) == 5 && order[1] == PSK_TAB_PORT && order[3] == PSK_TAB_FLOWS &&
+              containing_in(part("tab4"), "PORT"));
     CHECK("PORT: its tab is a 56 px navigation row inside the body",
           target_ok(part("tab4"), PSK_TAB_H, "the PORT tab") && lv_area_get_height(&t1) == PSK_TAB_H);
     ok = psk_key(a, '2') && a->cur == PSK_TAB_PORT && tab_lit(PSK_TAB_PORT);
-    ok = ok && psk_key(a, '3') && a->cur == PSK_TAB_NETWORK && psk_key(a, '4') && a->cur == PSK_TAB_PACKETS;
+    ok = ok && psk_key(a, '3') && a->cur == PSK_TAB_NETWORK && psk_key(a, '5') && a->cur == PSK_TAB_PACKETS;
     ok = ok && psk_key(a, '1') && a->cur == PSK_TAB_LIVE && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_PORT;
     ok = ok && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_NETWORK && psk_key(a, LV_KEY_NEXT) &&
-         a->cur == PSK_TAB_PACKETS && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_LIVE;
-    CHECK("PORT: keys 1 to 4 and Tab follow the screen's order", ok);
+         a->cur == PSK_TAB_FLOWS && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_PACKETS && psk_key(a, LV_KEY_NEXT) &&
+         a->cur == PSK_TAB_LIVE;
+    CHECK("PORT: keys 1 to 5 and Tab follow the screen's order", ok);
     psk_key(a, '2');
     pump(100);
     CHECK("PORT before a capture: it says where its contents come from, and asks the helper nothing",
@@ -6686,7 +6775,7 @@ static void port_part(bool portrait)
     wait_for("CAPTURING", 3500);
     pump(1500);
     CHECK("AIR: no PORT tab and no PORT line on LIVE", a->model->air && !part_shown("tab4") && !part_shown("portline") &&
-                                                          !psk_key(a, '4'));
+                                                          !part_shown("tab5") && !psk_key(a, '4'));
     psk_do(a, PSK_ACT_STOP);
     wait_state(PPC_STATE_STOPPED, 2500);
     psk_select_tab(a, PSK_TAB_LIVE);
@@ -6728,6 +6817,1523 @@ static void port_cost(void)
     psk_app_cost(app_priv, &poll_us, &frame_us, 0);
     printf("     PORT at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
     CHECK("PORT showing at 8,000 pps: the poll's work stays under 4 ms", poll_us > 0 && poll_us < 4000);
+    app_stop();
+    CHECK("and no helper is left", no_child());
+}
+
+/* ---- FLOWS (protocol 12; docs/apps/packetshark/FLOW.md §5, DS §59.15) ----------------------------- *
+ *
+ * Five tabs and their keys (AIR's three as before); LIVE's FLOWS line,
+ * asking for no list; the tab asking once a second while it shows, never
+ * otherwise; the map and a node's tap; the segments; the sorts and filters
+ * against the engine's own answers; paging; a flow's sheet; its evidence to
+ * INSPECT and to PACKETS (the view's flow criterion) and Back; INSPECT's
+ * ITS FLOW; a device's flows from NETWORK and a router's from PORT, and
+ * Back; the summary's line; both shapes, three text sizes, every theme,
+ * nothing clipped, every target a finger's. The helper runs the real flow
+ * engine on the synthetic source. Alone with PACKETSHARK_ONLY=flows
+ * (PACKETSHARK_SHAPE=portrait or landscape). */
+
+/* A helper whose capture has no flow engine yet (protocol 12's lines without
+ * the helper's FLOW) answers no FLOW question: its answers are put into the
+ * model as the helper words them, from a table of conversations between the
+ * synthetic source's documentation addresses, honouring the question the app
+ * asked (sort, protocol, scope, state, address, page). Whether the helper
+ * answers by itself is decided once a capture runs (helper_flow). */
+static bool helper_flow;
+static bool serve_paints = true; /* the cost's measure leaves the painting to the poll */
+static uint32_t served_flows;
+static uint32_t served_fmap;
+static uint32_t served_talk;
+static uint32_t served_svc;
+static uint32_t served_flow;
+static uint32_t served_flowof;
+static char fake_of_a[PPC_ADDR_TEXT];
+static char fake_of_b[PPC_ADDR_TEXT];
+static uint8_t fake_of_l4;
+
+#define FAKE_FLOWS 40
+#define FAKE_OF_ID 900u
+
+static void fake_row(unsigned i, struct ppc_evt_flow_row *r)
+{
+    static const uint8_t svc[] = { PPC_SVC_HTTPS, PPC_SVC_DNS, PPC_SVC_QUIC, PPC_SVC_SSH, PPC_SVC_NTP, PPC_SVC_HTTP };
+    const struct psk_model *m = app()->model;
+    uint64_t now = m->c.elapsed_ms * 1000u + 1000000u;
+
+    memset(r, 0, sizeof(*r));
+    r->id = i + 1u;
+    r->service = svc[i % 6u];
+    r->l4 = r->service == PPC_SVC_DNS || r->service == PPC_SVC_QUIC || r->service == PPC_SVC_NTP ? 17 : 6;
+    snprintf(r->a, sizeof(r->a), "192.0.2.10");
+    snprintf(r->b, sizeof(r->b), "%s.%u", i % 3u ? "198.51.100" : "203.0.113", i % 9u + 1u);
+    r->a_port = (uint16_t)(50000u + i);
+    r->b_port = r->service == PPC_SVC_HTTPS || r->service == PPC_SVC_QUIC ? 443
+                : r->service == PPC_SVC_DNS                              ? 53
+                : r->service == PPC_SVC_SSH                              ? 22
+                : r->service == PPC_SVC_NTP                              ? 123
+                                                                         : 80;
+    r->flags = PPC_FF_OWN | (r->l4 == 6 ? PPC_FF_INIT_SEEN : 0);
+    r->tcp = r->l4 == 6 ? PPC_FT_OPEN : PPC_FT_NONE;
+    if (i >= 34) {
+        /* others' broadcast and multicast */
+        snprintf(r->a, sizeof(r->a), "192.0.2.%u", 30u + i % 3u);
+        snprintf(r->b, sizeof(r->b), "%s", i % 2u ? "224.0.0.251" : "255.255.255.255");
+        r->service = i % 2u ? PPC_SVC_MDNS : PPC_SVC_DHCP;
+        r->l4 = 17;
+        r->tcp = PPC_FT_NONE;
+        r->a_port = i % 2u ? 5353 : 68;
+        r->b_port = i % 2u ? 5353 : 67;
+        r->flags = PPC_FF_GROUP;
+    }
+    if (i % 5u == 4u) {
+        r->flags |= PPC_FF_ENDED;
+        r->tcp = r->l4 == 6 ? PPC_FT_CLOSED : PPC_FT_NONE;
+    }
+    if (i < 4) {
+        r->flags |= PPC_FF_TRACKED;
+    }
+    if (i == 2) {
+        r->flags |= PPC_FF_PARTIAL;
+    }
+    if (i % 7u == 1u) {
+        r->flags |= PPC_FF_NAMED;
+        snprintf(r->name, sizeof(r->name), "host-%u.example.net", i);
+    }
+    r->bytes_ab = 40000000u / (i + 1u) / 4u;
+    r->bytes_ba = 40000000u / (i + 1u) - r->bytes_ab;
+    r->pkts_ab = 3000u / (i + 1u) + 1u;
+    r->pkts_ba = i >= 34 ? 0 : 5000u / (i + 1u) + 1u;
+    r->first_us = (uint64_t)(i % 11u) * 1000000u;
+    r->last_us = now > (uint64_t)i * 400000u ? now - (uint64_t)i * 400000u : now;
+    r->rate_bps = (r->flags & PPC_FF_ENDED) ? 0 : (uint32_t)(900000u / (1u + (i * 7u) % 13u));
+    r->retrans = i == 0 ? 2 : 0;
+}
+
+static bool fake_keeps(const struct ppc_evt_flow_row *r, const struct ppc_flow_query *q)
+{
+    char host[PPC_ADDR_TEXT] = "";
+
+    if (q->l4 && !(q->l4 == 255 ? (r->l4 != 6 && r->l4 != 17 && r->l4 != 1 && r->l4 != 58) : r->l4 == q->l4)) {
+        return false;
+    }
+    if ((q->scope == PPC_FSC_OWN && !(r->flags & PPC_FF_OWN)) || (q->scope == PPC_FSC_GROUP && !(r->flags & PPC_FF_GROUP))) {
+        return false;
+    }
+    if ((q->state == PPC_FST_ENDED && !(r->flags & PPC_FF_ENDED)) || (q->state == PPC_FST_ACTIVE && (r->flags & PPC_FF_ENDED))) {
+        return false;
+    }
+    if (q->host_len) {
+        inet_ntop(q->host_len == 4 ? AF_INET : AF_INET6, q->host, host, sizeof(host));
+        return strcmp(r->a, host) == 0 || strcmp(r->b, host) == 0;
+    }
+    return true;
+}
+
+static bool fake_before(const struct ppc_evt_flow_row *x, const struct ppc_evt_flow_row *y, unsigned sort)
+{
+    switch (sort) {
+    case PPC_FS_RATE:
+        return x->rate_bps > y->rate_bps;
+    case PPC_FS_RECENT:
+        return x->last_us > y->last_us;
+    case PPC_FS_DURATION:
+        return x->last_us - x->first_us > y->last_us - y->first_us;
+    default:
+        return x->bytes_ab + x->bytes_ba > y->bytes_ab + y->bytes_ba;
+    }
+}
+
+static void fake_head(enum ppc_evt_kind kind, uint32_t req, uint32_t total, uint32_t offset)
+{
+    struct ppc_evt e;
+
+    memset(&e, 0, sizeof(e));
+    e.kind = kind;
+    e.u.flows_head.req = req;
+    e.u.flows_head.total = total;
+    e.u.flows_head.offset = offset;
+    psk_model_apply(app()->model, &e, mono_ms());
+}
+
+static void fake_page(uint32_t req, const struct ppc_flow_query *q)
+{
+    struct ppc_evt_flow_row all[FAKE_FLOWS];
+    unsigned n = 0;
+    unsigned i;
+    unsigned k;
+
+    for (i = 0; i < FAKE_FLOWS; i++) {
+        struct ppc_evt_flow_row r;
+
+        fake_row(i, &r);
+        if (!fake_keeps(&r, q)) {
+            continue;
+        }
+        for (k = n; k > 0 && fake_before(&r, &all[k - 1], q->sort); k--) {
+            all[k] = all[k - 1];
+        }
+        all[k] = r;
+        n++;
+    }
+    fake_head(PPC_EVT_FLOWS_BEGIN, req, n, q->offset);
+    for (i = q->offset; i < n && i < q->offset + q->count; i++) {
+        struct ppc_evt e;
+
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_FLOWS_ROW;
+        e.u.flow_row = all[i];
+        psk_model_apply(app()->model, &e, mono_ms());
+    }
+    fake_head(PPC_EVT_FLOWS_END, req, 0, 0);
+}
+
+static void fake_talkers(uint32_t req)
+{
+    struct ppc_evt_flow_talker t[24];
+    unsigned n = 0;
+    unsigned i;
+    unsigned k;
+
+    memset(t, 0, sizeof(t));
+    for (i = 0; i < FAKE_FLOWS; i++) {
+        struct ppc_evt_flow_row r;
+        const char *end[2];
+
+        fake_row(i, &r);
+        end[0] = r.a;
+        end[1] = r.b;
+        for (k = 0; k < 2; k++) {
+            unsigned j;
+
+            for (j = 0; j < n && strcmp(t[j].ip, end[k]) != 0; j++) {
+            }
+            if (j == n) {
+                if (n >= 24) {
+                    continue;
+                }
+                snprintf(t[n].ip, sizeof(t[n].ip), "%s", end[k]);
+                t[n].flags = strcmp(end[k], "192.0.2.10") == 0 ? PPC_FTK_OWN
+                             : r.flags & PPC_FF_GROUP && k == 1 ? PPC_FTK_GROUP
+                                                                 : 0;
+                n++;
+            }
+            t[j].bytes_out += k ? r.bytes_ba : r.bytes_ab;
+            t[j].bytes_in += k ? r.bytes_ab : r.bytes_ba;
+            t[j].pkts_out += k ? r.pkts_ba : r.pkts_ab;
+            t[j].pkts_in += k ? r.pkts_ab : r.pkts_ba;
+            t[j].flows++;
+            t[j].peers++;
+            t[j].rate_bps += r.rate_bps;
+        }
+    }
+    for (i = 1; i < n; i++) {
+        for (k = i; k > 0 && t[k].bytes_out + t[k].bytes_in > t[k - 1].bytes_out + t[k - 1].bytes_in; k--) {
+            struct ppc_evt_flow_talker x = t[k];
+
+            t[k] = t[k - 1];
+            t[k - 1] = x;
+        }
+    }
+    fake_head(PPC_EVT_TALK_BEGIN, req, n, 0);
+    for (i = 0; i < n && i < PPC_FLOW_WIRE_TALKERS; i++) {
+        struct ppc_evt e;
+
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_TALK_ROW;
+        e.u.flow_talker = t[i];
+        psk_model_apply(app()->model, &e, mono_ms());
+    }
+    fake_head(PPC_EVT_TALK_END, req, 0, 0);
+}
+
+static void fake_services(uint32_t req)
+{
+    uint64_t bytes[PPC_SVC_COUNT];
+    uint32_t flows[PPC_SVC_COUNT];
+    uint64_t total = 0;
+    unsigned i;
+
+    memset(bytes, 0, sizeof(bytes));
+    memset(flows, 0, sizeof(flows));
+    for (i = 0; i < FAKE_FLOWS; i++) {
+        struct ppc_evt_flow_row r;
+
+        fake_row(i, &r);
+        bytes[r.service] += r.bytes_ab + r.bytes_ba;
+        flows[r.service]++;
+        total += r.bytes_ab + r.bytes_ba;
+    }
+    fake_head(PPC_EVT_SVC_BEGIN, req, 0, 0);
+    for (;;) {
+        unsigned best = 0;
+        struct ppc_evt e;
+
+        for (i = 1; i < PPC_SVC_COUNT; i++) {
+            best = bytes[i] > bytes[best] ? i : best;
+        }
+        if (!bytes[best]) {
+            break;
+        }
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_SVC_ROW;
+        e.u.flow_svc.service = (uint8_t)best;
+        e.u.flow_svc.bytes = bytes[best];
+        e.u.flow_svc.flows = flows[best];
+        e.u.flow_svc.packets = flows[best] * 40u;
+        e.u.flow_svc.permille = (uint16_t)(bytes[best] * 1000u / total);
+        psk_model_apply(app()->model, &e, mono_ms());
+        bytes[best] = 0;
+    }
+    fake_head(PPC_EVT_SVC_END, req, 0, 0);
+}
+
+static void fake_flow(uint32_t req, uint32_t id)
+{
+    const struct psk_model *m = app()->model;
+    struct ppc_evt e;
+    unsigned d;
+
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_FLOW_DETAIL;
+    if (id == FAKE_OF_ID) {
+        fake_row(0, &e.u.flow_detail.row);
+        e.u.flow_detail.row.id = FAKE_OF_ID;
+        e.u.flow_detail.row.l4 = fake_of_l4;
+        snprintf(e.u.flow_detail.row.a, sizeof(e.u.flow_detail.row.a), "%s", fake_of_a);
+        snprintf(e.u.flow_detail.row.b, sizeof(e.u.flow_detail.row.b), "%s", fake_of_b);
+    } else if (id >= 1 && id <= FAKE_FLOWS) {
+        fake_row(id - 1u, &e.u.flow_detail.row);
+    } else {
+        return;
+    }
+    e.u.flow_detail.first_seq = m->c.first_seq + id % 50u;
+    e.u.flow_detail.last_seq = m->c.last_seq > id ? m->c.last_seq - id : m->c.last_seq;
+    if (e.u.flow_detail.row.l4 == 6) {
+        e.u.flow_detail.syn_seq = e.u.flow_detail.first_seq;
+        e.u.flow_detail.synack_seq = e.u.flow_detail.first_seq + 1u;
+        e.u.flow_detail.handshake_us = 23000;
+        e.u.flow_detail.init_reason = 1;
+    } else {
+        e.u.flow_detail.init_reason = 2;
+    }
+    e.u.flow_detail.name_seq = (e.u.flow_detail.row.flags & PPC_FF_NAMED) ? m->c.first_seq + 1u : 0;
+    e.u.flow_detail.peak_bps = 1200000;
+    psk_model_apply(app()->model, &e, mono_ms());
+    for (d = 0; (e.u.flow_detail.row.flags & PPC_FF_TRACKED) && d < 2; d++) {
+        struct ppc_evt s;
+        unsigned k;
+
+        memset(&s, 0, sizeof(s));
+        s.kind = PPC_EVT_FLOW_SERIES;
+        s.u.flow_series.id = id;
+        s.u.flow_series.dir = (uint8_t)d;
+        s.u.flow_series.n = PPC_FLOW_SERIES_N;
+        for (k = 0; k < PPC_FLOW_SERIES_N; k++) {
+            s.u.flow_series.bytes[k] = (uint32_t)((k * 37u + d * 11u) % 23u) * (d ? 4000u : 1500u);
+        }
+        psk_model_apply(app()->model, &s, mono_ms());
+    }
+    fake_head(PPC_EVT_FLOW_END, req, 0, 0);
+}
+
+/* Answer what the app asked that the helper does not. */
+static void serve(void)
+{
+    struct psk_app *a = app();
+    struct psk_model *m;
+    struct ppc_flow_query q;
+    unsigned changed = 0;
+
+    if (helper_flow || !a || !psk_capture_present(a) || a->model->air) {
+        return;
+    }
+    m = a->model;
+    if (!m->have_flow) {
+        struct ppc_evt e;
+
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_FLOW_TOTALS;
+        e.u.flow_totals.flows = FAKE_FLOWS;
+        e.u.flow_totals.active = FAKE_FLOWS - FAKE_FLOWS / 5u;
+        e.u.flow_totals.hosts = 19;
+        e.u.flow_totals.bytes = 120000000;
+        e.u.flow_totals.rate_bps = 3400000;
+        e.u.flow_totals.peak_bps = 9600000;
+        e.u.flow_totals.non_ip = 120;
+        changed |= psk_model_apply(m, &e, mono_ms());
+    }
+    if (m->want_flows && m->want_flows != served_flows) {
+        served_flows = m->want_flows;
+        psk_flow_query(a->fl_sort, a->fl_filt, a->fl_host, a->fl_offset, &q);
+        fake_page(m->want_flows, &q);
+        changed |= PSK_CHANGED_FLOWS;
+    }
+    if (m->want_fmap && m->want_fmap != served_fmap) {
+        served_fmap = m->want_fmap;
+        psk_flow_query(PSK_FSORT_BYTES, PSK_FFILT_ALL, "", 0, &q);
+        fake_page(m->want_fmap, &q);
+        changed |= PSK_CHANGED_FLOWS;
+    }
+    if (m->want_talk && m->want_talk != served_talk) {
+        served_talk = m->want_talk;
+        fake_talkers(m->want_talk);
+        changed |= PSK_CHANGED_TALKERS;
+    }
+    if (m->want_svc && m->want_svc != served_svc) {
+        served_svc = m->want_svc;
+        fake_services(m->want_svc);
+        changed |= PSK_CHANGED_SERVICES;
+    }
+    if (m->want_flowof && m->want_flowof != served_flowof && a->fo_seq) {
+        struct ppc_evt e;
+
+        served_flowof = m->want_flowof;
+        /* the packet INSPECT shows, as a flow of its two ends */
+        sscanf(m->pkt.src.addr, "%47[^: ]", fake_of_a);
+        sscanf(m->pkt.dst.addr, "%47[^: ]", fake_of_b);
+        fake_of_l4 = m->pkt.head.cls == PPC_CLASS_TCP ? 6 : 17;
+        memset(&e, 0, sizeof(e));
+        e.kind = PPC_EVT_FLOW_OF;
+        e.u.flow_of.req = m->want_flowof;
+        e.u.flow_of.seq = a->fo_seq;
+        e.u.flow_of.id = FAKE_OF_ID;
+        changed |= psk_model_apply(m, &e, mono_ms());
+    }
+    if (m->want_flow && m->want_flow != served_flow && a->fw_id) {
+        served_flow = m->want_flow;
+        fake_flow(m->want_flow, a->fw_id);
+        changed |= PSK_CHANGED_FLOWONE;
+    }
+    if (changed & PSK_CHANGED_FLOWOF) {
+        /* as the poll's react() takes it: the sheet opens */
+        if (m->flowof.seq == a->fo_seq) {
+            a->fo_seq = 0;
+            psk_flow_open(a, m->flowof.id, NULL);
+        }
+    }
+    if (changed & PSK_CHANGED_FLOWONE && a->fw_id && m->flow1.d.row.id == a->fw_id) {
+        a->fw_row = m->flow1.d.row;
+        a->fw_asked = false;
+    }
+    if (changed & PSK_CHANGED_FLOWS) {
+        a->flow_asked = false;
+    }
+    if (changed && serve_paints) {
+        psk_flows_paint(a);
+        psk_fw_paint(a);
+        psk_live_paint(a, changed);
+    } else if (changed) {
+        a->fl.paint_s = -1; /* the poll paints them, at the capture's next second, where its cost is measured */
+    }
+}
+
+/* A new capture: whether the helper answers by itself, and whether what is
+ * answered for it is painted at once or by the poll. */
+static void flows_serve_start(bool helper_answers, bool paints)
+{
+    helper_flow = helper_answers;
+    serve_paints = paints;
+    served_flows = served_fmap = served_talk = served_svc = served_flow = served_flowof = 0;
+}
+
+/* pump(), answering for a helper without FLOW. */
+static void fpump(int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    do {
+        pump(ms < 20 ? ms : 20);
+        serve();
+    } while (mono_ms() < end);
+}
+
+/* The newest answer to `flows` is here: the list's page for a request
+ * other than `before`. */
+static bool wait_page(uint32_t before, int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    for (;;) {
+        const struct psk_model *m = app()->model;
+
+        if (m->want_flows != before && m->have_flows && m->flows.head.req == m->want_flows && !m->flows_open) {
+            fpump(60);
+            return true;
+        }
+        if (mono_ms() >= end) {
+            return false;
+        }
+        fpump(20);
+    }
+}
+
+/* The page answered for the list held to an address: every row has it at
+ * one end, quietly, within ms (a question asked before the hold, by the
+ * once-a-second cadence, may be answered first). */
+static bool wait_page_held(const char *host, int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    for (;;) {
+        const struct psk_model *m = app()->model;
+        const struct psk_flow_page *p = &m->flows;
+        bool all = m->have_flows && p->head.req == m->want_flows && !m->flows_open;
+        uint32_t i;
+
+        for (i = 0; all && i < p->nrows; i++) {
+            all = strcmp(p->row[i].a, host) == 0 || strcmp(p->row[i].b, host) == 0;
+        }
+        if (all) {
+            fpump(60);
+            return true;
+        }
+        if (mono_ms() >= end) {
+            return false;
+        }
+        fpump(20);
+    }
+}
+
+/* Every row of the page has the address at one end. */
+static bool page_has(const char *host)
+{
+    const struct psk_flow_page *p = &app()->model->flows;
+    uint32_t i;
+
+    for (i = 0; i < p->nrows; i++) {
+        if (strcmp(p->row[i].a, host) != 0 && strcmp(p->row[i].b, host) != 0) {
+            printf("     row %u: %s - %s\n", (unsigned)i, p->row[i].a, p->row[i].b);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* The page is in the order a sort chip asks for. */
+static bool page_sorted(unsigned sort)
+{
+    const struct psk_flow_page *p = &app()->model->flows;
+    uint32_t i;
+
+    for (i = 1; i < p->nrows; i++) {
+        const struct ppc_evt_flow_row *x = &p->row[i - 1];
+        const struct ppc_evt_flow_row *y = &p->row[i];
+        bool ok;
+
+        switch (sort) {
+        case PSK_FSORT_RATE:
+            ok = x->rate_bps >= y->rate_bps;
+            break;
+        case PSK_FSORT_RECENT:
+            ok = x->last_us >= y->last_us;
+            break;
+        case PSK_FSORT_LONGEST:
+            ok = x->last_us - x->first_us >= y->last_us - y->first_us;
+            break;
+        default:
+            ok = x->bytes_ab + x->bytes_ba >= y->bytes_ab + y->bytes_ba;
+            break;
+        }
+        if (!ok) {
+            printf("     %s: row %u before row %u out of order\n", psk_flow_sort_word(sort), (unsigned)i - 1, (unsigned)i);
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A label fitted from parts (psk_flow.h) says those parts: a line break in
+ * a separator's place, and nowhere inside a part. */
+static bool says_parts(lv_obj_t *lb, const struct psk_flow_parts *ps)
+{
+    char want[700];
+    char got[700];
+    const char *t = lv_label_get_text(lb);
+    size_t o = 0;
+
+    psk_flow_join(ps, want, sizeof(want));
+    for (; *t && o + 8 < sizeof(got); t++) {
+        if (*t == '\n') {
+            o += (size_t)snprintf(got + o, sizeof(got) - o, "%s", ps->sep);
+        } else {
+            got[o++] = *t;
+        }
+    }
+    got[o] = '\0';
+    if (strcmp(got, want) != 0) {
+        printf("     '%s' is not '%s'\n", lv_label_get_text(lb), want);
+    }
+    return strcmp(got, want) == 0;
+}
+
+/* The page shows what the words module says of the model now. */
+static bool flows_page_is_models(void)
+{
+    struct psk_app *a = app();
+    const struct psk_model *m = a->model;
+    struct psk_flow_parts ps;
+    struct psk_flow_parts pf;
+    char active[32];
+    char rate[32];
+    char line[200];
+    uint32_t i;
+    bool ok;
+
+    psk_flow_headline(m, active, sizeof(active), rate, sizeof(rate), line, sizeof(line));
+    psk_flow_headline_parts(m, &ps);
+    ok = strcmp(label_of("flowactive"), active) == 0 && strcmp(label_of("flowrate"), rate) == 0 &&
+         says_parts(part("flowheadline"), &ps);
+    for (i = 0; ok && a->fl_seg == PSK_FSEG_CONV && i < PSK_FL_ROWS; i++) {
+        bool on = m->have_flows && i < m->flows.nrows;
+
+        if (on) {
+            psk_flow_title_parts(&m->flows.row[i], &ps);
+            psk_flow_figure_parts(&m->flows.row[i], &pf);
+        }
+        ok = (lv_obj_has_flag(a->fl.row[i], LV_OBJ_FLAG_HIDDEN) == !on) &&
+             (!on || (says_parts(a->fl.row_title[i], &ps) && says_parts(a->fl.row_fig[i], &pf)));
+    }
+    if (!ok) {
+        printf("     the page: '%s' '%s' / row 0 '%s'\n", label_of("flowactive"), label_of("flowheadline"),
+               lv_label_get_text(a->fl.row_title[0]));
+    }
+    return ok;
+}
+
+/* Every FLOWS target a finger's (POCKETUI_TOUCH_MIN each way; the segments
+ * PSK_FL_SEG_H high), inside the body and clear of the corners; the map's
+ * node targets never overlap. */
+static int flows_targets(void)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    unsigned i;
+    unsigned k;
+
+    for (i = 0; i < PSK_MAP_NODES; i++) {
+        lv_area_t x;
+
+        if (lv_obj_has_flag(a->fl.node[i], LV_OBJ_FLAG_HIDDEN)) {
+            continue;
+        }
+        bad += !target_ok(in_view(a->fl.node[i]), POCKETUI_TOUCH_MIN, "a map node");
+        lv_obj_get_coords(a->fl.node[i], &x);
+        for (k = i + 1; k < PSK_MAP_NODES; k++) {
+            lv_area_t y;
+
+            if (lv_obj_has_flag(a->fl.node[k], LV_OBJ_FLAG_HIDDEN)) {
+                continue;
+            }
+            lv_obj_get_coords(a->fl.node[k], &y);
+            if (x.x1 <= y.x2 && y.x1 <= x.x2 && x.y1 <= y.y2 && y.y1 <= x.y2) {
+                printf("     nodes %u and %u overlap\n", i, k);
+                bad++;
+            }
+        }
+    }
+    for (i = 0; i < PSK_FSEGS; i++) {
+        bad += !target_ok(in_view(a->fl.seg[i]), PSK_FL_SEG_H, "a segment");
+    }
+    if (a->fl_seg == PSK_FSEG_CONV) {
+        for (i = 0; i < PSK_FSORTS; i++) {
+            bad += !target_ok(in_view(a->fl.sort[i]), POCKETUI_TOUCH_MIN, psk_flow_sort_word(i));
+        }
+        for (i = 0; i < PSK_FFILTS; i++) {
+            bad += !target_ok(in_view(a->fl.filt[i]), POCKETUI_TOUCH_MIN, psk_flow_filt_word(i));
+        }
+        for (i = 0; i < PSK_FL_ROWS; i++) {
+            if (!lv_obj_has_flag(a->fl.row[i], LV_OBJ_FLAG_HIDDEN)) {
+                bad += !target_ok(in_view(a->fl.row[i]), PSK_FL_ROW_H, "a flow's row");
+            }
+        }
+        if (part_shown("flowonly")) {
+            bad += !target_ok(in_view(a->fl.only), POCKETUI_TOUCH_MIN, "the address the list is held to");
+        }
+        if (part_shown("flowpager")) {
+            bad += !target_ok(in_view(a->fl.prev), POCKETUI_TOUCH_MIN, "the page before");
+            bad += !target_ok(in_view(a->fl.next), POCKETUI_TOUCH_MIN, "the next page");
+        }
+    }
+    for (i = 0; a->fl_seg == PSK_FSEG_TALK && i < PSK_FL_TALK; i++) {
+        if (!lv_obj_has_flag(a->fl.trow[i], LV_OBJ_FLAG_HIDDEN)) {
+            bad += !target_ok(in_view(a->fl.trow[i]), POCKETUI_TOUCH_MIN, "a talker");
+        }
+    }
+    lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+    fpump(40);
+    return bad;
+}
+
+/* On the screen: neither it nor anything holding it is hidden. */
+static bool shown_in_frame(lv_obj_t *o)
+{
+    for (; o && o != app_body; o = lv_obj_get_parent(o)) {
+        if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) {
+            return false;
+        }
+    }
+    return o != NULL;
+}
+
+/* A flow's sheet: every target a finger's. */
+static int sheet_targets(void)
+{
+    struct psk_app *a = app();
+    lv_obj_t *slabs[] = { a->fl.s_first, a->fl.s_last, a->fl.s_all, a->fl.s_name, a->fl.s_close };
+    int bad = 0;
+    unsigned i;
+
+    for (i = 0; i < sizeof(slabs) / sizeof(slabs[0]); i++) {
+        if (shown_in_frame(slabs[i]) && lv_obj_has_flag(slabs[i], LV_OBJ_FLAG_CLICKABLE)) {
+            bad += !target_ok(in_view(slabs[i]), POCKETUI_TOUCH_MIN, "a sheet's way on");
+        }
+    }
+    for (i = 0; i < PSK_FLOW_TL; i++) {
+        if (shown_in_frame(a->fl.s_tl[i]) && lv_obj_has_flag(a->fl.s_tl[i], LV_OBJ_FLAG_CLICKABLE)) {
+            bad += !target_ok(in_view(a->fl.s_tl[i]), POCKETUI_TOUCH_MIN, "a timeline's packet");
+        }
+    }
+    lv_obj_scroll_to_y(a->fl.sheet, 0, LV_ANIM_OFF);
+    fpump(40);
+    return bad;
+}
+
+/* Nothing on FLOWS (or the sheet) clipped, overlapping or cut by a box
+ * around it, at every text size. Ends at Small. */
+static int flows_sizes(const char *what)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    int k;
+
+    for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+        char where[96];
+        int n;
+        int n2;
+
+        pos_theme_select_text_size((enum pos_text_size)k);
+        fpump(150);
+        psk_flows_paint(a);
+        psk_fw_paint(a);
+        fpump(80);
+        snprintf(where, sizeof(where), "FLOWS %s, %s", what, pos_text_size_name((enum pos_text_size)k));
+        lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+        lv_obj_scroll_to_y(a->fl.sheet, 0, LV_ANIM_OFF);
+        if (psk_fw_shown(a)) {
+            /* The sheet lies over the page: it alone is read, as a sheet. */
+            n = 0;
+            fpump(60);
+            lv_obj_update_layout(app_body);
+            pocketui_audit(a->fl.sheet, audit_issue, &n, NULL);
+            n += dots_wrapped(a->fl.sheet) + cut_labels(a->fl.sheet, a->frame, where);
+            for (n2 = 0; n2 < 2; n2++) {
+                /* an end's address and port on one line, never broken at a dot */
+                lv_obj_t *l = a->fl.s_end_addr[n2];
+
+                if (!lv_obj_has_flag(a->fl.s_body, LV_OBJ_FLAG_HIDDEN) && lv_label_get_text(l)[0] &&
+                    lv_obj_get_content_height(l) > pocketui_role_line_height(POS_STYLE_VALUE) * 3 / 2) {
+                    printf("     %s: the address '%s' is broken over lines\n", where, lv_label_get_text(l));
+                    n++;
+                }
+            }
+        } else {
+            n = audit_page() + dots_wrapped(app_body) + cut_on_screen(a, where);
+        }
+        if (n) {
+            printf("     %s: %d issue(s)\n", where, n);
+        }
+        bad += n;
+        if (k == POS_TEXT_SIZE_LARGE) {
+            char s[64];
+
+            snprintf(s, sizeof(s), "flows-%s-large", what);
+            shot(s);
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    fpump(150);
+    psk_flows_paint(a);
+    psk_fw_paint(a);
+    fpump(60);
+    return bad;
+}
+
+/* Shown labels cut to dots ("...") under obj: a line with no room left. */
+static int dotted(lv_obj_t *obj)
+{
+    int n = 0;
+    uint32_t i;
+
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        return 0;
+    }
+    if (lv_obj_check_type(obj, &lv_label_class)) {
+        const char *t = lv_label_get_text(obj);
+        size_t len = strlen(t);
+
+        if (len >= 3 && strcmp(t + len - 3, "...") == 0) {
+            printf("     '%s' is cut to dots\n", t);
+            n++;
+        }
+    }
+    for (i = 0; i < lv_obj_get_child_count(obj); i++) {
+        n += dotted(lv_obj_get_child(obj, (int32_t)i));
+    }
+    return n;
+}
+
+/* The wide top row holds its five tabs, the back slab, the state and the
+ * capture's buttons at every text size: nothing past the row's end, no two
+ * of them overlapping, every word whole, nothing cut to dots. */
+static int top_row_fits(const char *what)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    int k;
+
+    for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+        lv_area_t row;
+        lv_area_t prev;
+        bool have_prev = false;
+        uint32_t i;
+        char where[96];
+
+        pos_theme_select_text_size((enum pos_text_size)k);
+        fpump(150);
+        psk_live_paint(a, PSK_CHANGED_STATE);
+        fpump(80);
+        lv_obj_update_layout(a->frame);
+        lv_obj_get_content_coords(a->top, &row);
+        for (i = 0; i < lv_obj_get_child_count(a->top); i++) {
+            lv_obj_t *c = lv_obj_get_child(a->top, (int32_t)i);
+            lv_area_t ca;
+
+            if (lv_obj_has_flag(c, LV_OBJ_FLAG_HIDDEN)) {
+                continue;
+            }
+            lv_obj_get_coords(c, &ca);
+            if (ca.x2 > row.x2 || ca.x1 < row.x1 || (have_prev && ca.x1 <= prev.x2)) {
+                printf("     %s, %s: the top row's part %u at %d-%d (row %d-%d, the one before ends at %d)\n", what,
+                       pos_text_size_name((enum pos_text_size)k), (unsigned)i, (int)ca.x1, (int)ca.x2, (int)row.x1,
+                       (int)row.x2, have_prev ? (int)prev.x2 : -1);
+                bad++;
+            }
+            prev = ca;
+            have_prev = true;
+        }
+        snprintf(where, sizeof(where), "the wide top row %s, %s", what, pos_text_size_name((enum pos_text_size)k));
+        bad += cut_labels(a->top, a->frame, where) + dots_wrapped(a->top) + dotted(a->top);
+        for (i = 0; i < PSK_TAB_COUNT; i++) {
+            if (!lv_obj_has_flag(a->tab[i], LV_OBJ_FLAG_HIDDEN) && !target_ok(a->tab[i], PSK_TAB_H, "a tab")) {
+                bad++;
+            }
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    fpump(150);
+    psk_live_paint(a, PSK_CHANGED_STATE);
+    return bad;
+}
+
+static void flows_part(bool portrait)
+{
+    struct psk_app *a;
+    struct psk_model *m;
+    enum psk_tab order[PSK_TAB_COUNT];
+    lv_area_t t[5];
+    char b[256];
+    uint32_t w;
+    uint32_t id;
+    int32_t y;
+    int k;
+    int ok;
+    unsigned i;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+    helper_flow = true; /* nothing is answered for the helper until it is known to answer nothing */
+    served_flows = served_fmap = served_talk = served_svc = served_flow = served_flowof = 0;
+
+    /* five tabs, the keys, AIR's three */
+    lv_obj_update_layout(a->frame);
+    lv_obj_get_coords(part("tab0"), &t[0]);
+    lv_obj_get_coords(part("tab4"), &t[1]);
+    lv_obj_get_coords(part("tab3"), &t[2]);
+    lv_obj_get_coords(part("tab5"), &t[3]);
+    lv_obj_get_coords(part("tab1"), &t[4]);
+    CHECK("FLOWS: five tabs as the screen has them: LIVE, PORT, NETWORK, FLOWS, PACKETS",
+          part_shown("tab5") && t[0].x2 < t[1].x1 && t[1].x2 < t[2].x1 && t[2].x2 < t[3].x1 && t[3].x2 < t[4].x1 &&
+              t[0].y1 == t[3].y1 && psk_screen_tabs(a, order) == 5 && order[3] == PSK_TAB_FLOWS &&
+              containing_in(part("tab5"), "FLOWS"));
+    ok = 1;
+    for (i = 0; i < 5; i++) {
+        ok = ok && lv_area_get_height(&t[i]) == PSK_TAB_H && lv_area_get_width(&t[i]) >= POCKETUI_TOUCH_MIN;
+    }
+    CHECK("FLOWS: every tab a 56 px navigation row, a finger wide, inside the body",
+          ok && target_ok(part("tab5"), PSK_TAB_H, "the FLOWS tab") && (!portrait || tabs_row_ok(t[0].y1)));
+    ok = psk_key(a, '4') && a->cur == PSK_TAB_FLOWS && tab_lit(PSK_TAB_FLOWS);
+    ok = ok && psk_key(a, '5') && a->cur == PSK_TAB_PACKETS && psk_key(a, '3') && a->cur == PSK_TAB_NETWORK;
+    ok = ok && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_FLOWS && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_PACKETS;
+    ok = ok && psk_key(a, '1') && a->cur == PSK_TAB_LIVE;
+    CHECK("FLOWS: keys 1 to 5 and Tab in the screen's order, FLOWS fourth", ok);
+    psk_key(a, '4');
+    fpump(100);
+    CHECK("FLOWS before a capture: it says where its contents come from, and asks the helper nothing",
+          psk_flows_shown(a) && part_shown("flowempty") && !part_shown("flowhero") && m->want_flows == 0 &&
+              m->want_talk == 0);
+    shot("flows-empty");
+    CHECK("FLOWS: Back from it is LIVE", app_packetshark.back(app_priv) == 1 && a->cur == PSK_TAB_LIVE);
+    tap("air0");
+    fpump(100);
+    ok = !part_shown("tab5") && !part_shown("tab4") && psk_screen_tabs(a, order) == 3 && psk_key(a, '2') &&
+         a->cur == PSK_TAB_NETWORK && psk_key(a, '3') && a->cur == PSK_TAB_PACKETS && !psk_key(a, '4');
+    psk_select_tab(a, PSK_TAB_FLOWS);
+    CHECK("AIR chosen: neither PORT nor FLOWS, its three tabs and keys as before, FLOWS not selectable",
+          ok && a->cur != PSK_TAB_FLOWS && (!portrait || tabs_row_ok(t[0].y1)));
+    psk_key(a, '1');
+    tap("synth0");
+    fpump(100);
+    CHECK("Ethernet chosen again: FLOWS is back", part_shown("tab5"));
+    if (!portrait) {
+        CHECK("wide, setup: the top row fits its five tabs at every text size", top_row_fits("on setup") == 0);
+    }
+
+    /* a capture: LIVE's line, from the totals alone */
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(2600);
+    helper_flow = m->have_flow; /* the helper sends FLOW's totals each second when it has the engine */
+    if (!helper_flow) {
+        printf("     the helper answers no FLOW question: its answers are put into the model as it words them\n");
+    }
+    fpump(200);
+    if (!portrait) {
+        CHECK("wide, capturing: the top row fits five tabs, the back slab, the state, MARK and the buttons at every "
+              "text size",
+              top_row_fits("capturing") == 0);
+        psk_mark(a);
+        fpump(1500);
+        if (psk_evp_shown(a)) {
+            psk_evp_show(a, false);
+        }
+        fpump(100);
+        CHECK("wide, a mark set: and with the marks' count beside MARK (the state's line left out where it has no room)",
+              psk_mark_offered(a) && !lv_obj_has_flag(a->marks_btn, LV_OBJ_FLAG_HIDDEN) && top_row_fits("with a mark") == 0);
+    }
+    psk_flow_live(m, b, sizeof(b));
+    CHECK("LIVE: a FLOWS line after PORT's, from the model's words",
+          part_shown("flowline") && strcmp(label_of("flowlinetext"), b) == 0 && containing_in(part("flowline"), "FLOWS") &&
+              lv_obj_get_index(a->flow_row) == 1 && lv_obj_get_parent(a->flow_row) == a->diag_box && m->have_flow &&
+              strstr(b, " ACTIVE \xc2\xb7 ") != NULL);
+    CHECK("LIVE: the FLOWS line is a finger's target", target_ok(in_view(part("flowline")), POCKETUI_TOUCH_MIN, "LIVE's FLOWS line"));
+    CHECK("LIVE alone asks the helper for no FLOW list", m->want_flows == 0 && m->want_talk == 0 && m->want_fmap == 0);
+    shot("flows-live");
+    w = m->want_flows;
+    tap_obj(part("flowline"));
+    CHECK("its tap opens FLOWS, which asks the helper for its page and its talkers",
+          psk_flows_shown(a) && tab_lit(PSK_TAB_FLOWS) && wait_page(w, 1500) && m->want_talk != 0);
+    w = m->want_flows;
+    fpump(1300);
+    CHECK("and asks again each second while it shows", m->want_flows != w);
+    wait_page(w, 1500);
+    fpump(400);
+    psk_flows_paint(a);
+    fpump(60);
+    CHECK("the page says what the words module says: the headline, each row's title and figures",
+          flows_page_is_models() && m->flows.nrows > 0);
+    CHECK("the rows are the busiest flows first (BYTES), each with its protocol's hue bar",
+          page_sorted(PSK_FSORT_BYTES) && part_shown("flowrow0") && !lv_obj_has_flag(a->fl.row_bar[0], LV_OBJ_FLAG_HIDDEN));
+    {
+        struct psk_flow_map mp;
+
+        psk_flow_map(&m->flows, m->have_talk ? &m->talk : NULL, a->wide ? PSK_MAP_RING_WIDE : PSK_MAP_RING, &mp);
+        ok = mp.nn >= 2 && part_shown("flowmap") && part_shown("flownode0") && part_shown("flownode1") &&
+             strcmp(a->fl.node_addr[0], mp.node[0].addr) == 0 && dotted(a->fl.map) == 0;
+        for (i = 0; i < PSK_MAP_NODES; i++) {
+            ok = ok && lv_obj_has_flag(a->fl.node[i], LV_OBJ_FLAG_HIDDEN) == (i >= mp.nn); /* one target a node */
+        }
+        CHECK("TRAFFIC MAP: the busiest addresses around the centre, each a labelled node and a target",
+              ok && containing_in(part("flowmapcap"), "FLOWS DRAWN") && containing_in(part("flowmapcap"), "LINES BY BYTES"));
+    }
+    CHECK("no verdict word on FLOWS", port_verdicts(part("flowpage")) == 0);
+    CHECK("every FLOWS target a finger's, inside the body; the map's nodes apart", flows_targets() == 0);
+    shot("flows-map");
+    in_view(a->fl.row[0]);
+    shot("flows-conversations");
+    lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+
+    /* a node: the list held to the address the finger pressed, and let go.
+     * The map is ordered again each second: a new order before the finger
+     * lifts (made here by hand) does not change what the tap opens. */
+    {
+        char host[PPC_ADDR_TEXT];
+        char other[PPC_ADDR_TEXT];
+        lv_obj_t *n1 = part("flownode1");
+        lv_area_t ar;
+
+        w = m->want_flows;
+        lv_obj_scroll_to_view_recursive(n1, LV_ANIM_OFF);
+        lv_obj_update_layout(n1);
+        lv_obj_get_coords(n1, &ar);
+        finger_point.x = ar.x1 + lv_area_get_width(&ar) / 2;
+        finger_point.y = ar.y1 + lv_area_get_height(&ar) / 2;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(40);
+        snprintf(host, sizeof(host), "%s", a->fl.press_obj == n1 ? a->fl.press_addr : "");
+        snprintf(other, sizeof(other), "%s", a->fl.node_addr[0]);
+        snprintf(a->fl.node_addr[1], sizeof(a->fl.node_addr[1]), "%s", other);
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(60);
+        ok = host[0] && strcmp(host, other) != 0 && strcmp(a->fl_host, host) == 0 && wait_page(w, 1500) &&
+             wait_page_held(host, 2500) && part_shown("flowonly") &&
+             strcmp(lv_label_get_text(a->fl.only_text), host) == 0;
+        if (!ok) {
+            printf("     pressed '%s' (node 0 '%s'), held to '%s', the slab says '%s'\n", host, other, a->fl_host,
+                   lv_label_get_text(a->fl.only_text));
+        }
+        psk_flows_paint(a);
+        CHECK("a map node's tap holds the list to the address it pressed, though the map is ordered again before "
+              "the finger lifts: every row has it at one end",
+              ok && page_has(host));
+        lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+        fpump(60);
+        shot("flows-node");
+        w = m->want_flows;
+        tap_obj(part("flowonly"));
+        CHECK("and the slab under the chips lets it go", !a->fl_host[0] && wait_page(w, 1500) && !part_shown("flowonly"));
+    }
+
+    /* the sorts and the filters, against the engine's answers */
+    for (k = PSK_FSORT_RATE; k < PSK_FSORTS; k++) {
+        char n[16];
+        char what[96];
+
+        snprintf(n, sizeof(n), "flowsort%d", k);
+        w = m->want_flows;
+        tap_obj(part(n));
+        snprintf(what, sizeof(what), "SORT %s: the chip lit, the page in its order", psk_flow_sort_word((unsigned)k));
+        CHECK(what, a->fl_sort == (uint8_t)k && wait_page(w, 1500) && page_sorted((unsigned)k));
+    }
+    w = m->want_flows;
+    tap_obj(part("flowsort0"));
+    wait_page(w, 1500);
+    {
+        static const struct {
+            unsigned filt;
+            const char *what;
+        } f[] = { { PSK_FFILT_TCP, "TCP: every row TCP" },
+                  { PSK_FFILT_UDP, "UDP: every row UDP" },
+                  { PSK_FFILT_MINE, "MINE: every row this device's" },
+                  { PSK_FFILT_ENDED, "ENDED: every row ended, or the list says none matches" } };
+
+        for (i = 0; i < sizeof(f) / sizeof(f[0]); i++) {
+            char n[16];
+            uint32_t r;
+
+            snprintf(n, sizeof(n), "flowfilt%u", f[i].filt);
+            w = m->want_flows;
+            tap_obj(part(n));
+            ok = a->fl_filt == f[i].filt && wait_page(w, 1500);
+            for (r = 0; ok && r < m->flows.nrows; r++) {
+                const struct ppc_evt_flow_row *row = &m->flows.row[r];
+
+                ok = f[i].filt == PSK_FFILT_TCP     ? row->l4 == 6
+                     : f[i].filt == PSK_FFILT_UDP   ? row->l4 == 17
+                     : f[i].filt == PSK_FFILT_MINE  ? (row->flags & PPC_FF_OWN) != 0
+                                                    : (row->flags & PPC_FF_ENDED) != 0;
+            }
+            psk_flows_paint(a);
+            if (m->flows.nrows == 0) {
+                ok = ok && part_shown("flownone") && strncmp(label_of("flownone"), "NO FLOW MATCHES", 15) == 0;
+            }
+            CHECK(f[i].what, ok);
+        }
+        w = m->want_flows;
+        tap_obj(part("flowfilt0"));
+        CHECK("ALL: back to every flow", a->fl_filt == PSK_FFILT_ALL && wait_page(w, 1500));
+    }
+
+    /* paging: the helper's pages of 24 */
+    if (m->flows.head.total > PSK_FL_ROWS) {
+        w = m->want_flows;
+        tap_obj(part("flownext"));
+        ok = a->fl_offset == PSK_FL_ROWS && wait_page(w, 1500) && m->flows.head.offset == PSK_FL_ROWS;
+        psk_flows_paint(a);
+        snprintf(b, sizeof(b), "25-");
+        CHECK("paging: the next 24, said where they are", ok && strncmp(label_of("flowpagetext"), b, 3) == 0);
+        w = m->want_flows;
+        tap_obj(part("flowprev"));
+        CHECK("and back to the first", a->fl_offset == 0 && wait_page(w, 1500) && m->flows.head.offset == 0);
+    } else {
+        printf("     only %u flows: paging checked on a page put into the model\n", (unsigned)m->flows.head.total);
+        m->flows.head.total = 130;
+        psk_flows_paint(a);
+        tap_obj(part("flownext"));
+        CHECK("paging: the next 24 asked for", a->fl_offset == PSK_FL_ROWS && part_shown("flowpager"));
+        a->fl_offset = 0;
+    }
+
+    /* the segments */
+    w = m->want_talk;
+    tap_obj(part("flowseg1"));
+    fpump(1300);
+    psk_flows_paint(a);
+    {
+        struct psk_flow_parts p1;
+        struct psk_flow_parts p2;
+
+        ok = a->fl_seg == PSK_FSEG_TALK && part_shown("flowtalk") && !part_shown("flowconv") && m->want_talk != w &&
+             m->have_talk && m->talk.n > 0 && part_shown("flowtalk0");
+        if (ok) {
+            psk_flow_talker_parts(&m->talk.t[0], &p1, &p2);
+            ok = says_parts(a->fl.trow_l1[0], &p1) && says_parts(a->fl.trow_l2[0], &p2);
+        }
+        CHECK("TALKERS: addresses ranked, out and in, from the model's words", ok);
+    }
+    CHECK("TALKERS: every target a finger's", flows_targets() == 0);
+    in_view(a->fl.talk);
+    shot("flows-talkers");
+    CHECK("every text size: TALKERS whole", flows_sizes("talkers") == 0);
+    {
+        char host[PPC_ADDR_TEXT];
+
+        snprintf(host, sizeof(host), "%s", m->talk.t[0].ip);
+        w = m->want_flows;
+        tap_obj(part("flowtalk0"));
+        CHECK("a talker's tap: its conversations", a->fl_seg == PSK_FSEG_CONV && strcmp(a->fl_host, host) == 0 &&
+                                                       wait_page(w, 1500) && wait_page_held(host, 2500));
+        tap_obj(part("flowonly"));
+        fpump(200);
+    }
+    w = m->want_svc;
+    tap_obj(part("flowseg2"));
+    fpump(1300);
+    psk_flows_paint(a);
+    {
+        char l1[64];
+        char l2[128];
+        struct psk_flow_parts p2;
+
+        int seen = 0;
+
+        ok = a->fl_seg == PSK_FSEG_SVC && part_shown("flowsvc") && m->want_svc != w && m->have_svc && m->svc.n > 0 &&
+             part_shown("flowsvc0");
+        if (ok) {
+            psk_flow_svc_lines(&m->svc.s[0], l1, sizeof(l1), l2, sizeof(l2));
+            psk_flow_svc_parts(&m->svc.s[0], &p2);
+            ok = strcmp(lv_label_get_text(a->fl.srow_l1[0]), l1) == 0 && says_parts(a->fl.srow_l2[0], &p2);
+        }
+        for (i = 0; ok && i < m->svc.n && i < PSK_FL_SVC; i++) {
+            unsigned kind = psk_flow_svc_kind(m->svc.s[i].service);
+
+            ok = strcmp(lv_label_get_text(a->fl.srow_tag[i]), psk_flow_kind_word(kind)) == 0;
+            seen += kind == PSK_TAG_SEEN;
+        }
+        CHECK("SERVICES: asked for only on SERVICES; a share bar each, each with its kind: INFERRED from a port, "
+              "ICMP SEEN",
+              ok && seen > 0);
+    }
+    in_view(a->fl.svc);
+    shot("flows-services");
+    CHECK("every text size: SERVICES whole", flows_sizes("services") == 0);
+    tap_obj(part("flowseg0"));
+    fpump(1300);
+    psk_flows_paint(a);
+    CHECK("every text size: the map and CONVERSATIONS whole, nothing clipped or cut", flows_sizes("conversations") == 0);
+    {
+        int bad = 0;
+        int th;
+        int md;
+
+        for (th = 0; th < pos_theme_count(); th++) {
+            for (md = 0; md < POS_MODE_COUNT; md++) {
+                char why[96];
+                int n;
+
+                pos_theme_select(pos_theme_at(th)->id, pos_mode_name((enum pos_mode)md), why, sizeof(why));
+                fpump(60);
+                n = audit_page();
+                if (n) {
+                    printf("     theme %s %s: %d issue(s)\n", pos_theme_at(th)->id, pos_mode_name((enum pos_mode)md), n);
+                }
+                bad += n;
+            }
+        }
+        {
+            char why[96];
+
+            pos_theme_select("doors", "normal", why, sizeof(why));
+            fpump(60);
+        }
+        CHECK("every theme and display mode: nothing on FLOWS clipped or overlapping", bad == 0);
+    }
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+    fpump(200);
+    w = m->want_flows;
+    fpump(1400);
+    CHECK("FLOWS not showing: nothing more is asked", m->want_flows == w);
+
+    /* a flow's sheet */
+    psk_key(a, '4');
+    wait_page(w, 1500);
+    psk_flows_paint(a);
+    {
+        uint32_t r;
+        int tcp = -1;
+
+        for (r = 0; r < m->flows.nrows && tcp < 0; r++) {
+            if (m->flows.row[r].l4 == 6 && m->flows.row[r].first_us) {
+                tcp = (int)r;
+            }
+        }
+        if (tcp < 0) {
+            tcp = 0;
+        }
+        snprintf(b, sizeof(b), "flowrow%d", tcp);
+        id = a->fl.row_id[tcp];
+        y = lv_obj_get_scroll_y(a->page[PSK_TAB_FLOWS]);
+        tap_obj(part(b));
+    }
+    {
+        int64_t end = mono_ms() + 2000;
+
+        while (mono_ms() < end && !(m->have_flow_one && m->flow1.d.row.id == id)) {
+            fpump(20);
+        }
+    }
+    fpump(100);
+    psk_fw_paint(a);
+    fpump(60);
+    {
+        struct psk_flow_sheet s;
+
+        psk_flow_sheet(m, (unsigned)a->cfilter, &m->flow1, &s);
+        ok = psk_fw_shown(a) && a->fw_id == id && m->flow1.d.row.id == id &&
+             strcmp(label_of("flowsheettitle"), s.title) == 0 && containing_in(part("flowsheet"), "BEGAN IT") &&
+             containing_in(part("flowsheet"), "EACH WAY") && containing_in(part("flowsheet"), "FIRST PACKET") &&
+             containing_in(part("flowsheet"), "ALL ITS PACKETS") && !part_shown("flowsheetwait");
+        CHECK("a row's tap opens its flow's sheet: the ends with their roles and kinds, each way, the evidence", ok);
+        CHECK("its service with its kind; TCP's timeline when TCP",
+              containing_in(part("flowsheetsvc"), m->flow1.d.row.l4 == 6 || m->flow1.d.row.l4 == 17 ? "SERVICE \xc2\xb7 INFERRED"
+                                                                                                  : "SERVICE \xc2\xb7 SEEN") &&
+                  (m->flow1.d.row.l4 != 6 || s.ntl == 0 || part_shown("flowtimeline")));
+    }
+    w = m->want_flow;
+    fpump(1300);
+    CHECK("the sheet asks for its flow once a second while it shows", m->want_flow != w);
+    CHECK("no verdict word on the sheet", port_verdicts(part("flowsheet")) == 0);
+    CHECK("every target on the sheet a finger's", sheet_targets() == 0);
+    if (!portrait) {
+        lv_area_t sa;
+        lv_area_t ma;
+
+        lv_obj_get_coords(a->fl.sheet, &sa);
+        lv_obj_get_coords(a->fl.map, &ma);
+        CHECK("wide: the sheet lies over the right column, the map beside it", sa.x1 > ma.x2 && part_shown("flowmap"));
+        shot("flows-wide-sheet");
+    } else {
+        shot("flows-sheet");
+    }
+    CHECK("every text size: the sheet whole, nothing clipped or cut", flows_sizes("sheet") == 0);
+
+    /* its evidence: the first packet in INSPECT, and Back */
+    if (lv_obj_has_flag(a->fl.s_first, LV_OBJ_FLAG_CLICKABLE)) {
+        uint32_t first = a->fl.words.first_seq;
+
+        tap_obj(part("flowfirst"));
+        CHECK("FIRST PACKET opens it in INSPECT, and remembers the sheet",
+              wait_packet(0, 1500) && m->pkt.head.seq == first && psk_inspect_visible(a) && a->origin.set &&
+                  a->origin.fw_id == id && !psk_fw_shown(a));
+        shot("flows-first-packet");
+        ok = app_packetshark.back(app_priv) == 1;
+        fpump(200);
+        CHECK("Back returns to FLOWS with the flow's sheet open", ok && psk_flows_shown(a) && psk_fw_shown(a) && a->fw_id == id);
+    } else {
+        printf("     the flow's first packet has left the buffer: FIRST PACKET not tapped\n");
+    }
+    /* ALL ITS PACKETS: the list holds exactly the flow's packets */
+    tap_obj(part("flowall"));
+    fpump(200);
+    ok = a->cur == PSK_TAB_PACKETS && a->flowf == id && wait_rows(1500) && m->rows_filter_id == a->view_id;
+    if (!helper_flow) {
+        /* a helper without the engine knows no flow criterion: the view
+         * was asked for with it, and the list names the flow */
+        printf("     the helper has no flow criterion: the list's packets are not checked against the flow\n");
+        m->row_count = 0;
+    }
+    for (i = 0; ok && i < m->row_count; i++) {
+        const struct ppc_evt_row *r = &m->rows[i];
+
+        ok = (strstr(r->src, a->fw_row.a) && strstr(r->dst, a->fw_row.b)) ||
+             (strstr(r->src, a->fw_row.b) && strstr(r->dst, a->fw_row.a));
+        if (!ok) {
+            printf("     row %u: %s -> %s, not the flow's %s - %s\n", i, r->src, r->dst, a->fw_row.a, a->fw_row.b);
+        }
+    }
+    /* (the list's head is one line: a long flow is cut with dots there, and
+     * the filter sheet says it whole) */
+    snprintf(b, sizeof(b), "FLOW %u \xc2\xb7 ", (unsigned)id);
+    if (!(ok && strncmp(lv_label_get_text(a->pk_sum1), b, strlen(b)) == 0)) {
+        printf("     cur %d flowf %u (id %u) rows %u filter %u view %u, head '%s' words '%s'\n", (int)a->cur,
+               (unsigned)a->flowf, (unsigned)id, (unsigned)m->row_count, (unsigned)m->rows_filter_id, (unsigned)a->view_id,
+               lv_label_get_text(a->pk_sum1), a->flowf_words);
+    }
+    CHECK("ALL ITS PACKETS: PACKETS holds the flow's packets alone, both ways, the flow named over the list",
+          ok && strncmp(lv_label_get_text(a->pk_sum1), b, strlen(b)) == 0 && strncmp(a->flowf_words, b, strlen(b)) == 0);
+    psk_do(a, PSK_ACT_FILTER);
+    fpump(100);
+    CHECK("the filter sheet names the flow whole, a row that lets it go",
+          psk_fsheet_shown(a) && part_shown("fsflow") && strcmp(lv_label_get_text(a->fs_flow), a->flowf_words) == 0 &&
+              target_ok(in_view(part("fsflow")), POCKETUI_ROW_H, "the filter sheet's flow"));
+    shot("flows-filter-sheet");
+    psk_fsheet_hide(a);
+    fpump(60);
+    shot("flows-its-packets");
+    ok = app_packetshark.back(app_priv) == 1;
+    fpump(200);
+    CHECK("Back returns to the sheet, the person's own list as it was (no flow)",
+          ok && psk_flows_shown(a) && psk_fw_shown(a) && a->fw_id == id && a->flowf == 0);
+    ok = app_packetshark.back(app_priv) == 1;
+    fpump(100);
+    CHECK("Back closes the sheet: FLOWS where it was", ok && !psk_fw_shown(a) && psk_flows_shown(a) &&
+                                                          abs((int)(lv_obj_get_scroll_y(a->page[PSK_TAB_FLOWS]) - y)) <= 2);
+
+    /* INSPECT: ITS FLOW */
+    psk_set_view(a, (uint8_t)(1u << PPC_CLASS_TCP), "", 0, false);
+    psk_select_tab(a, PSK_TAB_PACKETS);
+    ok = wait_rows(1500);
+    if (ok) {
+        uint32_t seq = 0;
+
+        for (i = 0; i < m->row_count && !seq; i++) {
+            seq = m->rows[i].cls == PPC_CLASS_TCP ? m->rows[i].seq : 0;
+        }
+        psk_open_packet(a, seq, 0);
+        ok = seq && wait_seq(seq, 1500);
+        fpump(150);
+        ok = ok && part_shown("itsflow");
+        if (!ok) {
+            printf("     seq %u, packet %u (class %u), cur %d, itsflow shown %d\n", (unsigned)seq,
+                   (unsigned)m->pkt.head.seq, (unsigned)m->pkt.head.cls, (int)a->cur, (int)part_shown("itsflow"));
+        }
+        CHECK("INSPECT: ITS FLOW, a finger's target", ok && target_ok(in_view(part("itsflow")), POCKETUI_TOUCH_MIN, "ITS FLOW"));
+        tap_obj(part("itsflow"));
+        {
+            int64_t end = mono_ms() + 2000;
+
+            while (mono_ms() < end && !psk_fw_shown(a)) {
+                fpump(20);
+            }
+        }
+        fpump(300);
+        CHECK("its tap asks for the packet's flow and opens its sheet over INSPECT",
+              psk_fw_shown(a) && m->have_flowof && m->flowof.seq == seq && m->flowof.id != 0 && a->fw_id == m->flowof.id &&
+                  psk_inspect_visible(a));
+        shot("flows-its-flow");
+        ok = app_packetshark.back(app_priv) == 1;
+        fpump(100);
+        CHECK("Back closes it: INSPECT as it was", ok && !psk_fw_shown(a) && psk_inspect_visible(a) &&
+                                                     m->pkt.head.seq == seq);
+    } else {
+        CHECK("INSPECT: a TCP packet to open", false);
+    }
+    psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+
+    /* NETWORK: a device's flows, and Back */
+    psk_select_tab(a, PSK_TAB_NETWORK);
+    wait_net(2500);
+    {
+        int host = -1;
+        int line = -1;
+
+        for (i = 0; i < m->net.nhosts && host < 0; i++) {
+            if (m->net.host[i].ip[0] && strcmp(m->net.host[i].ip, "192.0.2.1") == 0) {
+                host = (int)i;
+            }
+        }
+        for (i = 0; i < m->net.nhosts && host < 0; i++) {
+            host = m->net.host[i].ip[0] ? (int)i : -1;
+        }
+        if (host >= 0) {
+            char ip[PPC_IP_TEXT];
+            char mac[PPC_MAC_TEXT];
+
+            snprintf(ip, sizeof(ip), "%s", m->net.host[host].ip);
+            snprintf(mac, sizeof(mac), "%s", m->net.host[host].mac);
+            psk_device_open(a, mac);
+            fpump(200);
+            for (i = 0; i < a->ds_n; i++) {
+                line = a->ds_lines[i].go == PSK_GO_FLOWS ? (int)i : line;
+            }
+            {
+                char tag[16];
+
+                snprintf(tag, sizeof(tag), "dtag%d", line >= 0 ? line : 0);
+                CHECK("NETWORK: a device's sheet leads to ITS FLOWS, a SEEN line",
+                      line >= 0 && strcmp(a->ds_lines[line].text, "ITS FLOWS") == 0 &&
+                          strcmp(a->ds_lines[line].host, ip) == 0 && strcmp(label_of(tag), "SEEN") == 0);
+            }
+            if (line >= 0) {
+                char n[16];
+
+                snprintf(n, sizeof(n), "dline%d", line);
+                w = m->want_flows;
+                tap_obj(part(n));
+                CHECK("its tap: FLOWS held to the device's address, every row its own",
+                      psk_flows_shown(a) && strcmp(a->fl_host, ip) == 0 && a->origin.set && a->origin.to_flows &&
+                          wait_page(w, 1500) && wait_page_held(ip, 2500));
+                shot("flows-device");
+                ok = app_packetshark.back(app_priv) == 1;
+                fpump(200);
+                CHECK("Back returns to NETWORK with the device's sheet, FLOWS' list as it was",
+                      ok && psk_net_shown(a) && psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_DEVICE &&
+                          strcmp(a->ds_mac, mac) == 0 && !a->fl_host[0]);
+                psk_dsheet_hide(a);
+            }
+        } else {
+            CHECK("NETWORK: a device with an address", false);
+        }
+    }
+
+    /* PORT: the router's flows */
+    psk_select_tab(a, PSK_TAB_PORT);
+    fpump(1500);
+    {
+        struct psk_port_ref r;
+        const char *router;
+        int line = -1;
+
+        if (!psk_flow_router(m)) {
+            /* the synthetic source names none yet: an IPv6 router PORT heard */
+            m->have_port_lists = true;
+            m->port.nrtr = 1;
+            snprintf(m->port.rtr[0].ip, sizeof(m->port.rtr[0].ip), "fe80::1");
+        }
+        router = psk_flow_router(m);
+        memset(&r, 0, sizeof(r));
+        r.what = PSK_PSH_TILE;
+        r.tile = PSK_TILE_ROUTERS;
+        psk_port_open(a, &r);
+        fpump(100);
+        for (i = 0; i < a->ds_n; i++) {
+            line = a->ds_lines[i].go == PSK_GO_FLOWS ? (int)i : line;
+        }
+        CHECK("PORT: the ROUTERS tile's sheet leads to FLOWS OF THE ROUTER",
+              router && line >= 0 && strcmp(a->ds_lines[line].text, "FLOWS OF THE ROUTER") == 0 &&
+                  strcmp(a->ds_lines[line].host, router) == 0);
+        if (line >= 0) {
+            char n[16];
+            char rt[PPC_ADDR_TEXT];
+
+            snprintf(rt, sizeof(rt), "%s", router);
+            snprintf(n, sizeof(n), "dline%d", line);
+            tap_obj(part(n));
+            fpump(300);
+            CHECK("its tap: FLOWS held to the router's address", psk_flows_shown(a) && strcmp(a->fl_host, rt) == 0);
+            ok = app_packetshark.back(app_priv) == 1;
+            fpump(200);
+            CHECK("Back returns to PORT's sheet", ok && psk_port_shown(a) && psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_PORT);
+            psk_dsheet_hide(a);
+        }
+    }
+
+    /* the summary's FLOWS line, after STOP */
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2500);
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+    fpump(400);
+    {
+        char n[16];
+
+        snprintf(n, sizeof(n), "sumrow%u", (unsigned)PSK_SUM_FLOWS);
+        psk_flow_summary(m, b, sizeof(b));
+        ok = summary_on() && b[0] && summary_says(PSK_SUM_FLOWS, b) && clickable_part(n) && strstr(b, " FLOWS") != NULL;
+        CHECK("the summary after STOP: a FLOWS line, a tap to FLOWS", ok && target_ok(in_view(part(n)), 40, "the FLOWS line"));
+        shot("flows-summary");
+        tap_obj(part(n));
+        fpump(200);
+        CHECK("and it opens FLOWS, a stopped capture's flows still there", psk_flows_shown(a) && m->have_flow);
+    }
+    if (!portrait) {
+        lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+        fpump(1200);
+        psk_flows_paint(a);
+        shot("flows-wide");
+        CHECK("wide, stopped: the top row fits at every text size", top_row_fits("stopped") == 0);
+    }
+    app_stop();
+    CHECK("FLOWS: closing leaves no helper", no_child());
+
+    /* AIR: no FLOWS at all, LIVE and the summary as before */
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app();
+    tap("air0");
+    tap("START CAPTURE");
+    tap("LISTEN");
+    wait_for("CAPTURING", 3500);
+    fpump(1500);
+    CHECK("AIR: no FLOWS tab and no FLOWS line on LIVE, keys as before",
+          a->model->air && !part_shown("tab5") && !part_shown("flowline") && psk_screen_tabs(a, order) == 3 &&
+              !psk_key(a, '4') && a->model->want_flows == 0);
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2500);
+    psk_select_tab(a, PSK_TAB_LIVE);
+    fpump(300);
+    {
+        char n[16];
+
+        snprintf(n, sizeof(n), "sumrow%u", (unsigned)PSK_SUM_FLOWS);
+        CHECK("AIR: no FLOWS line in the summary", summary_on() && !part_shown(n));
+    }
+    psk_do(a, PSK_ACT_DISCARD);
+    fpump(100);
+    psk_sheet_answer(a, true);
+    fpump(400);
+    app_stop();
+    CHECK("AIR: closing leaves no helper", no_child());
+}
+
+/* The poll's cost with FLOWS showing at 8,000 pps, the engine's own flows
+ * on it, its lists asked for each second: under the bound LIVE's holds. */
+static void flows_cost(void)
+{
+    int64_t poll_us = 0;
+    int64_t frame_us = 0;
+    struct psk_app *a;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:8000:1", 1);
+    app_start();
+    a = app();
+    helper_flow = true;
+    served_flows = served_fmap = served_talk = served_svc = served_flow = served_flowof = 0;
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(2000);
+    helper_flow = a->model->have_flow;
+    serve_paints = false;
+    psk_select_tab(a, PSK_TAB_FLOWS);
+    fpump(1500);
+    psk_app_cost(app_priv, NULL, NULL, 1);
+    fpump(3000);
+    psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+    printf("     FLOWS at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
+    CHECK("FLOWS showing at 8,000 pps: the poll's work stays under 4 ms", poll_us > 0 && poll_us < 4000);
+    if (a->model->have_flows && a->model->flows.nrows) {
+        psk_flow_open(a, a->model->flows.row[0].id, &a->model->flows.row[0]);
+        fpump(1500);
+        psk_app_cost(app_priv, NULL, NULL, 1);
+        fpump(3000);
+        psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+        printf("     a flow's sheet at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us,
+               (long long)frame_us);
+        CHECK("a flow's sheet showing at 8,000 pps: the poll's work stays under 4 ms", poll_us > 0 && poll_us < 4000);
+    }
+    serve_paints = true;
     app_stop();
     CHECK("and no helper is left", no_child());
 }
@@ -6800,6 +8406,27 @@ int main(void)
                 printf("note: could not remove %s\n", root);
             }
             printf("packetshark_app_test (port): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
+        if (only && strcmp(only, "flows") == 0) {
+            /* FLOWS alone (protocol 12), PACKETSHARK_SHAPE as for n1. */
+            const char *shape = getenv("PACKETSHARK_SHAPE");
+
+            if (!shape || strcmp(shape, "portrait") == 0) {
+                flows_part(true);
+                flows_cost();
+            }
+            if (!shape || strcmp(shape, "landscape") == 0) {
+                shot_orientation = "landscape";
+                use_display(POS_ROTATION_90);
+                flows_part(false);
+                flows_cost();
+            }
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (flows): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
 
@@ -6915,6 +8542,8 @@ int main(void)
     r5(true);
     port_part(true);
     port_cost();
+    flows_part(true);
+    flows_cost();
     n1(true);
     faults();
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
@@ -6934,6 +8563,8 @@ int main(void)
     r5(false);
     port_part(false);
     port_cost();
+    flows_part(false);
+    flows_cost();
     n1(false);
     shot_orientation = "portrait";
     use_display(POS_ROTATION_0);

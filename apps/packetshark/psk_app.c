@@ -280,6 +280,16 @@ static void reset_list(struct psk_app *a)
         a->cur = PSK_TAB_PACKETS;
     }
     a->origin.set = false; /* a way back into the capture that was (R4) */
+    /* And no flow of it (protocol 12): no sheet, no address, the first page. */
+    a->flowf = 0;
+    a->flowf_words[0] = '\0';
+    a->fw_id = 0;
+    a->fw_gone = false;
+    a->fo_seq = 0;
+    a->fo_note[0] = '\0';
+    a->fl_host[0] = '\0';
+    a->fl_offset = 0;
+    psk_fw_show(a, false);
     /* And no mark: they are moments of the capture that was (N1.0). */
     a->ev_view = false;
     a->ev_id = 0;
@@ -292,9 +302,19 @@ static void reset_list(struct psk_app *a)
 
 static void send_view(struct psk_app *a)
 {
+    int rc;
+
     a->view_id++;
-    if (psk_session_view_diag(a->session, a->view_id, a->sort, a->classes, a->host, a->port, a->pinned_only,
-                              a->sigmask, a->diagf) != 0) {
+    /* One flow's packets (protocol 12) is the view's ninth word; without
+     * one the view is as it was before FLOW. */
+    if (a->flowf) {
+        rc = psk_session_view_flow(a->session, a->view_id, a->sort, a->classes, a->host, a->port, a->pinned_only,
+                                   a->sigmask, a->diagf, a->flowf);
+    } else {
+        rc = psk_session_view_diag(a->session, a->view_id, a->sort, a->classes, a->host, a->port, a->pinned_only,
+                                   a->sigmask, a->diagf);
+    }
+    if (rc != 0) {
         LOG_DEBUG("packetshark: the view could not be sent");
     }
     a->window_due = true;
@@ -459,19 +479,26 @@ void psk_set_view_signals(struct psk_app *a, uint8_t classes, const char *host, 
     psk_set_view_diag(a, classes, host, port, pinned, signals, 0);
 }
 
-void psk_set_view_diag(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
-                       unsigned signals, unsigned diag)
+/* The list's view, whole: every way to the list sets all of it. A flow
+ * (protocol 12) is kept only by the ways that name one. */
+static void set_view(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
+                     unsigned signals, unsigned diag, uint32_t flow, const char *flow_words)
 {
     char keep[PPC_HOST_TEXT];
+    char words[sizeof(a->flowf_words)];
 
-    /* host may be a->host itself (the sort changes nothing else). */
+    /* host and flow_words may be a->host and a->flowf_words themselves (the
+     * sort changes nothing else). */
     snprintf(keep, sizeof(keep), "%s", host ? host : "");
+    snprintf(words, sizeof(words), "%s", flow && flow_words ? flow_words : "");
     a->classes = classes ? classes : PPC_CLASSES_ALL;
     snprintf(a->host, sizeof(a->host), "%s", keep);
     a->port = port;
     a->pinned_only = pinned;
     a->sigmask = (uint8_t)(signals & PPC_SIG_FINDINGS_ALL);
     a->diagf = (uint8_t)(diag < PPC_DIAG_COUNT ? diag : 0);
+    a->flowf = flow;
+    snprintf(a->flowf_words, sizeof(a->flowf_words), "%s", words);
     a->follow = a->sort != 2;
     a->top_rank = 0;
     a->top_seq = 0;
@@ -481,10 +508,22 @@ void psk_set_view_diag(struct psk_app *a, uint8_t classes, const char *host, uin
     psk_list_paint(a);
 }
 
+void psk_set_view_diag(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
+                       unsigned signals, unsigned diag)
+{
+    set_view(a, classes, host, port, pinned, signals, diag, 0, NULL);
+}
+
+void psk_set_view_flow(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
+                       unsigned signals, unsigned diag, uint32_t flow, const char *flow_words)
+{
+    set_view(a, classes, host, port, pinned, signals, diag, flow, flow_words);
+}
+
 void psk_set_sort(struct psk_app *a, unsigned sort)
 {
     a->sort = (uint8_t)(sort % 3u);
-    psk_set_view_diag(a, a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf);
+    set_view(a, a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, a->flowf, a->flowf_words);
 }
 
 void psk_set_follow(struct psk_app *a, bool on)
@@ -543,6 +582,11 @@ void psk_diag_go(struct psk_app *a, const struct psk_diag_line *l)
     if (!l || l->go == PSK_GO_NONE || !psk_capture_present(a)) {
         return;
     }
+    if (l->go == PSK_GO_FLOWS) {
+        /* FLOWS of an address (protocol 12): Back returns to this sheet. */
+        psk_flows_for(a, l->host);
+        return;
+    }
     psk_nav_from(a); /* R4: Back returns to this sheet, as it was */
     a->origin.at_inspect = l->go == PSK_GO_OPEN;
     psk_dsheet_hide(a);
@@ -579,9 +623,13 @@ bool psk_inspect_visible(const struct psk_app *a)
 void psk_nav_from(struct psk_app *a)
 {
     struct psk_origin *o = &a->origin;
+    bool fw = psk_fw_shown(a);
 
-    if (a->cur != PSK_TAB_LIVE && a->cur != PSK_TAB_NETWORK && a->cur != PSK_TAB_PORT) {
-        return; /* from PACKETS or INSPECT itself: the way back stays the older one */
+    /* From PACKETS or INSPECT itself the way back stays the older one; a
+     * flow sheet over them (ITS FLOW) is a place to come back to. */
+    if (a->cur != PSK_TAB_LIVE && a->cur != PSK_TAB_NETWORK && a->cur != PSK_TAB_PORT && a->cur != PSK_TAB_FLOWS &&
+        !fw) {
+        return;
     }
     memset(o, 0, sizeof(*o));
     o->set = true;
@@ -591,7 +639,12 @@ void psk_nav_from(struct psk_app *a)
     snprintf(o->mac, sizeof(o->mac), "%s", a->ds_mac);
     o->port_ref = a->ds_port;
     o->scroll = lv_obj_get_scroll_y(a->page[a->cur]);
-    o->sheet_scroll = o->sheet >= 0 ? lv_obj_get_scroll_y(a->dsheet) : 0;
+    o->sheet_scroll = o->sheet >= 0 ? lv_obj_get_scroll_y(a->dsheet) : fw ? lv_obj_get_scroll_y(a->fl.sheet) : 0;
+    o->fw_id = fw ? a->fw_id : 0;
+    o->flowf = a->flowf;
+    snprintf(o->flowf_words, sizeof(o->flowf_words), "%s", a->flowf_words);
+    o->fl_seg = a->fl_seg;
+    snprintf(o->fl_host, sizeof(o->fl_host), "%s", a->fl_host);
     o->classes = a->classes;
     snprintf(o->host, sizeof(o->host), "%s", a->host);
     o->port = a->port;
@@ -624,7 +677,7 @@ bool psk_nav_return(struct psk_app *a)
     a->origin.set = false;
     /* The list as it was, held where it was when it was held. */
     a->sort = o.sort;
-    psk_set_view_diag(a, o.classes, o.host, o.port, o.pinned, o.sigmask, o.diagf);
+    set_view(a, o.classes, o.host, o.port, o.pinned, o.sigmask, o.diagf, o.flowf, o.flowf_words);
     if (!o.follow && o.top_seq) {
         a->follow = false;
         a->top_seq = o.top_seq;
@@ -632,9 +685,21 @@ bool psk_nav_return(struct psk_app *a)
         a->window_due = true;
     }
     a->sel_seq = o.sel_seq;
+    if (o.to_flows) {
+        /* FLOWS' own list as it was before the way filtered it (FLOW). */
+        a->fl_seg = o.fl_seg;
+        snprintf(a->fl_host, sizeof(a->fl_host), "%s", o.fl_host);
+        a->fl_offset = 0;
+        a->flow_due = true;
+    }
     psk_select_tab(a, o.tab);
     if (!psk_capture_present(a)) {
         return true;
+    }
+    if (o.fw_id) {
+        /* The flow sheet the way was taken from, where it was scrolled. */
+        psk_flow_open(a, o.fw_id, NULL);
+        scroll_back(a->fl.sheet, o.sheet_scroll);
     }
     if (o.sheet >= 0) {
         if (o.sheet == PSK_DIAG_FINDING) {
@@ -710,6 +775,9 @@ unsigned psk_screen_tabs(const struct psk_app *a, enum psk_tab *out)
         out[n++] = PSK_TAB_PORT;
     }
     out[n++] = PSK_TAB_NETWORK;
+    if (psk_flows_offered(a)) {
+        out[n++] = PSK_TAB_FLOWS;
+    }
     out[n++] = PSK_TAB_PACKETS;
     return n;
 }
@@ -733,6 +801,254 @@ void psk_port_packet(struct psk_app *a, uint32_t seq)
     psk_nav_from(a);
     a->origin.at_inspect = true;
     psk_ev_packet(a, seq);
+}
+
+/* ---- FLOW (protocol 12, docs/apps/packetshark/FLOW.md §5) -------------------------------------- */
+
+bool psk_flows_offered(const struct psk_app *a)
+{
+    /* AIR has neither PORT nor FLOWS: the same rule. */
+    return psk_port_offered(a);
+}
+
+/* FLOWS' lists are asked for again at once, whatever was asked before. */
+static void flows_ask_now(struct psk_app *a)
+{
+    a->flow_due = true;
+    a->flow_asked = false;
+}
+
+void psk_flows_for(struct psk_app *a, const char *host)
+{
+    if (!host || !host[0] || !psk_capture_present(a) || !psk_flows_offered(a)) {
+        return;
+    }
+    psk_nav_from(a); /* R4: Back from FLOWS returns to this sheet, as it was */
+    a->origin.to_flows = true;
+    psk_dsheet_hide(a);
+    a->fl_seg = PSK_FSEG_CONV;
+    snprintf(a->fl_host, sizeof(a->fl_host), "%s", host);
+    a->fl_offset = 0;
+    flows_ask_now(a);
+    psk_select_tab(a, PSK_TAB_FLOWS);
+    lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+}
+
+void psk_flows_seg(struct psk_app *a, unsigned seg)
+{
+    if (seg >= PSK_FSEGS) {
+        return;
+    }
+    a->fl_seg = (uint8_t)seg;
+    psk_flow_close(a); /* the right column shows the segment again */
+    flows_ask_now(a);
+    psk_flows_paint(a);
+}
+
+void psk_flows_sort(struct psk_app *a, unsigned sort)
+{
+    if (sort >= PSK_FSORTS) {
+        return;
+    }
+    a->fl_sort = (uint8_t)sort;
+    a->fl_offset = 0;
+    flows_ask_now(a);
+    psk_flows_paint(a);
+}
+
+void psk_flows_filt(struct psk_app *a, unsigned filt)
+{
+    if (filt >= PSK_FFILTS) {
+        return;
+    }
+    a->fl_filt = (uint8_t)filt;
+    a->fl_offset = 0;
+    flows_ask_now(a);
+    psk_flows_paint(a);
+}
+
+/* An address (a map node): the list of its flows; the same address again,
+ * or "", every flow. */
+void psk_flows_host(struct psk_app *a, const char *host)
+{
+    if (!host || !host[0] || strcmp(host, a->fl_host) == 0) {
+        a->fl_host[0] = '\0';
+    } else {
+        snprintf(a->fl_host, sizeof(a->fl_host), "%s", host);
+    }
+    a->fl_seg = PSK_FSEG_CONV;
+    a->fl_offset = 0;
+    psk_flow_close(a);
+    flows_ask_now(a);
+    psk_flows_paint(a);
+}
+
+void psk_flows_page(struct psk_app *a, int step)
+{
+    const struct psk_flow_page *p = &a->model->flows;
+    int64_t at = (int64_t)a->fl_offset + (int64_t)step * PSK_FL_ROWS;
+
+    if (at < 0) {
+        at = 0;
+    }
+    if (a->model->have_flows && (uint64_t)at >= p->head.total) {
+        return; /* no page past the last */
+    }
+    a->fl_offset = (uint32_t)at;
+    flows_ask_now(a);
+    psk_flows_paint(a);
+}
+
+void psk_flow_open(struct psk_app *a, uint32_t id, const struct ppc_evt_flow_row *row)
+{
+    const struct psk_model *m = a->model;
+
+    if (!id || !psk_capture_present(a)) {
+        return;
+    }
+    a->fw_id = id;
+    a->fw_gone = false;
+    if (row) {
+        a->fw_row = *row;
+    } else if (m->have_flow_one && m->flow1.d.row.id == id) {
+        a->fw_row = m->flow1.d.row;
+    } else {
+        memset(&a->fw_row, 0, sizeof(a->fw_row));
+        a->fw_row.id = id;
+    }
+    a->fw_due = true;
+    a->fw_asked = false;
+    a->flow_due = true;
+    psk_fw_show(a, true);
+}
+
+void psk_flow_close(struct psk_app *a)
+{
+    psk_fw_show(a, false);
+    a->fw_id = 0;
+    a->fw_gone = false;
+}
+
+void psk_flow_packet(struct psk_app *a, uint32_t seq)
+{
+    if (!seq || !psk_capture_present(a)) {
+        return;
+    }
+    psk_nav_from(a); /* R4: Back returns to the sheet, as it was */
+    a->origin.at_inspect = true;
+    psk_fw_show(a, false);
+    psk_ev_packet(a, seq);
+}
+
+void psk_flow_packets(struct psk_app *a)
+{
+    char words[sizeof(a->flowf_words)];
+
+    if (!a->fw_id || !psk_capture_present(a)) {
+        return;
+    }
+    psk_nav_from(a);
+    psk_fw_show(a, false);
+    psk_flow_filter_words(&a->fw_row, words, sizeof(words));
+    set_view(a, PPC_CLASSES_ALL, "", 0, false, 0, 0, a->fw_id, words);
+    psk_select_tab(a, PSK_TAB_PACKETS);
+}
+
+void psk_its_flow(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+
+    if (!m->have_pkt || !psk_capture_present(a) || !psk_flows_offered(a)) {
+        return;
+    }
+    if (psk_session_flowof(a->session, a->model, m->pkt.head.seq) == 0) {
+        a->fo_seq = m->pkt.head.seq;
+        a->fo_note[0] = '\0';
+        psk_inspect_paint(a);
+    }
+}
+
+/* The flow's sheet's answer to ITS FLOW: its sheet, or that it has none. */
+static void flowof_arrived(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+
+    if (!a->fo_seq || m->flowof.seq != a->fo_seq) {
+        return;
+    }
+    a->fo_seq = 0;
+    if (m->flowof.id) {
+        psk_flow_open(a, m->flowof.id, NULL);
+    } else {
+        snprintf(a->fo_note, sizeof(a->fo_note), "IN NO FLOW THE TABLE HOLDS NOW");
+    }
+    psk_inspect_paint(a);
+}
+
+/* FLOWS' questions, all at once: the list's page, the map's when the list
+ * asks another question, the talkers (whose own address centres the map)
+ * and, on SERVICES, the services. */
+static int flows_ask(struct psk_app *a)
+{
+    struct ppc_flow_query q;
+    struct ppc_flow_query mq;
+
+    psk_flow_query(a->fl_sort, a->fl_filt, a->fl_host, a->fl_offset, &q);
+    psk_flow_query(PSK_FSORT_BYTES, PSK_FFILT_ALL, "", 0, &mq);
+    a->fl_map_apart = memcmp(&q, &mq, sizeof(q)) != 0;
+    if (psk_session_flows(a->session, a->model, &q, false) != 0) {
+        return -1;
+    }
+    if (a->fl_map_apart) {
+        psk_session_flows(a->session, a->model, &mq, true);
+    }
+    psk_session_talkers(a->session, a->model, psk_flow_talk_sort(a->fl_sort));
+    if (a->fl_seg == PSK_FSEG_SVC) {
+        psk_session_services(a->session, a->model);
+    }
+    return 0;
+}
+
+/* FLOW's lists (protocol 12): asked for when FLOWS or a flow sheet comes
+ * up, and once a second while one shows and the capture runs; the sheet's
+ * flow the same way while the sheet shows. Never otherwise: LIVE's FLOWS
+ * line and the summary need only the totals the helper sends by itself. */
+static void flow_poll(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    int64_t now = psk_now();
+    bool running = m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD;
+    bool sheet = psk_fw_shown(a) && a->fw_id != 0;
+    bool wanted = psk_flows_shown(a) || sheet;
+
+    if (!wanted || !psk_capture_present(a) || m->air) {
+        return;
+    }
+    if (sheet && !a->fw_gone) {
+        if (a->fw_asked && now - a->fw_sent_ms >= PSK_NET_REFRESH_MS) {
+            a->fw_due = true; /* the helper had no room for the answer then */
+        }
+        if ((a->fw_due || (running && now - a->fw_sent_ms >= PSK_NET_REFRESH_MS)) && now - a->fw_sent_ms >= 200 &&
+            psk_session_flow(a->session, a->model, a->fw_id) == 0) {
+            a->fw_due = false;
+            a->fw_asked = true;
+            a->fw_sent_ms = now;
+        }
+    }
+    if (a->flow_asked && now - a->flow_sent_ms >= PSK_NET_REFRESH_MS) {
+        a->flow_due = true;
+    }
+    if (!a->flow_due && !(running && now - a->flow_sent_ms >= PSK_NET_REFRESH_MS)) {
+        return;
+    }
+    if (now - a->flow_sent_ms < 200) {
+        return; /* one asked for a moment ago is on its way */
+    }
+    if (flows_ask(a) == 0) {
+        a->flow_due = false;
+        a->flow_asked = true;
+        a->flow_sent_ms = now;
+    }
 }
 
 void psk_list_scroll_to(struct psk_app *a, uint32_t rank, bool final)
@@ -1193,6 +1509,12 @@ static void react(struct psk_app *a, unsigned changed)
             a->ev_due = true;
         } else if (strcmp(m->err_code, "state") == 0 && a->mark_wait && !a->mark_got) {
             a->mark_wait = false; /* no mark was set: MARK is offered again */
+        } else if (strcmp(m->err_code, "noflow") == 0 && a->fw_id) {
+            /* The sheet's flow has left the helper's table (protocol 12):
+             * the sheet says so, and stops asking. */
+            a->fw_gone = true;
+            a->fw_asked = false;
+            psk_fw_paint(a);
         }
     }
     if (changed & PSK_CHANGED_MARK) {
@@ -1247,6 +1569,37 @@ static void react(struct psk_app *a, unsigned changed)
         a->net_due = true; /* a capture that stopped: its last word */
         a->ev_due = true;  /* and its windows close where it stopped */
         a->port_due = true;
+        a->flow_due = true;
+        a->fw_due = true;
+    }
+    /* FLOW (protocol 12): each answer whole, the page and the sheet painted
+     * while they show; ITS FLOW's answer opens the sheet. */
+    if (changed & PSK_CHANGED_FLOWS) {
+        a->flow_asked = false;
+    }
+    if (changed & PSK_CHANGED_FLOWONE) {
+        a->fw_asked = false;
+        if (a->fw_id && a->model->flow1.d.row.id == a->fw_id) {
+            a->fw_row = a->model->flow1.d.row;
+            a->fw_gone = false;
+        }
+    }
+    if (changed & PSK_CHANGED_FLOWOF) {
+        flowof_arrived(a);
+    }
+    {
+        /* A capture's second: "LAST PACKET AT" and the durations follow. */
+        bool second = (changed & PSK_CHANGED_STATS) && (int64_t)(m->c.elapsed_ms / 1000u) != a->fl.paint_s;
+
+        if (((changed & (PSK_CHANGED_FLOWANY | PSK_CHANGED_STATE | PSK_CHANGED_NETLIST | PSK_CHANGED_PORTLIST)) ||
+             second) &&
+            psk_flows_shown(a)) {
+            psk_flows_paint(a);
+        }
+        if (((changed & (PSK_CHANGED_FLOWONE | PSK_CHANGED_FLOW | PSK_CHANGED_STATE)) || second) && psk_fw_shown(a)) {
+            psk_fw_paint(a);
+            a->fl.paint_s = (int64_t)(m->c.elapsed_ms / 1000u);
+        }
     }
     if (changed & (PSK_CHANGED_NETLIST | PSK_CHANGED_AIRLIST)) {
         a->net_asked = false;
@@ -1572,8 +1925,10 @@ static void on_poll(lv_timer_t *t)
         }
         psk_paint_ifaces(a);
     }
-    if (changed) {
-        psk_live_paint(a, changed);
+    if (changed || a->state_due) {
+        /* a new size or text size: the wide state's line and chip are fitted
+         * again, measured afresh (paint_status takes state_due) */
+        psk_live_paint(a, changed | (a->state_due ? PSK_CHANGED_STATE : 0));
     }
     if (changed || a->fit_due) {
         psk_live_fit(a);
@@ -1582,6 +1937,7 @@ static void on_poll(lv_timer_t *t)
     list_poll(a);
     net_poll(a);
     port_poll(a);
+    flow_poll(a);
     ev_poll(a);
     psk_mark_fit(a);
     if (psk_net_shown(a) && a->nv_line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
@@ -1589,6 +1945,9 @@ static void on_poll(lv_timer_t *t)
     }
     if (psk_port_shown(a) && a->pt_line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
         psk_port_paint(a); /* a new text size: the port id's size is fitted again */
+    }
+    if (psk_flows_shown(a) && a->fl.line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
+        psk_flows_paint(a); /* a new text size: the map's labels are placed again */
     }
     t0 = now_us() - t0;
     if (t0 > a->worst_poll_us) {
@@ -1613,11 +1972,21 @@ void psk_select_tab(struct psk_app *a, enum psk_tab t)
     if (t == PSK_TAB_PORT && !psk_port_offered(a)) {
         return; /* AIR has no PORT (protocol 11) */
     }
+    if (t == PSK_TAB_FLOWS && !psk_flows_offered(a)) {
+        return; /* nor FLOWS (protocol 12) */
+    }
     if (t == PSK_TAB_LIVE && a->cur == PSK_TAB_LIVE) {
         a->ev_view = false; /* LIVE tapped on LIVE: its first face */
     }
+    if (t != a->cur && psk_fw_shown(a)) {
+        psk_fw_show(a, false); /* a flow sheet belongs to the page it was opened over */
+    }
     a->cur = t;
     psk_paint_tabs(a);
+    if (psk_flows_shown(a)) {
+        a->flow_due = true;
+        psk_flows_paint(a);
+    }
     if (psk_net_shown(a)) {
         a->net_due = true;
         psk_net_paint(a);
@@ -2059,6 +2428,7 @@ static void layout(struct psk_app *a)
         psk_back_reach_place(a);
     }
     a->fit_due = true; /* a new size: the fits follow at the next poll */
+    a->state_due = true;
 }
 
 static void on_frame_size(lv_event_t *e)
@@ -2075,8 +2445,9 @@ static void on_frame_size(lv_event_t *e)
  * an explicit START on the app's own screen).
  *
  *   Esc            one level back, as the Back action
- *   1 2 3 4, Tab   the tabs as the screen has them: LIVE, PORT, NETWORK,
- *                  PACKETS (AIR: LIVE, NETWORK, PACKETS); Tab goes to the next
+ *   1 to 5, Tab    the tabs as the screen has them: LIVE, PORT, NETWORK,
+ *                  FLOWS, PACKETS (AIR: LIVE, NETWORK, PACKETS); Tab goes
+ *                  to the next
  *   Space          HOLD or RESUME
  *   S              STOP
  *   F              the filter sheet
@@ -2153,7 +2524,8 @@ bool psk_key(struct psk_app *a, uint32_t key)
     const struct psk_model *m = a->model;
     bool capture = psk_capture_present(a);
     bool running = capture && (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD);
-    bool sheet = a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a);
+    bool sheet = a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
+                 psk_fw_shown(a);
 
     if (key == LV_KEY_ESC) {
         a->back_pending = true; /* handled by the poll, outside this event */
@@ -2166,13 +2538,14 @@ bool psk_key(struct psk_app *a, uint32_t key)
         key += 'a' - 'A';
     }
     switch (key) {
-    /* The digits follow the tabs as the screen has them (R4, PORT): LIVE,
-     * PORT, NETWORK, PACKETS - LIVE, NETWORK, PACKETS for AIR, which has no
-     * PORT; INSPECT is Enter from PACKETS. */
+    /* The digits follow the tabs as the screen has them (R4, PORT, FLOW):
+     * LIVE, PORT, NETWORK, FLOWS, PACKETS - LIVE, NETWORK, PACKETS for AIR,
+     * which has neither PORT nor FLOWS; INSPECT is Enter from PACKETS. */
     case '1':
     case '2':
     case '3':
-    case '4': {
+    case '4':
+    case '5': {
         enum psk_tab order[PSK_TAB_COUNT];
         unsigned n = psk_screen_tabs(a, order);
 
@@ -2326,6 +2699,7 @@ static void *psk_create(lv_obj_t *root)
     psk_fsheet_build(a);
     psk_ssheet_build(a);
     psk_dsheet_build(a);
+    psk_fw_build(a);
     psk_saves_refresh(a);
     read_ifaces(a);
     psk_paint_tabs(a);
@@ -2407,9 +2781,10 @@ static void psk_destroy(void *priv)
     }
     psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
     /* The evidence page's own screen is not under the app's root, nor
-     * PORT's. */
+     * PORT's, nor FLOWS'. */
     psk_evp_destroy(a);
     psk_port_destroy(a);
+    psk_flows_destroy(a);
     free(a->session);
     free(a->model);
     free(a);
@@ -2444,6 +2819,10 @@ static int psk_back(void *priv)
         psk_dsheet_hide(a);
         return 1;
     }
+    if (psk_fw_shown(a)) {
+        psk_flow_close(a); /* a flow's sheet: back to the page under it */
+        return 1;
+    }
     if (psk_evp_shown(a)) {
         psk_evp_show(a, false); /* a mark's evidence: back to LIVE */
         return 1;
@@ -2456,6 +2835,11 @@ static int psk_back(void *priv)
             psk_select_tab(a, PSK_TAB_PACKETS);
             return 1;
         }
+        psk_nav_return(a);
+        return 1;
+    }
+    /* FLOWS reached from a device's or a router's sheet (FLOW): back to it. */
+    if (a->origin.set && a->origin.to_flows && a->cur == PSK_TAB_FLOWS) {
         psk_nav_return(a);
         return 1;
     }
@@ -2728,6 +3112,95 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
     if (strncmp(name, "detail", 6) == 0 && (i = name[6] - '0') >= 0 && i < PSK_LAYERS) {
         return a->layer[i].detail;
     }
+    /* FLOW (protocol 12) */
+    if (strncmp(name, "flow", 4) == 0 || strcmp(name, "itsflow") == 0 || strcmp(name, "fsflow") == 0) {
+        static const struct {
+            const char *name;
+            size_t off;
+        } one[] = {
+            { "flowline", offsetof(struct psk_app, flow_row) },
+            { "flowlinetext", offsetof(struct psk_app, flow_text) },
+            { "itsflow", offsetof(struct psk_app, in_flow) },
+            { "fsflow", offsetof(struct psk_app, fs_flow_row) },
+            { "flowempty", offsetof(struct psk_app, fl.empty) },
+            { "flowhero", offsetof(struct psk_app, fl.hero) },
+            { "flowactive", offsetof(struct psk_app, fl.active) },
+            { "flowrate", offsetof(struct psk_app, fl.rate) },
+            { "flowheadline", offsetof(struct psk_app, fl.line) },
+            { "flowmap", offsetof(struct psk_app, fl.map) },
+            { "flowmapcap", offsetof(struct psk_app, fl.map_cap) },
+            { "flowlegend", offsetof(struct psk_app, fl.legend) },
+            { "flowsegs", offsetof(struct psk_app, fl.segs) },
+            { "flowconv", offsetof(struct psk_app, fl.conv) },
+            { "flowsorts", offsetof(struct psk_app, fl.sorts) },
+            { "flowfilts", offsetof(struct psk_app, fl.filts) },
+            { "flowonly", offsetof(struct psk_app, fl.only) },
+            { "flownone", offsetof(struct psk_app, fl.list_none) },
+            { "flowpager", offsetof(struct psk_app, fl.pager) },
+            { "flowprev", offsetof(struct psk_app, fl.prev) },
+            { "flownext", offsetof(struct psk_app, fl.next) },
+            { "flowpagetext", offsetof(struct psk_app, fl.page_text) },
+            { "flowtalk", offsetof(struct psk_app, fl.talk) },
+            { "flowtalknone", offsetof(struct psk_app, fl.talk_none) },
+            { "flowsvc", offsetof(struct psk_app, fl.svc) },
+            { "flowsvcnone", offsetof(struct psk_app, fl.svc_none) },
+            { "flowlimits", offsetof(struct psk_app, fl.limits) },
+            { "flowsheet", offsetof(struct psk_app, fl.sheet) },
+            { "flowsheettitle", offsetof(struct psk_app, fl.s_title) },
+            { "flowsheetsub", offsetof(struct psk_app, fl.s_sub) },
+            { "flowsheetwait", offsetof(struct psk_app, fl.s_wait) },
+            { "flowsheetsvc", offsetof(struct psk_app, fl.s_svc) },
+            { "flowsheetname", offsetof(struct psk_app, fl.s_name) },
+            { "flowspark", offsetof(struct psk_app, fl.s_spark_panel) },
+            { "flowtimeline", offsetof(struct psk_app, fl.s_tl_panel) },
+            { "flowstate", offsetof(struct psk_app, fl.s_state) },
+            { "flowpartial", offsetof(struct psk_app, fl.s_partial) },
+            { "flowmarks", offsetof(struct psk_app, fl.s_marks) },
+            { "flowfirst", offsetof(struct psk_app, fl.s_first) },
+            { "flowlast", offsetof(struct psk_app, fl.s_last) },
+            { "flowall", offsetof(struct psk_app, fl.s_all) },
+            { "flowsheetlimits", offsetof(struct psk_app, fl.s_limits) },
+            { "flowclose", offsetof(struct psk_app, fl.s_close) },
+        };
+        static const struct {
+            const char *prefix;
+            size_t off;
+            int count;
+        } many[] = {
+            { "flownode", offsetof(struct psk_app, fl.node), PSK_MAP_NODES },
+            { "flowseg", offsetof(struct psk_app, fl.seg), PSK_FSEGS },
+            { "flowsort", offsetof(struct psk_app, fl.sort), PSK_FSORTS },
+            { "flowfilt", offsetof(struct psk_app, fl.filt), PSK_FFILTS },
+            { "flowrow", offsetof(struct psk_app, fl.row), PSK_FL_ROWS },
+            { "flowtitle", offsetof(struct psk_app, fl.row_title), PSK_FL_ROWS },
+            { "flowfig", offsetof(struct psk_app, fl.row_fig), PSK_FL_ROWS },
+            { "flowtalk", offsetof(struct psk_app, fl.trow), PSK_FL_TALK },
+            { "flowsvc", offsetof(struct psk_app, fl.srow), PSK_FL_SVC },
+            { "flowend", offsetof(struct psk_app, fl.s_end), 2 },
+            { "flowdir", offsetof(struct psk_app, fl.s_dir_bar), 2 },
+            { "flowtl", offsetof(struct psk_app, fl.s_tl), PSK_FLOW_TL },
+        };
+        size_t k;
+
+        if (strcmp(name, "flowpage") == 0) {
+            return a->page[PSK_TAB_FLOWS];
+        }
+        for (k = 0; k < sizeof(one) / sizeof(one[0]); k++) {
+            if (strcmp(name, one[k].name) == 0) {
+                return *(lv_obj_t **)((char *)a + one[k].off);
+            }
+        }
+        for (k = 0; k < sizeof(many) / sizeof(many[0]); k++) {
+            size_t n = strlen(many[k].prefix);
+
+            if (strncmp(name, many[k].prefix, n) == 0 && name[n] >= '0' && name[n] <= '9' &&
+                (name[n + 1] == '\0' || (name[n + 1] >= '0' && name[n + 1] <= '9' && name[n + 2] == '\0')) &&
+                (i = atoi(name + n)) < many[k].count) {
+                return ((lv_obj_t **)((char *)a + many[k].off))[i];
+            }
+        }
+        return NULL;
+    }
     /* PORT (protocol 11) */
     if (strncmp(name, "port", 4) == 0) {
         static const struct {
@@ -2851,7 +3324,8 @@ static int psk_ipc_read(const struct psk_app *a, cJSON **result, const char **me
  * captures or a diagnosis. */
 static bool sheet_up(const struct psk_app *a)
 {
-    return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a);
+    return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
+           psk_fw_shown(a);
 }
 
 /* capture.hold {on} and capture.stop: what the button of the same name does,

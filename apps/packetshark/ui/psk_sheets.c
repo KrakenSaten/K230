@@ -317,6 +317,9 @@ static void fs_paint(struct psk_app *a)
     } else {
         psk_text(a->fs_sig, signal_words(a->fs_sigv));
     }
+    /* One flow's packets (protocol 12): shown while the draft keeps it. */
+    psk_set_hidden(a->fs_flow_row, a->fs_flowv == 0);
+    psk_text(a->fs_flow, a->fs_flowv ? a->flowf_words : "");
 }
 
 static void on_fs_class(lv_event_t *e)
@@ -337,6 +340,8 @@ static void on_fs_row(lv_event_t *e)
         a->fs_hostv[0] = '\0';
     } else if (i == 1) {
         a->fs_portv = 0;
+    } else if (i == 4) {
+        a->fs_flowv = 0;
     } else if (i == 3) {
         /* Findings (M7): any packet, any finding, then each finding. A
          * diagnosis a diagnosis line chose (M11.1) gives way to them. */
@@ -368,6 +373,7 @@ static void on_fs_clear(lv_event_t *e)
     a->fs_pinnedv = false;
     a->fs_sigv = 0;
     a->fs_diagv = 0;
+    a->fs_flowv = 0;
     fs_paint(a);
 }
 
@@ -377,7 +383,8 @@ static void on_fs_show(lv_event_t *e)
     bool to_packets = a->fs_to_packets;
 
     psk_fsheet_hide(a);
-    psk_set_view_diag(a, a->fs_classes, a->fs_hostv, a->fs_portv, a->fs_pinnedv, a->fs_sigv, a->fs_diagv);
+    psk_set_view_flow(a, a->fs_classes, a->fs_hostv, a->fs_portv, a->fs_pinnedv, a->fs_sigv, a->fs_diagv,
+                      a->fs_flowv == a->flowf ? a->fs_flowv : 0, a->flowf_words);
     if (to_packets) {
         psk_select_tab(a, PSK_TAB_PACKETS);
     }
@@ -465,6 +472,8 @@ void psk_fsheet_build(struct psk_app *a)
     a->fs_port_row = fs_row(card, "Port", &a->fs_port, "CLEAR", a, 1);
     fs_row(card, "Pinned only", &a->fs_pinned, "", a, 2);
     fs_row(card, "Findings", &a->fs_sig, "CHANGE", a, 3);
+    a->fs_flow_row = fs_row(card, "Flow", &a->fs_flow, "CLEAR", a, 4);
+    lv_obj_add_flag(a->fs_flow_row, LV_OBJ_FLAG_HIDDEN);
     b = pocketui_label(card, "Host and port come from FILTER BY in INSPECT or from a packet's ends.",
                        POS_STYLE_TEXT_SECONDARY);
     lv_label_set_long_mode(b, LV_LABEL_LONG_WRAP);
@@ -496,6 +505,7 @@ void psk_fsheet_show(struct psk_app *a, bool to_packets)
     a->fs_pinnedv = a->pinned_only;
     a->fs_sigv = a->sigmask;
     a->fs_diagv = a->diagf;
+    a->fs_flowv = a->flowf;
     a->fs_to_packets = to_packets;
     fs_paint(a);
     psk_set_hidden(a->fsheet, false);
@@ -770,6 +780,37 @@ void psk_dsheet_build(struct psk_app *a)
     lv_obj_add_flag(a->dsheet, LV_OBJ_FLAG_HIDDEN);
 }
 
+/* FLOW (protocol 12): a device's sheet and a router's lead to their flows
+ * as their last line, when the address is known. */
+static void ds_flows_line(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    const char *host = NULL;
+    bool router = false;
+    uint32_t i;
+
+    if (!psk_flows_offered(a) || m->air || a->ds_n >= PSK_DIAG_LINES) {
+        return;
+    }
+    if (a->ds_kind == PSK_DIAG_DEVICE) {
+        for (i = 0; i < m->net.nhosts && i < PPC_NET_WIRE_HOSTS; i++) {
+            if (strcmp(m->net.host[i].mac, a->ds_mac) == 0 && m->net.host[i].ip[0]) {
+                host = m->net.host[i].ip;
+                break;
+            }
+        }
+    } else if (a->ds_kind == PSK_DIAG_PORT && a->ds_port.what == PSK_PSH_TILE && a->ds_port.tile == PSK_TILE_ROUTERS) {
+        host = psk_flow_router(m);
+        router = true;
+    } else if (a->ds_kind == PSK_DIAG_PORT && a->ds_port.what == PSK_PSH_RTR && a->ds_port.key[0]) {
+        host = a->ds_port.key;
+        router = true;
+    }
+    if (host && host[0]) {
+        psk_flow_go_line(&a->ds_lines[a->ds_n++], router, host);
+    }
+}
+
 /* A line's severity as a colour over its own role; only a change is applied. */
 static void ds_tone(struct psk_app *a, int i, int sev)
 {
@@ -820,6 +861,7 @@ void psk_dsheet_paint(struct psk_app *a)
         psk_text(a->ds_title, title[a->ds_kind < PSK_DIAG_ALL ? a->ds_kind : 0]);
         psk_text(a->ds_note, psk_diag_confidence(a->model, a->ds_kind, note, sizeof(note)));
     }
+    ds_flows_line(a);
     for (i = 0; i < PSK_DIAG_LINES; i++) {
         const struct psk_diag_line *l = &a->ds_lines[i];
         char t[sizeof(l->text) + 4];
@@ -837,7 +879,10 @@ void psk_dsheet_paint(struct psk_app *a)
         ds_tone(a, (int)i, l->sev);
         psk_text(a->ds_why[i], l->why);
         go = present && l->go != PSK_GO_NONE;
-        psk_text(a->ds_go[i], !go ? "" : l->go == PSK_GO_OPEN ? "OPEN" : "LIST");
+        psk_text(a->ds_go[i], !go                       ? ""
+                              : l->go == PSK_GO_OPEN    ? "OPEN"
+                              : l->go == PSK_GO_FLOWS   ? "FLOWS"
+                                                        : "LIST");
         psk_set_hidden(a->ds_go[i], !go);
         if (go) {
             lv_obj_add_flag(a->ds_row[i], LV_OBJ_FLAG_CLICKABLE);

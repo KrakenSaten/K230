@@ -5790,6 +5790,191 @@ wide top row's tighter padding for the fourth tab, and the state's line
 left out where nothing of it fits; (6) LIVE's PORT line above DNS and TCP in
 the wide shape too, which puts them under the fold.
 
+### 59.15 FLOWS [PROPOSED]
+
+**Proposed 2026-12-15** with PacketShark FLOW (protocol 12,
+[../apps/packetshark/FLOW.md](../apps/packetshark/FLOW.md) §5). No mockup
+was drawn: the app test's screenshots (`PACKETSHARK_SHOTS`, part `flows`:
+`flows-map`, `flows-conversations`, `flows-talkers`, `flows-services`,
+`flows-sheet`, `flows-wide`, `flows-wide-sheet` and their `-large` faces)
+are the reference. Only existing parts, roles and tokens; no new colour,
+font, size or role. It follows §59.14's approach throughout: one large
+thing, the kinds in words, every target a finger's, the page parked while
+hidden.
+
+**Who it is for.** The technician who knows the port (PORT) and now asks:
+who talks to whom, how much, how fast; over what; since when, and is it
+still going; which packets prove it. The tab answers the first question
+in one look (the map) and the rest in one tap (a row, its sheet).
+
+**Navigation.** FLOWS is a tab of its own, fourth: `LIVE · PORT · NETWORK ·
+FLOWS · PACKETS`, keys 1 to 5 and Tab in that order (the enum's value is
+appended; the screen order is psk_screen_tabs'). AIR has neither PORT nor
+FLOWS: its three tabs, its keys 1 to 3, LIVE and its summary are exactly as
+before.
+
+- *Tall* (the one rule FLOW adds to the tab row): five equal fifths of
+  528 px are 99 px, narrower than NETWORK and PACKETS at Large (104 px of
+  §46's button label), so **five tabs share the row in proportion to their
+  words** (LIVE and PORT 73 px, NETWORK and PACKETS 129, FLOWS 92 at every
+  text size); four or fewer keep §59.1's equal shares (AIR's three). Every
+  tab stays 56 px high and wider than `POCKETUI_TOUCH_MIN`, its word whole.
+- *Wide:* each tab as wide as its word, as R4 and §59.14 made them. The
+  fifth takes 76 px of the top row; the state's line keeps what room is
+  left and is shortened from its end, then left out, by §59.14's rule (a
+  stopped capture beside the marks' count keeps where and why, `SYNTH0 ·
+  BY YOU`, and loses how long, which LIVE's summary still says; at Large
+  beside MARK and its count the line has no room and is left out rather
+  than drawn as dots). The chip is never cut (ADR-016 rule 13): where the
+  row leaves it less than its width (Large, MARK and its count, on Unit
+  A's landscape panel with its wider inset) the row **closes up**: its
+  gaps, the tabs' and the buttons' 4 px instead of 8, and the tabs' own
+  padding none, measured each time the state is painted and opened again
+  where the chip would still fit (the one rule FLOW adds to the wide row).
+  The app test measures it (`top_row_fits`: nothing past the row's end, no
+  two parts overlapping, no word cut or dotted, at Small, Medium and
+  Large, on setup, capturing, with a mark and stopped; H6's check on both
+  panels: no label cut by a box around it).
+
+**Layout, tall (528 px).** Top to bottom:
+
+| Part | What | Roles |
+| --- | --- | --- |
+| TRAFFIC MAP (a panel) | the active flows large, the rate now beside it, a line of totals (flows seen, hosts, bytes, peak); the map; what it shows in words; the protocols its lines are drawn in | count `HERO_40` with `ACTIVE FLOWS` in `CAPTION`; rate `TITLE` with `NOW`; totals `CAPTION`; legend: the protocol words in their hues (§59.2) |
+| segments | CONVERSATIONS, TALKERS, SERVICES, sharing the row by their words, 56 px | secondary button faces; the chosen one `SELECTED` with its word in the accent |
+| CONVERSATIONS | SORT chips (BYTES, RATE, RECENT, LONGEST) and SHOW chips (ALL, TCP, UDP, MINE, ENDED), the address the list is held to (a slab that lets it go), a row per flow, pages of 24 | §9's 36 px chips in holders that are their targets, the chosen one `CHIP_ACTIVE`; rows: a 4 px bar in the flow's protocol hue, `a ⇄ b · SERVICE` in `ROW_TITLE`, its figures in `CAPTION`, a chevron |
+| TALKERS (a panel) | addresses ranked by bytes, THIS DEVICE and BROADCAST OR MULTICAST said, out and in as two 3 px bars, flows, peers, rate | `ROW_TITLE` and `CAPTION`; OUT in the accent, IN in `text_secondary`, as NETWORK's share bars |
+| SERVICES (a panel) | a row per service with its kind beside its name (INFERRED from a port; SEEN for ICMP, ICMPv6 and another IP protocol) and a 3 px share bar | `ROW_TITLE`, `CAPTION` |
+| WHAT THIS CAN AND CANNOT TELL | the port's visibility sentence first, then what bounds the figures | `TEXT_SECONDARY` |
+
+**Hierarchy.** One thing is large: how many conversations are going on
+now. The map is the page's picture; the rate is the title beside the
+count; every other figure is `ROW_TITLE` or smaller. A row reads as a
+sentence (`192.0.2.10 ⇄ 198.51.100.7 · HTTPS`) over its figures (`1.2 MB ·
+840 PKT · 96 KBIT/S · 4 MIN 13 S · OPEN`, `PARTIAL` last when frames passed
+unseen).
+
+**The map's encoding.** A custom-draw object (as the traffic graph): marks
+only, never text.
+- *Nodes:* this device at the centre (or the busiest address, said in the
+  caption, when this device is not in the busiest flows); the busiest
+  others around it from the top, clockwise: eight on an octagon (tall,
+  360 px), six on a hexagon (wide, 306 px, where a side slot's label would
+  meet its diagonal neighbours). A circle on `surface_raised`, ringed in
+  `text_secondary`; this device's ringed in `text_primary`, 3 px; a
+  broadcast or multicast address hollow (many may hear it); the address the
+  list is held to with the focus ring. The centre is the largest (28 px);
+  the others 12 to 24 px by the square root of their share of the busiest
+  of them, so a circle's area follows its bytes.
+- *Lines:* one per pair with flows, 2 to 12 px by the pair's bytes (the
+  same rule), in the protocol hue (§59.2) of the pair's busiest flow, the
+  heaviest drawn last; dashed to a broadcast or multicast address.
+- *Labels:* each node's address in `CAPTION` on the screen's own fill (as
+  a panel's title on its hairline), on the node's outer side - over a
+  circle in the upper half, under the others - so no label lies on its own
+  lines; one line, cut with dots past 160 px (an IPv6 address).
+- *Targets:* each node a 64 px circle laid over the map, slots at least
+  66 px apart each way, so no two overlap; a tap holds the list to that
+  address, a second tap (or the slab under the chips) lets it go. What a
+  tap opens is what was under the finger when it went down: the map, the
+  conversations and the talkers are ordered again each second, and a new
+  order before the finger lifts does not change it (NETWORK's findings
+  likewise).
+- *Words:* under it, what was drawn (`THIS DEVICE AT THE CENTRE · 18 OF 24
+  FLOWS DRAWN · LINES BY BYTES`) and the protocols in their hues. On AMOLED
+  black the hues and the raised circles carry; nothing fills an area.
+
+**The kinds** (FLOW.md §1), in words as PORT's (§59.14), never in colour:
+a flow's sheet says over each statement `BEGAN IT · SEEN` (its SYN was
+seen) or `BEGAN IT · INFERRED` (the first packet seen, or the ephemeral
+port), `SERVICE · INFERRED` (from its port: "a port says what usually runs
+there"), `NAME · INFERRED` (from a DNS answer this capture saw: another
+name may map to it), `ENDED · SEEN` (FIN each way, a reset) or `ENDED ·
+INFERRED` (silent for 120 s). SERVICES says INFERRED beside every service taken from a port (ICMP, ICMPv6 and another IP protocol are SEEN). Counts
+are never claimed complete: PARTIAL is said as `FRAMES PASSED UNSEEN:
+COUNTS ARE LOW`. The visibility sentence of a switch port is always on the
+page and the sheet: `THIS PORT SEES THIS DEVICE'S CONVERSATIONS AND OTHERS'
+BROADCAST AND MULTICAST · OTHERS' UNICAST NEEDS A MIRROR PORT` (Wi-Fi's own
+words on Wi-Fi; "this port may be a mirror port or a hub's" once others'
+unicast was seen). No verdict word: nothing missing, failed or broken,
+nothing scored, no percentage (the lint).
+
+**Lines that wrap.** This LVGL breaks a line at a dot or a colon, so a
+wrapping `1.2 MBIT/S` could read `1.` over `2 MBIT/S`. FLOWS' figure lines
+come in parts (a figure with its unit, an address, a phrase) and the view
+starts a new line where the next part does not fit, never inside one;
+counts keep their groups with no-break spaces (`1 251`). §46.5's rule,
+held on wrapping lines too.
+
+**A flow's sheet.** The two ends side by side, each with its role and kind
+and why (one above the other where an address and its port would not fit
+its half on one line: an address is never broken at a dot); the service and the name, each with its kind; EACH WAY: the
+direction, its bytes and packets, a 6 px bar of its bytes (in the flow's
+hue) and a 3 px bar of its packets; THE LAST MINUTE: each direction's last
+60 s as columns in the flow's hue (custom draw), while the helper follows
+the flow, else why not; TCP TIMELINE: SYN, SYN-ACK, the handshake's time,
+FIN or RESET, each a slab to its packet while the buffer holds it; ended
+or still active with its kind; PARTIAL; retransmissions and resets
+marked; EVIDENCE: FIRST PACKET ›, LAST PACKET › (INSPECT) and ALL ITS
+PACKETS › (PACKETS with the view's ninth word, the flow's packets both
+ways, named over the list and in the filter sheet, where a row lets it
+go); WHAT THIS CAN AND CANNOT TELL; CLOSE. Tall it lies over the page it was
+opened from, as the diagnosis sheet; wide over FLOWS' right column, the map
+still beside it. Its flow is asked for once a second while it shows; a flow
+that has left the helper's table is said so, as it was last.
+
+**Links between tabs.** LIVE's FLOWS line (64 px, after PORT's: `42 ACTIVE ·
+1.2 MBIT/S`, a stopped capture's flows seen and peak) and the summary's
+FLOWS line (after PORT) open FLOWS; both from the totals alone. A device's
+sheet on NETWORK ends with `ITS FLOWS`, PORT's ROUTERS tile (and a router's
+sheet) with `FLOWS OF THE ROUTER`: FLOWS held to that address, a SEEN line
+with `FLOWS` as its way. INSPECT has `ITS FLOW ›` (64 px) for every packet
+but ARP: the helper is asked which flow holds it (`flowof`) and its sheet
+opens over INSPECT. Back: from the sheet to the page under it; from
+INSPECT or PACKETS reached from a sheet, back to the sheet as it was (R4's
+way back, the flow's id kept with it); from FLOWS reached from a device or
+a router, back to that sheet, FLOWS' own list as it was.
+
+**Wide (1232 × 568).** The TRAFFIC MAP and the segments in the left column
+at LIVE's 528 px; the segment's list, or a flow's sheet, in the right
+column. The page starts 8 px under the top row and scrolls; the map's
+hexagon keeps it 306 px.
+
+**Targets.** Every tappable part at least `POCKETUI_TOUCH_MIN` (64 px) each
+way, inside the body and clear of the corners: the map's nodes, each chip's
+holder, the held-to slab, every row (64 px), the pager's buttons, a talker,
+LIVE's FLOWS line, ITS FLOW, the sheet's slabs and CLOSE; the segments 56
+px as navigation rows; the summary's line 40 px (R4). The app test checks
+each, and that no two node targets overlap.
+
+**Cost.** Some 470 objects, parked on a screen that is never loaded while
+FLOWS does not show (as PORT and a mark's evidence), so a capture that
+never opens FLOWS pays nothing for them. While it shows, the list's page,
+the map's page (only when the list asks another question), the talkers
+and, on SERVICES, the services are asked for once a second; a label is
+written only when its text changes; the map redraws only when what it
+shows changed. Host, the app's poll at 8,000 pps with FLOWS showing and
+the helper's engine answering: worst 1.0 to 3.5 ms over the app test's
+runs (a flow's sheet 1.1 to 2.6 ms), against 4 ms; LIVE, PACKETS and PORT
+within the host's noise of the build before FLOW's UI (five runs of
+`PACKETSHARK_ONLY=cost` each: LIVE 1.0 to 1.8 ms before, 1.2 to 1.5
+after; PACKETS 3.5 to 4.5 before, 3.9 to 4.9 after; PORT 0.4 to 0.5 both).
+Not a K230 figure (FLOW.md §6: the C908's decode and store at about 5 to
+8 times the host's cost; a device figure waits for H-ETH).
+
+**For the owner.** Accept, change or reject: (1) FLOWS as the fourth of
+five tabs, none for AIR; (2) the tall tab row shared by the words' lengths
+when five tabs show; (3) the active flows as the one large thing, the map
+as the page's picture; (4) the map's encoding: circles by bytes, lines by
+bytes in the busiest flow's protocol hue, dashed and hollow for broadcast
+and multicast, labels on the outer side, eight around (six in the wide
+shape); (5) the kinds as caption words over each statement of a flow's
+sheet; (6) wrapping figure lines broken only between figures; (7) the
+sheet over the right column in the wide shape; (8) in the wide top row,
+the state's line losing how long after STOP beside the marks' count (N1's
+"room back" now means where and why), and the row closing up so the chip
+stays whole on Unit A's panel at Large.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

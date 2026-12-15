@@ -32,7 +32,7 @@
  *     hold <0|1>
  *     stop
  *     discard
- *     view <id> <time|newest|len> <classes> <host|-> <port> <pinned 0|1> [<signals> [<diag>]]
+ *     view <id> <time|newest|len> <classes> <host|-> <port> <pinned 0|1> [<signals> [<diag> [<flow>]]]
  *                                     the list's display filter and sort;
  *                                     classes is a hex mask of enum ppc_class,
  *                                     signals a hex mask of PPC_SIG_* (M7): only
@@ -66,6 +66,15 @@
  *                                     VLANs, routers, prefixes, DHCPv6
  *                                     servers and events as they stand
  *                                     (protocol 11, PORT)
+ *     flows <req> <sort> <l4> <scope> <state> <service> <host|-> <offset> <count>
+ *     flow <req> <id>
+ *     flowof <req> <seq>
+ *     talkers <req> <sort>
+ *     services <req>                  FLOW (protocol 12): a page of flows, one
+ *                                     flow, a packet's flow, the top talkers,
+ *                                     the services; the view's ninth word is a
+ *                                     flow's id. Field by field in ppc_proto.c,
+ *                                     section FLOW
  *     stats                           one snapshot now
  *     quit
  *
@@ -228,6 +237,28 @@
  *                                     ASCII cut to its field; a PORT line may
  *                                     carry words after its fields, which an
  *                                     older app ignores
+ *     flow <PPC_FLOW_FIELDS figures of struct ppc_flow_totals, in its order>
+ *                                     FLOW's totals (protocol 12), once a
+ *                                     second while capturing, on stop, and
+ *                                     before each answer below
+ *     flows.begin <req> <total> <offset> <now_us>
+ *     flows.row <the fields of struct ppc_evt_flow_row, in its order>
+ *     flows.end <req>                 the answer to `flows`, queued whole
+ *     flow.detail <a row's fields> <first_seq> <last_seq> <syn_seq> <synack_seq>
+ *                 <end_seq> <name_seq> <handshake_us> <peak_bps> <active_s>
+ *                 <init_reason>
+ *     flow.series <id> <dir> <n> <b1,b2,...|->
+ *     flow.end <req>                  the answer to `flow`: its detail and, when
+ *                                     tracked, a series each way; `error noflow`
+ *                                     when it is not in the table
+ *     flow.of <req> <seq> <id|0>
+ *     talk.begin <req> <total>, talk.row <ip> <flags> <name|-> <bytes_out>
+ *              <bytes_in> <pkts_out> <pkts_in> <flows> <peers> <rate_bps>
+ *              <first_us> <last_us>, talk.end <req>
+ *     svc.begin <req> <total>, svc.row <service> <bytes> <packets> <flows>
+ *              <permille>, svc.end <req>
+ *                                     every FLOW line has exactly its fields
+ *                                     (ppc_proto.c, section FLOW)
  *     saved <run|done|fail> <packets> <total> <bytes> <name|code>
  *                                     SAVE's progress and outcome (M8); name is
  *                                     the file's name, without its folder
@@ -263,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 11 /* PORT: port, port.id, port.* */
+#define PPC_PROTO_VERSION 12 /* FLOW: flow, flows, flow, flowof, talkers, services, view flow */
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -348,6 +379,11 @@ enum ppc_cmd_kind {
     PPC_CMD_AIR,   /* protocol 8 */
     PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
     PPC_CMD_PORT,   /* protocol 11 (PORT): the port's lists, u.req */
+    PPC_CMD_FLOWS,  /* protocol 12 (FLOW): a page of flows, req + flowq */
+    PPC_CMD_FLOW,   /* one flow's detail and series, req + flow_id */
+    PPC_CMD_FLOWOF, /* the flow a stored packet belongs to, req + seq */
+    PPC_CMD_TALKERS,/* the top talkers, req + flowq.sort */
+    PPC_CMD_SERVICES, /* the service distribution, req */
 };
 
 /* ---- AIR's channel plan (protocol 8; ADR-016 amendment 4, rule 28) ----------------- */
@@ -395,6 +431,237 @@ enum ppc_anchor {
 #define PPC_ROWF_MALFORMED 0x08u
 #define PPC_ROWF_GRO 0x10u
 
+/* ---- FLOW (protocol 12; docs/apps/packetshark/FLOW.md) ----------------------------- */
+
+/* A flow is one conversation: an IP protocol between two addresses (and two
+ * ports for TCP and UDP), both directions in one entry. "a" is the side
+ * that began it when that was SEEN (a SYN) or INFERRED (the first packet,
+ * or the ephemeral port); "b" the other. Part of the protocol. */
+
+/* What a list is ordered by. */
+enum ppc_flow_sort {
+    PPC_FS_BYTES = 0,   /* bytes both ways, most first */
+    PPC_FS_PACKETS,
+    PPC_FS_RATE,        /* the last second's rate, highest first */
+    PPC_FS_RECENT,      /* last packet, newest first */
+    PPC_FS_DURATION,    /* last - first, longest first */
+    PPC_FS_START,       /* first packet, oldest first */
+    PPC_FS_COUNT
+};
+
+/* Which flows a list keeps. */
+enum ppc_flow_scope {
+    PPC_FSC_ALL = 0,
+    PPC_FSC_OWN,        /* this device is one end */
+    PPC_FSC_OTHERS,     /* neither end is this device (unicast between others: a mirror port's view) */
+    PPC_FSC_GROUP,      /* to a broadcast or multicast address */
+    PPC_FSC_COUNT
+};
+
+enum ppc_flow_state_filter { PPC_FST_ALL = 0, PPC_FST_ACTIVE, PPC_FST_ENDED, PPC_FST_COUNT };
+
+/* The service, from the server's port and the IP protocol. ALWAYS INFERRED:
+ * a port says what a service usually is, not what this flow carries. */
+enum ppc_flow_service {
+    PPC_SVC_NONE = 0,
+    PPC_SVC_OTHER_TCP,
+    PPC_SVC_OTHER_UDP,
+    PPC_SVC_ICMP,
+    PPC_SVC_ICMP6,
+    PPC_SVC_OTHER_IP,   /* another IP protocol (ESP, GRE, IGMP ...) */
+    PPC_SVC_HTTP,       /* 80, 8080 */
+    PPC_SVC_HTTPS,      /* 443/TCP, 8443 */
+    PPC_SVC_QUIC,       /* 443/UDP */
+    PPC_SVC_DNS,        /* 53 */
+    PPC_SVC_DOT,        /* 853 */
+    PPC_SVC_MDNS,       /* 5353 */
+    PPC_SVC_LLMNR,      /* 5355 */
+    PPC_SVC_NETBIOS,    /* 137, 138, 139 */
+    PPC_SVC_SMB,        /* 445 */
+    PPC_SVC_SSH,        /* 22 */
+    PPC_SVC_TELNET,     /* 23 */
+    PPC_SVC_FTP,        /* 20, 21 */
+    PPC_SVC_SMTP,       /* 25, 465, 587 */
+    PPC_SVC_IMAP,       /* 143, 993 */
+    PPC_SVC_POP3,       /* 110, 995 */
+    PPC_SVC_NTP,        /* 123 */
+    PPC_SVC_SNMP,       /* 161, 162 */
+    PPC_SVC_SYSLOG,     /* 514 */
+    PPC_SVC_DHCP,       /* 67, 68 */
+    PPC_SVC_DHCP6,      /* 546, 547 */
+    PPC_SVC_SSDP,       /* 1900 */
+    PPC_SVC_RDP,        /* 3389 */
+    PPC_SVC_VNC,        /* 5900 */
+    PPC_SVC_MQTT,       /* 1883, 8883 */
+    PPC_SVC_COAP,       /* 5683 */
+    PPC_SVC_RTSP,       /* 554 */
+    PPC_SVC_SIP,        /* 5060, 5061 */
+    PPC_SVC_LDAP,       /* 389, 636 */
+    PPC_SVC_KERBEROS,   /* 88 */
+    PPC_SVC_IPP,        /* 631, 9100 */
+    PPC_SVC_DB,         /* 1433, 3306, 5432, 6379, 27017 */
+    PPC_SVC_COUNT
+};
+
+/* Flow flags (`flows.row`, `flow.detail`). */
+#define PPC_FF_OWN 0x0001u       /* this device is one end (SEEN: its MAC sent or received the frames) */
+#define PPC_FF_GROUP 0x0002u     /* to a broadcast or multicast address */
+#define PPC_FF_INIT_SEEN 0x0004u /* a's role SEEN: it sent the SYN (TCP) or the first packet of a request seen whole */
+#define PPC_FF_ENDED 0x0008u     /* TCP: FIN both ways or RST; others: idle past PPC_FLOW_IDLE_S */
+#define PPC_FF_PARTIAL 0x0010u   /* frames of its time passed unseen (HOLD, shedding, kernel drops): its counts are low */
+#define PPC_FF_TRACKED 0x0020u   /* it has a 60 s series now */
+#define PPC_FF_NAMED 0x0040u     /* b has a name from a DNS answer this capture saw (INFERRED) */
+#define PPC_FF_MIDSTREAM 0x0080u /* TCP: first seen without its handshake (began before the capture or unseen) */
+#define PPC_FF_RETRANS 0x0100u   /* retransmissions were seen in it */
+#define PPC_FF_RESET 0x0200u     /* a reset ended or hit it */
+
+/* TCP states as seen. */
+enum ppc_flow_tcp {
+    PPC_FT_NONE = 0,    /* not TCP */
+    PPC_FT_SYN,         /* a SYN, no answer yet */
+    PPC_FT_SYNACK,      /* SYN and SYN-ACK */
+    PPC_FT_OPEN,        /* the handshake completed (or data both ways, mid-stream) */
+    PPC_FT_CLOSING,     /* a FIN one way */
+    PPC_FT_CLOSED,      /* FIN both ways */
+    PPC_FT_RESET,
+    PPC_FT_COUNT
+};
+
+#define PPC_FLOW_NAME 40        /* a DNS name a flow's b was given, cut */
+#define PPC_FLOW_WIRE_ROWS 24u  /* rows in one `flows` page */
+#define PPC_FLOW_WIRE_TALKERS 16u
+#define PPC_FLOW_WIRE_SVC 16u
+#define PPC_FLOW_SERIES_N 60u   /* seconds in a tracked flow's series */
+
+/* The `flow` line: totals since START, in this order. Counters are 64-bit. */
+struct ppc_flow_totals {
+    uint64_t flows;       /* flows seen */
+    uint64_t active;      /* in the table and not ended */
+    uint64_t ended;
+    uint64_t tcp;
+    uint64_t udp;
+    uint64_t icmp;        /* ICMP and ICMPv6 */
+    uint64_t other;       /* another IP protocol */
+    uint64_t own;         /* flows of this device */
+    uint64_t others;      /* unicast flows between other devices */
+    uint64_t group;       /* to broadcast or multicast */
+    uint64_t replaced;    /* flows let go for room */
+    uint64_t hosts;       /* addresses in the talkers' table now */
+    uint64_t hosts_replaced;
+    uint64_t services;    /* services seen */
+    uint64_t bytes;       /* IP bytes on the wire counted into flows */
+    uint64_t packets;
+    uint64_t rate_bps;    /* the last whole second, bits a second */
+    uint64_t rate_pps;
+    uint64_t peak_bps;    /* the busiest second so far */
+    uint64_t fragments;   /* later IP fragments: counted to their IP pair, no ports */
+    uint64_t non_ip;      /* frames in no flow (ARP, LLDP ...) */
+    uint64_t names;       /* addresses a DNS answer named */
+    uint64_t blinded;     /* times frames passed unseen (HOLD, shedding) */
+};
+#define PPC_FLOW_FIELDS 23
+
+/* A list's question (`flows`, `talkers`). */
+struct ppc_flow_query {
+    uint8_t sort;         /* enum ppc_flow_sort */
+    uint8_t l4;           /* 0 every protocol; 6 TCP, 17 UDP, 1 ICMP (and ICMPv6), 255 the rest */
+    uint8_t scope;        /* enum ppc_flow_scope */
+    uint8_t state;        /* enum ppc_flow_state_filter */
+    uint8_t service;      /* enum ppc_flow_service, 0 any */
+    uint8_t host_len;     /* 0 any; 4 IPv4, 16 IPv6: flows with this address at either end */
+    uint8_t host[16];
+    uint32_t offset;      /* the page's first row */
+    uint32_t count;       /* at most PPC_FLOW_WIRE_ROWS */
+};
+
+/* The head of `flows`, `talkers`, `services` and the end lines. */
+struct ppc_evt_flows_head {
+    uint32_t req;
+    uint32_t total;       /* rows that match, of which this page is part */
+    uint32_t offset;
+    uint64_t now_us;      /* the capture clock when answered */
+};
+
+struct ppc_evt_flow_row {
+    uint32_t id;          /* never reused in a capture */
+    uint8_t l4;           /* IP protocol number */
+    uint8_t ipv6;
+    uint16_t flags;       /* PPC_FF_* */
+    uint8_t service;      /* enum ppc_flow_service (INFERRED) */
+    uint8_t tcp;          /* enum ppc_flow_tcp */
+    char a[PPC_ADDR_TEXT];
+    char b[PPC_ADDR_TEXT];
+    uint16_t a_port;      /* 0 without ports */
+    uint16_t b_port;
+    char name[PPC_FLOW_NAME]; /* b's DNS name, "" none (INFERRED: from a DNS answer seen here) */
+    uint64_t bytes_ab;
+    uint64_t bytes_ba;
+    uint32_t pkts_ab;
+    uint32_t pkts_ba;
+    uint64_t first_us;
+    uint64_t last_us;
+    uint32_t rate_bps;    /* the last whole second, both ways */
+    uint32_t retrans;     /* retransmissions the findings marked */
+    uint32_t resets;
+};
+
+/* `flow.detail`: a row and what only one flow is asked for. */
+struct ppc_evt_flow_detail {
+    struct ppc_evt_flow_row row;
+    uint32_t first_seq;   /* evidence: its first and last packet; 0 none */
+    uint32_t last_seq;
+    uint32_t syn_seq;     /* TCP: the SYN, the SYN-ACK, the FIN or RST; 0 none */
+    uint32_t synack_seq;
+    uint32_t end_seq;
+    uint32_t name_seq;    /* the DNS answer that named b; 0 none */
+    uint32_t handshake_us; /* SYN to the handshake's last segment; 0 not timed */
+    uint32_t peak_bps;
+    uint32_t active_s;    /* seconds with a packet */
+    uint8_t init_reason;  /* 0 unknown, 1 SYN seen, 2 first packet seen, 3 ephemeral port (INFERRED) */
+};
+
+/* `flow.series`: a tracked flow's last seconds, one direction a line. */
+struct ppc_evt_flow_series {
+    uint32_t id;
+    uint8_t dir;          /* 0 a to b, 1 b to a */
+    uint8_t n;            /* at most PPC_FLOW_SERIES_N; oldest first, the last the newest whole second */
+    uint32_t bytes[PPC_FLOW_SERIES_N];
+};
+
+struct ppc_evt_flow_of {
+    uint32_t req;
+    uint32_t seq;
+    uint32_t id;          /* 0: the packet is in no flow, or its flow left the table */
+};
+
+/* Talker flags. */
+#define PPC_FTK_OWN 0x01u     /* this device */
+#define PPC_FTK_GROUP 0x02u   /* a broadcast or multicast address */
+#define PPC_FTK_NAMED 0x04u
+
+struct ppc_evt_flow_talker {
+    char ip[PPC_ADDR_TEXT];
+    uint8_t flags;        /* PPC_FTK_* */
+    char name[PPC_FLOW_NAME];
+    uint64_t bytes_out;
+    uint64_t bytes_in;
+    uint32_t pkts_out;
+    uint32_t pkts_in;
+    uint32_t flows;
+    uint32_t peers;       /* other addresses it had flows with (counted to 255) */
+    uint32_t rate_bps;
+    uint64_t first_us;
+    uint64_t last_us;
+};
+
+struct ppc_evt_flow_svc {
+    uint8_t service;      /* enum ppc_flow_service */
+    uint64_t bytes;
+    uint32_t packets;
+    uint32_t flows;
+    uint16_t permille;    /* its share of the flows' bytes */
+};
+
 struct ppc_cmd {
     enum ppc_cmd_kind kind;
     char iface[PPC_IFACE_MAX];
@@ -420,6 +687,10 @@ struct ppc_cmd {
     uint8_t pinned;
     uint8_t signals;   /* PPC_SIG_* bits, 0 for any packet */
     uint8_t diag;      /* enum ppc_diag_code, 0 for any packet (M11.1) */
+    uint32_t view_flow; /* protocol 12: a flow's id, 0 for any packet: its packets, both ways */
+    /* flows (protocol 12) */
+    uint32_t flow_id;
+    struct ppc_flow_query flowq;
     /* inspect */
     int8_t step;
     /* marks */
@@ -532,6 +803,20 @@ enum ppc_evt_kind {
     PPC_EVT_PORT_D6,   /* u.port_d6 */
     PPC_EVT_PORT_EVT,  /* u.port_evt */
     PPC_EVT_PORT_END,  /* u.port_head (req only) */
+    PPC_EVT_FLOW_TOTALS, /* protocol 12 (FLOW): u.flow_totals */
+    PPC_EVT_FLOWS_BEGIN, /* u.flows_head */
+    PPC_EVT_FLOWS_ROW,   /* u.flow_row */
+    PPC_EVT_FLOWS_END,   /* u.flows_head (req only) */
+    PPC_EVT_FLOW_DETAIL, /* u.flow_detail */
+    PPC_EVT_FLOW_SERIES, /* u.flow_series */
+    PPC_EVT_FLOW_END,    /* u.flows_head (req only) */
+    PPC_EVT_FLOW_OF,     /* u.flow_of */
+    PPC_EVT_TALK_BEGIN,  /* u.flows_head (req, total) */
+    PPC_EVT_TALK_ROW,    /* u.flow_talker */
+    PPC_EVT_TALK_END,    /* u.flows_head (req only) */
+    PPC_EVT_SVC_BEGIN,   /* u.flows_head (req, total) */
+    PPC_EVT_SVC_ROW,     /* u.flow_svc */
+    PPC_EVT_SVC_END,     /* u.flows_head (req only) */
 };
 
 #define PPC_FIELD_NAME 24
@@ -1425,6 +1710,14 @@ struct ppc_evt {
         struct ppc_evt_port_pfx port_pfx;
         struct ppc_evt_port_d6 port_d6;
         struct ppc_evt_port_event port_evt;
+        struct ppc_flow_totals flow_totals;
+        struct ppc_evt_flows_head flows_head;
+        struct ppc_evt_flow_row flow_row;
+        struct ppc_evt_flow_detail flow_detail;
+        struct ppc_evt_flow_series flow_series;
+        struct ppc_evt_flow_of flow_of;
+        struct ppc_evt_flow_talker flow_talker;
+        struct ppc_evt_flow_svc flow_svc;
     } u;
 };
 
@@ -1536,5 +1829,42 @@ int ppc_evt_format_port_evt(char *buf, size_t n, const struct ppc_evt_port_event
 int ppc_evt_format_port_end(char *buf, size_t n, uint32_t req);
 /* A bridge id (8 bytes: priority, MAC) as PPC_BRIDGE_TEXT. Returns buf. */
 const char *ppc_bridge_text(const uint8_t id[8], char *buf, size_t n);
+
+/* FLOW (protocol 12). Commands:
+ *   flows <req> <sort> <l4> <scope> <state> <service> <host|-> <offset> <count>
+ *   flow <req> <id>
+ *   flowof <req> <seq>
+ *   talkers <req> <sort>
+ *   services <req>
+ *   view ... <signals> <diag> <flow-id>   (the view's optional ninth word)
+ * Events: flow (totals), flows.begin/row/end, flow.detail, flow.series,
+ * flow.end, flow.of, talk.begin/row/end, svc.begin/row/end. */
+int ppc_cmd_format_flows(char *buf, size_t n, uint32_t req, const struct ppc_flow_query *q);
+int ppc_cmd_format_flow(char *buf, size_t n, uint32_t req, uint32_t id);
+int ppc_cmd_format_flowof(char *buf, size_t n, uint32_t req, uint32_t seq);
+int ppc_cmd_format_talkers(char *buf, size_t n, uint32_t req, unsigned sort);
+int ppc_cmd_format_services(char *buf, size_t n, uint32_t req);
+int ppc_cmd_format_view_flow(char *buf, size_t n, uint32_t id, unsigned sort, uint8_t classes, const char *host,
+                             uint16_t port, int pinned, uint8_t signals, uint8_t diag, uint32_t flow_id);
+int ppc_evt_format_flow_totals(char *buf, size_t n, const struct ppc_flow_totals *t);
+int ppc_evt_format_flows_begin(char *buf, size_t n, const struct ppc_evt_flows_head *h);
+int ppc_evt_format_flows_row(char *buf, size_t n, const struct ppc_evt_flow_row *r);
+int ppc_evt_format_flows_end(char *buf, size_t n, uint32_t req);
+int ppc_evt_format_flow_detail(char *buf, size_t n, const struct ppc_evt_flow_detail *d);
+int ppc_evt_format_flow_series(char *buf, size_t n, const struct ppc_evt_flow_series *x);
+int ppc_evt_format_flow_end(char *buf, size_t n, uint32_t req);
+int ppc_evt_format_flow_of(char *buf, size_t n, const struct ppc_evt_flow_of *o);
+int ppc_evt_format_talk_begin(char *buf, size_t n, const struct ppc_evt_flows_head *h);
+int ppc_evt_format_talk_row(char *buf, size_t n, const struct ppc_evt_flow_talker *t);
+int ppc_evt_format_talk_end(char *buf, size_t n, uint32_t req);
+int ppc_evt_format_svc_begin(char *buf, size_t n, const struct ppc_evt_flows_head *h);
+int ppc_evt_format_svc_row(char *buf, size_t n, const struct ppc_evt_flow_svc *s);
+int ppc_evt_format_svc_end(char *buf, size_t n, uint32_t req);
+/* Short upper-case words: "HTTPS", "DNS", "OTHER TCP" ...; "?" past the
+ * end. Shared by the helper, the shell and the record. */
+const char *ppc_flow_service_word(unsigned service);
+/* The service a port pair of an IP protocol is taken for (INFERRED):
+ * the lower well-known port of the two decides. */
+unsigned ppc_flow_service_of(uint8_t l4, uint16_t port_a, uint16_t port_b);
 
 #endif

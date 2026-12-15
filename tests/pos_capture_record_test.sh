@@ -13,7 +13,10 @@
 # packet gone has none); a capture whose buffer turned says what expired; an
 # AIR record holds no real station address and never a probed name; under HEADERS
 # no network name, its pseudonym being the one the saved file carries, and
-# under FULL the names, as its file has them (amendment 5); an
+# under FULL the names, as its file has them (amendment 5); FLOW's object
+# (schema 4): its top flows, talkers and services, each flow's evidence
+# among the references that agree with the file, and no name a DNS answer
+# gave; AIR has none; an
 # empty capture saves nothing and writes no record; a save cut short by quit
 # leaves no file and no part file, and one killed outright leaves no record
 # without its capture; a record that cannot be written (a full disk, an I/O
@@ -110,6 +113,32 @@ say('loss_at', r['coverage']['loss_counted_at'])
 say('not_counted', ','.join(r['coverage']['losses_not_counted']))
 say('marks', r['marks']['total'] if r['marks'] else 'null')
 say('findings', len(r['findings']))
+# FLOW (schema 4): its top flows' evidence is among the references walked above
+if r.get('flows'):
+    f = r['flows']
+    frefs = []
+    def fwalk(x):
+        if isinstance(x, dict):
+            if set(x.keys()) == {'packet', 'state', 'frame'}:
+                frefs.append(x)
+            for v in x.values():
+                fwalk(v)
+        elif isinstance(x, list):
+            for v in x:
+                fwalk(v)
+    fwalk(f)
+    say('flows', f['totals']['flows'])
+    say('flows_listed', f['top']['listed'])
+    say('flows_refs', len(frefs))
+    say('flows_refs_in_file', sum(1 for x in frefs if x['state'] == 'in_file'))
+    say('flows_inferred', int(all(i['service']['inferred'] is True for i in f['top']['items'])))
+    say('flows_named_keys', sum(1 for i in f['top']['items'] for k in i if 'name' in k) +
+        sum(1 for i in f['talkers']['items'] for k in i if 'name' in k))
+    say('talkers', f['talkers']['listed'])
+    say('services', len(f['services']))
+else:
+    say('flows', 'null')
+say('flow_names', r['privacy'].get('flow_names'))
 if r['air']:
     aps = r['air']['access_points']['items']
     ps = [a['ssid']['pseudonym'] for a in aps if a['ssid']['pseudonym']]
@@ -144,7 +173,16 @@ check "SAVE: the record's size is what the line says" \
     "$([ "$(grep -P '^record\tdone\t' "$T/e1" | head -1 | cut -f3)" = "$(stat -c %s "$SV/$rec" 2> /dev/null)" ] && echo 1 || echo 0)"
 python3 -I "$T/read.py" "$SV/$rec" "$SV/$pcap" eth > "$T/r1" 2>&1
 check "ethernet: the record is JSON of the schema" \
-    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/3" ] && echo 1 || echo 0)"
+    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/4" ] && echo 1 || echo 0)"
+check "ethernet: FLOW's object: the top flows, each service inferred, talkers, services ($(field flows "$T/r1") flows)" \
+    "$([ "$(field flows_listed "$T/r1")" = "32" ] && [ "$(field flows_inferred "$T/r1")" = "1" ] &&
+       [ "$(field talkers "$T/r1")" = "16" ] && [ "$(field services "$T/r1")" -ge 5 ] 2> /dev/null && echo 1 || echo 0)"
+check "ethernet: its evidence references agree with the file like every other ($(field flows_refs "$T/r1") refs, $(field flows_refs_in_file "$T/r1") in the file)" \
+    "$([ "$(field flows_refs "$T/r1")" -ge 64 ] 2> /dev/null && [ "$(field flows_refs_in_file "$T/r1")" -gt 0 ] 2> /dev/null &&
+       [ "$(field refs_bad "$T/r1")" = "0" ] && echo 1 || echo 0)"
+check "ethernet: no name a DNS answer gave, no name key in a flow or a talker, and the record says so" \
+    "$(! grep -q -e 'www\.example\.net' -e 'api\.example\.net' "$SV/$rec" && [ "$(field flows_named_keys "$T/r1")" = "0" ] &&
+       [ "$(field flow_names "$T/r1")" = "withheld" ] && echo 1 || echo 0)"
 check "ethernet: it names its capture and record, with the capture's packet count and size" \
     "$([ "$(field capture_file "$T/r1")" = "$pcap" ] && [ "$(field record_file "$T/r1")" = "$rec" ] &&
        [ "$(field packets_ok "$T/r1")" = "1" ] && [ "$(field bytes_ok "$T/r1")" = "1" ] && echo 1 || echo 0)"
@@ -195,9 +233,9 @@ for keep in headers full; do
     pcap=$(grep -P '^saved\tdone\t' "$T/a-$keep" | head -1 | cut -f6)
     rec=$(grep -P '^record\tdone\t' "$T/a-$keep" | head -1 | cut -f4)
     python3 -I "$T/read.py" "$SV/$rec" "$SV/$pcap" air > "$T/ra-$keep" 2>&1
-    check "air $keep: a record of the AIR capture" \
+    check "air $keep: a record of the AIR capture, which has no flows" \
         "$([ -n "$rec" ] && [ "$(field medium "$T/ra-$keep")" = "air" ] && [ "$(field keep "$T/ra-$keep")" = "$keep" ] &&
-           [ "$(field refs_bad "$T/ra-$keep")" = "0" ] && echo 1 || echo 0)"
+           [ "$(field refs_bad "$T/ra-$keep")" = "0" ] && [ "$(field flows "$T/ra-$keep")" = "null" ] && echo 1 || echo 0)"
     check "air $keep: never a probed network name in the record" \
         "$(! grep -q 'HOME-NETWORK' "$SV/$rec" && echo 1 || echo 0)"
     check "air $keep: no real station address in the record" "$([ "$(real_sta "$SV/$rec")" = "0" ] && echo 1 || echo 0)"

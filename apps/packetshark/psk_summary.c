@@ -6,6 +6,7 @@
  */
 #include "psk_summary.h"
 
+#include "psk_flow.h"
 #include "psk_net.h"
 #include "psk_port.h"
 
@@ -100,6 +101,10 @@ static void port_line(const struct psk_model *m, const struct psk_sum_setup *s, 
         o->sev[PSK_SUM_PORT] = (uint8_t)psk_port_summary(m, s ? s->cfilter : PPC_CFILTER_ALL, o->text[PSK_SUM_PORT],
                                                          sizeof(o->text[0]));
     }
+    /* FLOW (protocol 12): the conversations, from the totals alone; none
+     * for AIR. */
+    line(o, PSK_SUM_FLOWS, "FLOWS", PSK_SEV_NOTE);
+    psk_flow_summary(m, o->text[PSK_SUM_FLOWS], sizeof(o->text[0]));
 }
 
 /* R5: a reopened capture. What the record says of how it was made and seen;

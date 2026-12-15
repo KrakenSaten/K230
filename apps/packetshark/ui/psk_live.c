@@ -495,6 +495,7 @@ static void on_fit_style(lv_event_t *e)
     struct psk_app *a = lv_event_get_user_data(e);
 
     a->fit_due = true;
+    a->state_due = true;
 }
 
 /* The summary's captions one column wide at the text size in force: as wide
@@ -502,7 +503,8 @@ static void on_fit_style(lv_event_t *e)
  * column, and their lines then started further right; seen on Unit B). */
 static void fit_summary(struct psk_app *a)
 {
-    static const char *const words[] = { "DURATION", "COVERAGE", "SEEN", "PORT", "FINDINGS", "MARKS", "LIMITS", "RECORD" };
+    static const char *const words[] = { "DURATION", "COVERAGE", "SEEN",   "PORT",  "FLOWS",
+                                         "FINDINGS", "MARKS",    "LIMITS", "RECORD" };
     int32_t w = 0;
     unsigned i;
 
@@ -558,6 +560,9 @@ void psk_live_fit(struct psk_app *a)
          * force, whether or not the capture brings anything new to paint. */
         if (lv_obj_get_style_height(a->port_text, LV_PART_MAIN) != lh) {
             lv_obj_set_height(a->port_text, lh);
+        }
+        if (lv_obj_get_style_height(a->flow_text, LV_PART_MAIN) != lh) {
+            lv_obj_set_height(a->flow_text, lh); /* and FLOWS' (protocol 12) */
         }
     }
     if (error) {
@@ -678,12 +683,13 @@ static void on_bar(lv_event_t *e)
 /* The least width of a tab in the wide shape: a finger's target. */
 #define PSK_TOUCH_W POCKETUI_TOUCH_MIN
 
-static const char *const tab_word[PSK_TAB_COUNT] = { "LIVE", "PACKETS", "INSPECT", "NETWORK", "PORT" };
-/* The tabs as the screen has them (R4, PORT): LIVE, PORT, NETWORK, PACKETS;
- * PORT is not offered for AIR (psk_port_offered). INSPECT has a tab object
- * for the seams, never shown: it is PACKETS' second page. */
-static const enum psk_tab tab_order[PSK_TAB_COUNT] = { PSK_TAB_LIVE, PSK_TAB_PORT, PSK_TAB_NETWORK, PSK_TAB_PACKETS,
-                                                       PSK_TAB_INSPECT };
+static const char *const tab_word[PSK_TAB_COUNT] = { "LIVE", "PACKETS", "INSPECT", "NETWORK", "PORT", "FLOWS" };
+/* The tabs as the screen has them (R4, PORT, FLOW): LIVE, PORT, NETWORK,
+ * FLOWS, PACKETS; PORT and FLOWS are not offered for AIR (psk_port_offered,
+ * psk_flows_offered). INSPECT has a tab object for the seams, never shown:
+ * it is PACKETS' second page. */
+static const enum psk_tab tab_order[PSK_TAB_COUNT] = { PSK_TAB_LIVE,  PSK_TAB_PORT,    PSK_TAB_NETWORK,
+                                                       PSK_TAB_FLOWS, PSK_TAB_PACKETS, PSK_TAB_INSPECT };
 
 static void build_tabs(struct psk_app *a)
 {
@@ -1142,6 +1148,49 @@ static void on_port_line(lv_event_t *e)
     psk_select_tab(lv_event_get_user_data(e), PSK_TAB_PORT);
 }
 
+/* FLOWS' line (protocol 12): after PORT's, the same slab; a tap opens the
+ * FLOWS tab. From the totals alone: LIVE asks the helper for no list. */
+static void on_flow_line(lv_event_t *e)
+{
+    psk_select_tab(lv_event_get_user_data(e), PSK_TAB_FLOWS);
+}
+
+static void build_flow_line(struct psk_app *a, lv_obj_t *parent)
+{
+    lv_obj_t *r = psk_box(parent);
+    lv_obj_t *left;
+    lv_obj_t *chev;
+
+    pos_style_add(r, POS_STYLE_SLAB, 0);
+    pos_style_add(r, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(r, POCKETUI_RADIUS, 0);
+    lv_obj_set_width(r, LV_PCT(100));
+    lv_obj_set_height(r, LV_SIZE_CONTENT);
+    lv_obj_set_style_min_height(r, POCKETUI_TOUCH_MIN, 0);
+    lv_obj_set_style_pad_hor(r, 12, 0);
+    lv_obj_set_style_pad_ver(r, 6, 0);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(r, 10, 0);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(r, on_flow_line, LV_EVENT_CLICKED, a);
+    left = column(r, 2);
+    grow(left);
+    lv_obj_set_style_min_height(left, POCKETUI_TOUCH_MIN - 12, 0);
+    lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_flag(left, LV_OBJ_FLAG_EVENT_BUBBLE);
+    one_line(left, "FLOWS", POS_STYLE_CAPTION);
+    /* One line: a dots-mode label with an automatic height wraps. */
+    a->flow_text = one_line(left, "", POS_STYLE_CAPTION);
+    lv_obj_set_width(a->flow_text, LV_PCT(100));
+    lv_obj_set_height(a->flow_text, pocketui_role_line_height(POS_STYLE_CAPTION));
+    chev = pocketui_label(r, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
+    pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
+    a->flow_row = r;
+    lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void build_port_line(struct psk_app *a, lv_obj_t *parent)
 {
     lv_obj_t *r = psk_box(parent);
@@ -1257,6 +1306,7 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
         lv_obj_set_style_pad_column(dg, PSK_GAP, 0);
         lv_obj_set_style_pad_row(dg, PSK_GAP, 0);
         build_port_line(a, dg);
+        build_flow_line(a, dg);
         for (k = 0; k < PSK_LIVE_DIAGS; k++) {
             unsigned cls = k == PSK_DIAG_DNS ? PPC_CLASS_DNS : PPC_CLASS_TCP;
             int hue = k < PSK_DIAG_KINDS ? psk_class_hue(cls) : -1;
@@ -1371,6 +1421,8 @@ static bool sum_leads(const struct psk_app *a, unsigned line)
     switch (line) {
     case PSK_SUM_PORT:
         return !m->air && psk_port_offered(a);
+    case PSK_SUM_FLOWS:
+        return !m->air && psk_flows_offered(a) && m->have_flow && m->ft.flows > 0;
     case PSK_SUM_SEEN:
     case PSK_SUM_FINDINGS:
         return !a->simulated || m->have_net || m->air;
@@ -1395,6 +1447,8 @@ static void on_sum(lv_event_t *e)
         psk_ev_go(a, 0);
     } else if (i == PSK_SUM_PORT) {
         psk_select_tab(a, PSK_TAB_PORT);
+    } else if (i == PSK_SUM_FLOWS) {
+        psk_select_tab(a, PSK_TAB_FLOWS);
     } else if (i == PSK_SUM_RECORD) {
         psk_ssheet_show(a);
     } else {
@@ -1581,7 +1635,8 @@ void psk_live_build(struct psk_app *a)
     psk_list_build(a, a->page[PSK_TAB_PACKETS]);
     psk_inspect_build(a, a->page[PSK_TAB_INSPECT]);
     psk_net_build(a, a->page[PSK_TAB_NETWORK]);
-    psk_port_build(a, a->page[PSK_TAB_PORT]); /* off the active screen until it shows */
+    psk_port_build(a, a->page[PSK_TAB_PORT]);   /* off the active screen until it shows */
+    psk_flows_build(a, a->page[PSK_TAB_FLOWS]); /* and FLOWS (protocol 12) */
     psk_evp_build(a, page(content));
     build_mark(a);
     build_bar(a);
@@ -1619,6 +1674,51 @@ static void two_columns(lv_obj_t *holder, lv_obj_t *left, lv_obj_t *right, bool 
     }
 }
 
+/* The wide top row closed up: its gaps, the tabs' and MARK's, and the tabs'
+ * own padding 4 px less each, so the state's chip stays whole (ADR-016 rule
+ * 13) where five tabs, MARK and its count and the capture's buttons leave
+ * it too little room (Large, on a panel with a wide inset: Unit A's). */
+static void top_close_up(struct psk_app *a, bool on)
+{
+    int32_t gap = on ? PSK_GAP - 4 : PSK_GAP;
+    int i;
+
+    a->top_closed = on;
+    lv_obj_set_style_pad_column(a->top, gap, 0);
+    lv_obj_set_style_pad_column(a->tabs, gap, 0);
+    lv_obj_set_style_pad_column(a->mark_strip, gap, 0);
+    lv_obj_set_style_pad_column(a->bar, gap, 0);
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        if (a->wide) {
+            lv_obj_set_style_pad_hor(a->tab[i], on ? 0 : 4, 0);
+        }
+    }
+}
+
+/* Whether the state's chip has its whole width in the wide top row: the
+ * row closed up where it has not. Fresh (a new size or text size, MARK or
+ * the buttons changed) it is opened and measured anew, laid out at once;
+ * else measured as last laid out, so the poll lays nothing out for it and
+ * a close-up shows at the next frame. */
+static void top_fit_chip(struct psk_app *a, bool fresh)
+{
+    if (!a->wide) {
+        return;
+    }
+    if (fresh) {
+        if (a->top_closed) {
+            top_close_up(a, false);
+        }
+        lv_obj_update_layout(a->top);
+    }
+    if (!a->top_closed && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip)) {
+        top_close_up(a, true);
+        if (fresh) {
+            lv_obj_update_layout(a->top);
+        }
+    }
+}
+
 void psk_shape(struct psk_app *a)
 {
     bool w = a->wide;
@@ -1651,6 +1751,7 @@ void psk_shape(struct psk_app *a)
             grow(a->tab[i]);
         }
     }
+    top_close_up(a, false); /* a new shape: the state's line fits it again (top_fit_chip) */
     /* The state: beside the tabs on every tab (ADR-016 rule 13), or the
      * first line of LIVE under the shell's header, which states it there. */
     lv_obj_set_parent(a->status_row, w ? a->top : a->page[PSK_TAB_LIVE]);
@@ -1767,6 +1868,7 @@ void psk_shape(struct psk_app *a)
     }
     psk_net_shape(a);
     psk_port_shape(a);
+    psk_flows_shape(a);
     psk_evp_shape(a);
     /* Wide: LIVE's three panels and the top row fit the body's height. */
     lv_obj_set_style_pad_row(a->live_r, w ? 12 : PSK_PANEL_GAP, 0);
@@ -1779,6 +1881,32 @@ void psk_shape(struct psk_app *a)
 
 /* ---- painting ------------------------------------------------------------------------- */
 
+/* The tall tab row's shares (DS §59.15): equal shares up to four tabs, as
+ * §59.1's row; five (FLOW) share the row in proportion to their words, so
+ * NETWORK and PACKETS keep their whole word at Large, where an equal fifth
+ * of 528 px (99) is narrower than the word (104); every tab stays wider
+ * than POCKETUI_TOUCH_MIN. AIR's three tabs are as they were. Wide: each
+ * tab as wide as its word (psk_shape). Set only on a change. */
+static void tabs_share(struct psk_app *a)
+{
+    unsigned n = 0;
+    int i;
+
+    if (a->wide) {
+        return;
+    }
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        n += !lv_obj_has_flag(a->tab[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        uint8_t want = n >= 5 ? (uint8_t)strlen(tab_word[i]) : 1;
+
+        if (lv_obj_get_style_flex_grow(a->tab[i], LV_PART_MAIN) != want) {
+            lv_obj_set_flex_grow(a->tab[i], want);
+        }
+    }
+}
+
 void psk_paint_tabs(struct psk_app *a)
 {
     int i;
@@ -1787,11 +1915,13 @@ void psk_paint_tabs(struct psk_app *a)
     int lit;
 
     /* PORT is not offered for AIR (protocol 11): its tab goes, and a PORT
-     * that showed gives way to LIVE. */
-    if (!port && a->cur == PSK_TAB_PORT) {
+     * that showed gives way to LIVE. FLOWS likewise (protocol 12). */
+    if (!port && (a->cur == PSK_TAB_PORT || a->cur == PSK_TAB_FLOWS)) {
         a->cur = PSK_TAB_LIVE;
     }
     psk_set_hidden(a->tab[PSK_TAB_PORT], !port);
+    psk_set_hidden(a->tab[PSK_TAB_FLOWS], !psk_flows_offered(a));
+    tabs_share(a);
     /* INSPECT is PACKETS' second page: PACKETS' tab is lit for both (R4). */
     lit = a->cur == PSK_TAB_INSPECT ? (int)PSK_TAB_PACKETS : (int)a->cur;
 
@@ -1821,6 +1951,7 @@ void psk_paint_tabs(struct psk_app *a)
         psk_set_hidden(a->page[i], !shown);
     }
     psk_port_place(a);
+    psk_flows_place(a);
     psk_evp_place(a);
 }
 
@@ -2193,7 +2324,7 @@ static void paint_hint(struct psk_app *a, enum psk_view v)
     }
 }
 
-static void paint_status(struct psk_app *a, enum psk_view v)
+static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
 {
     const struct psk_model *m = a->model;
     char text[160];
@@ -2258,6 +2389,7 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             chip_set(a->chip, CHIP_ACTIVE, "CAPTURING");
             break;
         }
+        top_fit_chip(a, fresh);
         if (a->wide) {
             /* One line of the session beside the chip (mockup 08): the
              * elapsed time and the counts the tall shape shows on LIVE.
@@ -2267,6 +2399,15 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             char d[32];
             int32_t room = lv_obj_get_width(a->status_text);
             uint64_t drops = m->c.kdrop + m->c.ifdrop;
+
+            if (room <= 0) {
+                /* Not laid out yet, or no room at all (five tabs, FLOW,
+                 * beside MARK and its count at Large): measured once laid
+                 * out, and an empty line rather than dots below. */
+                lv_obj_update_layout(a->top);
+                room = lv_obj_get_width(a->status_text);
+                room = room > 0 ? room : 1;
+            }
 
             bool ended = m->state == PPC_STATE_STOPPED || m->state == PPC_STATE_SAVING;
             char head[64];
@@ -2335,6 +2476,23 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             snprintf(text, sizeof(text), "%s · %s", iface, sz);
         }
         psk_text(a->elapsed, el);
+    }
+    if (a->wide && v != PSK_VIEW_LIVE) {
+        top_fit_chip(a, fresh);
+    }
+    if (a->wide && v != PSK_VIEW_LIVE && text[0]) {
+        /* Setup's and the error panel's line in the wide top row: whole, or
+         * left out where five tabs (FLOW) leave it no room at a larger text
+         * size; never cut to dots (the chip says READY or STOPPED). */
+        int32_t room = lv_obj_get_width(a->status_text);
+
+        if (room <= 0) {
+            lv_obj_update_layout(a->top);
+            room = lv_obj_get_width(a->status_text);
+        }
+        if (pocketui_text_width(a->status_text, text) > (room > 0 ? room : 1)) {
+            text[0] = '\0';
+        }
     }
     if (a->wide && a->reading) {
         /* The wide shape has no shell header: its own top row says it
@@ -2466,6 +2624,21 @@ static void paint_counters(struct psk_app *a)
             }
         }
     }
+    /* FLOWS' line (protocol 12): from the totals, no list. AIR has none. */
+    {
+        bool flows = !m->air && psk_flows_offered(a);
+        int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
+
+        psk_set_hidden(a->flow_row, !flows);
+        if (flows) {
+            char t[96];
+
+            psk_text(a->flow_text, psk_flow_live(m, t, sizeof(t)));
+            if (lv_obj_get_style_height(a->flow_text, LV_PART_MAIN) != lh) {
+                lv_obj_set_height(a->flow_text, lh);
+            }
+        }
+    }
     for (i = 0; i < PSK_LIVE_DIAGS; i++) {
         char t[96];
         unsigned sev;
@@ -2538,6 +2711,7 @@ static void paint_error(struct psk_app *a)
 void psk_live_paint(struct psk_app *a, unsigned changed)
 {
     enum psk_view v = view_of(a);
+    bool fresh;
 
     a->view = v;
     if (a->ev_view && (v != PSK_VIEW_LIVE || !psk_capture_present(a))) {
@@ -2555,11 +2729,13 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
      * called from the poll and from taps). */
     paint_mark(a, v);
     paint_bar(a, v);
+    fresh = a->top_moved || a->state_due; /* or a new size or text size */
     if (a->top_moved && a->wide) {
         lv_obj_update_layout(a->top);
     }
     a->top_moved = false;
-    paint_status(a, v);
+    a->state_due = false;
+    paint_status(a, v, fresh);
     paint_hint(a, v);
     if (v == PSK_VIEW_LIVE) {
         paint_summary(a);

@@ -2,8 +2,9 @@
  * A saved capture's record, read back (core/pocketpcap/ppc_reread.c; R5;
  * docs/apps/packetshark/REOPEN.md; ADR-016 amendment 6, accepted 2026-12-02).
  *
- * What is checked: a record the writer made reads back with its figures;
- * a version 1 record (no loss scope) reads too; a newer version, another
+ * What is checked: a record the writer made reads back with its figures,
+ * with its flows object too (schema 4); a version 3, 2 or 1 record reads
+ * too; a newer version, another
  * capture's record, text that is not JSON, JSON cut short, a field of the
  * wrong type or out of its form, and a record larger than any can be are
  * each said for what they are, and nothing of them is kept; an interface
@@ -15,9 +16,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #define _GNU_SOURCE
+#include "pocketpcap/ppc_decode.h"
+#include "pocketpcap/ppc_flow.h"
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_report.h"
 #include "pocketpcap/ppc_reread.h"
+#include "pocketpcap/ppc_source.h"
 #include "pocketpcap/ppc_stats.h"
 
 #include <stdio.h>
@@ -68,6 +72,67 @@ static int written(void)
     return ppc_report_write(&in, buf, sizeof(buf));
 }
 
+/* The same record with a flows object: FLOW fed two seconds of the
+ * synthetic source. */
+static struct ppc_flow *flows_fed(void)
+{
+    static uint8_t b[2048];
+    struct ppc_flow *fl = ppc_flow_new();
+    uint32_t i;
+
+    for (i = 0; fl && i < 2000; i++) {
+        struct ppc_frame f = { b, 0, 0, 0, PPC_PKT_UNKNOWN };
+        struct ppc_record r;
+        uint32_t pay;
+
+        f.cap_len = f.wire_len = ppc_synth_frame(i, 1, b);
+        pay = ppc_decode(&f, &r);
+        r.rel_ns = (uint64_t)i * 1000000u;
+        ppc_flow_frame(fl, &r, b, f.cap_len, pay, i + 1u);
+        if (i % 1000u == 999u) {
+            ppc_flow_tick(fl, r.rel_ns);
+        }
+    }
+    return fl;
+}
+
+static int written_with_flows(void)
+{
+    static struct ppc_stats st;
+    struct ppc_report_in in;
+    struct ppc_flow *fl = flows_fed();
+    int n;
+
+    ppc_stats_init(&st);
+    st.seen = 1500;
+    st.kdrop = 12;
+    st.shed = 3;
+    st.held = 40;
+    memset(&in, 0, sizeof(in));
+    in.stem = "capture-20261201-101500";
+    in.version = "0.5.0";
+    in.build = "r5test";
+    in.iface = "eth0";
+    in.speed = 100;
+    in.keep = PPC_KEEP_FULL;
+    in.cfilter = PPC_CFILTER_ALL;
+    in.clock_set = 1;
+    in.start_wall_s = 1796119200;
+    in.stop_wall_s = 1796119260;
+    in.duration_ms = 60000;
+    in.reason = PPC_REASON_USER;
+    in.losses_known = 1;
+    in.in_file = 1488;
+    in.pcap_bytes = 900000;
+    in.st = &st;
+    in.flow = fl;
+    n = fl ? ppc_report_write(&in, buf, sizeof(buf)) : -1;
+    if (fl) {
+        ppc_flow_free(fl);
+    }
+    return n;
+}
+
 /* buf with one piece of text replaced, into work. */
 static size_t swap(const char *from, const char *to)
 {
@@ -96,7 +161,7 @@ int main(void)
     check("a record is written to read back", n > 0);
     check("it reads back as the capture's own",
           ppc_reread_parse(buf, (size_t)n, "capture-20261201-101500.pcap", &r) == PPC_RR_OK && r.status == PPC_RR_OK &&
-              r.version == 3);
+              r.version == 4);
     check("its figures: medium, keep, interface, start, why it stopped, duration",
           !r.air && r.keep == PPC_KEEP_FULL && strcmp(r.iface, "eth0") == 0 &&
               strcmp(r.started_utc, "2026-12-01T10:00:00Z") == 0 && r.stopped_by == PPC_REASON_USER &&
@@ -110,16 +175,30 @@ int main(void)
           ppc_reread_matches(&r, 1487, 900000) == 0 && r.status == PPC_RR_MISMATCH && r.frames_lost == 0 &&
               r.keep == PPC_RR_KEEP_UNKNOWN);
 
-    len = swap("\"schema_version\":3,", "\"schema_version\":2,");
+    len = swap("\"schema_version\":4,", "\"schema_version\":3,");
+    check("version 3 (no flows) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
+                                          r.version == 3);
+    len = swap("\"schema_version\":4,", "\"schema_version\":2,");
     check("version 2 (no port) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
                                          r.version == 2);
-    len = swap("\"schema_version\":3,", "\"schema_version\":1,");
+    len = swap("\"schema_version\":4,", "\"schema_version\":1,");
     check("version 1 (no loss scope) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
                                                  r.version == 1);
-    len = swap("\"schema_version\":3,", "\"schema_version\":4,");
+    len = swap("\"schema_version\":4,", "\"schema_version\":5,");
     check("a newer version is said to be one, and its figures are not taken",
-          ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_NEWER && r.version == 4 &&
+          ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_NEWER && r.version == 5 &&
               r.frames_lost == 0 && r.keep == PPC_RR_KEEP_UNKNOWN);
+    {
+        /* version 4 with its flows object (FLOW): read as any record, the
+         * flows taken for nothing */
+        int m = written_with_flows();
+
+        check("a record with its flows reads back the same", m > 0 && strstr(buf, "\"flows\":{") &&
+                                                                 ppc_reread_parse(buf, (size_t)m, "capture-20261201-101500.pcap", &r) ==
+                                                                     PPC_RR_OK &&
+                                                                 r.version == 4 && r.frames_lost == 12);
+        n = written();
+    }
     check("another capture's record is not this one's",
           ppc_reread_parse(buf, (size_t)n, "capture-20261201-101501.pcap", &r) == PPC_RR_OTHER);
     check("text that is not JSON", ppc_reread_parse("not json", 8, "capture-20261201-101500.pcap", &r) == PPC_RR_BAD);
