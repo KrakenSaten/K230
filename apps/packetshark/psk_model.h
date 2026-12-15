@@ -71,6 +71,14 @@ enum psk_exit {
 #define PSK_CHANGED_REOPEN 0x200000u /* a saved capture was read to its end, and what its record said (R5) */
 #define PSK_CHANGED_PORT 0x400000u   /* PORT's totals or its identity (protocol 11) */
 #define PSK_CHANGED_PORTLIST 0x800000u /* PORT's lists arrived whole (protocol 11) */
+#define PSK_CHANGED_FLOW 0x1000000u     /* FLOW's totals (protocol 12) */
+#define PSK_CHANGED_FLOWS 0x2000000u    /* a page of flows arrived whole: the list's or the map's */
+#define PSK_CHANGED_FLOWONE 0x4000000u  /* one flow's detail (and series) arrived whole */
+#define PSK_CHANGED_FLOWOF 0x8000000u   /* the flow a packet belongs to (flow.of) */
+#define PSK_CHANGED_TALKERS 0x10000000u /* the top talkers arrived whole */
+#define PSK_CHANGED_SERVICES 0x20000000u /* the services arrived whole */
+#define PSK_CHANGED_FLOWANY (PSK_CHANGED_FLOW | PSK_CHANGED_FLOWS | PSK_CHANGED_FLOWONE | PSK_CHANGED_FLOWOF | \
+                             PSK_CHANGED_TALKERS | PSK_CHANGED_SERVICES)
 
 /* The inspector's packet, as text (M6). */
 struct psk_layer {
@@ -162,6 +170,34 @@ struct psk_port_lists {
     struct ppc_evt_port_d6 d6[PPC_PORT_WIRE_D6];
     uint32_t nevt;
     struct ppc_evt_port_event evt[PPC_PORT_WIRE_EVENTS];
+};
+
+/* FLOW's lists as the helper last told them (protocol 12,
+ * docs/apps/packetshark/FLOW.md §3): one whole page of flows, one flow's
+ * detail with its series, the top talkers, the services. Text and figures
+ * only, as the rest of the model; each taken whole for the newest request. */
+struct psk_flow_page {
+    struct ppc_evt_flows_head head;   /* total: rows that match; offset: this page's first */
+    uint32_t nrows;
+    struct ppc_evt_flow_row row[PPC_FLOW_WIRE_ROWS];
+};
+
+struct psk_flow_one {
+    struct ppc_evt_flow_detail d;
+    uint8_t have_series;              /* bit 0: a to b, bit 1: b to a */
+    struct ppc_evt_flow_series series[2];
+};
+
+struct psk_flow_talk {
+    struct ppc_evt_flows_head head;
+    uint32_t n;
+    struct ppc_evt_flow_talker t[PPC_FLOW_WIRE_TALKERS];
+};
+
+struct psk_flow_svcs {
+    struct ppc_evt_flows_head head;
+    uint32_t n;
+    struct ppc_evt_flow_svc s[PPC_FLOW_WIRE_SVC];
 };
 
 /* A mark's evidence as the helper last told it (N1.0, docs/apps/
@@ -331,7 +367,45 @@ struct psk_model {
     bool have_port_lists;
     struct psk_port_lists port;
     struct psk_port_lists port_next;
+
+    /* FLOW (protocol 12): the totals the helper sends by itself (LIVE's line
+     * and the summary need no request), and the answers to `flows` - the
+     * list's page and the map's, each by its own request - `flow`, `flowof`,
+     * `talkers` and `services`, each filled in its _next and copied whole at
+     * its end line for the newest request only. Everything of FLOW names a
+     * capture's flows and packets: it all goes with the helper. */
+    bool have_flow;
+    struct ppc_flow_totals ft;
+    uint32_t want_flows;      /* the list's page */
+    uint32_t want_fmap;       /* the map's page (every flow, the busiest first) */
+    uint8_t flows_open;       /* 0 none, 1 the list's, 2 the map's */
+    bool have_flows;
+    bool have_fmap;
+    struct psk_flow_page flows;
+    struct psk_flow_page fmap;
+    struct psk_flow_page flows_next;
+    uint32_t want_flow;
+    bool flow_open;
+    bool have_flow_one;
+    struct psk_flow_one flow1;
+    struct psk_flow_one flow1_next;
+    uint32_t want_flowof;
+    bool have_flowof;
+    struct ppc_evt_flow_of flowof;
+    uint32_t want_talk;
+    bool talk_open;
+    bool have_talk;
+    struct psk_flow_talk talk;
+    struct psk_flow_talk talk_next;
+    uint32_t want_svc;
+    bool svc_open;
+    bool have_svc;
+    struct psk_flow_svcs svc;
+    struct psk_flow_svcs svc_next;
 };
+
+/* Forget everything of FLOW: a new capture, a helper gone. */
+void psk_model_clear_flow(struct psk_model *m);
 
 void psk_model_init(struct psk_model *m);
 
@@ -434,7 +508,7 @@ const char *psk_signal_plural(unsigned index);
 enum psk_sev { PSK_SEV_OK = 0, PSK_SEV_NOTE, PSK_SEV_WARN };
 /* Where a line leads: nowhere, the packets it counts, the packet it names,
  * the packets of a class and a host (M12.1). */
-enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST };
+enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST, PSK_GO_FLOWS /* FLOWS, by host (protocol 12) */ };
 enum psk_diag_kind { PSK_DIAG_DNS = 0, PSK_DIAG_TCP, PSK_DIAG_KINDS };
 /* M12.1: what else the same sheet shows (psk_net.h). LIVE's own two lines
  * stay the two above; these are reached from the network overview. */

@@ -233,6 +233,93 @@ int psk_session_port(struct psk_session *s, struct psk_model *m)
     return 0;
 }
 
+/* ---- FLOW (protocol 12): each answer is taken for the newest request ---------------------- */
+
+static uint32_t next_req(struct psk_session *s)
+{
+    return ++s->next_req ? s->next_req : ++s->next_req;
+}
+
+int psk_session_flows(struct psk_session *s, struct psk_model *m, const struct ppc_flow_query *q, bool map)
+{
+    char line[160];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_flows(line, sizeof(line), req, q);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    if (map) {
+        m->want_fmap = req;
+    } else {
+        m->want_flows = req;
+    }
+    return 0;
+}
+
+int psk_session_flow(struct psk_session *s, struct psk_model *m, uint32_t id)
+{
+    char line[48];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_flow(line, sizeof(line), req, id);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_flow = req;
+    return 0;
+}
+
+int psk_session_flowof(struct psk_session *s, struct psk_model *m, uint32_t seq)
+{
+    char line[48];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_flowof(line, sizeof(line), req, seq);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_flowof = req;
+    m->have_flowof = false;
+    return 0;
+}
+
+int psk_session_talkers(struct psk_session *s, struct psk_model *m, unsigned sort)
+{
+    char line[48];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_talkers(line, sizeof(line), req, sort);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_talk = req;
+    return 0;
+}
+
+int psk_session_services(struct psk_session *s, struct psk_model *m)
+{
+    char line[32];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_services(line, sizeof(line), req);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_svc = req;
+    return 0;
+}
+
+int psk_session_view_flow(struct psk_session *s, uint32_t id, unsigned sort, uint8_t classes, const char *host,
+                          uint16_t port, bool pinned, unsigned signals, unsigned diag, uint32_t flow_id)
+{
+    char line[180];
+    int n = ppc_cmd_format_view_flow(line, sizeof(line), id, sort, classes, host, port, pinned, (uint8_t)signals,
+                                     (uint8_t)diag, flow_id);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
 int psk_session_mark(struct psk_session *s)
 {
     char line[16];

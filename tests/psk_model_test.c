@@ -11,7 +11,12 @@
  * one that leaves when idle is NORMAL; the exit texts. PORT (protocol 11):
  * its totals and identity with no request, its answer taken whole for the
  * newest request only and bounded, dropped with the helper, forgotten by a
- * new capture.
+ * new capture. FLOW (protocol 12), as the helper's lines: its totals at any
+ * time; the list's page and the map's, each by its own request, whole and
+ * at most 24 rows; one flow's detail and series whole (another flow's
+ * series left out), an older request's dropped; flow.of; talkers and
+ * services whole and bounded; all of it gone with the helper and with a
+ * new capture, kept by a stopped one.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -81,6 +86,218 @@ static unsigned port_evt(enum ppc_evt_kind kind, uint32_t req)
         break;
     }
     return psk_model_apply(&M, &e, 2000);
+}
+
+/* ---- FLOW (protocol 12): put into the model as the helper words it -------------------------- */
+
+static unsigned flow_line(const char *l)
+{
+    struct ppc_evt e;
+
+    if (ppc_evt_parse(l, &e) == PPC_EVT_BAD) {
+        printf("     a line did not parse: %.60s\n", l);
+    }
+    return psk_model_apply(&M, &e, 2500);
+}
+
+static struct ppc_evt_flow_row flow_row(uint32_t id)
+{
+    struct ppc_evt_flow_row r;
+
+    memset(&r, 0, sizeof(r));
+    r.id = id;
+    r.l4 = 6;
+    r.service = PPC_SVC_HTTPS;
+    r.tcp = PPC_FT_OPEN;
+    snprintf(r.a, sizeof(r.a), "192.0.2.10");
+    snprintf(r.b, sizeof(r.b), "198.51.100.%u", (unsigned)(id % 250u + 1u));
+    r.a_port = 51234;
+    r.b_port = 443;
+    r.bytes_ab = 1000u * id;
+    r.bytes_ba = 4000u * id;
+    r.pkts_ab = 10;
+    r.pkts_ba = 20;
+    r.first_us = 1000000;
+    r.last_us = 9000000;
+    r.flags = PPC_FF_OWN | PPC_FF_INIT_SEEN;
+    return r;
+}
+
+/* An answer to `flows` as lines: begin, n rows, end. */
+static unsigned flows_answer(uint32_t req, unsigned n, uint32_t total)
+{
+    char buf[PPC_LINE_MAX];
+    struct ppc_evt_flows_head h;
+    unsigned i;
+
+    memset(&h, 0, sizeof(h));
+    h.req = req;
+    h.total = total;
+    ppc_evt_format_flows_begin(buf, sizeof(buf), &h);
+    flow_line(buf);
+    for (i = 0; i < n; i++) {
+        struct ppc_evt_flow_row r = flow_row(i + 1u);
+
+        ppc_evt_format_flows_row(buf, sizeof(buf), &r);
+        flow_line(buf);
+    }
+    ppc_evt_format_flows_end(buf, sizeof(buf), req);
+    return flow_line(buf);
+}
+
+static void flow_state(void)
+{
+    char buf[PPC_LINE_MAX];
+    struct ppc_flow_totals t;
+    struct ppc_evt_flow_detail d;
+    struct ppc_evt_flow_series x;
+    struct ppc_evt_flow_of of;
+    struct ppc_evt_flows_head h;
+    unsigned ch;
+    unsigned i;
+
+    psk_model_init(&M);
+    psk_model_helper_started(&M, 0);
+    line("hello\t12\t0.6.0\tpcap");
+    line("state\tcapturing\tnone\teth0\t1000\t1");
+    memset(&t, 0, sizeof(t));
+    t.flows = 118;
+    t.active = 42;
+    t.rate_bps = 1200000;
+    ppc_evt_format_flow_totals(buf, sizeof(buf), &t);
+    check("FLOW: the totals at any time, with no request, and what changed",
+          flow_line(buf) == PSK_CHANGED_FLOW && M.have_flow && M.ft.active == 42 && M.ft.rate_bps == 1200000);
+
+    check("FLOW: a page nobody asked for is not opened", flows_answer(5, 3, 3) == 0 && !M.have_flows && !M.flows_open);
+    M.want_flows = 5;
+    memset(&h, 0, sizeof(h));
+    h.req = 5;
+    h.total = 130;
+    ppc_evt_format_flows_begin(buf, sizeof(buf), &h);
+    flow_line(buf);
+    for (i = 0; i < PPC_FLOW_WIRE_ROWS + 4; i++) {
+        struct ppc_evt_flow_row r = flow_row(i + 1u);
+
+        ppc_evt_format_flows_row(buf, sizeof(buf), &r);
+        flow_line(buf);
+    }
+    check("FLOW: half a page is never shown", !M.have_flows && M.flows.nrows == 0);
+    ppc_evt_format_flows_end(buf, sizeof(buf), 5);
+    ch = flow_line(buf);
+    check("FLOW: the whole page at its end, at most the wire's 24 rows, its head kept",
+          ch == PSK_CHANGED_FLOWS && M.have_flows && M.flows.nrows == PPC_FLOW_WIRE_ROWS && M.flows.head.total == 130 &&
+              M.flows.row[0].id == 1 && strcmp(M.flows.row[0].a, "192.0.2.10") == 0 && M.flows.row[0].bytes_ba == 4000);
+    M.want_flows = 6;
+    check("FLOW: a late page of an older request is dropped whole", flows_answer(5, 2, 2) == 0 && M.flows.nrows == 24);
+    check("FLOW: the newest page replaces the last whole", flows_answer(6, 2, 2) == PSK_CHANGED_FLOWS && M.flows.nrows == 2);
+    M.want_fmap = 7;
+    check("FLOW: the map's page by its own request, beside the list's",
+          flows_answer(7, 5, 5) == PSK_CHANGED_FLOWS && M.have_fmap && M.fmap.nrows == 5 && M.flows.nrows == 2);
+
+    /* one flow: its detail, its series, its end */
+    M.want_flow = 8;
+    memset(&d, 0, sizeof(d));
+    d.row = flow_row(3);
+    d.row.flags |= PPC_FF_TRACKED;
+    d.first_seq = 10;
+    d.init_reason = 1;
+    ppc_evt_format_flow_detail(buf, sizeof(buf), &d);
+    flow_line(buf);
+    memset(&x, 0, sizeof(x));
+    x.id = 3;
+    x.dir = 1;
+    x.n = 3;
+    x.bytes[0] = 5;
+    x.bytes[2] = 9;
+    ppc_evt_format_flow_series(buf, sizeof(buf), &x);
+    flow_line(buf);
+    x.id = 4; /* another flow's series: not this answer's */
+    x.dir = 0;
+    ppc_evt_format_flow_series(buf, sizeof(buf), &x);
+    flow_line(buf);
+    check("FLOW: one flow's answer is shown only whole", !M.have_flow_one);
+    ppc_evt_format_flow_end(buf, sizeof(buf), 8);
+    ch = flow_line(buf);
+    check("FLOW: its detail and series at its end; a series of another flow left out",
+          ch == PSK_CHANGED_FLOWONE && M.have_flow_one && M.flow1.d.row.id == 3 && M.flow1.d.init_reason == 1 &&
+              M.flow1.have_series == 2 && M.flow1.series[1].n == 3 && M.flow1.series[1].bytes[2] == 9);
+    M.want_flow = 9;
+    d.row = flow_row(5);
+    ppc_evt_format_flow_detail(buf, sizeof(buf), &d);
+    flow_line(buf);
+    ppc_evt_format_flow_end(buf, sizeof(buf), 8);
+    check("FLOW: a flow's answer to an older request is dropped", flow_line(buf) == 0 && M.flow1.d.row.id == 3);
+
+    /* the flow of a packet */
+    memset(&of, 0, sizeof(of));
+    of.req = 10;
+    of.seq = 77;
+    of.id = 3;
+    ppc_evt_format_flow_of(buf, sizeof(buf), &of);
+    check("FLOW: flow.of nobody asked for is not taken", flow_line(buf) == 0 && !M.have_flowof);
+    M.want_flowof = 10;
+    check("FLOW: flow.of of the newest request", flow_line(buf) == PSK_CHANGED_FLOWOF && M.have_flowof &&
+                                                    M.flowof.seq == 77 && M.flowof.id == 3);
+
+    /* talkers and services, whole and bounded */
+    M.want_talk = 11;
+    memset(&h, 0, sizeof(h));
+    h.req = 11;
+    ppc_evt_format_talk_begin(buf, sizeof(buf), &h);
+    flow_line(buf);
+    for (i = 0; i < PPC_FLOW_WIRE_TALKERS + 2; i++) {
+        struct ppc_evt_flow_talker tk;
+
+        memset(&tk, 0, sizeof(tk));
+        snprintf(tk.ip, sizeof(tk.ip), "192.0.2.%u", i + 1u);
+        tk.flags = i == 0 ? PPC_FTK_OWN : 0;
+        tk.bytes_out = 100u * (i + 1u);
+        ppc_evt_format_talk_row(buf, sizeof(buf), &tk);
+        flow_line(buf);
+    }
+    check("FLOW: talkers shown only whole", !M.have_talk);
+    ppc_evt_format_talk_end(buf, sizeof(buf), 11);
+    check("FLOW: talkers at their end, at most 16, this device's flag kept",
+          flow_line(buf) == PSK_CHANGED_TALKERS && M.talk.n == PPC_FLOW_WIRE_TALKERS && (M.talk.t[0].flags & PPC_FTK_OWN));
+    M.want_svc = 12;
+    h.req = 12;
+    ppc_evt_format_svc_begin(buf, sizeof(buf), &h);
+    flow_line(buf);
+    for (i = 0; i < 3; i++) {
+        struct ppc_evt_flow_svc s;
+
+        memset(&s, 0, sizeof(s));
+        s.service = (uint8_t)(PPC_SVC_HTTPS + i);
+        s.bytes = 1000u - i;
+        ppc_evt_format_svc_row(buf, sizeof(buf), &s);
+        flow_line(buf);
+    }
+    ppc_evt_format_svc_end(buf, sizeof(buf), 12);
+    check("FLOW: services at their end", flow_line(buf) == PSK_CHANGED_SERVICES && M.svc.n == 3 &&
+                                             M.svc.s[0].service == PPC_SVC_HTTPS);
+
+    /* everything of FLOW goes with the helper, and with a new capture */
+    M.want_flows = 13;
+    memset(&h, 0, sizeof(h));
+    h.req = 13;
+    ppc_evt_format_flows_begin(buf, sizeof(buf), &h);
+    flow_line(buf);
+    psk_model_helper_stopped(&M, PSK_EXIT_CRASHED, 128 + 11, 3000);
+    check("FLOW: all of it goes with the helper: totals, pages, the flow, flow.of, talkers, services",
+          !M.have_flow && !M.have_flows && !M.have_fmap && !M.have_flow_one && !M.have_flowof && !M.have_talk &&
+              !M.have_svc && !M.flows_open && M.want_flows == 0 && M.want_flow == 0 && M.ft.active == 0);
+    psk_model_helper_started(&M, 4000);
+    line("hello\t12\t0.6.0\tpcap");
+    line("state\tcapturing\tnone\teth0\t1000\t1");
+    ppc_evt_format_flow_totals(buf, sizeof(buf), &t);
+    flow_line(buf);
+    M.want_flows = 14;
+    flows_answer(14, 2, 2);
+    line("state\tstopped\tuser\teth0\t1000\t1");
+    check("FLOW: a stopped capture keeps its flows", M.have_flow && M.have_flows && M.flows.nrows == 2);
+    line("state\tidle\tnone\t-\t0\t0");
+    line("state\tcapturing\tnone\teth0\t1000\t1");
+    check("FLOW: a new capture forgets the last one's", !M.have_flow && !M.have_flows && M.ft.flows == 0);
 }
 
 static void port_state(void)
@@ -556,6 +773,7 @@ int main(void)
     }
 
     port_state();
+    flow_state();
     printf("psk_model_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
