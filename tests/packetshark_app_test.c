@@ -41,7 +41,13 @@
  *     segments, the sorts and filters, paging, a flow's sheet and its
  *     evidence, ITS FLOW, a device's and a router's flows, the summary's
  *     line, both shapes, three text sizes, every theme (flows_part(), alone
- *     with PACKETSHARK_ONLY=flows; its cost with flows_cost()).
+ *     with PACKETSHARK_ONLY=flows; its cost with flows_cost());
+ *   - EVIDENCE OUT (protocol 13): CAPTURES with captures and exports, a
+ *     file's sheet, every way to the EXPORT sheet and its scope, its words
+ *     for HEADERS and FULL, the count and the export (put into the model
+ *     after today's helper refuses them, a marked fake), the filter's
+ *     EXPRESSION on the helper's vexpr, SAVE's format (evidence_part(),
+ *     alone with PACKETSHARK_ONLY=evidence).
  * PACKETSHARK_SHOTS=<dir> keeps a picture of each state (mockups 04, 05, 07).
  *
  * Needs: PACKETSHARK_HELPER, the path of tools/capture/pos-capture.
@@ -72,6 +78,7 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <malloc.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -1345,25 +1352,31 @@ static void capture_journey(void)
     CHECK("and the helper has gone", no_child());
     CHECK("capture.status after DISCARD: idle again", remote_is("idle", "none"));
 
-    /* The saved captures (ADR-016 rule 10): listed with size and age,
-     * deleted only after a confirmation. */
-    CHECK("setup counts the saved capture", shown("SAVED CAPTURES") && containing_in(psk_app_part(app_priv, "saves"), "1 · "));
+    /* The saved captures (ADR-016 rule 10), CAPTURES since EVIDENCE OUT:
+     * listed with when and what, deleted only after a confirmation. */
+    CHECK("setup counts the saved capture", shown("CAPTURES") && containing_in(psk_app_part(app_priv, "saves"), "1 · "));
     tap_obj(psk_app_part(app_priv, "saves"));
-    CHECK("its list names the file, its size and its age",
-          shown("Saved captures") && containing_in(psk_app_part(app_priv, "save0"), "capture-") != NULL &&
-              containing_in(psk_app_part(app_priv, "save0"), "B · JUST NOW") != NULL);
+    CHECK("CAPTURES lists the file: when, and what it is with its size and its record",
+          psk_cap_shown(app_priv) && containing_in(psk_app_part(app_priv, "save0"), "TODAY") != NULL &&
+              containing_in(psk_app_part(app_priv, "save0"), "CAPTURE \xc2\xb7 PCAPNG \xc2\xb7 ") != NULL &&
+              containing_in(psk_app_part(app_priv, "save0"), "WITH ITS RECORD") != NULL);
     shot("m8-saved-list");
-    tap_obj(((struct psk_app *)app_priv)->ss_del[0]); /* R5: DELETE beside OPEN */
+    tap_obj(psk_app_part(app_priv, "save0"));
+    CHECK("a row opens its sheet: the file's name, OPEN, EXPORT… and DELETE",
+          psk_ssheet_shown(app_priv) && containing_in(psk_app_part(app_priv, "ssname"), "capture-") != NULL &&
+              containing_in(psk_app_part(app_priv, "ssopen"), "OPEN") && containing_in(psk_app_part(app_priv, "ssdelete"), "DELETE"));
+    tap_obj(psk_app_part(app_priv, "ssdelete"));
     CHECK("a tap asks before deleting", shown("Delete this capture?") && containing_in(app_body, "cannot be undone"));
     CHECK("R1.0: and that its session record goes with it", containing_in(app_body, "with its session record") != NULL);
     tap("KEEP");
     CHECK("KEEP deletes nothing", saved_files() == 2 && !shown("Delete this capture?"));
-    tap_obj(((struct psk_app *)app_priv)->ss_del[0]); /* R5: DELETE beside OPEN */
+    tap_obj(psk_app_part(app_priv, "ssdelete"));
     tap_last("DELETE");
     pump(200);
     CHECK("DELETE removes the file, its record and the row",
-          saved_files() == 0 && record_files() == 0 && containing_in(app_body, "No capture has been saved"));
-    CHECK("Back closes the list", app_packetshark.back(app_priv) == 1 && !shown("Saved captures"));
+          saved_files() == 0 && record_files() == 0 && containing_in(app_body, "No capture has been saved") &&
+              !psk_ssheet_shown(app_priv));
+    CHECK("Back closes CAPTURES", app_packetshark.back(app_priv) == 1 && !psk_cap_shown(app_priv));
     CHECK("and setup says NONE", containing_in(psk_app_part(app_priv, "saves"), "NONE") != NULL);
 
     /* Back while capturing asks; LEAVE goes home. */
@@ -5882,8 +5895,8 @@ static void r4(bool portrait)
     CHECK("R4: once written, RECORD leads to the saved captures", clickable_part(sum_row_name(PSK_SUM_RECORD)));
     tap_obj(part(sum_row_name(PSK_SUM_RECORD)));
     pump(200);
-    CHECK("R4: and opens them", psk_ssheet_shown(a));
-    psk_ssheet_hide(a);
+    CHECK("R4: and opens CAPTURES, where they are (EVIDENCE OUT)", psk_cap_shown(a));
+    psk_cap_show(a, false);
 
     /* A new capture forgets the way back. */
     psk_select_tab(a, PSK_TAB_NETWORK);
@@ -5933,12 +5946,28 @@ static int saved_index(const char *name)
 {
     int i;
 
-    for (i = 0; i < app()->nsaves; i++) {
-        if (strcmp(app()->saves[i].name, name) == 0) {
+    for (i = 0; i < app()->nfiles; i++) {
+        if (strcmp(app()->files[i].name, name) == 0) {
             return i;
         }
     }
     return -1;
+}
+
+/* CAPTURES (EVIDENCE OUT) and a file's sheet: its row tapped. Whether the
+ * sheet shows that file. */
+static bool saved_sheet(const char *name)
+{
+    int k;
+
+    psk_cap_show(app(), true);
+    pump(100);
+    k = saved_index(name);
+    if (k < 0) {
+        return false;
+    }
+    tap_obj(app()->cap.row[k]);
+    return psk_ssheet_shown(app()) && strcmp(app()->cap.file.name, name) == 0;
 }
 
 static bool file_as(const char *name, const struct stat *was)
@@ -5961,7 +5990,6 @@ static void r5(bool portrait)
     struct stat sp;
     struct stat sj;
     uint32_t packets;
-    int k;
     int ok;
 
     setenv("POCKETOS_CAPTURE_SOURCE", "synth:2000:1", 1);
@@ -5989,18 +6017,16 @@ static void r5(bool portrait)
     pump(100);
     psk_sheet_answer(a, true);
     pump(800);
-    psk_ssheet_show(a);
-    pump(200);
-    k = saved_index(pcap);
-    CHECK("R5: each saved capture offers OPEN and DELETE",
-          k >= 0 && a->ss_open[k] && containing_in(a->ss_open[k], "OPEN") && containing_in(a->ss_del[k], "DELETE") &&
-              target_ok(a->ss_open[k], 56, "OPEN"));
+    ok = saved_sheet(pcap);
+    CHECK("R5: each saved capture offers OPEN and DELETE (its sheet in CAPTURES)",
+          ok && containing_in(part("ssopen"), "OPEN") && containing_in(part("ssdelete"), "DELETE") &&
+              target_ok(part("ssopen"), 56, "OPEN") && target_ok(part("ssdelete"), 56, "DELETE"));
     shot("r5-saved");
-    tap_obj(k >= 0 ? a->ss_open[k] : NULL);
+    tap_obj(part("ssopen"));
     ok = wait_reopened(6000);
     CHECK("R5: OPEN reopens it: a stopped capture of the file's packets, its record read and its own",
           ok && m->ro.rec == 1 && m->ro.version == RECORD_SCHEMA && strcmp(m->ro.name, pcap) == 0 && m->c.seen == packets &&
-              !psk_ssheet_shown(a));
+              !psk_ssheet_shown(a) && !psk_cap_shown(a));
     pump(400);
     CHECK("R5: the header says a saved capture is reopened", hint_is("REOPENED · SAVED CAPTURE"));
     CHECK("R5: the banner names the file and says HEADERS ONLY",
@@ -6050,10 +6076,8 @@ static void r5(bool portrait)
     /* Without its record */
     snprintf(path, sizeof(path), "%s/%s", captures_dir, json);
     unlink(path);
-    psk_ssheet_show(a);
-    pump(200);
-    k = saved_index(pcap);
-    tap_obj(k >= 0 ? a->ss_open[k] : NULL);
+    saved_sheet(pcap);
+    tap_obj(part("ssopen"));
     ok = wait_reopened(6000);
     pump(300);
     CHECK("R5: without its record it opens, and says what is not known",
@@ -6075,10 +6099,8 @@ static void r5(bool portrait)
         }
         chmod(path, 0600);
     }
-    psk_ssheet_show(a);
-    pump(200);
-    k = saved_index("capture-20200101-000001.pcap");
-    tap_obj(k >= 0 ? a->ss_open[k] : NULL);
+    saved_sheet("capture-20200101-000001.pcap");
+    tap_obj(part("ssopen"));
     {
         int64_t end = mono_ms() + 4000;
 
@@ -8339,6 +8361,775 @@ static void flows_cost(void)
     CHECK("and no helper is left", no_child());
 }
 
+/* ---- EVIDENCE OUT (protocol 13; docs/apps/packetshark/EVIDENCE.md §4, DS §59.16) ------------------- *
+ *
+ * CAPTURES with captures and exports the test puts in the folder: its rows,
+ * its switch, a file's sheet (a capture's OPEN, EXPORT… and DELETE, an
+ * export's DELETE alone with where it opens), DELETE's question; nothing to
+ * export while capturing; every way to the EXPORT sheet opening its scope
+ * (the summary's ALL, PACKETS' SHOWN and PINNED, a flow's FLOW, a device's
+ * DEVICE, a finding's FINDING and a TO CHECK item's, PORT's REPORT, a
+ * mark's TIME, a capture's from CAPTURES); the sheet's words for HEADERS
+ * and FULL, CSV's tables, the count, the export's progress, file and
+ * refusals; the filter's EXPRESSION (good, bad, cleared, a quick term) on
+ * the real helper's vexpr; SAVE's format; both shapes, Small and Large.
+ * Alone with PACKETSHARK_ONLY=evidence (PACKETSHARK_SHAPE as for n1). */
+
+/* FAKE (EVIDENCE OUT, until the helper makes exports): today's helper
+ * answers every `xcount` and `export` with `export.fail <req> state`
+ * (pos_capture.c cmd_export_stub). Its refusal is waited for and checked;
+ * then the answers a helper that makes exports would give are put into the
+ * model as the helper words them, for the request the app asked last, and
+ * painted as the poll would. Nothing else is faked. */
+static bool x_wait_count(int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    while (mono_ms() < end && !app()->model->have_xcount) {
+        pump(20);
+    }
+    return app()->model->have_xcount;
+}
+
+static void x_fake_count(uint32_t packets, uint32_t summary_only, uint32_t expired, uint64_t bytes)
+{
+    struct ppc_evt e;
+
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_XCOUNT;
+    e.u.xcount.req = app()->model->want_xcount;
+    e.u.xcount.packets = packets;
+    e.u.xcount.whole = packets - summary_only;
+    e.u.xcount.summary_only = summary_only;
+    e.u.xcount.expired = expired;
+    e.u.xcount.bytes = bytes;
+    psk_model_apply(app()->model, &e, mono_ms());
+    psk_xsheet_paint(app());
+    pump(40);
+}
+
+static void x_fake_export(enum ppc_export_phase phase, uint32_t done, uint32_t total, uint64_t bytes, uint32_t omitted,
+                          const char *name)
+{
+    struct ppc_evt e;
+
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_EXPORT;
+    e.u.export_.req = app()->model->want_export;
+    e.u.export_.phase = (uint8_t)phase;
+    e.u.export_.done = done;
+    e.u.export_.total = total;
+    e.u.export_.bytes = bytes;
+    e.u.export_.omitted = omitted;
+    snprintf(e.u.export_.name, sizeof(e.u.export_.name), "%s", name);
+    psk_model_apply(app()->model, &e, mono_ms());
+    if (phase == PPC_XP_DONE) {
+        psk_saves_refresh(app());
+    }
+    psk_xsheet_paint(app());
+    pump(40);
+}
+
+/* A fitted label's words (psk_fit_words): its line breaks stand for a
+ * space or a " · ", so both sides are read without dots, breaks or double
+ * spaces. */
+static void x_norm(const char *s, char *out, size_t n)
+{
+    size_t o = 0;
+
+    for (; s && *s && o + 1 < n; s++) {
+        char c = *s;
+
+        if ((unsigned char)s[0] == 0xc2 && (unsigned char)s[1] == 0xb7) {
+            s++;
+            continue;
+        }
+        if (c == '\n') {
+            c = ' ';
+        }
+        if (c == ' ' && (o == 0 || out[o - 1] == ' ')) {
+            continue;
+        }
+        out[o++] = c;
+    }
+    while (o > 0 && out[o - 1] == ' ') {
+        o--;
+    }
+    out[o] = '\0';
+}
+
+static bool x_says(const char *name, const char *needle)
+{
+    char got[1200];
+    char want[600];
+
+    x_norm(label_of(name), got, sizeof(got));
+    x_norm(needle, want, sizeof(want));
+    if (!strstr(got, want)) {
+        printf("     %s says '%s', not '%s'\n", name, got, want);
+        return false;
+    }
+    return true;
+}
+
+static bool x_starts(const char *name, const char *needle)
+{
+    char got[1200];
+    char want[600];
+
+    x_norm(label_of(name), got, sizeof(got));
+    x_norm(needle, want, sizeof(want));
+    return strncmp(got, want, strlen(want)) == 0;
+}
+
+static bool x_is(const char *name, const char *text)
+{
+    char got[1200];
+    char want[600];
+
+    x_norm(label_of(name), got, sizeof(got));
+    x_norm(text, want, sizeof(want));
+    if (strcmp(got, want) != 0) {
+        printf("     %s says '%s', not '%s'\n", name, got, want);
+        return false;
+    }
+    return true;
+}
+
+/* A file in the captures folder, written at a moment (seconds ago). */
+static void x_file(const char *name, const char *text, int64_t ago)
+{
+    char path[700];
+    FILE *f;
+    struct timespec ts[2];
+
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, name);
+    f = fopen(path, "w");
+    if (f) {
+        fputs(text, f);
+        fclose(f);
+    }
+    chmod(path, 0600);
+    clock_gettime(CLOCK_REALTIME, &ts[0]);
+    ts[0].tv_sec -= ago;
+    ts[1] = ts[0];
+    utimensat(AT_FDCWD, path, ts, 0);
+}
+
+/* A small classic capture the helper can reopen: three ARP requests from
+ * documentation addresses, microsecond stamps, Ethernet. */
+static void x_pcap(const char *name, int64_t ago)
+{
+    static const uint8_t arp[42] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02, 0x00, 0x5e, 0x10, 0x00, 0x0a, 0x08, 0x06,
+                                     0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, 0x02, 0x00, 0x5e, 0x10, 0x00, 0x0a,
+                                     192,  0,    2,    10,   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 192,  0,    2,    1 };
+    char path[700];
+    uint32_t gh[6] = { 0xa1b2c3d4u, 0x00040002u, 0, 0, 65535, 1 };
+    FILE *f;
+    unsigned i;
+    struct timespec ts[2];
+
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, name);
+    f = fopen(path, "wb");
+    if (!f) {
+        return;
+    }
+    fwrite(gh, sizeof(gh), 1, f);
+    for (i = 0; i < 3; i++) {
+        uint32_t rh[4] = { 1765790000u + i, 1000u * i, sizeof(arp), sizeof(arp) };
+
+        fwrite(rh, sizeof(rh), 1, f);
+        fwrite(arp, sizeof(arp), 1, f);
+    }
+    fclose(f);
+    chmod(path, 0600);
+    clock_gettime(CLOCK_REALTIME, &ts[0]);
+    ts[0].tv_sec -= ago;
+    ts[1] = ts[0];
+    utimensat(AT_FDCWD, path, ts, 0);
+}
+
+/* The folder as the helper makes it (0700), with neither captures nor
+ * exports in it. */
+static void x_clear(void)
+{
+    DIR *d;
+    struct dirent *e;
+    char path[700];
+
+    mkdir(captures_dir, 0700);
+    clear_saved();
+    d = opendir(captures_dir);
+    while (d && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "export-", 7) == 0) {
+            snprintf(path, sizeof(path), "%s/%s", captures_dir, e->d_name);
+            unlink(path);
+        }
+    }
+    if (d) {
+        closedir(d);
+    }
+}
+
+static bool x_exists(const char *name)
+{
+    char path[700];
+
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, name);
+    return access(path, F_OK) == 0;
+}
+
+/* The EXPORT sheet shows, from this entry, with this scope chosen. */
+static bool x_scope_is(unsigned from, unsigned scope)
+{
+    const struct psk_app *a = app();
+
+    return psk_xsheet_shown(a) && a->xs.x.from == from && psk_xo_scope_now(&a->xs.x)->spec.scope == scope;
+}
+
+/* Nothing cut, overlapping or wrapping where it must not on obj, at every
+ * text size; shots at Large. Ends at Small. */
+static int x_sizes(const char *what, lv_obj_t *obj, bool sheet)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    int k;
+
+    for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+        char where[96];
+        int n = 0;
+
+        pos_theme_select_text_size((enum pos_text_size)k);
+        pump(150);
+        psk_xsheet_paint(a);
+        psk_cap_paint(a);
+        psk_ssheet_paint(a);
+        psk_fsheet_expr_paint(a);
+        if (a->sheet_kind == PSK_SHEET_SAVE) {
+            psk_sheet_show(a, PSK_SHEET_SAVE); /* its words fitted for the size */
+        }
+        pump(80);
+        lv_obj_scroll_to_y(obj, 0, LV_ANIM_OFF);
+        pump(40);
+        snprintf(where, sizeof(where), "EVIDENCE OUT %s, %s", what, pos_text_size_name((enum pos_text_size)k));
+        lv_obj_update_layout(app_body);
+        if (sheet) {
+            pocketui_audit(obj, audit_issue, &n, NULL);
+        } else {
+            n = audit_page();
+        }
+        n += dots_wrapped(obj) + dotted(obj) + cut_labels(obj, a->frame, where);
+        if (n) {
+            printf("     %s: %d issue(s)\n", where, n);
+        }
+        bad += n;
+        if (k == POS_TEXT_SIZE_LARGE) {
+            char s[64];
+
+            snprintf(s, sizeof(s), "evidence-%s-large", what);
+            if (strcmp(what, "done") == 0) {
+                in_view(a->xs.to_caps); /* the outcome, over the buttons */
+            }
+            shot(s);
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    pump(150);
+    psk_xsheet_paint(a);
+    psk_cap_paint(a);
+    psk_ssheet_paint(a);
+    psk_fsheet_expr_paint(a);
+    pump(60);
+    return bad;
+}
+
+/* Every shown, tappable target of the EXPORT sheet a finger's. */
+static int x_targets(void)
+{
+    struct psk_app *a = app();
+    lv_obj_t *t[PSK_XO_SCOPES + PPC_XF_COUNT + PPC_XT_COUNT + 3];
+    unsigned n = 0;
+    unsigned i;
+    int bad = 0;
+
+    for (i = 0; i < PSK_XO_SCOPES; i++) {
+        t[n++] = a->xs.scope[i];
+    }
+    for (i = 0; i < PPC_XF_COUNT; i++) {
+        t[n++] = a->xs.fmt[i];
+    }
+    for (i = 0; i < PPC_XT_COUNT; i++) {
+        t[n++] = a->xs.table[i];
+    }
+    t[n++] = a->xs.to_caps;
+    t[n++] = a->xs.close;
+    t[n++] = a->xs.go;
+    for (i = 0; i < n; i++) {
+        if (shown_in_frame(t[i])) {
+            bad += !target_ok(in_view(t[i]), POCKETUI_TOUCH_MIN, "an EXPORT sheet's target");
+        }
+    }
+    lv_obj_scroll_to_y(a->xs.sheet, 0, LV_ANIM_OFF);
+    pump(40);
+    return bad;
+}
+
+static void evidence_part(bool portrait)
+{
+    struct psk_app *a;
+    struct psk_model *m;
+    char b[400];
+    char cap1[64];
+    int ok;
+    int k;
+    unsigned i;
+    bool pcapng = ppc_save_name_ok("capture-20261215-090000.pcapng");
+
+    x_clear();
+    snprintf(cap1, sizeof(cap1), "%s", pcapng ? "capture-20261215-090000.pcapng" : "capture-20261215-090000.pcap");
+    x_file(cap1, "a capture: its bytes are the helper's, never read here", 7200);
+    x_file("capture-20261215-090000.json", "{}", 7200);
+    x_pcap("capture-20261214-080000.pcap", 90000); /* a real one: EXPORT… reopens it */
+    x_file("export-20261215-100000-flow.csv", "flow,a,b\n", 3600);
+    x_file("export-20261215-110000-all.html", "<html></html>", 1800);
+    x_file("export-20261215-120000-shown.pcapng", "export", 600);
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+
+    /* CAPTURES from setup */
+    CHECK("EVIDENCE OUT: setup's CAPTURES counts captures and exports", containing_in(part("saves"), "5 \xc2\xb7 ") != NULL);
+    tap_obj(part("saves"));
+    pump(100);
+    ok = psk_cap_shown(a) && a->nfiles == 5 && a->files[0].kind == PSK_FILE_EXPORT && a->files[3].kind == PSK_FILE_CAPTURE &&
+         strcmp(a->files[3].name, cap1) == 0 && a->files[3].record && !a->files[4].record;
+    CHECK("CAPTURES: captures and exports, newest first, a capture's record said", ok);
+    CHECK("CAPTURES: the head, the free space, the switch where both kinds are there",
+          x_says("caphead", "2 CAPTURES \xc2\xb7 3 EXPORTS") && x_says("capfree", "FREE ON THIS DEVICE") &&
+              part_shown("capshows") && tab_lit(PSK_TAB_LIVE) && !part_shown("summary"));
+    CHECK("CAPTURES: a row says when and what",
+          containing_in(part("capwhen0"), "TODAY") && x_says("capwhat0", "EXPORT \xc2\xb7 SHOWN \xc2\xb7 PCAPNG") &&
+              x_says("capwhat3", "WITH ITS RECORD") && x_says("capwhat4", "NO RECORD BESIDE IT"));
+    ok = 1;
+    for (i = 0; i < 5; i++) {
+        ok = ok && target_ok(in_view(a->cap.row[i]), POCKETUI_TOUCH_MIN, "a CAPTURES row");
+    }
+    for (i = 0; i < PSK_FILES_SHOWS; i++) {
+        ok = ok && target_ok(in_view(a->cap.show[i]), POCKETUI_TOUCH_MIN, "the switch");
+    }
+    CHECK("CAPTURES: every row and the switch a finger's", ok && target_ok(part("capclose"), 56, "BACK"));
+    lv_obj_scroll_to_y(a->cap.page, 0, LV_ANIM_OFF);
+    shot("evidence-captures");
+    CHECK("CAPTURES: nothing cut or wrapped, Small to Large", x_sizes("captures", a->cap.page, false) == 0);
+    tap_obj(part("capshow2"));
+    CHECK("the switch: EXPORTS alone", a->nfiles == 3 && a->files[2].kind == PSK_FILE_EXPORT && a->cap_show == PSK_FILES_EXPORTS);
+    tap_obj(part("capshow1"));
+    CHECK("the switch: CAPTURES alone", a->nfiles == 2 && a->files[0].kind == PSK_FILE_CAPTURE);
+    tap_obj(part("capshow0"));
+
+    /* an export's sheet: DELETE alone, and where it opens */
+    k = saved_index("export-20261215-100000-flow.csv");
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    CHECK("an export's sheet: its name, where it opens, how it leaves; DELETE alone",
+          psk_ssheet_shown(a) && x_is("ssname", "export-20261215-100000-flow.csv") &&
+              x_says("ssopens", "SPREADSHEET") && x_says("ssleaves", "ONLY BY SSH OR THE CARD") &&
+              !part_shown("ssopen") && !part_shown("ssexport") && part_shown("ssdelete") &&
+              target_ok(part("ssdelete"), POCKETUI_TOUCH_MIN, "DELETE"));
+    shot("evidence-export-file-sheet");
+    tap_obj(part("ssdelete"));
+    CHECK("DELETE asks: an export alone", shown("Delete this export?") && containing_in(app_body, "the capture it was made from stays"));
+    tap_last("DELETE");
+    pump(200);
+    CHECK("and deletes it alone", !x_exists("export-20261215-100000-flow.csv") && x_exists(cap1) &&
+                                      x_exists("capture-20261215-090000.json") && !psk_ssheet_shown(a) && a->nfiles == 4);
+
+    /* a capture's sheet */
+    k = saved_index("capture-20261214-080000.pcap");
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    CHECK("a capture's sheet: OPEN, EXPORT… and DELETE, each a finger's",
+          psk_ssheet_shown(a) && part_shown("ssopen") && part_shown("ssexport") && part_shown("ssdelete") &&
+              containing_in(part("ssexport"), "EXPORT\xe2\x80\xa6") && target_ok(part("ssopen"), 64, "OPEN") &&
+              target_ok(part("ssexport"), 64, "EXPORT") && target_ok(part("ssclose"), 64, "CLOSE") &&
+              x_says("sswhat", "CAPTURE \xc2\xb7 PCAP \xc2\xb7 ") && x_says("ssopens", "WIRESHARK"));
+    shot("evidence-capture-sheet");
+    CHECK("its sheet: nothing cut or wrapped, Small to Large", x_sizes("capture-sheet", a->cap.sheet, true) == 0);
+    /* EXPORT… on a capture: reopened, then the sheet, the whole capture */
+    tap_obj(part("ssexport"));
+    ok = wait_reopened(6000);
+    pump(300);
+    CHECK("EXPORT… on a capture: it is reopened, then the EXPORT sheet, the whole capture",
+          ok && !psk_cap_shown(a) && x_scope_is(PSK_XO_CAPTURES, PPC_XS_ALL) &&
+              x_says("xsdetail", "capture-20261214-080000.pcap"));
+    CHECK("the count is asked, and today's helper refuses it in words",
+          m->want_xcount != 0 && x_wait_count(2000) && strcmp(m->xc_fail, "state") == 0 &&
+              x_says("xshold0", "! NOT COUNTED"));
+    CHECK("a reopened capture kept without its record: it may hold payload",
+          x_says("xspriv0", "MAY HOLD PAYLOAD"));
+    app_packetshark.back(app_priv);
+    pump(60);
+    CHECK("Back closes the sheet", !psk_xsheet_shown(a));
+    psk_cap_show(a, true);
+    pump(100);
+    k = saved_index("capture-20261214-080000.pcap");
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    CHECK("the capture on the screen: OPEN NOW, no DELETE", psk_file_open_state(a, &a->cap.file) == PSK_XO_OPEN_IS_OPEN &&
+                                                              x_says("ssnote", "OPEN NOW") &&
+                                                              lv_obj_has_state(part("ssdelete"), LV_STATE_DISABLED));
+    psk_ssheet_hide(a);
+    psk_cap_show(a, false);
+    psk_do(a, PSK_ACT_DISCARD); /* CLOSE: the file stays */
+    pump(800);
+
+    /* a capture: while it runs, nothing is exported */
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(2000);
+    psk_mark(a);
+    pump(1500);
+    if (psk_evp_shown(a)) {
+        psk_evp_show(a, false);
+    }
+    psk_select_tab(a, PSK_TAB_PACKETS);
+    pump(300);
+    CHECK("while capturing: no EXPORT… anywhere, and no CAPTURES",
+          !psk_export_offered(a) && !containing_in(part("bar0"), "EXPORT") &&
+              (psk_cap_show(a, true), !psk_cap_shown(a)));
+    psk_select_tab(a, PSK_TAB_LIVE);
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2000);
+    pump(400);
+
+    /* the summary: EXPORT… and CAPTURES */
+    CHECK("stopped: the summary's EXPORT… and CAPTURES, each a finger's",
+          summary_on() && part_shown("sumexport") && part_shown("sumfiles") &&
+              target_ok(in_view(part("sumexport")), POCKETUI_TOUCH_MIN, "EXPORT…") &&
+              target_ok(in_view(part("sumfiles")), POCKETUI_TOUCH_MIN, "CAPTURES"));
+    tap_obj(part("sumexport"));
+    CHECK("the summary's EXPORT…: the whole capture, PCAPNG", x_scope_is(PSK_XO_SUMMARY, PPC_XS_ALL) &&
+                                                               a->xs.x.format == PPC_XF_PCAPNG &&
+                                                               x_is("xshead", "THE WHOLE CAPTURE"));
+    CHECK("HEADERS: headers and plumbing only, no payload",
+          x_says("xspriv0", "HEADERS \xc2\xb7 HEADERS AND NETWORK PLUMBING ONLY, NO PAYLOAD") ||
+              x_says("xspriv0", "HEADERS AND NETWORK PLUMBING ONLY"));
+    CHECK("where: on this device, nothing sent", x_says("xswhere0", "NOTHING IS SENT"));
+    x_wait_count(2000);
+    x_fake_count(48417, 312, 3, 18400000);
+    CHECK("what it holds: in scope, kept whole, summary only, expired, its size",
+          x_says("xshold0", "48 417 PACKETS IN SCOPE") && x_says("xshold1", "48 105 KEEP THEIR BYTES") &&
+              x_starts("xshold2", "! 312 SUMMARY ONLY") && x_starts("xshold3", "! 3 EXPIRED") &&
+              x_says("xshold4", "ABOUT 18.4 MB"));
+    CHECK("EXPORT is the one primary, and every target a finger's",
+          !lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED) && x_targets() == 0);
+    shot("evidence-export-all");
+    CHECK("the sheet: nothing cut or wrapped, Small to Large", x_sizes("export-all", a->xs.sheet, true) == 0);
+    /* FULL */
+    a->run_full = true;
+    psk_export_open(a, PSK_XO_SUMMARY, NULL);
+    pump(60);
+    CHECK("FULL: whole packets and what they may hold, in the warning tone",
+          x_says("xspriv0", "! FULL") && x_says("xspriv0", "PASSWORDS OR PERSONAL DATA"));
+    shot("evidence-export-full");
+    a->run_full = false;
+    psk_export_open(a, PSK_XO_SUMMARY, NULL); /* HEADERS again */
+    pump(60);
+    /* CSV and its tables */
+    tap_obj(part("xsfmt2"));
+    ok = a->xs.x.format == PPC_XF_CSV && part_shown("xstables") && part_shown("xstable0") && part_shown("xstable4") &&
+         x_says("xsdetail", "ONE TABLE OF ITS FLOWS") && x_says("xspriv0", "NO DNS NAMES") &&
+         x_says("xspriv1", "ONLY FOR INFRASTRUCTURE");
+    CHECK("CSV: a table of the whole capture, its privacy said", ok);
+    tap_obj(part("xstable3"));
+    CHECK("a table chosen, a new count of it asked", a->xs.x.table == PPC_XT_FINDINGS && a->xs.spec.table == PPC_XT_FINDINGS &&
+                                                      a->xs.spec.format == PPC_XF_CSV);
+    x_wait_count(2000);
+    x_fake_count(48417, 312, 3, 18000);
+    shot("evidence-export-csv");
+    CHECK("CSV: nothing cut or wrapped, Small to Large", x_sizes("export-csv", a->xs.sheet, true) == 0);
+    tap_obj(part("xsfmt0"));
+    x_wait_count(2000);
+    x_fake_count(48417, 312, 3, 18400000);
+    /* EXPORT: today's helper refuses; then a run and its file */
+    tap_obj(part("xsgo"));
+    CHECK("EXPORT asks the helper", m->want_export != 0 && m->xp_phase != PSK_XP_NONE);
+    {
+        int64_t end = mono_ms() + 2000;
+
+        while (mono_ms() < end && m->xp_phase != PSK_XP_FAIL) {
+            pump(20);
+        }
+    }
+    CHECK("today's helper refuses it, said in words", m->xp_phase == PSK_XP_FAIL && x_says("xsout0", "! NOT WRITTEN") &&
+                                                         x_says("xsout0", "STOPPED OR REOPENED"));
+    x_fake_export(PPC_XP_RUN, 1024, 4096, 0, 0, "");
+    CHECK("its progress; EXPORT waits", x_is("xsout0", "WRITING \xc2\xb7 1 024 OF 4 096") &&
+                                         lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED) &&
+                                         containing_in(part("xsgo"), "EXPORTING"));
+    shot("evidence-exporting");
+    x_file("export-20261215-133000-all.pcapng", "written by the helper", 0);
+    x_fake_export(PPC_XP_DONE, 4096, 4096, 1258291, 12, "export-20261215-133000-all.pcapng");
+    CHECK("written: its name, what was left out, and the way to CAPTURES",
+          x_says("xsout0", "WRITTEN \xc2\xb7 export-20261215-133000-all.pcapng") &&
+              x_starts("xsout2", "! 12 OF THE SCOPE LEFT OUT") && part_shown("xstocaps") &&
+              target_ok(in_view(part("xstocaps")), POCKETUI_TOUCH_MIN, "OPEN CAPTURES"));
+    shot("evidence-done");
+    CHECK("done: nothing cut or wrapped, Small to Large", x_sizes("done", a->xs.sheet, true) == 0);
+    {
+        static const char *const codes[] = { "nospace", "io", "empty", "toolarge", "state", "badscope" };
+
+        ok = 1;
+        for (i = 0; i < 6; i++) {
+            char want[200];
+
+            x_fake_export(PPC_XP_FAIL, 0, 0, 0, 0, codes[i]);
+            snprintf(want, sizeof(want), "! NOT WRITTEN \xc2\xb7 %s", psk_xo_fail_text(codes[i]));
+            /* the words may be broken over lines at a separator */
+            ok = ok && x_starts("xsout0", "! NOT WRITTEN") &&
+                 strstr(want, psk_xo_fail_text(codes[i])) != NULL && !part_shown("xstocaps");
+        }
+        CHECK("every refusal in its words, none with a way to CAPTURES", ok);
+    }
+    x_fake_export(PPC_XP_DONE, 4096, 4096, 1258291, 0, "export-20261215-133000-all.pcapng");
+    tap_obj(part("xstocaps"));
+    CHECK("OPEN CAPTURES: the file is listed", psk_cap_shown(a) && !psk_xsheet_shown(a) &&
+                                                  saved_index("export-20261215-133000-all.pcapng") >= 0);
+    app_packetshark.back(app_priv);
+    pump(60);
+
+    /* the filter's EXPRESSION, on the helper's own vexpr */
+    psk_select_tab(a, PSK_TAB_PACKETS);
+    wait_rows(2000);
+    {
+        uint32_t seqs[4];
+
+        if (rows_shown(seqs, 4) > 0) {
+            psk_open_packet(a, seqs[0], 0);
+            wait_packet(0, 1500);
+            if (!a->wide) {
+                app_packetshark.back(app_priv);
+            }
+        }
+    }
+    psk_do(a, PSK_ACT_FILTER);
+    pump(100);
+    CHECK("the filter sheet: EXPRESSION, APPLY and CLEAR, quick terms from the packet, the words, the three filters",
+          psk_fsheet_shown(a) && part_shown("fsexpr") && target_ok(in_view(part("fsapply")), 64, "APPLY") &&
+              target_ok(in_view(part("fseclear")), 64, "CLEAR") && part_shown("fsterm0") &&
+              target_ok(in_view(part("fsterm0")), 64, "a quick term") && x_says("fshelp", "portrange") &&
+              x_is("fsfkey0", "CAPTURE FILTER") && x_says("fsfval0", "EVERYTHING") &&
+              x_says("fsfval2", "USES THE DISPLAY FILTER"));
+    lv_textarea_set_text(part("fsexpr"), "");
+    tap_obj(part("fsterm0"));
+    snprintf(b, sizeof(b), "%s", lv_textarea_get_text(part("fsexpr")));
+    CHECK("a quick term goes into the field", strcmp(b, a->fs_term_text[0]) == 0 && b[0]);
+    lv_textarea_set_text(part("fsexpr"), "TCP and  port 443");
+    tap_obj(part("fsapply"));
+    {
+        int64_t end = mono_ms() + 2000;
+
+        while (mono_ms() < end && a->vx_wait) {
+            pump(20);
+        }
+    }
+    CHECK("APPLY: the helper's canonical text, in the field and in PACKETS' words",
+          strcmp(a->vexpr, "tcp and port 443") == 0 && x_says("fsenote", "SHOWN IN PACKETS AS tcp and port 443") &&
+              strcmp(lv_textarea_get_text(part("fsexpr")), "tcp and port 443") == 0 &&
+              strstr(lv_label_get_text(a->pk_sum1), "tcp and port 443") && m->vx.view_id == a->view_id);
+    shot("evidence-filter-good");
+    in_view(part("fsfilters"));
+    shot("evidence-filter-filters");
+    lv_obj_scroll_to_y(a->fsheet, 0, LV_ANIM_OFF);
+    CHECK("the filter sheet: nothing cut or wrapped, Small to Large", x_sizes("filter-good", a->fsheet, true) == 0);
+    lv_textarea_set_text(part("fsexpr"), "tcp and hots 192.0.2.7");
+    tap_obj(part("fsapply"));
+    {
+        int64_t end = mono_ms() + 2000;
+
+        while (mono_ms() < end && a->vx_wait) {
+            pump(20);
+        }
+    }
+    pump(60);
+    {
+        lv_obj_t *err = lv_obj_get_child(lv_obj_get_parent(part("fsexpr")), 1);
+
+        CHECK("a bad expression: why, at which character, the caret there; the view as it was",
+              a->vx_bad && err && !lv_obj_has_flag(err, LV_OBJ_FLAG_HIDDEN) &&
+                  strstr(lv_label_get_text(err), "AT CHARACTER 9") && strstr(lv_label_get_text(err), "hots") &&
+                  lv_textarea_get_cursor_pos(part("fsexpr")) == 8 && strcmp(a->vexpr, "tcp and port 443") == 0 &&
+                  psk_fsheet_shown(a));
+    }
+    shot("evidence-filter-bad");
+    CHECK("the bad one: nothing cut or wrapped, Small to Large", x_sizes("filter-bad", a->fsheet, true) == 0);
+    tap_obj(part("fseclear"));
+    {
+        int64_t end = mono_ms() + 2000;
+
+        while (mono_ms() < end && a->vx_wait) {
+            pump(20);
+        }
+    }
+    CHECK("CLEAR: no expression, PACKETS' words as they were",
+          a->vexpr[0] == '\0' && !a->vx_bad && strcmp(lv_label_get_text(a->pk_sum1), "ALL PROTOCOLS") == 0);
+    lv_textarea_set_text(part("fsexpr"), "udp");
+    tap_last("SHOW");
+    {
+        int64_t end = mono_ms() + 2000;
+
+        while (mono_ms() < end && psk_fsheet_shown(a)) {
+            pump(20);
+        }
+    }
+    CHECK("SHOW with a new expression: the sheet goes once the helper takes it", !psk_fsheet_shown(a) &&
+                                                                                    strcmp(a->vexpr, "udp") == 0);
+
+    /* PACKETS: the packets shown, PINNED when pins exist */
+    if (m->have_pkt) {
+        psk_toggle_pin(a);
+        pump(300);
+    }
+    psk_select_tab(a, PSK_TAB_PACKETS);
+    pump(100);
+    CHECK("PACKETS of a stopped capture: EXPORT… is the bar's first button", containing_in(part("bar0"), "EXPORT\xe2\x80\xa6") &&
+                                                                               target_ok(part("bar0"), button_h(), "EXPORT…"));
+    tap_obj(part("bar0"));
+    CHECK("PACKETS' EXPORT…: the packets shown, with the expression; PINNED beside it; the whole capture",
+          x_scope_is(PSK_XO_PACKETS, PPC_XS_SHOWN) && x_is("xsdetail", "udp") &&
+              strcmp(a->xs.spec.expr, "udp") == 0 && a->xs.x.nscopes == (m->pins ? 3u : 2u) &&
+              (!m->pins || strcmp(a->xs.x.scopes[1].chip, "PINNED") == 0));
+    x_wait_count(2000);
+    x_fake_count(812, 0, 0, 120000);
+    shot("evidence-export-shown");
+    CHECK("SHOWN: nothing cut or wrapped, Small to Large", x_sizes("export-shown", a->xs.sheet, true) == 0);
+    tap_obj(part("xsscope1"));
+    CHECK("the switch: another scope, counted anew", a->xs.x.pick == 1 && a->xs.spec.scope == a->xs.x.scopes[1].spec.scope);
+    psk_xsheet_show(a, false);
+
+    /* a flow's sheet */
+    {
+        struct ppc_evt_flow_row r;
+
+        if (m->have_flows && m->flows.nrows) {
+            r = m->flows.row[0];
+        } else {
+            fake_row(0, &r);
+        }
+        psk_flow_open(a, r.id, &r);
+        pump(200);
+        CHECK("a flow's sheet: EXPORT… among its evidence", part_shown("flowexport") &&
+                                                            target_ok(in_view(part("flowexport")), 64, "EXPORT… a flow"));
+        tap_obj(part("flowexport"));
+        snprintf(b, sizeof(b), "FLOW %u", (unsigned)r.id);
+        CHECK("a flow's EXPORT…: FLOW, its id and its ends", x_scope_is(PSK_XO_FLOW, PPC_XS_FLOW) &&
+                                                               a->xs.spec.id == r.id && x_is("xshead", b) &&
+                                                               x_says("xsdetail", "\xe2\x87\x84"));
+        x_wait_count(2000);
+        x_fake_count(840, 12, 0, 96000);
+        shot("evidence-export-flow");
+        CHECK("FLOW: nothing cut or wrapped, Small to Large", x_sizes("export-flow", a->xs.sheet, true) == 0);
+        tap_obj(part("xsfmt2"));
+        CHECK("a flow's CSV: said to be the whole capture's", x_says("xsnote", "NOT ONLY FLOW") &&
+                                                                psk_xo_tables(&a->xs.x) == 3u);
+        psk_xsheet_show(a, false);
+        psk_flow_close(a);
+    }
+
+    /* a device's sheet, a finding's, PORT's TO CHECK */
+    snprintf(a->ds_mac, sizeof(a->ds_mac), "%s", m->have_net_lists && m->net.nhosts ? m->net.host[0].mac : "02:00:5e:10:00:07");
+    psk_dsheet_show(a, PSK_DIAG_DEVICE);
+    pump(200);
+    for (k = PSK_DIAG_LINES - 1; k >= 0 && (unsigned)k >= a->ds_n; k--) {
+    }
+    CHECK("a device's sheet: EXPORT… its last line", k >= 0 && a->ds_lines[k].go == PSK_GO_EXPORT &&
+                                                     target_ok(in_view(a->ds_row[k]), 64, "a device's EXPORT…"));
+    tap_obj(k >= 0 ? a->ds_row[k] : NULL);
+    CHECK("a device's EXPORT…: DEVICE, by its address or MAC", x_scope_is(PSK_XO_DEVICE, PPC_XS_DEVICE) &&
+                                                                 a->xs.spec.arg[0] && x_starts("xshead", "DEVICE "));
+    x_wait_count(2000);
+    x_fake_count(1204, 4, 0, 160000);
+    shot("evidence-export-device");
+    CHECK("DEVICE: nothing cut or wrapped, Small to Large", x_sizes("export-device", a->xs.sheet, true) == 0);
+    psk_xsheet_show(a, false);
+    psk_dsheet_hide(a);
+    memset(&a->ds_event, 0, sizeof(a->ds_event));
+    a->ds_event.kind = PPC_NK_DHCP_NAK;
+    a->ds_event.sev = 1;
+    a->ds_event.count = 1;
+    a->ds_event.seq = m->c.first_seq + 3u;
+    snprintf(a->ds_event.ip, sizeof(a->ds_event.ip), "192.0.2.1");
+    psk_dsheet_show(a, PSK_DIAG_FINDING);
+    pump(100);
+    tap_obj(a->ds_n ? a->ds_row[a->ds_n - 1] : NULL);
+    snprintf(b, sizeof(b), "net:%u:%u", (unsigned)PPC_NK_DHCP_NAK, (unsigned)a->ds_event.seq);
+    CHECK("a finding's EXPORT…: FINDING, by its spec", x_scope_is(PSK_XO_FINDING, PPC_XS_FINDING) &&
+                                                         strcmp(a->xs.spec.arg, b) == 0);
+    psk_xsheet_show(a, false);
+    psk_dsheet_hide(a);
+    memset(&a->ds_port, 0, sizeof(a->ds_port));
+    a->ds_port.what = PSK_PSH_EVENT;
+    a->ds_port.ev.kind = 1;
+    a->ds_port.ev.seq = m->c.first_seq + 5u;
+    psk_dsheet_show(a, PSK_DIAG_PORT);
+    pump(100);
+    tap_obj(a->ds_n ? a->ds_row[a->ds_n - 1] : NULL);
+    snprintf(b, sizeof(b), "port:1:%u", (unsigned)a->ds_port.ev.seq);
+    CHECK("a TO CHECK item's EXPORT…: FINDING, by its spec", x_scope_is(PSK_XO_FINDING, PPC_XS_FINDING) &&
+                                                               strcmp(a->xs.spec.arg, b) == 0 &&
+                                                               (psk_xo_tables(&a->xs.x) & (1u << PPC_XT_PORT)) != 0);
+    psk_xsheet_show(a, false);
+    psk_dsheet_hide(a);
+
+    /* PORT: a report, or PORT's table */
+    psk_select_tab(a, PSK_TAB_PORT);
+    pump(300);
+    CHECK("PORT: EXPORT… last on the page", part_shown("portexport") && target_ok(in_view(part("portexport")), 64, "PORT's EXPORT…"));
+    tap_obj(part("portexport"));
+    CHECK("PORT's EXPORT…: a REPORT of the whole capture, PORT's table for a CSV",
+          x_scope_is(PSK_XO_PORT, PPC_XS_ALL) && a->xs.x.format == PPC_XF_REPORT && a->xs.x.table == PPC_XT_PORT &&
+              a->xs.spec.format == PPC_XF_REPORT);
+    psk_xsheet_show(a, false);
+
+    /* a mark's page: the two minutes around it */
+    psk_select_tab(a, PSK_TAB_LIVE);
+    psk_ev_go(a, 0);
+    ok = wait_evidence(0, 2500);
+    CHECK("a mark's page: EXPORT THESE 2 MINUTES…", ok && part_shown("evexport") &&
+                                                     target_ok(in_view(part("evexport")), 64, "a mark's EXPORT…"));
+    tap_obj(part("evexport"));
+    CHECK("a mark's EXPORT…: TIME, a minute either side", x_scope_is(PSK_XO_MARK, PPC_XS_TIME) &&
+                                                            a->xs.spec.to_ms == m->ev.head.at_ms + 60000u &&
+                                                            x_starts("xshead", "2 MINUTES AROUND MARK"));
+    psk_xsheet_show(a, false);
+    psk_evp_show(a, false);
+
+    /* SAVE in a format */
+    psk_select_tab(a, PSK_TAB_LIVE);
+    pump(100);
+    tap("SAVE");
+    CHECK("SAVE: PCAPNG first, PCAP beside it, and what each keeps",
+          a->sheet_kind == PSK_SHEET_SAVE && part_shown("savefmts") && a->save_format == PPC_XF_PCAPNG &&
+              containing_in(app_body, "written as one PCAPNG file") && x_says("savefmtsub", "PACKET COMMENTS") &&
+              target_ok(part("savefmt0"), 64, "PCAPNG") && target_ok(part("savefmt1"), 64, "PCAP"));
+    shot("evidence-save");
+    tap_obj(part("savefmt1"));
+    CHECK("PCAP chosen: the sheet says so", a->save_format == PPC_XF_PCAP && containing_in(app_body, "written as one PCAP file") &&
+                                                x_says("savefmtsub", "CLASSIC"));
+    shot("evidence-save-pcap");
+    CHECK("the SAVE sheet: nothing cut or wrapped, Small to Large", x_sizes("save", a->sheet, true) == 0);
+    tap_last("SAVE");
+    wait_for("SAVED \xc2\xb7 ", 5000);
+    pump(300);
+    CHECK("SAVE pcap: a classic capture written", m->save == PSK_SAVE_DONE &&
+                                                     strcmp(m->save_name + strlen(m->save_name) - 5, ".pcap") == 0);
+    tap_obj(part("sumfiles"));
+    CHECK("the summary's CAPTURES lists it", psk_cap_shown(a) && saved_index(m->save_name) >= 0);
+    app_packetshark.back(app_priv);
+    (void)portrait;
+    app_stop();
+    CHECK("EVIDENCE OUT: closing leaves no helper", no_child());
+    x_clear();
+}
+
 int main(void)
 {
     lv_indev_t *finger;
@@ -8431,6 +9222,25 @@ int main(void)
             return failed ? 1 : 0;
         }
 
+        if (only && strcmp(only, "evidence") == 0) {
+            /* EVIDENCE OUT alone (protocol 13), PACKETSHARK_SHAPE as for n1. */
+            const char *shape = getenv("PACKETSHARK_SHAPE");
+
+            if (!shape || strcmp(shape, "portrait") == 0) {
+                evidence_part(true);
+            }
+            if (!shape || strcmp(shape, "landscape") == 0) {
+                shot_orientation = "landscape";
+                use_display(POS_ROTATION_90);
+                evidence_part(false);
+            }
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (evidence): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "cost") == 0) {
             int r;
 
@@ -8545,6 +9355,7 @@ int main(void)
     port_cost();
     flows_part(true);
     flows_cost();
+    evidence_part(true);
     n1(true);
     faults();
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
@@ -8566,6 +9377,7 @@ int main(void)
     port_cost();
     flows_part(false);
     flows_cost();
+    evidence_part(false);
     n1(false);
     shot_orientation = "portrait";
     use_display(POS_ROTATION_0);

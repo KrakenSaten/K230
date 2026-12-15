@@ -39,6 +39,104 @@ void psk_text(lv_obj_t *lb, const char *text)
     }
 }
 
+/* Where a line may break (psk_app.h psk_fit_words): at a space, never one
+ * inside a count ("48 417") and never inside an address or a figure, which
+ * hold no space; " · " is a break whose dot the line break replaces. */
+#define FIT_DOT " \xc2\xb7 "
+#define FIT_MAX 1024
+
+static bool digit(char c)
+{
+    return c >= '0' && c <= '9';
+}
+
+void psk_fit_words(lv_obj_t *lb, const char *text)
+{
+    char out[FIT_MAX];
+    char line[FIT_MAX];
+    char unit[FIT_MAX];
+    int32_t room;
+    size_t o = 0;
+    size_t lo = 0;
+    const char *p = text ? text : "";
+    bool first = true;
+    bool after_dot = false;
+
+    if (!lb) {
+        return;
+    }
+    room = lv_obj_get_content_width(lb);
+    if (room <= 0 && !lv_obj_has_flag(lb, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_update_layout(lb); /* just shown: its width first */
+        room = lv_obj_get_content_width(lb);
+    }
+    if (room <= 0 || strlen(p) >= FIT_MAX) {
+        psk_text(lb, p); /* not laid out yet: the next paint fits it */
+        return;
+    }
+    out[0] = '\0';
+    line[0] = '\0';
+    while (*p) {
+        size_t k = 0;
+        bool sep_dot = after_dot;
+
+        /* one unit: up to a break */
+        while (p[k] && p[k] != '\n') {
+            if (strncmp(p + k, FIT_DOT, 4) == 0) {
+                break;
+            }
+            if (p[k] == ' ' && !(k > 0 && digit(p[k - 1]) && digit(p[k + 1]))) {
+                break;
+            }
+            k++;
+        }
+        memcpy(unit, p, k);
+        unit[k] = '\0';
+        if (first) {
+            o += (size_t)snprintf(out + o, sizeof(out) - o, "%s", unit);
+            lo = (size_t)snprintf(line, sizeof(line), "%s", unit);
+            first = false;
+        } else {
+            /* the line as it would be, measured whole (tracking included) */
+            size_t try_len = (size_t)snprintf(line + lo, sizeof(line) - lo, "%s%s", sep_dot ? FIT_DOT : " ", unit);
+
+            if (pocketui_text_width(lb, line) > room) {
+                /* a new line: the separator's dot is left out, the break says it */
+                o += (size_t)snprintf(out + o, sizeof(out) - o, "\n%s", unit);
+                lo = (size_t)snprintf(line, sizeof(line), "%s", unit);
+            } else {
+                o += (size_t)snprintf(out + o, sizeof(out) - o, "%s%s", sep_dot ? FIT_DOT : " ", unit);
+                lo += try_len;
+            }
+            if (lo >= sizeof(line)) {
+                lo = sizeof(line) - 1;
+            }
+        }
+        if (o >= sizeof(out)) {
+            o = sizeof(out) - 1;
+        }
+        p += k;
+        after_dot = false;
+        if (strncmp(p, FIT_DOT, 4) == 0) {
+            after_dot = true;
+            p += 4;
+        } else if (*p == ' ') {
+            p++;
+        } else if (*p == '\n') {
+            /* a line break the words ask for */
+            p++;
+            o += (size_t)snprintf(out + o, sizeof(out) - o, "\n");
+            if (o >= sizeof(out)) {
+                o = sizeof(out) - 1;
+            }
+            first = true;
+            lo = 0;
+            line[0] = '\0';
+        }
+    }
+    psk_text(lb, out);
+}
+
 lv_obj_t *psk_box(lv_obj_t *parent)
 {
     lv_obj_t *o = lv_obj_create(parent);
@@ -653,7 +751,18 @@ static void on_marks(lv_event_t *e)
 
 static void on_saves(lv_event_t *e)
 {
-    psk_ssheet_show(lv_event_get_user_data(e));
+    psk_cap_show(lv_event_get_user_data(e), true);
+}
+
+/* EVIDENCE OUT: the summary's two ways on. */
+static void on_sum_export(lv_event_t *e)
+{
+    psk_export_open(lv_event_get_user_data(e), PSK_XO_SUMMARY, NULL);
+}
+
+static void on_sum_files(lv_event_t *e)
+{
+    psk_cap_show(lv_event_get_user_data(e), true);
 }
 
 /* The app's own back slab (wide): answered by the poll, outside the event. */
@@ -904,9 +1013,10 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
     priv = panel(a->setup_r, "PRIVACY", NULL);
     a->priv_text = wrapping(priv, priv_ether, POS_STYLE_TEXT_SECONDARY);
 
-    /* The saved captures (M8, ADR-016 rule 10): how many, and the way to
-     * their list. */
-    saved = panel(a->setup_r, "SAVED CAPTURES", NULL);
+    /* CAPTURES (M8's saved captures, ADR-016 rule 10; EVIDENCE OUT): how
+     * many files the folder holds, captures and exports, and the way to the
+     * page that lists them. */
+    saved = panel(a->setup_r, "CAPTURES", &a->saves_title);
     lv_obj_set_style_pad_row(saved, 0, 0);
     a->saves_row = row(saved, 8);
     lv_obj_set_height(a->saves_row, POCKETUI_ROW_H);
@@ -1402,13 +1512,46 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
         lv_obj_add_flag(a->sum_chev[i], LV_OBJ_FLAG_EVENT_BUBBLE);
         lv_obj_add_flag(a->sum_chev[i], LV_OBJ_FLAG_HIDDEN);
     }
+    /* EVIDENCE OUT: EXPORT… (the whole capture or a part) and CAPTURES (the
+     * folder), two slabs side by side under the lines: the summary's way
+     * on, as SAVE is the bar's */
+    a->sum_ways = row(p, PSK_GAP);
+    lv_obj_set_style_margin_top(a->sum_ways, 6, 0);
+    for (i = 0; i < 2; i++) {
+        lv_obj_t *s = row(a->sum_ways, 8);
+        lv_obj_t *t;
+        lv_obj_t *chev;
+
+        grow(s);
+        lv_obj_set_style_min_height(s, POCKETUI_TOUCH_MIN, 0);
+        pos_style_add(s, POS_STYLE_BUTTON_SECONDARY, 0);
+        pos_style_add(s, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+        lv_obj_set_style_pad_hor(s, 12, 0);
+        lv_obj_set_style_pad_ver(s, 6, 0);
+        lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_clear_flag(s, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+        lv_obj_add_event_cb(s, i ? on_sum_files : on_sum_export, LV_EVENT_CLICKED, a);
+        t = pocketui_label(s, i ? psk_xo_word(PSK_XO_W_CAPTURES) : psk_xo_entry_title(), POS_STYLE_BUTTON_LABEL);
+        lv_obj_add_flag(t, LV_OBJ_FLAG_EVENT_BUBBLE);
+        chev = pocketui_label(s, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
+        pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
+        lv_obj_add_flag(chev, LV_OBJ_FLAG_EVENT_BUBBLE);
+        if (i) {
+            a->sum_files = s;
+            a->sum_files_text = t;
+        } else {
+            a->sum_export = s;
+            a->sum_export_text = t;
+        }
+    }
     psk_set_hidden(p, true);
 }
 
 bool psk_summary_shown(const struct psk_app *a)
 {
     return a->summary && !lv_obj_has_flag(a->summary, LV_OBJ_FLAG_HIDDEN) && a->view == PSK_VIEW_LIVE &&
-           a->cur == PSK_TAB_LIVE && !a->ev_view;
+           a->cur == PSK_TAB_LIVE && !a->ev_view && !a->cap_view;
 }
 
 /* Where a summary line leads (R4): SEEN and FINDINGS to NETWORK, PORT to
@@ -1450,7 +1593,7 @@ static void on_sum(lv_event_t *e)
     } else if (i == PSK_SUM_FLOWS) {
         psk_select_tab(a, PSK_TAB_FLOWS);
     } else if (i == PSK_SUM_RECORD) {
-        psk_ssheet_show(a);
+        psk_cap_show(a, true); /* CAPTURES, where the record lies beside its capture */
     } else {
         psk_select_tab(a, PSK_TAB_NETWORK);
         if (i == PSK_SUM_FINDINGS) {
@@ -1503,6 +1646,9 @@ static void paint_summary(struct psk_app *a)
             }
         }
     }
+    /* EXPORT… once it can be asked for (not while SAVE writes, nor a file
+     * still being read); CAPTURES always */
+    psk_set_hidden(a->sum_export, !psk_export_offered(a));
 }
 
 static void build_live(struct psk_app *a, lv_obj_t *p)
@@ -1638,6 +1784,7 @@ void psk_live_build(struct psk_app *a)
     psk_port_build(a, a->page[PSK_TAB_PORT]);   /* off the active screen until it shows */
     psk_flows_build(a, a->page[PSK_TAB_FLOWS]); /* and FLOWS (protocol 12) */
     psk_evp_build(a, page(content));
+    psk_cap_build(a, page(content)); /* CAPTURES (EVIDENCE OUT), off the active screen until it shows */
     build_mark(a);
     build_bar(a);
     lv_obj_set_style_margin_top(a->bar, 12, 0);
@@ -1870,6 +2017,7 @@ void psk_shape(struct psk_app *a)
     psk_port_shape(a);
     psk_flows_shape(a);
     psk_evp_shape(a);
+    psk_cap_shape(a);
     /* Wide: LIVE's three panels and the top row fit the body's height. */
     lv_obj_set_style_pad_row(a->live_r, w ? 12 : PSK_PANEL_GAP, 0);
     lv_obj_set_style_pad_top(a->page[PSK_TAB_LIVE], w ? 8 : 14, 0);
@@ -1933,7 +2081,7 @@ void psk_paint_tabs(struct psk_app *a)
                                                                                 : i == (int)a->cur;
 
         /* LIVE's other face, a mark's evidence, in LIVE's place. */
-        if (i == PSK_TAB_LIVE && a->ev_view) {
+        if (i == PSK_TAB_LIVE && (a->ev_view || a->cap_view)) {
             shown = false;
         }
 
@@ -1953,6 +2101,7 @@ void psk_paint_tabs(struct psk_app *a)
     psk_port_place(a);
     psk_flows_place(a);
     psk_evp_place(a);
+    psk_cap_place(a);
 }
 
 void psk_mark_fit(struct psk_app *a)
@@ -2249,6 +2398,11 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
             if (!hold) {
                 primary = 0;
             }
+        } else if (a->cur == PSK_TAB_PACKETS && psk_export_offered(a)) {
+            /* EVIDENCE OUT: a stopped or reopened list's own step, EXPORT…
+             * the packets shown (FILTER stays in the list's own row) */
+            acts[0] = PSK_ACT_EXPORT;
+            words[0] = psk_xo_entry_button(PSK_XO_PACKETS);
         } else if (a->cur == PSK_TAB_LIVE && stopped && psk_reopened(a)) {
             /* R5: saved already, and never written: FILTER, as on a list */
             acts[0] = PSK_ACT_FILTER;
@@ -2719,6 +2873,16 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
         a->ev_view = false;
         psk_paint_tabs(a);
     }
+    if (a->cap_view && (v == PSK_VIEW_ERROR ||
+                        (v == PSK_VIEW_LIVE && psk_capture_present(a) && a->model->state != PPC_STATE_STOPPED &&
+                         a->model->state != PPC_STATE_SAVING && !psk_reopened(a)))) {
+        /* CAPTURES is a face of setup and of a stopped capture: a capture
+         * that runs (a START from under it), or a helper that ended, is
+         * LIVE's again. */
+        a->cap_view = false;
+        psk_ssheet_hide(a);
+        psk_paint_tabs(a);
+    }
     psk_set_hidden(a->setup, v != PSK_VIEW_SETUP);
     psk_set_hidden(a->live, v != PSK_VIEW_LIVE);
     psk_set_hidden(a->error, v != PSK_VIEW_ERROR);
@@ -2744,17 +2908,12 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
     } else if (v == PSK_VIEW_ERROR) {
         paint_error(a);
     } else {
-        char n[32];
         char b[64];
 
         psk_paint_ifaces(a);
         psk_paint_options(a);
-        if (a->saves_count) {
-            snprintf(b, sizeof(b), "%u · %s", (unsigned)a->saves_count, psk_fmt_bytes(a->saves_bytes, n, sizeof(n)));
-        } else {
-            snprintf(b, sizeof(b), "NONE");
-        }
-        psk_text(a->saves_val, b);
+        /* CAPTURES: the folder's captures and exports together */
+        psk_text(a->saves_val, psk_xo_files_count(&a->ftot, b, sizeof(b)));
     }
     if (changed & (PSK_CHANGED_EXITED | PSK_CHANGED_STATE | PSK_CHANGED_HELLO)) {
         psk_paint_tabs(a);

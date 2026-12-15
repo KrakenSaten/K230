@@ -532,7 +532,8 @@ const char *psk_signal_plural(unsigned index);
 enum psk_sev { PSK_SEV_OK = 0, PSK_SEV_NOTE, PSK_SEV_WARN };
 /* Where a line leads: nowhere, the packets it counts, the packet it names,
  * the packets of a class and a host (M12.1). */
-enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST, PSK_GO_FLOWS /* FLOWS, by host (protocol 12) */ };
+enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST, PSK_GO_FLOWS /* FLOWS, by host (protocol 12) */,
+              PSK_GO_EXPORT /* the EXPORT sheet, the sheet's scope set (EVIDENCE OUT) */ };
 enum psk_diag_kind { PSK_DIAG_DNS = 0, PSK_DIAG_TCP, PSK_DIAG_KINDS };
 /* M12.1: what else the same sheet shows (psk_net.h). LIVE's own two lines
  * stay the two above; these are reached from the network overview. */

@@ -125,7 +125,8 @@ static const char *const finding_names[PPC_SIGNAL_COUNT] = { "retrans",       "r
 void psk_xo_scope_shown(struct psk_xo_scope *s, const struct psk_xo_view *v)
 {
     char terms[PPC_EXPR_LINE * 2];
-    char warn[PSK_XO_TEXT];
+    char warn[160];
+    int k;
     size_t t = 0;
     size_t w = 0;
     unsigned nterms = 0;
@@ -196,18 +197,15 @@ void psk_xo_scope_shown(struct psk_xo_scope *s, const struct psk_xo_view *v)
     /* The expression, in parentheses where an "or" in it would otherwise
      * bind looser than the chips' "and". */
     if (expr[0] && nterms) {
-        snprintf(s->spec.expr, sizeof(s->spec.expr), "%s%s%s and %s", strstr(expr, " or ") ? "(" : "", expr,
-                 strstr(expr, " or ") ? ")" : "", terms);
-        if (strlen(expr) + strlen(terms) + 9 >= sizeof(s->spec.expr)) {
-            s->ok = false;
-        }
+        k = snprintf(s->spec.expr, sizeof(s->spec.expr), "%s%s%s and %s", strstr(expr, " or ") ? "(" : "", expr,
+                     strstr(expr, " or ") ? ")" : "", terms);
     } else if (expr[0]) {
-        snprintf(s->spec.expr, sizeof(s->spec.expr), "%s", expr);
+        k = snprintf(s->spec.expr, sizeof(s->spec.expr), "%s", expr);
     } else {
-        snprintf(s->spec.expr, sizeof(s->spec.expr), "%s", terms);
-        if (strlen(terms) >= sizeof(s->spec.expr)) {
-            s->ok = false;
-        }
+        k = snprintf(s->spec.expr, sizeof(s->spec.expr), "%s", terms);
+    }
+    if (k < 0 || (size_t)k >= sizeof(s->spec.expr)) {
+        s->ok = false;
     }
     if (!s->ok) {
         s->spec.expr[0] = '\0';
@@ -778,11 +776,29 @@ const char *psk_xo_fail_text(const char *code)
 const char *psk_xo_word(unsigned w)
 {
     static const char *const words[PSK_XO_WORDS] = {
-        "Export", "WHAT", "AS", "TABLE", "WHAT IT HOLDS", "PRIVACY", "WHERE",
-        "EXPORT", "EXPORTING", "CLOSE", "CANCEL", "CAPTURES", "OPEN CAPTURES",
+        "Export",    "WHAT",  "AS",     "TABLE",    "WHAT IT HOLDS", "PRIVACY", "WHERE",  "EXPORT", "EXPORTING",
+        "CLOSE",     "CANCEL", "CAPTURES", "OPEN CAPTURES", "OPEN",  "DELETE",  "BACK",   "Captures", "EXPORT",
     };
 
     return w < PSK_XO_WORDS ? words[w] : "";
+}
+
+const char *psk_xo_entry_button(unsigned from)
+{
+    switch (from) {
+    case PSK_XO_MARK:
+        return "EXPORT THESE 2 MINUTES" ELLIPSIS;
+    case PSK_XO_PACKETS:
+        return "EXPORT" ELLIPSIS;
+    default:
+        return psk_xo_entry_title();
+    }
+}
+
+const char *psk_xo_files_note(void)
+{
+    return "Files in /root can be read over SSH on this image until a device password is set. Nothing here is "
+           "sent anywhere: a file leaves this device only by SSH or the card.";
 }
 
 /* ---- CAPTURES -------------------------------------------------------------------------------- */
@@ -925,7 +941,7 @@ const char *psk_xo_file_title(const struct psk_file *f)
 const char *psk_xo_file_opens(const struct psk_file *f)
 {
     if (f && f->kind == PSK_FILE_CAPTURE) {
-        return "OPEN READS IT HERE AGAIN, READ-ONLY" DOT "ON A COMPUTER WIRESHARK OR TCPDUMP OPENS IT";
+        return "OPEN SHOWS IT HERE AGAIN, READ-ONLY" DOT "WIRESHARK OR TCPDUMP OPEN IT ON A COMPUTER";
     }
     switch (f ? f->format : PPC_XF_PCAPNG) {
     case PPC_XF_CSV:
@@ -946,7 +962,7 @@ const char *psk_xo_file_open_note(unsigned state)
 {
     switch (state) {
     case PSK_XO_OPEN_IS_OPEN:
-        return "OPEN NOW" DOT "IT IS THE CAPTURE ON THE SCREEN";
+        return "OPEN NOW" DOT "IT IS THE CAPTURE ON THE SCREEN" DOT "CLOSE IT BEFORE DELETING IT";
     case PSK_XO_OPEN_BUSY:
         return "A CAPTURE IS IN MEMORY" DOT "OPEN AND EXPORT AFTER NEW CAPTURE OR DISCARD";
     default:
@@ -968,6 +984,19 @@ const char *psk_xo_delete_text(const struct psk_file *f, char *buf, size_t bufle
                  f ? f->name : "");
     }
     return buf;
+}
+
+const char *psk_xo_delete_title(const struct psk_file *f)
+{
+    return f && f->kind == PSK_FILE_EXPORT ? "Delete this export?" : "Delete this capture?";
+}
+
+const char *psk_xo_save_sub(unsigned format)
+{
+    if (format == PPC_XF_PCAP) {
+        return "PCAP" DOT "CLASSIC, FOR OLD TOOLS" DOT "NO COMMENTS, NO STATISTICS";
+    }
+    return "PCAPNG" DOT "PACKETSHARK'S FINDINGS AND MARKS AS PACKET COMMENTS" DOT "WIRESHARK AND TCPDUMP READ IT";
 }
 
 const char *psk_xo_sum_captures_sub(void)
@@ -1143,7 +1172,7 @@ unsigned psk_xo_filters(const char *cfilter, bool air, bool reopened, const char
     }
     snprintf(keys[1], 32, "DISPLAY FILTER");
     snprintf(values[1], PSK_XO_LINE, "%s" DOT "WHAT PACKETS SHOWS", display && display[0] ? display : "ALL PROTOCOLS");
-    snprintf(keys[2], 32, "EXPORT OF SHOWN");
+    snprintf(keys[2], 32, "EXPORT" DOT "PACKETS SHOWN");
     snprintf(values[2], PSK_XO_LINE, "USES THE DISPLAY FILTER" DOT "EXPORT" ELLIPSIS " IN PACKETS");
     return 3;
 }
@@ -1152,6 +1181,7 @@ const char *psk_xo_expr_word(unsigned w)
 {
     static const char *const words[PSK_XO_E_WORDS] = {
         "EXPRESSION", "tcp and port 443", "APPLY", "CLEAR", "ADD A TERM", "THE THREE FILTERS", "CHECKING" ELLIPSIS,
+        "BAD CHARACTER",
     };
 
     return w < PSK_XO_E_WORDS ? words[w] : "";

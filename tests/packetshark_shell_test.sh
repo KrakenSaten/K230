@@ -11,7 +11,11 @@
 # evidence alone, in both shapes, and nothing of the rest;
 # PACKETSHARK_ONLY=back the wide back slab's reach alone (H6);
 # PACKETSHARK_ONLY=port the PORT tab alone (protocol 11);
-# PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12).
+# PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12);
+# PACKETSHARK_ONLY=evidence EVIDENCE OUT alone (protocol 13: CAPTURES, the
+# EXPORT sheet and its ways in, the filter's EXPRESSION, SAVE's format).
+# PACKETSHARK_SHAPE=portrait or landscape runs one shape of n1, port, flows
+# or evidence.
 #
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0

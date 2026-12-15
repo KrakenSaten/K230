@@ -987,6 +987,9 @@ static void on_fw_go(lv_event_t *e)
     case 3:
         psk_flow_packet(a, s->name_seq);
         break;
+    case 4:
+        psk_export_flow(a);
+        break;
     default:
         if (i >= 10 && i < 10 + PSK_FLOW_TL && s->tl[i - 10].seq) {
             psk_flow_packet(a, s->tl[i - 10].seq);
@@ -1119,6 +1122,12 @@ void psk_fw_build(struct psk_app *a)
     left = slab(p, &f->s_all, on_fw_go, a, 2);
     bubbling(pocketui_label(left, "ALL ITS PACKETS", POS_STYLE_ROW_TITLE));
     f->s_all_text = bubbling(wrapping(left, POS_STYLE_CAPTION));
+    /* EVIDENCE OUT: EXPORT… this flow, once the capture has stopped */
+    left = slab(p, &f->s_export, on_fw_go, a, 4);
+    f->s_export_title = bubbling(pocketui_label(left, psk_xo_entry_title(), POS_STYLE_ROW_TITLE));
+    f->s_export_text = bubbling(wrapping(left, POS_STYLE_CAPTION));
+    psk_text(f->s_export_text, psk_xo_entry_sub(PSK_XO_FLOW));
+    lv_obj_add_flag(f->s_export, LV_OBJ_FLAG_HIDDEN);
     p = panel(f->s_body, "WHAT THIS CAN AND CANNOT TELL");
     lv_obj_set_style_margin_top(p, 14, 0);
     f->s_limits = wrapping(p, POS_STYLE_TEXT_SECONDARY);
@@ -1278,6 +1287,7 @@ void psk_fw_paint(struct psk_app *a)
     go_slab(f->s_last, lv_obj_get_child(f->s_last, 1), s->last_seq != 0);
     psk_text(f->s_all_text, s->all);
     go_slab(f->s_all, lv_obj_get_child(f->s_all, 1), psk_capture_present(a));
+    psk_set_hidden(f->s_export, !psk_export_offered(a));
     psk_text(f->s_limits, s->limits);
 }
 

@@ -190,8 +190,18 @@ enum {
     PSK_XO_W_CANCEL,      /* "CANCEL" */
     PSK_XO_W_CAPTURES,    /* "CAPTURES" */
     PSK_XO_W_TO_CAPTURES, /* "OPEN CAPTURES" */
+    PSK_XO_W_OPEN,        /* "OPEN" */
+    PSK_XO_W_DELETE,      /* "DELETE" */
+    PSK_XO_W_BACK,        /* "BACK" */
+    PSK_XO_W_PAGE,        /* "Captures": the page's title */
+    PSK_XO_W_GO,          /* "EXPORT": a sheet line's way on */
     PSK_XO_WORDS
 };
+/* A button's own words where the page gives it one line: "EXPORT THESE 2
+ * MINUTES…" on a mark's page. */
+const char *psk_xo_entry_button(unsigned from);
+/* Under the list: where the files are and who can read them. */
+const char *psk_xo_files_note(void);
 
 /* ---- CAPTURES ------------------------------------------------------------------------------ */
 
@@ -225,6 +235,10 @@ enum psk_xo_open_state { PSK_XO_OPEN_CAN = 0, PSK_XO_OPEN_IS_OPEN, PSK_XO_OPEN_B
 const char *psk_xo_file_open_note(unsigned state);
 /* DELETE's question: a capture goes with its record, an export alone. */
 const char *psk_xo_delete_text(const struct psk_file *f, char *buf, size_t buflen);
+const char *psk_xo_delete_title(const struct psk_file *f);
+/* SAVE's two formats (protocol 13, `save [pcapng|pcap]`): what each keeps
+ * and who reads it. */
+const char *psk_xo_save_sub(unsigned format);
 /* The summary's two ways on: EXPORT… and CAPTURES. */
 const char *psk_xo_sum_captures_sub(void);
 
@@ -260,6 +274,7 @@ enum {
     PSK_XO_E_TERMS,    /* "ADD A TERM" */
     PSK_XO_E_FILTERS,  /* "THREE FILTERS" */
     PSK_XO_E_CHECKING, /* "CHECKING…" */
+    PSK_XO_E_UNSENT,   /* a text the line cannot carry: "BAD CHARACTER" */
     PSK_XO_E_WORDS
 };
 
