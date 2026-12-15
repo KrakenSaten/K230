@@ -15,7 +15,8 @@
  *       with its session record beside it under the same name, .json
  *       (R1.0, ppc_report.h; ADR-016 amendment 5, accepted 2026-12-01).
  *       SPEC: an interface (the default: the one `start` names), file:PATH,
- *       or synth:PPS[:SEED][:crash=N][:step=N,S] (ppc_source.h).
+ *       or synth:PPS[:SEED][:crash=N][:step=N,S][:mirror] (ppc_source.h;
+ *       mirror: FLOW's fixture of what a mirror port delivers, for tests).
  *       $POCKETOS_CAPTURE_SOURCE is the default for SPEC.
  *   pos-capture decode FILE [--keep headers|full]
  *       One tab-separated row per frame of a .pcap, as the app would show it,
@@ -59,6 +60,7 @@
 #include "pocketpcap/ppc_decode.h"
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_evid.h"
+#include "pocketpcap/ppc_flow.h"
 #include "pocketpcap/ppc_intel.h"
 #include "pocketpcap/ppc_format.h"
 #include "pocketpcap/ppc_pcapfile.h"
@@ -98,7 +100,8 @@
 
 /* A build for the tests alone (tests/pos-capture-testhooks) can be told to
  * run without an analyser, as a capture whose table could not be allocated
- * does: POS_CAPTURE_TEST_NO_ANALYZER=dns, net or dns,net; and to fail every
+ * does: POS_CAPTURE_TEST_NO_ANALYZER=dns, net, port, flow or a list of them
+ * joined by commas; and to fail every
  * reading of the drop counters from <from> ms after START until <to> ms (0:
  * to the end), as a source that cannot be read does, the readings after it
  * <lost> higher, as if that many frames had been dropped meanwhile:
@@ -122,6 +125,8 @@
 #define DIAG_EVERY_MS 1000
 /* PORT (protocol 11): its clock, and how often its identity is checked. */
 #define PORT_EVERY_MS 1000
+/* FLOW (protocol 12): its second (rates, series, idle ends). */
+#define FLOW_EVERY_MS 1000
 #define ORIGINAL_LOOKBACK 8192u
 #define SAVE_BATCH 1024u
 #define SAVE_SNAPLEN 65535u
@@ -196,6 +201,14 @@ struct helper {
     struct ppc_port *port;
     uint32_t port_gen;        /* the identity last sent as port.id; 0: none yet */
     uint64_t next_port_ms;
+    /* FLOW (protocol 12, docs/apps/packetshark/FLOW.md): the conversations,
+     * fed the frames the store keeps. NULL: not running (AIR, or its
+     * allocation failed: the capture runs without it and `flows` says so). */
+    struct ppc_flow *flow;
+    uint64_t next_flow_ms;
+    uint64_t flow_last_ns;    /* the newest frame given to it (rel_ns) */
+    uint64_t flow_tick_ns;    /* the last second boundary told: never goes back */
+    uint64_t flow_drops;      /* kernel and interface drops at the last reading */
     uint64_t next_net_ms;
     /* marks and their evidence (N1.0): the history, the session clock it
      * runs on, and what tells this device's own frames from the rest */
@@ -900,11 +913,61 @@ static void say_port_id(struct helper *h, int force)
     out_line(h, line, ppc_evt_format_port_id(line, sizeof(line), &id), 0);
 }
 
-/* Both once a second, as one snapshot: two snapshots in a turn would have
- * the second dropped as unread behind the first. */
+/* FLOW's clock, as the records' rel_ns: now while the capture runs, never
+ * before its newest frame; a replayed file has no clock but its frames', so
+ * its time stands where the newest frame put it (as ev_now's does); a
+ * stopped capture's stands where it stopped. */
+static uint64_t flow_now_ns(struct helper *h)
+{
+    uint64_t wall;
+    uint64_t rel;
+
+    if (!h->tb.started || !h->src_open || (h->state != PPC_STATE_CAPTURING && h->state != PPC_STATE_HOLD)) {
+        return h->flow_tick_ns > h->flow_last_ns ? h->flow_tick_ns : h->flow_last_ns;
+    }
+    if (!h->src.live && !h->src.ops->wall_ns) {
+        return h->flow_last_ns;
+    }
+    wall = h->src.ops->wall_ns ? h->src.ops->wall_ns(&h->src) : clock_ns(CLOCK_REALTIME);
+    rel = ppc_timebase_rel(&h->tb, wall);
+    return rel > h->flow_last_ns ? rel : h->flow_last_ns;
+}
+
+/* FLOW's second boundary: rates, the series, idle ends. Its time never goes
+ * back. */
+static void flow_tick(struct helper *h)
+{
+    uint64_t now;
+
+    if (!h->flow || !h->tb.started) {
+        return;
+    }
+    now = flow_now_ns(h);
+    if (now < h->flow_tick_ns) {
+        now = h->flow_tick_ns;
+    }
+    h->flow_tick_ns = now;
+    ppc_flow_tick(h->flow, now);
+}
+
+/* FLOW's totals (protocol 12). A snapshot like PORT's. */
+static int say_flow(struct helper *h, int snapshot)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_flow_totals t;
+
+    if (!h->flow) {
+        return 0;
+    }
+    ppc_flow_totals(h->flow, &t);
+    return out_line(h, line, ppc_evt_format_flow_totals(line, sizeof(line), &t), snapshot);
+}
+
+/* All of them once a second, as one snapshot: two snapshots in a turn
+ * would have the second dropped as unread behind the first. */
 static int say_figures(struct helper *h)
 {
-    char line[3 * PPC_LINE_MAX];
+    char line[4 * PPC_LINE_MAX];
     struct ppc_diag d;
     struct ppc_net_totals t;
     int len = 0;
@@ -925,6 +988,13 @@ static int say_figures(struct helper *h)
 
         ppc_port_totals(h->port, &pt);
         k = ppc_evt_format_port(line + len, PPC_LINE_MAX, &pt);
+        len += k > 0 ? k : 0;
+    }
+    if (h->flow) {
+        struct ppc_flow_totals ft;
+
+        ppc_flow_totals(h->flow, &ft);
+        k = ppc_evt_format_flow_totals(line + len, PPC_LINE_MAX, &ft);
         len += k > 0 ? k : 0;
     }
     if (h->air_ready && len == 0) {
@@ -1035,6 +1105,11 @@ static int read_drops(struct helper *h)
     if (ok) {
         h->st.kdrop = kd;
         h->st.ifdrop = ifd;
+        /* FLOW: frames the kernel or the interface dropped passed it unseen */
+        if (h->flow && kd + ifd > h->flow_drops && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
+            ppc_flow_blind(h->flow);
+        }
+        h->flow_drops = kd + ifd;
     }
     if ((h->ev_ready || h->in_ready) && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
         uint32_t t = ev_tick(h);
@@ -1138,6 +1213,9 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
             if (h->port) {
                 ppc_port_set_self(h->port, h->self_mac);
             }
+            if (h->flow) {
+                ppc_flow_set_self(h->flow, h->self_mac);
+            }
         }
     }
     if (h->in_ready) {
@@ -1177,6 +1255,15 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
     if (h->port) {
         ppc_port_frame(h->port, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
     }
+    if (h->flow) {
+        /* FLOW counts the frames the store keeps (its findings set above,
+         * the whole frame for a DNS answer's names); a shed frame never
+         * reaches it, and the shedding made its flows PARTIAL (ingest) */
+        ppc_flow_frame(h->flow, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
+        if (r.rel_ns > h->flow_last_ns) {
+            h->flow_last_ns = r.rel_ns;
+        }
+    }
     ppc_store_add(&h->store, &r, f->data, ppc_store_len(&r, pay, f->cap_len, h->keep));
     ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_STORED);
 }
@@ -1195,6 +1282,10 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
             if (h->in_ready) {
                 ppc_intel_stop(&h->intl, t);
             }
+        }
+        /* FLOW: the last second counts, its boundary where the capture stops */
+        if (h->flow && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
+            flow_tick(h);
         }
         ppc_source_close(&h->src);
         h->src_open = 0;
@@ -1222,6 +1313,7 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
         say_net(h, 0);
         say_port(h, 0);
         say_port_id(h, 0);
+        say_flow(h, 0);
         say_air(h, 0);
     }
     /* R5: however a reopened capture's replay ended (its end, or STOP part
@@ -1286,6 +1378,9 @@ static void ingest(struct helper *h)
             }
             if (h->port) {
                 ppc_port_blind(h->port);
+            }
+            if (h->flow) {
+                ppc_flow_blind(h->flow);
             }
             if (h->air_ready) {
                 ppc_air_blind(&h->airt);
@@ -1414,6 +1509,10 @@ static void start_undo(struct helper *h)
     ppc_port_free(h->port);
     h->port = NULL;
     h->port_gen = 0;
+    if (h->flow) {
+        ppc_flow_free(h->flow);
+        h->flow = NULL;
+    }
     if (h->ev_ready) {
         ppc_evid_free(&h->ev);
         h->ev_ready = 0;
@@ -1474,6 +1573,14 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->port = c->air ? NULL : ppc_port_new();
     h->port_gen = 0;
     h->next_port_ms = 0;
+    /* FLOW (protocol 12): its tables in one allocation, here, before the
+     * privilege drop and the system call filter; not for AIR, whose frames
+     * carry no IP conversation it may read (rule 29). */
+    h->flow = c->air ? NULL : ppc_flow_new();
+    h->next_flow_ms = 0;
+    h->flow_last_ns = 0;
+    h->flow_tick_ns = 0;
+    h->flow_drops = 0;
 #if POS_CAPTURE_TEST_HOOKS
     {
         const char *fail = getenv("POS_CAPTURE_TEST_STATS_FAIL");
@@ -1505,6 +1612,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         if (no && strstr(no, "port")) {
             ppc_port_free(h->port);
             h->port = NULL;
+        }
+        if (no && strstr(no, "flow") && h->flow) {
+            ppc_flow_free(h->flow);
+            h->flow = NULL;
         }
     }
 #endif
@@ -1614,6 +1725,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         }
         ppc_port_free(h->port);
         h->port = NULL;
+        if (h->flow) {
+            ppc_flow_free(h->flow);
+            h->flow = NULL;
+        }
         if (ppc_air_init(&h->airt) == 0) {
             uint8_t rkey[PPC_AIR_KEY];
 
@@ -1725,6 +1840,13 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
 
         out_line(h, line, ppc_evt_format_medium(line, sizeof(line), h->air, h->plan.n ? &h->plan : NULL), 0);
     }
+    if (h->flow) {
+        /* what FLOW's tables take, said once: the bench's figure (FLOW.md §6) */
+        char fb[16];
+
+        snprintf(fb, sizeof(fb), "%u", (unsigned)ppc_flow_bytes());
+        say_note(h, "flow.bytes", fb);
+    }
     say_state(h);
 }
 
@@ -1741,6 +1863,9 @@ static void cmd_hold(struct helper *h, int on)
         }
         if (h->port) {
             ppc_port_blind(h->port);
+        }
+        if (h->flow) {
+            ppc_flow_blind(h->flow);
         }
         if (h->air_ready) {
             ppc_air_blind(&h->airt);
@@ -1835,6 +1960,13 @@ static void cmd_view(struct helper *h, const struct ppc_cmd *c)
             return;
         }
         f.host_len = (uint8_t)len;
+    }
+    /* Protocol 12: one flow's packets, both ways. A flow the table does not
+     * hold (never was, let go, or no FLOW in this capture) is refused, and
+     * the view stays as it was. */
+    if (c->view_flow && (!h->flow || ppc_flow_filter(h->flow, c->view_flow, &f) != 0)) {
+        say_error(h, "noflow", "a flow this capture does not hold");
+        return;
     }
     h->pend_f = f;
     h->pend_sort = (enum ppc_sort)c->sort;
@@ -3037,6 +3169,7 @@ static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_loc
     in->sig = h->sig_ready ? &h->sig : NULL;
     in->net = h->net_ready ? &h->net : NULL;
     in->port = h->port;
+    in->flow = h->flow;
     in->ev = h->ev_ready ? &h->ev : NULL;
     in->intl = h->in_ready ? &h->intl : NULL;
     in->airt = h->air_ready ? &h->airt : NULL;
@@ -3407,6 +3540,188 @@ static void cmd_port(struct helper *h, const struct ppc_cmd *c)
     h->out_len += len;
     out_flush(h);
 }
+
+/* ---- FLOW's answers (protocol 12, docs/apps/packetshark/FLOW.md §3) ---------------------- */
+
+/* 0 when FLOW runs in this capture; else it says why not. */
+static int flow_running(struct helper *h)
+{
+    if (h->flow) {
+        return 0;
+    }
+    say_error(h, "state",
+              h->air    ? "an AIR capture has no flows"
+              : h->used ? "flows are not followed in this capture"
+                        : "nothing has been captured");
+    return -1;
+}
+
+/* An answer built whole, queued after the totals as PORT's is. One that
+ * does not fit now is not sent: the app asks again within a second. */
+static void flow_answer(struct helper *h, const char *buf, size_t len)
+{
+    if (sizeof(h->out) - h->out_len < len + 2 * PPC_LINE_MAX) {
+        say_error(h, "busy", "the answer does not fit now");
+        return;
+    }
+    say_flow(h, 0);
+    memcpy(h->out + h->out_len, buf, len);
+    h->out_len += len;
+    out_flush(h);
+}
+
+#define FLOW_ADD(expr)                                                                                                 \
+    do {                                                                                                               \
+        k = (expr);                                                                                                    \
+        if (k > 0 && len + (size_t)k <= sizeof(buf)) {                                                                 \
+            memcpy(buf + len, line, (size_t)k);                                                                        \
+            len += (size_t)k;                                                                                          \
+        }                                                                                                              \
+    } while (0)
+
+/* `flows <req> <sort> <l4> <scope> <state> <service> <host> <offset> <count>`:
+ * a page of at most PPC_FLOW_WIRE_ROWS flows in the order asked. Asked once
+ * a second while FLOWS or a flow's sheet shows. */
+static void cmd_flows(struct helper *h, const struct ppc_cmd *c)
+{
+    static char buf[12 * 1024];
+    static struct ppc_evt_flow_row rows[PPC_FLOW_WIRE_ROWS];
+    struct ppc_evt_flows_head head;
+    char line[PPC_LINE_MAX];
+    uint32_t want = c->flowq.count < PPC_FLOW_WIRE_ROWS ? c->flowq.count : PPC_FLOW_WIRE_ROWS;
+    uint32_t total = 0;
+    uint32_t n;
+    uint32_t i;
+    size_t len = 0;
+    int k;
+
+    if (flow_running(h) != 0) {
+        return;
+    }
+    n = ppc_flow_list(h->flow, &c->flowq, rows, want, &total);
+    memset(&head, 0, sizeof(head));
+    head.req = c->req;
+    head.total = total;
+    head.offset = c->flowq.offset;
+    head.now_us = flow_now_ns(h) / 1000u;
+    FLOW_ADD(ppc_evt_format_flows_begin(line, sizeof(line), &head));
+    for (i = 0; i < n && i < want; i++) {
+        FLOW_ADD(ppc_evt_format_flows_row(line, sizeof(line), &rows[i]));
+    }
+    FLOW_ADD(ppc_evt_format_flows_end(line, sizeof(line), c->req));
+    flow_answer(h, buf, len);
+}
+
+/* `flow <req> <id>`: one flow, and its last minute both ways when it is
+ * tracked; `error noflow` when the table does not hold it. */
+static void cmd_flow(struct helper *h, const struct ppc_cmd *c)
+{
+    static char buf[4 * 1024];
+    static struct ppc_evt_flow_series ab;
+    static struct ppc_evt_flow_series ba;
+    struct ppc_evt_flow_detail d;
+    char line[PPC_LINE_MAX];
+    size_t len = 0;
+    int k;
+
+    if (flow_running(h) != 0) {
+        return;
+    }
+    memset(&d, 0, sizeof(d));
+    memset(&ab, 0, sizeof(ab));
+    memset(&ba, 0, sizeof(ba));
+    ab.id = c->flow_id;
+    ba.id = c->flow_id;
+    ba.dir = 1;
+    if (ppc_flow_get(h->flow, c->flow_id, &d, &ab, &ba) != 0) {
+        say_error(h, "noflow", "that flow is not in the table");
+        return;
+    }
+    FLOW_ADD(ppc_evt_format_flow_detail(line, sizeof(line), &d));
+    if (d.row.flags & PPC_FF_TRACKED) {
+        FLOW_ADD(ppc_evt_format_flow_series(line, sizeof(line), &ab));
+        FLOW_ADD(ppc_evt_format_flow_series(line, sizeof(line), &ba));
+    }
+    FLOW_ADD(ppc_evt_format_flow_end(line, sizeof(line), c->req));
+    flow_answer(h, buf, len);
+}
+
+/* `flowof <req> <seq>`: the flow a packet the buffer holds (or a pin does)
+ * belongs to; 0 when none is in the table. INSPECT's way to its flow. */
+static void cmd_flowof(struct helper *h, const struct ppc_cmd *c)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_flow_of o;
+    const struct ppc_record *r;
+
+    if (flow_running(h) != 0) {
+        return;
+    }
+    memset(&o, 0, sizeof(o));
+    o.req = c->req;
+    o.seq = c->seq;
+    r = h->store_ready ? ppc_view_record(&h->store, c->seq, NULL) : NULL;
+    o.id = r ? ppc_flow_of(h->flow, r) : 0;
+    out_line(h, line, ppc_evt_format_flow_of(line, sizeof(line), &o), 0);
+}
+
+/* `talkers <req> <sort>`: at most PPC_FLOW_WIRE_TALKERS addresses. */
+static void cmd_talkers(struct helper *h, const struct ppc_cmd *c)
+{
+    static char buf[6 * 1024];
+    static struct ppc_evt_flow_talker t[PPC_FLOW_WIRE_TALKERS];
+    struct ppc_evt_flows_head head;
+    char line[PPC_LINE_MAX];
+    uint32_t total = 0;
+    uint32_t n;
+    uint32_t i;
+    size_t len = 0;
+    int k;
+
+    if (flow_running(h) != 0) {
+        return;
+    }
+    n = ppc_flow_talkers(h->flow, c->flowq.sort, t, PPC_FLOW_WIRE_TALKERS, &total);
+    memset(&head, 0, sizeof(head));
+    head.req = c->req;
+    head.total = total;
+    FLOW_ADD(ppc_evt_format_talk_begin(line, sizeof(line), &head));
+    for (i = 0; i < n && i < PPC_FLOW_WIRE_TALKERS; i++) {
+        FLOW_ADD(ppc_evt_format_talk_row(line, sizeof(line), &t[i]));
+    }
+    FLOW_ADD(ppc_evt_format_talk_end(line, sizeof(line), c->req));
+    flow_answer(h, buf, len);
+}
+
+/* `services <req>`: at most PPC_FLOW_WIRE_SVC services by bytes. */
+static void cmd_services(struct helper *h, const struct ppc_cmd *c)
+{
+    static char buf[2 * 1024];
+    struct ppc_evt_flow_svc s[PPC_FLOW_WIRE_SVC];
+    struct ppc_evt_flows_head head;
+    char line[PPC_LINE_MAX];
+    uint32_t total = 0;
+    uint32_t n;
+    uint32_t i;
+    size_t len = 0;
+    int k;
+
+    if (flow_running(h) != 0) {
+        return;
+    }
+    n = ppc_flow_services(h->flow, s, PPC_FLOW_WIRE_SVC, &total);
+    memset(&head, 0, sizeof(head));
+    head.req = c->req;
+    head.total = total;
+    FLOW_ADD(ppc_evt_format_svc_begin(line, sizeof(line), &head));
+    for (i = 0; i < n && i < PPC_FLOW_WIRE_SVC; i++) {
+        FLOW_ADD(ppc_evt_format_svc_row(line, sizeof(line), &s[i]));
+    }
+    FLOW_ADD(ppc_evt_format_svc_end(line, sizeof(line), c->req));
+    flow_answer(h, buf, len);
+}
+
+#undef FLOW_ADD
 
 static void cmd_net(struct helper *h, const struct ppc_cmd *c)
 {
@@ -3962,6 +4277,7 @@ static int command(struct helper *h, const char *line)
         say_diag(h, 0);
         say_net(h, 0);
         say_port(h, 0);
+        say_flow(h, 0);
         say_air(h, 0);
         return 0;
     case PPC_CMD_NET:
@@ -3969,6 +4285,21 @@ static int command(struct helper *h, const char *line)
         return 0;
     case PPC_CMD_PORT:
         cmd_port(h, &c);
+        return 0;
+    case PPC_CMD_FLOWS:
+        cmd_flows(h, &c);
+        return 0;
+    case PPC_CMD_FLOW:
+        cmd_flow(h, &c);
+        return 0;
+    case PPC_CMD_FLOWOF:
+        cmd_flowof(h, &c);
+        return 0;
+    case PPC_CMD_TALKERS:
+        cmd_talkers(h, &c);
+        return 0;
+    case PPC_CMD_SERVICES:
+        cmd_services(h, &c);
         return 0;
     case PPC_CMD_AIR:
         cmd_air(h, &c);
@@ -4120,7 +4451,14 @@ static void tick(struct helper *h, uint64_t now)
         }
         say_port_id(h, h->port_gen == 0);
     }
-    if ((h->sig_ready || h->net_ready || h->port || h->air_ready) &&
+    /* FLOW's second, every second the capture runs: on HOLD and while it
+     * sheds too, whose frames pass it unseen (blind made its flows PARTIAL),
+     * so its rates fall to what it saw and its series keep their time. */
+    if (h->flow && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_flow_ms) {
+        h->next_flow_ms = now + FLOW_EVERY_MS;
+        flow_tick(h);
+    }
+    if ((h->sig_ready || h->net_ready || h->port || h->flow || h->air_ready) &&
         (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_diag_ms &&
         say_figures(h) == 0) {
         h->next_diag_ms = now + (h->air_ready ? AIR_EVERY_MS : DIAG_EVERY_MS);
@@ -4254,6 +4592,10 @@ static int run_session(const char *source_spec)
     if (h.net_ready) {
         ppc_net_free(&h.net);
         h.net_ready = 0;
+    }
+    if (h.flow) {
+        ppc_flow_free(h.flow);
+        h.flow = NULL;
     }
     if (h.ev_ready) {
         ppc_evid_free(&h.ev);
