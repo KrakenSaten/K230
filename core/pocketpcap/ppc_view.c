@@ -125,6 +125,12 @@ static int flow_match(const struct ppc_filter *f, const struct ppc_record *r)
 
 int ppc_filter_match(const struct ppc_filter *f, const struct ppc_record *r)
 {
+    return ppc_filter_match_ex(f, r, 0, NULL);
+}
+
+int ppc_filter_match_ex(const struct ppc_filter *f, const struct ppc_record *r, int pinned,
+                        const struct ppc_expr_ctx *ctx)
+{
     if (f->classes && f->classes != PPC_CLASSES_ALL && (r->cls >= PPC_CLASS_COUNT || !(f->classes & (1u << r->cls)))) {
         return 0;
     }
@@ -142,7 +148,7 @@ int ppc_filter_match(const struct ppc_filter *f, const struct ppc_record *r)
             return 0;
         }
     }
-    return host_match(f, r);
+    return host_match(f, r) && ppc_expr_match(&f->expr, r, pinned, ctx);
 }
 
 static const char *const sort_names[PPC_SORT_COUNT] = { "time", "newest", "len" };
@@ -213,10 +219,12 @@ void ppc_view_set(struct ppc_view *v, const struct ppc_store *s, uint32_t id, en
 void ppc_view_update(struct ppc_view *v, const struct ppc_store *s)
 {
     uint32_t seq;
+    int need_pins;
 
     if (!v->idx || !s || !s->sum) {
         return;
     }
+    need_pins = (ppc_expr_needs(&v->f.expr) & PPC_EXPR_NEEDS_PINNED) != 0;
     /* What the store dropped leaves the front. */
     while (v->count > 0 && ring_at(v, 0) < s->first_seq) {
         v->head = (v->head + 1u) & (v->cap - 1u);
@@ -230,7 +238,8 @@ void ppc_view_update(struct ppc_view *v, const struct ppc_store *s)
         const struct ppc_record *r = ppc_store_get(s, seq);
 
         v->scanned = seq;
-        if (r && ppc_filter_match(&v->f, r) && v->count < v->cap) {
+        if (r && ppc_filter_match_ex(&v->f, r, need_pins && ppc_store_pinned(s, seq) != NULL, &v->ctx) &&
+            v->count < v->cap) {
             v->idx[(v->head + v->count) & (v->cap - 1u)] = seq;
             v->count++;
             v->dirty = 1;
@@ -297,7 +306,7 @@ static void build_pins(struct ppc_view *v, const struct ppc_store *s)
     for (i = 0; i < PPC_PINS; i++) {
         const struct ppc_pin *p = &s->pins[i];
 
-        if (p->seq && ppc_filter_match(&v->f, &p->rec)) {
+        if (p->seq && ppc_filter_match_ex(&v->f, &p->rec, 1, &v->ctx)) {
             v->pins[v->npins++] = p->seq;
         }
     }

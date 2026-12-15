@@ -14,7 +14,12 @@
  * ignored. FLOW (protocol 12): every flow line and command round-trips field
  * for field, at its widest within PPC_LINE_MAX; a line or command with one
  * field more or less, an address of another family, a count its figures do
- * not match or a number out of range is refused, at both ends.
+ * not match or a number out of range is refused, at both ends. EVIDENCE OUT
+ * (protocol 13): vexpr, xcount and export carry their expression as the
+ * rest of the line (spaces kept, a tab or control byte refused, more words
+ * than a line has fields); vexpr.ok, vexpr.bad, xcount and export.* round-
+ * trip and are refused when damaged; export names and the scope, format and
+ * table words.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -553,8 +558,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 12 (FLOW adds flow, flows.*, flow.*, talk.*, svc.* and the view's flow; PORT brought 11)",
-          PPC_PROTO_VERSION == 12);
+    check("protocol 13 (EVIDENCE OUT adds vexpr, xcount, export and save's format; FLOW brought 12)",
+          PPC_PROTO_VERSION == 13);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
@@ -2192,6 +2197,317 @@ static void test_flow(void)
     }
 }
 
+/* ---- EVIDENCE OUT (protocol 13) -------------------------------------------------------- */
+
+/* A command line that is refused (BAD) and leaves nothing behind. */
+static int cmd_bad(const char *line)
+{
+    struct ppc_cmd c;
+    struct ppc_cmd zero;
+
+    memset(&zero, 0, sizeof(zero));
+    zero.kind = PPC_CMD_BAD;
+    if (ppc_cmd_parse(line, &c) != PPC_CMD_BAD || memcmp(&c, &zero, sizeof(c)) != 0) {
+        printf("     accepted or half-filled: %s\n", line);
+        return 0;
+    }
+    return 1;
+}
+
+static void xspec_widest(struct ppc_export_spec *xs)
+{
+    memset(xs, 0, sizeof(*xs));
+    xs->scope = PPC_XS_COUNT - 1;
+    xs->format = PPC_XF_COUNT - 1;
+    xs->table = PPC_XT_COUNT - 1;
+    xs->id = 4294967295u;
+    xs->from_ms = 18446744073709551615ull;
+    xs->to_ms = 18446744073709551615ull;
+    fill(xs->arg, sizeof(xs->arg), 'a');
+    fill(xs->expr, sizeof(xs->expr), 'e');
+}
+
+static void test_evidence_out(void)
+{
+    char line[PPC_LINE_MAX];
+    char good[PPC_LINE_MAX];
+    char big[PPC_LINE_MAX + 64];
+    char expr[PPC_EXPR_LINE + 8];
+    struct ppc_cmd c;
+    struct ppc_evt e;
+    struct ppc_export_spec xs;
+    size_t w_cmd;
+    int ok;
+    int i;
+
+    /* ---- vexpr ---- */
+    ok = ppc_cmd_format_vexpr(line, sizeof(line), 7, 2, "tcp and port 443") > 0 &&
+         strcmp(line, "vexpr\t7\tlen\ttcp and port 443") == 0 && ppc_cmd_parse(line, &c) == PPC_CMD_VEXPR &&
+         c.view_id == 7 && c.sort == 2 && strcmp(c.expr, "tcp and port 443") == 0;
+    check("vexpr: the view, its sort and the expression with its spaces, parsed back", ok);
+    ok = ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, "") > 0 && strcmp(line, "vexpr\t1\ttime\t-") == 0 &&
+         ppc_cmd_parse(line, &c) == PPC_CMD_VEXPR && c.expr[0] == '\0' &&
+         ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, "   ") > 0 && strcmp(line, "vexpr\t1\ttime\t-") == 0 &&
+         ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, NULL) > 0 && strcmp(line, "vexpr\t1\ttime\t-") == 0;
+    check("vexpr: no expression travels as \"-\" and clears", ok);
+    ok = ppc_cmd_format_vexpr(line, sizeof(line), 1, 1, "  udp  ") > 0 && strcmp(line, "vexpr\t1\tnewest\tudp") == 0 &&
+         ppc_cmd_parse("  vexpr 9 time   host 192.0.2.1   and  tcp   \r\n", &c) == PPC_CMD_VEXPR && c.view_id == 9 &&
+         strcmp(c.expr, "host 192.0.2.1   and  tcp") == 0 &&
+         ppc_cmd_parse("vexpr\t9\ttime\t\tdns", &c) == PPC_CMD_VEXPR && strcmp(c.expr, "dns") == 0;
+    check("vexpr: spaces at the ends dropped, inside kept; typed by hand with spaces or tabs between the words", ok);
+    {
+        size_t o = (size_t)snprintf(big, sizeof(big), "vexpr 1 time ");
+
+        for (i = 0; i < 40; i++) {
+            o += (size_t)snprintf(big + o, sizeof(big) - o, "%sip", i ? " or " : "");
+        }
+        check("vexpr: an expression of more words than a line has fields (PPC_FIELDS_MAX)",
+              ppc_cmd_parse(big, &c) == PPC_CMD_VEXPR && strlen(c.expr) == o - 13 && strncmp(c.expr, "ip or ip", 8) == 0);
+    }
+    fill(expr, PPC_EXPR_LINE, 'x');
+    ok = ppc_cmd_format_vexpr(line, sizeof(line), 4294967295u, 2, expr) > 0 && ppc_cmd_parse(line, &c) == PPC_CMD_VEXPR &&
+         strcmp(c.expr, expr) == 0 && c.view_id == 4294967295u;
+    fill(expr, PPC_EXPR_LINE + 1, 'x');
+    snprintf(big, sizeof(big), "vexpr 1 time %s", expr);
+    check("vexpr: an expression of PPC_EXPR_LINE - 1 bytes travels, one more is refused at both ends",
+          ok && ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, expr) < 0 && cmd_bad(big));
+    check("vexpr: a tab, a control byte or a byte past ASCII inside the expression is refused at both ends",
+          ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, "tcp\tudp") < 0 &&
+              ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, "tcp\x01") < 0 &&
+              ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, "tcp \xc3\xa6") < 0 &&
+              ppc_cmd_format_vexpr(line, sizeof(line), 1, 0, "-") < 0 && cmd_bad("vexpr 1 time tcp\tudp") &&
+              cmd_bad("vexpr 1 time tcp \x01") && cmd_bad("vexpr 1 time tcp \x7f") && cmd_bad("vexpr 1 time \xc3\xa6") &&
+              cmd_bad("vexpr 1 time tcp\t"));
+    check("vexpr: a bad view, a bad sort, no expression field, an over-long line are refused",
+          ppc_cmd_format_vexpr(line, sizeof(line), 1, 3, "tcp") < 0 && cmd_bad("vexpr x time tcp") &&
+              cmd_bad("vexpr -1 time tcp") && cmd_bad("vexpr 1 size tcp") && cmd_bad("vexpr 1 time") &&
+              cmd_bad("vexpr 1 time    ") && cmd_bad("vexpr 1") && cmd_bad("vexpr") &&
+              (memset(big, 'a', sizeof(big) - 1), big[sizeof(big) - 1] = '\0', memcpy(big, "vexpr 1 time ", 13),
+               cmd_bad(big)));
+    check("vexpr is a word of its own: vexprs, a vexpr. prefix are not it",
+          ppc_cmd_parse("vexprs 1 time tcp", &c) == PPC_CMD_NONE && ppc_cmd_parse("vexpr.ok 1 tcp", &c) == PPC_CMD_NONE &&
+              ppc_cmd_parse("exports 1", &c) == PPC_CMD_NONE);
+
+    /* ---- xcount and export ---- */
+    xspec_widest(&xs);
+    w_cmd = (size_t)ppc_cmd_format_export(line, sizeof(line), 4294967295u, &xs);
+    ok = w_cmd > 0 && w_cmd < PPC_LINE_MAX && ppc_cmd_parse(line, &c) == PPC_CMD_EXPORT && c.req == 4294967295u &&
+         memcmp(&c.xs, &xs, sizeof(xs)) == 0 && c.expr[0] == '\0';
+    check("export: the widest spec fits a line and parses back field for field", ok);
+    ok = ppc_cmd_format_xcount(line, sizeof(line), 4294967295u, &xs) > 0 && ppc_cmd_parse(line, &c) == PPC_CMD_XCOUNT &&
+         memcmp(&c.xs, &xs, sizeof(xs)) == 0;
+    check("xcount: the same, its own word", ok);
+    memset(&xs, 0, sizeof(xs));
+    xs.scope = PPC_XS_SHOWN;
+    xs.format = PPC_XF_PCAPNG;
+    snprintf(xs.expr, sizeof(xs.expr), "tcp and port 443");
+    ok = ppc_cmd_format_export(good, sizeof(good), 12, &xs) > 0 &&
+         strcmp(good, "export\t12\t1\t0\t0\t0\t0\t0\t-\ttcp and port 443") == 0 &&
+         ppc_cmd_parse(good, &c) == PPC_CMD_EXPORT && memcmp(&c.xs, &xs, sizeof(xs)) == 0;
+    memset(&xs, 0, sizeof(xs));
+    xs.scope = PPC_XS_DEVICE;
+    xs.format = PPC_XF_CSV;
+    xs.table = PPC_XT_DEVICES;
+    snprintf(xs.arg, sizeof(xs.arg), "02:00:5e:10:00:01");
+    ok = ok && ppc_cmd_format_xcount(line, sizeof(line), 3, &xs) > 0 &&
+         strcmp(line, "xcount\t3\t3\t2\t2\t0\t0\t0\t02:00:5e:10:00:01\t-") == 0 && ppc_cmd_parse(line, &c) == PPC_CMD_XCOUNT &&
+         memcmp(&c.xs, &xs, sizeof(xs)) == 0;
+    snprintf(xs.arg, sizeof(xs.arg), "net:dhcp_rogue:4294967295");
+    xs.scope = PPC_XS_FINDING;
+    ok = ok && ppc_cmd_format_xcount(line, sizeof(line), 3, &xs) > 0 && ppc_cmd_parse(line, &c) == PPC_CMD_XCOUNT &&
+         strcmp(c.xs.arg, "net:dhcp_rogue:4294967295") == 0 &&
+         ppc_cmd_parse("export 1 5 1 0 0 1000 2000 - -", &c) == PPC_CMD_EXPORT && c.xs.scope == PPC_XS_TIME &&
+         c.xs.format == PPC_XF_PCAP && c.xs.from_ms == 1000 && c.xs.to_ms == 2000 && c.xs.arg[0] == '\0' &&
+         c.xs.expr[0] == '\0';
+    check("xcount and export: a shown filter, a device, a finding's spec, an interval; \"-\" for none", ok);
+    memset(&xs, 0, sizeof(xs));
+    ok = 1;
+    xs.scope = PPC_XS_COUNT;
+    ok = ok && ppc_cmd_format_export(line, sizeof(line), 1, &xs) < 0;
+    xs.scope = 0;
+    xs.format = PPC_XF_COUNT;
+    ok = ok && ppc_cmd_format_export(line, sizeof(line), 1, &xs) < 0;
+    xs.format = 0;
+    xs.table = PPC_XT_COUNT;
+    ok = ok && ppc_cmd_format_export(line, sizeof(line), 1, &xs) < 0;
+    xs.table = 0;
+    snprintf(xs.arg, sizeof(xs.arg), "a/b");
+    ok = ok && ppc_cmd_format_export(line, sizeof(line), 1, &xs) < 0;
+    snprintf(xs.arg, sizeof(xs.arg), "-");
+    ok = ok && ppc_cmd_format_export(line, sizeof(line), 1, &xs) < 0;
+    xs.arg[0] = '\0';
+    snprintf(xs.expr, sizeof(xs.expr), "tcp\tudp");
+    ok = ok && ppc_cmd_format_export(line, sizeof(line), 1, &xs) < 0 && ppc_cmd_format_export(line, sizeof(line), 1, NULL) < 0;
+    check("export: a scope, format or table past the last, an argument with a slash or a dash alone, a tab in the "
+          "expression is not sent",
+          ok);
+    check("xcount and export: damaged commands are refused and leave nothing behind",
+          cmd_bad("export 1 7 0 0 0 0 0 - -") && cmd_bad("export 1 0 4 0 0 0 0 - -") && cmd_bad("export 1 0 0 5 0 0 0 - -") &&
+              cmd_bad("export 1 0 0 0 -1 0 0 - -") && cmd_bad("export 1 0 0 0 0 x 0 - -") &&
+              cmd_bad("export 1 0 0 0 0 0 1844674407370955161600 - -") && cmd_bad("export x 0 0 0 0 0 0 - -") &&
+              cmd_bad("export 1 0 0 0 0 0 0 ../etc -") && cmd_bad("export 1 0 0 0 0 0 0 a\"b -") &&
+              cmd_bad("export 1 0 0 0 0 0 0 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -") &&
+              cmd_bad("export 1 0 0 0 0 0 0 -") && cmd_bad("export 1 0 0 0 0 0 0") &&
+              cmd_bad("xcount 1 0 0 0 0 0 0 - tcp\tudp") && cmd_bad("xcount 1 0 0 0 0 0 - -") && cmd_bad("export"));
+
+    /* ---- the events ---- */
+    {
+        struct ppc_evt_vexpr v;
+
+        memset(&v, 0, sizeof(v));
+        v.view_id = 4294967295u;
+        v.ok = 1;
+        fill(v.text, sizeof(v.text), 't');
+        v.text[5] = ' ';
+        ok = ppc_evt_format_vexpr(line, sizeof(line), &v) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_VEXPR &&
+             memcmp(&e.u.vexpr, &v, sizeof(v)) == 0 && exact(line, PPC_EVT_VEXPR);
+        check("vexpr.ok: the canonical text at its longest, its spaces kept, parsed back field for field", ok);
+        memset(&v, 0, sizeof(v));
+        v.view_id = 3;
+        v.ok = 1;
+        ok = ppc_evt_format_vexpr(line, sizeof(line), &v) > 0 && strcmp(line, "vexpr.ok\t3\t-\n") == 0 &&
+             ppc_evt_parse(line, &e) == PPC_EVT_VEXPR && e.u.vexpr.ok && e.u.vexpr.text[0] == '\0';
+        check("vexpr.ok: no expression is \"-\"", ok);
+        memset(&v, 0, sizeof(v));
+        v.view_id = 3;
+        v.pos = PPC_EXPR_LINE - 1;
+        snprintf(v.text, sizeof(v.text), "EXPECTED HOST, MAC OR PORT");
+        ok = ppc_evt_format_vexpr(good, sizeof(good), &v) > 0 &&
+             strcmp(good, "vexpr.bad\t3\t255\tEXPECTED HOST, MAC OR PORT\n") == 0 && ppc_evt_parse(good, &e) == PPC_EVT_VEXPR &&
+             memcmp(&e.u.vexpr, &v, sizeof(v)) == 0 && exact(good, PPC_EVT_VEXPR);
+        check("vexpr.bad: the view, the byte and the reason, parsed back", ok);
+        v.pos = PPC_EXPR_LINE;
+        ok = ppc_evt_format_vexpr(line, sizeof(line), &v) < 0;
+        v.pos = 0;
+        v.text[0] = '\0';
+        ok = ok && ppc_evt_format_vexpr(line, sizeof(line), &v) < 0;
+        snprintf(v.text, sizeof(v.text), "BAD\x01");
+        ok = ok && ppc_evt_format_vexpr(line, sizeof(line), &v) < 0;
+        v.ok = 1;
+        snprintf(v.text, sizeof(v.text), "-");
+        check("vexpr.*: a byte past the text, no reason, a control byte or a canonical \"-\" is not sent",
+              ok && ppc_evt_format_vexpr(line, sizeof(line), &v) < 0);
+        {
+            struct damage dm[] = { { 1, "x" }, { 2, "256" }, { 2, "-1" }, { 3, "" }, { 3, "BAD\x7f" }, { -1, NULL } };
+
+            check("vexpr.bad: damaged lines are refused", refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+        check("vexpr.ok: damaged lines are refused",
+              ppc_evt_parse("vexpr.ok\tx\ttcp\n", &e) == PPC_EVT_BAD && ppc_evt_parse("vexpr.ok\t1\t\n", &e) == PPC_EVT_BAD &&
+                  ppc_evt_parse("vexpr.ok\t1\ttcp\x01\n", &e) == PPC_EVT_BAD && ppc_evt_parse("vexpr.ok\t1\n", &e) == PPC_EVT_BAD &&
+                  ppc_evt_parse("vexpr.ok\t1\ttcp\t7\n", &e) == PPC_EVT_BAD);
+    }
+    {
+        struct ppc_evt_xcount x;
+
+        memset(&x, 0, sizeof(x));
+        x.req = 4294967295u;
+        x.packets = 4294967295u;
+        x.whole = 4294967290u;
+        x.summary_only = 5;
+        x.expired = 4294967295u;
+        x.bytes = 18446744073709551615ull;
+        ok = ppc_evt_format_xcount(line, sizeof(line), &x) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_XCOUNT &&
+             memcmp(&e.u.xcount, &x, sizeof(x)) == 0 && exact(line, PPC_EVT_XCOUNT);
+        snprintf(good, sizeof(good), "%s", line);
+        x.summary_only = 6;
+        check("xcount: what a scope holds, parsed back; whole and summary only must add up to its packets, at both ends",
+              ok && ppc_evt_format_xcount(line, sizeof(line), &x) < 0 &&
+                  ppc_evt_parse("xcount\t1\t10\t6\t5\t0\t100\n", &e) == PPC_EVT_BAD &&
+                  ppc_evt_parse("xcount\t1\t10\t6\t4\t0\t100\n", &e) == PPC_EVT_XCOUNT);
+        {
+            struct damage dm[] = { { 1, "x" }, { 2, "-1" }, { 6, "1x" }, { 3, "4294967296" }, { -1, NULL } };
+
+            check("xcount: damaged lines are refused", refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+    }
+    {
+        struct ppc_evt_export x;
+
+        memset(&x, 0, sizeof(x));
+        x.req = 4294967295u;
+        x.phase = PPC_XP_RUN;
+        x.done = 4294967295u;
+        x.total = 4294967295u;
+        ok = ppc_evt_format_export(line, sizeof(line), &x) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_EXPORT &&
+             memcmp(&e.u.export_, &x, sizeof(x)) == 0 && exact(line, PPC_EVT_EXPORT);
+        x.done = 5;
+        x.total = 4;
+        check("export.run: written and to write, parsed back; more done than the total is refused at both ends",
+              ok && ppc_evt_format_export(line, sizeof(line), &x) < 0 &&
+                  ppc_evt_parse("export.run\t1\t5\t4\n", &e) == PPC_EVT_BAD);
+        memset(&x, 0, sizeof(x));
+        x.req = 9;
+        x.phase = PPC_XP_DONE;
+        x.done = 1200;
+        x.total = 1200;
+        x.bytes = 18446744073709551615ull;
+        x.omitted = 4294967295u;
+        snprintf(x.name, sizeof(x.name), "export-20261215-153000-flow.pcapng");
+        ok = ppc_evt_format_export(good, sizeof(good), &x) > 0 &&
+             strcmp(good, "export.done\t9\t1200\t1200\t18446744073709551615\t4294967295\texport-20261215-153000-flow.pcapng\n") ==
+                 0 &&
+             ppc_evt_parse(good, &e) == PPC_EVT_EXPORT && memcmp(&e.u.export_, &x, sizeof(x)) == 0 &&
+             exact(good, PPC_EVT_EXPORT);
+        snprintf(x.name, sizeof(x.name), "capture-20261215-153000.pcap");
+        check("export.done: its file's name, size and what it left out, parsed back; a name the helper does not make is "
+              "not sent",
+              ok && ppc_evt_format_export(line, sizeof(line), &x) < 0);
+        {
+            struct damage dm[] = { { 2, "1201" }, { 4, "x" }, { 6, "export-20261215-153000-flow.txt" },
+                                   { 6, "../export-1-all.csv" }, { 6, "-" }, { -1, NULL } };
+
+            check("export.done: damaged lines are refused", refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+        ok = 1;
+        for (i = 0; i < 6; i++) {
+            static const char *const codes[] = { "nospace", "io", "empty", "toolarge", "state", "badscope" };
+
+            memset(&x, 0, sizeof(x));
+            x.req = 4;
+            x.phase = PPC_XP_FAIL;
+            snprintf(x.name, sizeof(x.name), "%s", codes[i]);
+            ok = ok && ppc_evt_format_export(line, sizeof(line), &x) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_EXPORT &&
+                 memcmp(&e.u.export_, &x, sizeof(x)) == 0 && exact(line, PPC_EVT_EXPORT);
+        }
+        snprintf(x.name, sizeof(x.name), "busy");
+        ok = ok && ppc_evt_format_export(line, sizeof(line), &x) < 0 &&
+             ppc_evt_parse("export.fail\t4\tbusy\n", &e) == PPC_EVT_BAD;
+        x.phase = 3;
+        check("export.fail: each of its six codes, parsed back; another code or phase is refused",
+              ok && ppc_evt_format_export(line, sizeof(line), &x) < 0);
+        check("an unknown EVIDENCE OUT word is ignored, as any unknown word",
+              ppc_evt_parse("export.later\t1\n", &e) == PPC_EVT_NONE && ppc_evt_parse("vexpr.later\t1\n", &e) == PPC_EVT_NONE);
+    }
+
+    /* ---- names and words ---- */
+    check("export names: each scope and extension the helper makes",
+          ppc_export_name_ok("export-20261215-153000-all.pcapng") && ppc_export_name_ok("export-20261215-153000-shown.pcap") &&
+              ppc_export_name_ok("export-20261215-153000-flow.csv") && ppc_export_name_ok("export-20261215-153000-device.html") &&
+              ppc_export_name_ok("export-20261215-153000-finding.pcapng") && ppc_export_name_ok("export-1-time.pcap") &&
+              ppc_export_name_ok("export-20261215-153000-2-pinned.csv"));
+    check("export names: nothing else",
+          !ppc_export_name_ok(NULL) && !ppc_export_name_ok("") && !ppc_export_name_ok("export-") &&
+              !ppc_export_name_ok("export-20261215-153000-flow") && !ppc_export_name_ok("export-20261215-153000-flow.txt") &&
+              !ppc_export_name_ok("export-20261215-153000-flow.pcapng.json") &&
+              !ppc_export_name_ok("export-20261215-153000-FLOW.csv") && !ppc_export_name_ok("export-20261215-153000-.csv") &&
+              !ppc_export_name_ok("export--flow.csv") && !ppc_export_name_ok("export-flow.csv") &&
+              !ppc_export_name_ok("export-2026a-flow.csv") && !ppc_export_name_ok("export--1-flow.csv") &&
+              !ppc_export_name_ok("export-1--flow.csv") && !ppc_export_name_ok("export-1-flows.csv") &&
+              !ppc_export_name_ok("../export-1-all.csv") && !ppc_export_name_ok("export-1-all.csv/") &&
+              !ppc_export_name_ok("export-1/2-all.csv") && !ppc_export_name_ok("capture-20261215-153000.pcap") &&
+              !ppc_export_name_ok("export-12345678901234567890123456789012345678901234567890-all.pcapng"));
+    check("the words of scopes, formats and tables; \"?\" past the last",
+          strcmp(ppc_export_scope_word(PPC_XS_ALL), "ALL") == 0 && strcmp(ppc_export_scope_word(PPC_XS_PINNED), "PINNED") == 0 &&
+              strcmp(ppc_export_scope_word(PPC_XS_COUNT), "?") == 0 &&
+              strcmp(ppc_export_format_word(PPC_XF_PCAPNG), "PCAPNG") == 0 &&
+              strcmp(ppc_export_format_word(PPC_XF_REPORT), "REPORT") == 0 &&
+              strcmp(ppc_export_format_word(PPC_XF_COUNT), "?") == 0 &&
+              strcmp(ppc_export_table_word(PPC_XT_FLOWS), "FLOWS") == 0 &&
+              strcmp(ppc_export_table_word(PPC_XT_PORT), "PORT") == 0 && strcmp(ppc_export_table_word(99), "?") == 0);
+    printf("     widest export command: %zu bytes\n", w_cmd);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2203,6 +2519,7 @@ int main(void)
     test_intel();
     test_port();
     test_flow();
+    test_evidence_out();
     printf("ppc_proto_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
