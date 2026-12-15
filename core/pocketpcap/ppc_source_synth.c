@@ -4,7 +4,8 @@
  * never touches a network: frames are built in memory.
  *
  * Every address is a documentation address (192.0.2.0/24, 198.51.100.0/24,
- * 2001:db8::/32, and the MACs 00:00:5e:00:53:xx of RFC 7042), a locally
+ * 203.0.113.0/24, 2001:db8::/32, and the MACs 00:00:5e:00:53:xx of RFC
+ * 7042), a locally
  * administered MAC (02:...), an IPv6 link-local address (fe80::/64), or a
  * protocol's own group address, and every name is under example.net, so
  * nothing it produces can be mistaken for real traffic.
@@ -41,6 +42,7 @@ struct synth_src {
     uint64_t start_wall;
     uint64_t made;
     int air;               /* synthair: radiotap 802.11 frames (protocol 8) */
+    int mirror;            /* FLOW's MIRROR fixture (flow_frame()): Ethernet only */
     uint8_t buf[1600];
 };
 
@@ -1011,7 +1013,338 @@ static uint32_t port_frame(uint64_t n, uint8_t *b)
     }
 }
 
+/* ---- FLOW: conversations (protocol 12) ------------------------------------------------ */
+
+/* What FLOW shows needs conversations with a shape: a bulk download, a
+ * steady stream begun before the capture, an interactive SSH session,
+ * short HTTP fetches that end with FIN, connections a server resets or that
+ * go quiet, NTP exchanges, a ping, IPv6 over TCP and QUIC, and other
+ * stations' broadcast and multicast. They take only frames no scene above
+ * takes (the random filler's), in lanes of fixed slots of each group of 32,
+ * so every scene above keeps its frames, its slots and its timing:
+ *   slots 11..14 (4 a group):   the bulk download;
+ *   slots 26..27 (2 a group):   the stream;
+ *   slots 22..23 (2 a group):   eight sub-lanes, one a group in turn (k % 8):
+ *                               SSH, HTTP, NTP, ping, IPv6 HTTPS, QUIC, the
+ *                               resets and silences, and the group traffic.
+ * A lane's frame j counts every slot of it, taken or not, so a frame a scene
+ * or a finding wins is a frame FLOW never sees (a hole in its sequence
+ * numbers), as on a real wire.
+ *
+ * The servers are documentation addresses reached through the router
+ * (mac_peer): 198.51.100.10 and .11 are www and api.example.net, which the
+ * DNS transactions name. This device is 192.0.2.10 and 2001:db8:1::10.
+ *
+ * MIRROR (synth:<pps>:<seed>:mirror, a fixture for the tests: nothing in
+ * the app offers it, and nothing is captured live): what a mirror port
+ * would deliver. The conversations belong to other stations (192.0.2.31 to
+ * .36, 02:00:5e:60:00:xx) but two, SSH and NTP, which stay this device's
+ * (now 192.0.2.250 with mac_self); every frame of the scenes above that
+ * carries this device's MAC carries the mirrored host's instead
+ * (02:00:5e:60:00:10, 192.0.2.10). So nearly every unicast flow is between
+ * others, and this device still owns a few. */
+
+static const uint8_t mac_mirrored[6] = { 0x02, 0x00, 0x5e, 0x60, 0x00, 0x10 };
+
+enum { END_FIN = 0, END_RST, END_IDLE };
+
+struct conv {
+    uint8_t l4;          /* 6 TCP, 17 UDP, 1 an ICMP echo (ICMPv6 on IPv6) */
+    uint8_t v6;          /* 2001:db8:1::<client> to 2001:db8:4::<srv[3]> */
+    uint8_t mhost;       /* MIRROR: the client 192.0.2.<mhost>; 0: this device */
+    uint8_t mid;         /* the first episode began before the capture */
+    uint8_t srv[4];
+    uint16_t cport;      /* the client's port of the first episode; the next, +1 */
+    uint16_t sport;
+    uint8_t up_n;        /* a cycle of data frames: up_n client to server, then */
+    uint8_t down_n;      /* down_n back */
+    uint16_t first_up;   /* bytes of the first frame up (a request) */
+    uint16_t up;         /* bytes of the others up (0: an ACK) */
+    uint16_t down;
+    uint32_t len;        /* frames of an episode; 0: one that never ends */
+    uint32_t period;     /* frames from an episode's start to the next one's */
+    uint8_t end[4];      /* how an episode ends, by episode in turn */
+};
+
+static const struct conv conv_bulk = { 6, 0, 31, 0, { 198, 51, 100, 80 }, 50000, 443, 1, 3, 320, 0, 1460,
+                                       1600, 1792, { END_FIN, END_FIN, END_RST, END_FIN } };
+static const struct conv conv_stream = { 6, 0, 32, 1, { 198, 51, 100, 10 }, 49800, 443, 1, 1, 0, 0, 1200,
+                                         0, 0, { END_IDLE, END_IDLE, END_IDLE, END_IDLE } };
+static const struct conv conv_lane[7] = {
+    { 6, 0, 0, 0, { 203, 0, 113, 5 }, 51022, 22, 1, 1, 48, 48, 48, 600, 640, { END_FIN, END_FIN, END_FIN, END_FIN } },
+    { 6, 0, 33, 0, { 198, 51, 100, 20 }, 52080, 80, 1, 5, 410, 0, 1460, 24, 64, { END_FIN, END_FIN, END_FIN, END_FIN } },
+    { 17, 0, 0, 0, { 203, 0, 113, 123 }, 40123, 123, 1, 1, 48, 48, 48, 2, 32, { END_IDLE, END_IDLE, END_IDLE, END_IDLE } },
+    { 1, 0, 34, 0, { 203, 0, 113, 1 }, 0x7e00, 0, 1, 1, 56, 56, 56, 0, 0, { END_IDLE, END_IDLE, END_IDLE, END_IDLE } },
+    { 6, 1, 35, 0, { 0, 0, 0, 0x20 }, 53443, 443, 1, 3, 517, 0, 1200, 200, 256, { END_FIN, END_FIN, END_FIN, END_RST } },
+    { 17, 1, 35, 0, { 0, 0, 0, 0x20 }, 54443, 443, 1, 1, 1200, 120, 1200, 0, 0, { END_IDLE, END_IDLE, END_IDLE, END_IDLE } },
+    { 6, 0, 36, 0, { 198, 51, 100, 11 }, 55443, 8443, 1, 2, 300, 0, 900, 12, 48, { END_RST, END_IDLE, END_RST, END_IDLE } },
+};
+
+/* The two ends of a conversation's frames. */
+struct ends {
+    uint8_t v6;
+    uint8_t cmac[6];
+    uint8_t smac[6];
+    uint8_t cip[16];
+    uint8_t sip[16];
+};
+
+static void conv_ends(const struct conv *c, int mirror, struct ends *e)
+{
+    uint8_t host = mirror ? c->mhost : 0;
+
+    memset(e, 0, sizeof(*e));
+    e->v6 = c->v6;
+    if (host) {
+        mac_id(e->cmac, 0x60, host);
+    } else {
+        memcpy(e->cmac, mac_self, 6);
+    }
+    memcpy(e->smac, mac_peer, 6); /* the servers are past the router */
+    if (c->v6) {
+        ip6_db8(e->cip, host ? host : 0x10);
+        ip6_db8(e->sip, c->srv[3]);
+        e->sip[5] = 0x04; /* 2001:db8:4:: */
+    } else {
+        ip_last(e->cip, host ? host : mirror ? 250 : 10);
+        memcpy(e->sip, c->srv, 4);
+    }
+}
+
+/* Ethernet and IP around an upper layer of len bytes already at
+ * b + 14 + the IP header's size; up: client to server. IPv6 gets its upper
+ * layer's checksum at csum_at; IPv4 leaves it 0, as every frame here does. */
+static uint32_t conv_wrap(uint8_t *b, const struct ends *e, int up, uint8_t proto, uint32_t len, uint32_t csum_at)
+{
+    uint32_t l = eth(b, up ? e->smac : e->cmac, up ? e->cmac : e->smac, e->v6 ? 0x86dd : 0x0800);
+
+    if (e->v6) {
+        return l + ip6_wrap(b + l, up ? e->cip : e->sip, up ? e->sip : e->cip, proto, 64, len, csum_at);
+    }
+    memset(b + l, 0, 20);
+    b[l] = 0x45;
+    put16(b + l + 2, 20 + len);
+    b[l + 8] = 64;
+    b[l + 9] = proto;
+    memcpy(b + l + 12, up ? e->cip : e->sip, 4);
+    memcpy(b + l + 16, up ? e->sip : e->cip, 4);
+    return l + 20 + len;
+}
+
+static uint32_t conv_tcp(uint8_t *b, const struct ends *e, int up, uint16_t cport, uint16_t sport, uint32_t seq,
+                         uint32_t ack, uint8_t flags, uint32_t pay)
+{
+    uint8_t *p = b + 14 + (e->v6 ? 40u : 20u);
+
+    put16(p, up ? cport : sport);
+    put16(p + 2, up ? sport : cport);
+    put32(p + 4, seq);
+    put32(p + 8, ack);
+    p[12] = 0x50;
+    p[13] = flags;
+    put16(p + 14, 65535);
+    put32(p + 16, 0);
+    memset(p + 20, up ? 'c' : 's', pay);
+    return conv_wrap(b, e, up, 6, 20 + pay, 16);
+}
+
+/* Data frames before d of a cycle of up_n then down_n, and their bytes. */
+static void conv_count(const struct conv *c, uint64_t d, uint64_t *up_bytes, uint64_t *down_bytes)
+{
+    uint64_t cyc = (uint64_t)c->up_n + c->down_n;
+    uint64_t q = d / cyc;
+    uint64_t r = d % cyc;
+    uint64_t ups = q * c->up_n + (r < c->up_n ? r : c->up_n);
+    uint64_t downs = q * c->down_n + (r > c->up_n ? r - c->up_n : 0);
+
+    *up_bytes = ups ? c->first_up + (ups - 1) * c->up : 0;
+    *down_bytes = downs * c->down;
+}
+
+/* Frame j of a conversation's lane: 0 between its episodes. */
+static uint32_t conv_frame(uint8_t *b, const struct conv *c, uint32_t salt, int mirror, uint64_t j)
+{
+    uint64_t e = c->period ? j / c->period : 0;
+    uint64_t i = c->period ? j % c->period : j;
+    uint16_t cport = (uint16_t)(c->cport + e % 4096u);
+    uint32_t isn_c = mix(e * 977u + salt, 0x5eedu);
+    uint32_t isn_s = mix(e * 31u + salt, 0xc0deu);
+    struct ends en;
+
+    if (c->len && i >= c->len) {
+        return 0;
+    }
+    conv_ends(c, mirror, &en);
+    if (c->l4 == 6) {
+        int mid = c->mid && e == 0;
+        uint8_t end = c->end[e % 4u];
+        uint64_t hs = mid ? 0 : 3;
+        uint64_t tail = end == END_FIN ? 3 : end == END_RST ? 1 : 0;
+        uint64_t data_n = c->len ? c->len - hs - tail : UINT64_MAX;
+        uint64_t ub;
+        uint64_t db;
+        uint32_t sc;
+        uint32_t ss;
+
+        if (i < hs) {
+            if (i == 0) {
+                return conv_tcp(b, &en, 1, cport, c->sport, isn_c, 0, PPC_TCP_SYN, 0);
+            }
+            if (i == 1) {
+                return conv_tcp(b, &en, 0, cport, c->sport, isn_s, isn_c + 1u, PPC_TCP_SYN | PPC_TCP_ACK, 0);
+            }
+            return conv_tcp(b, &en, 1, cport, c->sport, isn_c + 1u, isn_s + 1u, PPC_TCP_ACK, 0);
+        }
+        i -= hs;
+        conv_count(c, i < data_n ? i : data_n, &ub, &db);
+        sc = isn_c + 1u + (uint32_t)ub;
+        ss = isn_s + 1u + (uint32_t)db;
+        if (i < data_n) {
+            uint64_t r = i % ((uint64_t)c->up_n + c->down_n);
+            uint32_t pay = r < c->up_n ? (ub == 0 ? c->first_up : c->up) : c->down;
+
+            if (r < c->up_n) {
+                return conv_tcp(b, &en, 1, cport, c->sport, sc, ss, pay ? PPC_TCP_PSH | PPC_TCP_ACK : PPC_TCP_ACK, pay);
+            }
+            return conv_tcp(b, &en, 0, cport, c->sport, ss, sc, PPC_TCP_PSH | PPC_TCP_ACK, pay);
+        }
+        i -= data_n;
+        if (end == END_RST) {
+            return conv_tcp(b, &en, 0, cport, c->sport, ss, sc, PPC_TCP_RST | PPC_TCP_ACK, 0);
+        }
+        if (i == 0) {
+            return conv_tcp(b, &en, 1, cport, c->sport, sc, ss, PPC_TCP_FIN | PPC_TCP_ACK, 0);
+        }
+        if (i == 1) {
+            return conv_tcp(b, &en, 0, cport, c->sport, ss, sc + 1u, PPC_TCP_FIN | PPC_TCP_ACK, 0);
+        }
+        return conv_tcp(b, &en, 1, cport, c->sport, sc + 1u, ss + 1u, PPC_TCP_ACK, 0);
+    }
+    {
+        uint64_t r = i % ((uint64_t)c->up_n + c->down_n);
+        int up = r < c->up_n;
+        uint32_t pay = up ? (i == 0 ? c->first_up : c->up) : c->down;
+        uint8_t *p = b + 14 + (en.v6 ? 40u : 20u);
+
+        if (c->l4 == 17) {
+            udp(p, up ? cport : c->sport, up ? c->sport : cport, pay);
+            memset(p + 8, up ? 'q' : 'r', pay);
+            return conv_wrap(b, &en, up, 17, 8 + pay, 6);
+        }
+        /* an echo request up and its reply down: one id, a sequence */
+        memset(p, 0, 8);
+        p[0] = en.v6 ? (up ? 128 : 129) : (up ? 8 : 0);
+        put16(p + 4, c->cport);
+        put16(p + 6, (uint16_t)(i / 2u));
+        memset(p + 8, 'p', pay);
+        return conv_wrap(b, &en, up, en.v6 ? 58 : 1, 8 + pay, 2);
+    }
+}
+
+/* Sub-lane 7: other stations' broadcast and multicast, as a switch port
+ * delivers them without a mirror: SSDP from 192.0.2.21 to 239.255.255.250,
+ * a NetBIOS datagram broadcast from 192.0.2.22, and SSDP over IPv6 from
+ * 2001:db8:1::23 to ff02::c. */
+static uint32_t group_frame(uint8_t *b, uint64_t j)
+{
+    static const char notify[] = "NOTIFY * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nNT: upnp:rootdevice\r\n"
+                                 "NTS: ssdp:alive\r\nLOCATION: http://192.0.2.21/desc.xml\r\n\r\n";
+    static const uint8_t mc_ssdp[6] = { 0x01, 0x00, 0x5e, 0x7f, 0xff, 0xfa };
+    static const uint8_t mc_ssdp6[6] = { 0x33, 0x33, 0x00, 0x00, 0x00, 0x0c };
+    uint32_t pay = sizeof(notify) - 1;
+    uint8_t mac[6];
+    uint8_t src[16];
+    uint8_t dst[16];
+    uint32_t l;
+
+    if (j % 2u == 0) {
+        mac_id(mac, 0x60, 21);
+        l = eth(b, mc_ssdp, mac, 0x0800);
+        memset(b + l, 0, 20);
+        b[l] = 0x45;
+        put16(b + l + 2, 20 + 8 + pay);
+        b[l + 8] = 4;
+        b[l + 9] = 17;
+        ip_last(b + l + 12, 21);
+        b[l + 16] = 239;
+        b[l + 17] = 255;
+        b[l + 18] = 255;
+        b[l + 19] = 250;
+        udp(b + l + 20, 1900, 1900, pay);
+        memcpy(b + l + 28, notify, pay);
+        return l + 28 + pay;
+    }
+    if (j % 4u == 1) {
+        mac_id(mac, 0x60, 22);
+        l = eth(b, mac_bcast, mac, 0x0800);
+        memset(b + l, 0, 20);
+        b[l] = 0x45;
+        put16(b + l + 2, 20 + 8 + 120);
+        b[l + 8] = 64;
+        b[l + 9] = 17;
+        ip_last(b + l + 12, 22);
+        ip_last(b + l + 16, 255);
+        udp(b + l + 20, 138, 138, 120);
+        memset(b + l + 28, 'n', 120);
+        return l + 28 + 120;
+    }
+    mac_id(mac, 0x60, 23);
+    l = eth(b, mc_ssdp6, mac, 0x86dd);
+    ip6_db8(src, 0x23);
+    ip6_mc(dst, 0x0c);
+    udp(b + l + 40, 1900, 1900, pay);
+    memcpy(b + l + 48, notify, pay);
+    return l + ip6_wrap(b + l, src, dst, 17, 1, 8 + pay, 6);
+}
+
+/* FLOW's frame n, when one of its lanes has one there: 0 otherwise (the
+ * filler's). Called only for frames no scene above takes. */
+static uint32_t flow_frame(uint64_t n, int mirror, uint8_t *b)
+{
+    uint64_t k = n / 32u;
+    unsigned slot = (unsigned)(n % 32u);
+
+    if (slot >= 11 && slot <= 14) {
+        return conv_frame(b, &conv_bulk, 1, mirror, 4u * k + (slot - 11u));
+    }
+    if (slot == 26 || slot == 27) {
+        return conv_frame(b, &conv_stream, 2, mirror, 2u * k + (slot - 26u));
+    }
+    if (slot == 22 || slot == 23) {
+        unsigned s = (unsigned)(k % 8u);
+        uint64_t j = 2u * (k / 8u) + (slot - 22u);
+
+        if (s == 7) {
+            return group_frame(b, j);
+        }
+        return conv_frame(b, &conv_lane[s], 3u + s, mirror, j);
+    }
+    return 0;
+}
+
+/* MIRROR: the frames of the scenes above that carry this device's MAC
+ * carry the mirrored host's: its address wherever it is in the frame (the
+ * Ethernet header, ARP, an ND option). */
+static void mirror_self(uint8_t *b, uint32_t len)
+{
+    uint32_t i;
+
+    for (i = 0; i + 6 <= len; i++) {
+        if (b[i] == mac_self[0] && memcmp(b + i, mac_self, 6) == 0) {
+            memcpy(b + i, mac_mirrored, 6);
+            i += 5;
+        }
+    }
+}
+
+static uint32_t synth_frame(uint64_t n, uint32_t seed, int mirror, uint8_t *b);
+
 uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
+{
+    return synth_frame(n, seed, 0, b);
+}
+
+static uint32_t synth_frame(uint64_t n, uint32_t seed, int mirror, uint8_t *b)
 {
     uint32_t r = mix(n, seed);
     unsigned kind = r % 16u;
@@ -1021,6 +1354,9 @@ uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
     uint32_t len = finding_frame(n, r, b);
 
     if (len) {
+        if (mirror) {
+            mirror_self(b, len);
+        }
         return len;
     }
     len = transaction_frame(n, b);
@@ -1029,11 +1365,20 @@ uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
             memset(b + len, 0, 60 - len);
             len = 60;
         }
+        if (mirror) {
+            mirror_self(b, len);
+        }
         return len;
     }
     len = network_frame(n, b);
     if (!len) {
         len = port_frame(n, b);
+    }
+    if (len && mirror) {
+        mirror_self(b, len);
+    }
+    if (!len) {
+        len = flow_frame(n, mirror, b);
     }
     if (len) {
         if (len < 60) {
@@ -1210,6 +1555,9 @@ uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
         memset(b + len, 0, 60 - len);
         len = 60;
     }
+    if (mirror) {
+        mirror_self(b, len);
+    }
     return len;
 }
 
@@ -1249,7 +1597,7 @@ static int synth_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *
 
             f.data = g->buf;
             f.cap_len = g->air ? ppc_synth_air_frame(g->burst_made, g->seed + 1u, g->buf)
-                               : ppc_synth_frame(g->burst_made, g->seed + 1u, g->buf);
+                               : synth_frame(g->burst_made, g->seed + 1u, g->mirror, g->buf);
             f.wire_len = f.cap_len;
             f.ts_ns = g->start_wall + g->burst_ms * 1000000u;
             f.pkttype = PPC_PKT_UNKNOWN;
@@ -1274,7 +1622,8 @@ static int synth_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *
             ts = (uint64_t)((int64_t)ts + g->step_ns);
         }
         f.data = g->buf;
-        f.cap_len = g->air ? ppc_synth_air_frame(g->made, g->seed, g->buf) : ppc_synth_frame(g->made, g->seed, g->buf);
+        f.cap_len = g->air ? ppc_synth_air_frame(g->made, g->seed, g->buf)
+                           : synth_frame(g->made, g->seed, g->mirror, g->buf);
         f.wire_len = f.cap_len;
         f.ts_ns = ts;
         f.pkttype = PPC_PKT_UNKNOWN;
@@ -1323,7 +1672,9 @@ static const struct ppc_source_ops synth_ops = {
     .close = synth_close,
 };
 
-/* synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>] */
+/* synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>][:mirror]
+ * mirror: FLOW's fixture of what a mirror port delivers (flow_frame()); a
+ * test's option, which nothing in the app offers. */
 enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
 {
     char buf[128];
@@ -1365,6 +1716,9 @@ enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
             } else {
                 end = tok; /* refused below */
             }
+        } else if (strcmp(tok, "mirror") == 0 && i > 0) {
+            g->mirror = 1;
+            end = tok + 6;
         } else if (i == 0) {
             g->pps = (uint32_t)strtoul(tok, &end, 10);
         } else if (i == 1) {
