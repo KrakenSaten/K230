@@ -402,7 +402,11 @@ static unsigned feed(struct psk_session *s, struct psk_model *m, const char *buf
                 case PPC_EVT_HELLO:
                     s->hello_by = 0;
                     if (e.u.hello.proto != PPC_PROTO_VERSION) {
-                        kill_helper(s, PSK_EXIT_PROTOCOL);
+                        /* Lockstep (ppc_proto.h): another protocol is not
+                         * damage but a helper of another install, and is
+                         * said as that, with both numbers. */
+                        s->helper_proto = e.u.hello.proto;
+                        kill_helper(s, PSK_EXIT_VERSION);
                         break;
                     }
                     changed |= psk_model_apply(m, &e, now);
@@ -463,6 +467,9 @@ static unsigned finish(struct psk_session *s, struct psk_model *m, int status, i
     }
     if (s->killed) {
         reason = s->exit_reason;
+        if (reason == PSK_EXIT_VERSION) {
+            value = s->helper_proto > INT32_MAX ? INT32_MAX : (int)s->helper_proto;
+        }
     } else if (WIFSIGNALED(status)) {
         reason = PSK_EXIT_CRASHED;
     } else if (WIFEXITED(status) && WEXITSTATUS(status) == 127) {

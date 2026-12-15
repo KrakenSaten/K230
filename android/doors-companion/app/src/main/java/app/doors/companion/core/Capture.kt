@@ -50,11 +50,36 @@ data class CaptureDiag(
     val tcpRefused: Long = 0, val tcpAborted: Long = 0,
 ) {
     /** Mean DNS response time in microseconds, over the answers that were timed; null when there are none. */
-    val dnsRttAvgUs: Long? get() = (dnsAnswered + dnsLate).takeIf { it > 0 }?.let { dnsRttSumUs / it }
+    val dnsRttAvgUs: Long? get() = dnsAnswers.takeIf { it > 0 }?.let { dnsRttSumUs / it }
     val tcpHsAvgUs: Long? get() = tcpTimed.takeIf { it > 0 }?.let { tcpHsSumUs / it }
-    val dnsFailures: Long get() = dnsNoReply + dnsServfail + dnsRefused
-    val tcpFailures: Long get() = tcpRefused + tcpAborted
+
+    /** Answers seen, on time or late. */
+    val dnsAnswers: Long get() = dnsAnswered + dnsLate
+
+    /**
+     * Answers that were errors: SERVFAIL and REFUSED (the unit's other error
+     * codes are not sent). A warning on the unit. NXDOMAIN is not one of them:
+     * it is a confirmed answer, not a network fault ([dnsNxdomain], a note).
+     */
+    val dnsErrorAnswers: Long get() = dnsServfail + dnsRefused
+
+    /**
+     * Queries with no answer seen within 5 s. Not proof of a DNS failure: the
+     * query or its answer may have been lost, or the answer passed another
+     * interface. A warning on the unit, never counted as a failure here.
+     */
+    val dnsUnanswered: Long get() = dnsNoReply
 }
+
+/**
+ * How the unit grades what it observed (apps/packetshark/psk_model.c dns_sev
+ * and tcp_sev; docs/apps/PACKETSHARK.md section 4b): a capture observes, it
+ * does not judge, so there is no error grade. [NONE]: nothing to grade yet.
+ */
+enum class Severity { NONE, OK, NOTE, WARN }
+
+/** One line of what was observed, with the unit's grade for it. */
+data class Observation(val text: String, val severity: Severity)
 
 /** One `capture.status` answer or `capture.stats` event. */
 data class CaptureStatus(
@@ -86,7 +111,68 @@ data class CaptureStatus(
 ) {
     val drops: Long get() = kernelDrops + ifaceDrops + shed
 
+    /** SYNs with nothing back within 3 s ([CaptureSignal.NO_ANSWER]): a warning, not proof of a fault. */
+    val tcpUnanswered: Long get() = findings.getOrElse(CaptureSignal.NO_ANSWER.ordinal) { 0L }
+
+    /**
+     * What the DNS diagnosis observed, as the unit says it: no percentage and
+     * no verdict. An error answer (SERVFAIL, REFUSED), a query not answered
+     * here and an answer of a second or more are warnings; a name not found
+     * (NXDOMAIN), a query asked again and a late answer are notes.
+     */
+    fun dnsObservation(): Observation {
+        val d = diag
+        if (d.dnsQueries == 0L && d.dnsAnswers == 0L) return Observation("No queries seen", Severity.NONE)
+        val parts = buildList {
+            if (d.dnsErrorAnswers > 0) add(count(d.dnsErrorAnswers, "error answer", "error answers"))
+            if (d.dnsUnanswered > 0) add("${d.dnsUnanswered} not answered here · not proof")
+            if (d.dnsRttMaxUs >= SLOW_DNS_US) add("an answer took 1 s or more")
+            if (d.dnsNxdomain > 0) add(count(d.dnsNxdomain, "name not found", "names not found"))
+            if (d.dnsRetries > 0) add("${d.dnsRetries} asked again")
+        }
+        val text = parts.ifEmpty { listOf(if (d.dnsAnswers > 0) "Answers seen" else "Waiting for answers") }
+        val sev = when {
+            d.dnsErrorAnswers > 0 || d.dnsUnanswered > 0 || d.dnsRttMaxUs >= SLOW_DNS_US -> Severity.WARN
+            d.dnsNxdomain > 0 || d.dnsRetries > 0 || d.dnsLate > 0 -> Severity.NOTE
+            d.dnsAnswers > 0 -> Severity.OK
+            else -> Severity.NONE
+        }
+        return Observation(text.joinToString("  ·  "), sev)
+    }
+
+    /**
+     * What the TCP diagnosis observed, as the unit says it. A SYN not answered
+     * and a reset of an open connection are warnings; a refused connection is
+     * a note: the host answered, so it is reachable - not a network fault.
+     * (Retransmissions are not graded here: the unit grades them against
+     * segment counts a companion is not sent.)
+     */
+    fun tcpObservation(): Observation {
+        val d = diag
+        if (d.tcpAttempts == 0L && d.tcpConnected == 0L && tcpUnanswered == 0L) {
+            return Observation("No new connections seen", Severity.NONE)
+        }
+        val parts = buildList {
+            if (tcpUnanswered > 0) add("${count(tcpUnanswered, "SYN", "SYNs")} not answered · not proof")
+            if (d.tcpAborted > 0) add("${count(d.tcpAborted, "reset", "resets")} while open")
+            if (d.tcpRefused > 0) add("${d.tcpRefused} refused · host reachable")
+        }
+        val text = parts.ifEmpty { listOf(if (d.tcpConnected > 0) "Connections opened" else "Waiting for a connection") }
+        val sev = when {
+            tcpUnanswered > 0 || d.tcpAborted > 0 -> Severity.WARN
+            d.tcpRefused > 0 -> Severity.NOTE
+            d.tcpConnected > 0 -> Severity.OK
+            else -> Severity.NONE
+        }
+        return Observation(text.joinToString("  ·  "), sev)
+    }
+
     companion object {
+        /** The unit's own mark for a slow answer (psk_model.c dns_sev). */
+        const val SLOW_DNS_US = 1_000_000L
+
+        private fun count(n: Long, one: String, many: String) = "$n ${if (n == 1L) one else many}"
+
         val ZERO_CLASSES: List<Long> = List(TrafficClass.entries.size) { 0L }
         val ZERO_SIGNALS: List<Long> = List(CaptureSignal.entries.size) { 0L }
         private val REASONS = setOf("none", "user", "left", "limit", "link", "helper_crashed", "helper_hung", "refused", "timeout", "end", "error")

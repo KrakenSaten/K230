@@ -204,7 +204,7 @@ wake it.
   settle window) it re-executes itself in place, keeping its pid, and comes
   back on the launcher. Result: `{rotation_mode, rotation_mode_valid,
   rotation, orientation, next_rotation, next_orientation, applying, keyboard,
-  bench_override, portrait_app}`: `rotation`/`orientation` are this run
+  bench_override, portrait_app, turn_hold, turn_waiting}`: `rotation`/`orientation` are this run
   (degrees, `portrait`/`landscape`), `next_*` what the stored mode (or the
   `--rotation` one in a run given it, which every restart keeps) gives with
   the keyboard as it is now and the open app's hold, `applying` whether those
@@ -214,7 +214,15 @@ wake it.
   `bench_override` whether `POCKETOS_DRM_ROTATION` decided instead, and
   `portrait_app` the id of the open app that runs in portrait only and holds
   the display there (DS §53; `timber`), or null. While an app holds it, a
-  stored mode waits until the app closes. Any other `mode` is error 2;
+  stored mode waits until the app closes. `turn_hold` is whether the open
+  app holds turns off because a restart would lose work it has only in
+  memory (`ui/shell/app.h` `pocketos_shell_hold_turn`; PacketShark while a
+  capture's packets are in memory, docs/apps/PACKETSHARK.md §7), and
+  `turn_waiting` whether a change waits for it: settled as any other, then
+  not applied (`applying` stays true) until the app lets go or closes, when
+  it is applied at once and the shell comes back in the app open then (the
+  launcher after Home); a change put back before that is dropped and never
+  applied. Any other `mode` is error 2;
   error 4 when it could not be stored. `pos call shell shell.rotation
   mode=landscape`.
 
@@ -608,7 +616,7 @@ is error 1; not in front it is error 3, "PacketShark is not open". Only
 `shell.app` `{current}` when the visible app changes, `shell.theme`
 `{theme, mode}` after a theme or mode change, and `shell.rotation` (the
 `shell.rotation` result) when the stored mode or the keyboard's presence
-changes, to subscribed clients (`shell.subscribe` / `shell.unsubscribe`).
+changes, or a turn starts or stops waiting for the open app (`turn_waiting`), to subscribed clients (`shell.subscribe` / `shell.unsubscribe`).
 
 ## Security
 

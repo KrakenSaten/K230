@@ -1182,18 +1182,28 @@ static void react(struct psk_app *a, unsigned changed)
 
         a->discarding = false;
 
+        if (m->exit == PSK_EXIT_VERSION) {
+            /* A helper of another install (ppc_proto.h, lockstep): said
+             * once, by protocol numbers only. */
+            LOG_WARN("packetshark: the capture helper speaks protocol %d, this shell needs %d; "
+                     "they are installed together",
+                     m->exit_value, PPC_PROTO_VERSION);
+        }
         if (a->starting || a->pending_start) {
             a->starting = false;
             a->pending_start = false;
             start_failed(a);
             if (bad && !a->notice[0]) {
+                char why[PSK_EXIT_TEXT_MAX];
+
                 snprintf(a->notice, sizeof(a->notice), "%s",
-                         m->exit == PSK_EXIT_START ? "THE CAPTURE HELPER IS NOT INSTALLED"
-                                                   : "THE CAPTURE HELPER DID NOT ANSWER");
+                         m->exit == PSK_EXIT_START     ? "THE CAPTURE HELPER IS NOT INSTALLED"
+                         : m->exit == PSK_EXIT_VERSION ? psk_exit_text(m->exit, m->exit_value, why, sizeof(why))
+                                                       : "THE CAPTURE HELPER DID NOT ANSWER");
             }
         }
         if (bad && m->had_capture) {
-            char why[48];
+            char why[PSK_EXIT_TEXT_MAX];
 
             /* The packets went with it (D10). Said on screen, logged here
              * without a word of what was captured. */
@@ -1385,6 +1395,46 @@ static void announce(struct psk_app *a)
     }
 }
 
+/* ---- a turn of the display while packets are in memory (app.h) ------------------------------ *
+ *
+ * A turn of the display restarts the screen, and this app with it, so a
+ * capture whose packets are in memory holds it off (pocketos_shell_hold_turn):
+ * the captures LEAVE asks about (psk_back) - capturing, held, saving, stopped
+ * - and not setup, an error panel or a reopened file, which is on disk. A
+ * turn that then waits is said once a hold, on the TURN sheet. KEEP CAPTURE
+ * (or Back) leaves it waiting. TURN NOW lets it go with the capture still
+ * in hand: the shell's restart closes the app, and the capture goes as
+ * LEAVE's does - should the restart not come (the turn put back in that
+ * moment), the capture is held again after PSK_TURN_NOW_MS. Whatever ends
+ * the capture - DISCARD, NEW CAPTURE, a helper that ends - lets the turn go
+ * too, and leaving the app does (the shell ends a hold as the app closes). */
+static bool turn_worth_holding(const struct psk_app *a)
+{
+    return psk_model_has_packets(a->model) && !a->discarding && !a->failed_view && !psk_reopened(a) &&
+           !(a->turn_now_ms && psk_now() - a->turn_now_ms < PSK_TURN_NOW_MS);
+}
+
+static void turn_watch(struct psk_app *a)
+{
+    bool hold = turn_worth_holding(a);
+
+    if (hold != a->turn_held) {
+        a->turn_held = hold;
+        if (!hold) {
+            a->turn_told = false;
+        }
+        pocketos_shell_hold_turn(hold);
+    }
+    if (a->sheet_kind == PSK_SHEET_TURN) {
+        if (!hold || !pocketos_shell_turn_waiting()) {
+            psk_sheet_hide(a); /* the capture or the turn went: the sheet would say nothing true */
+        }
+    } else if (hold && !a->turn_told && a->sheet_kind == PSK_SHEET_NONE && pocketos_shell_turn_waiting()) {
+        a->turn_told = true;
+        psk_sheet_show(a, PSK_SHEET_TURN);
+    }
+}
+
 static void on_poll(lv_timer_t *t)
 {
     struct psk_app *a = lv_timer_get_user_data(t);
@@ -1395,6 +1445,7 @@ static void on_poll(lv_timer_t *t)
     request_watch(a);
     reader_watch(a);
     announce(a);
+    turn_watch(a);
     if (a->back_pending) {
         /* The app's own back slab (wide): one level back, as the Back
          * action; at the top level the shell goes home. */
@@ -1793,6 +1844,16 @@ void psk_sheet_answer(struct psk_app *a, bool go)
         break;
     case PSK_SHEET_LEAVE:
         pocketos_shell_go_home();
+        break;
+    case PSK_SHEET_TURN:
+        /* TURN NOW: the hold is let go (turn_watch, at the next poll) and
+         * the shell's restart closes the app the ordinary way, the capture
+         * with it, as LEAVE's goes (psk_destroy). A turn that no longer
+         * waits (the keyboard went back) lets nothing go. */
+        if (pocketos_shell_turn_waiting() && turn_worth_holding(a)) {
+            LOG_INFO("packetshark: the display turns now; the capture goes with the app");
+            a->turn_now_ms = psk_now();
+        }
         break;
     case PSK_SHEET_SAVE:
         /* The helper writes the file; the poll brings its progress. */
