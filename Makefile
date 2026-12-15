@@ -2401,7 +2401,10 @@ PPC_CORE_OBJS += $(PPC_DIR)/ppc_expr.o
 # EVIDENCE OUT (docs/apps/packetshark/EVIDENCE.md §1): pcapng, which SAVE
 # writes by default and every reader of a capture file reads.
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
-PPC_SRC_OBJS := $(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
+# EVIDENCE OUT (EVIDENCE.md §3): exports of a stopped or reopened capture,
+# written by the helper alone (ppc_export.h).
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_export.o
+PPC_SRC_OBJS :=$(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
 $(PPC_LIVE_OBJ): ALL_CFLAGS += $(PACKETSHARK_PCAP_CFLAGS)
@@ -2467,6 +2470,13 @@ tests/ppc_expr_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
 PACKETSHARK_TESTS += tests/ppc_expr_test
 tests/ppc_pcapng_test: tests/ppc_pcapng_test.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+# EVIDENCE OUT (EVIDENCE.md §3): the export engine on a capture in miniature;
+# it links the app's words of the events to hold its own titles equal.
+tests/ppc_export_test: tests/ppc_export_test.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_model.o \
+                       $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_flow.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
+tests/ppc_export_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
+PACKETSHARK_TESTS += tests/ppc_export_test
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2576,6 +2586,9 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 # EVIDENCE OUT (protocol 13): the expressions, and the view's on the helper.
 PACKETSHARK_TEST_RUN += && ./tests/ppc_expr_test && \
     bash tests/pos_capture_vexpr_test.sh tools/capture/pos-capture tests/pos-capture-testhooks
+# EVIDENCE OUT (EVIDENCE.md §3): the exports, the engine's and the helper's.
+PACKETSHARK_TEST_RUN += && ./tests/ppc_export_test && \
+    bash tests/pos_capture_export_test.sh tools/capture/pos-capture tests/pos-capture-testhooks
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2669,6 +2682,11 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_expr_test tests/ppc_expr_test.c $(PPC_SAN_SRCS)
 	cd $(PSK_SAN_DIR) && ./tests/ppc_expr_test
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_vexpr_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_export_test tests/ppc_export_test.c $(PSK_DIR)/psk_port.c \
+	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_flow.c $(PPC_SAN_SRCS) -lm
+	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
+	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_export_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 
 # FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the
