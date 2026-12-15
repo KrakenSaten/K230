@@ -2532,7 +2532,10 @@ PACKETSHARK_FUZZ_S ?= 5
 PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/ppc_store_test && ./tests/ppc_stats_test && ./tests/ppc_proto_test && \
     ./tests/ppc_view_test && ./tests/ppc_dissect_test && ./tests/ppc_signals_test && ./tests/ppc_net_test && \
-    ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && ./tests/ppc_port_test && \n    ./tests/ppc_air_test && ./tests/ppc_evid_test && ./tests/ppc_intel_test && ./tests/ppc_report_test && \n    ./tests/ppc_reread_test && \n    mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures &&     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
+    ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && ./tests/ppc_port_test && \
+    ./tests/ppc_air_test && ./tests/ppc_evid_test && ./tests/ppc_intel_test && ./tests/ppc_report_test && \
+    ./tests/ppc_reread_test && \
+    mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures &&     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
     ./tests/psk_model_test && ./tests/psk_net_test && ./tests/psk_air_test && ./tests/psk_ev_test tests/data/packetshark && \
     ./tests/psk_in_test && ./tests/psk_remote_test && ./tests/psk_summary_test && ./tests/psk_port_test && \
     ./tests/psk_session_test tools/capture/pos-capture && \
