@@ -267,6 +267,25 @@ D=$(sed -n -E '/^static void eapol_layer\(/,/^}/p' $C/ppc_dissect.c)
 check "INSPECT shows EAP's header and the size of what follows, never its bytes as text" \
     "$(echo "$D" | grep -q 'payload_field(w, off + 8u' && ! echo "$D" | grep -qE 'pkt_text|hex_text|ppc_dns_name|%s.*p \+' &&
        echo 1 || echo 0)"
+# FLOW (docs/apps/packetshark/FLOW.md §2): the flow engine's tables are one
+# allocation, in ppc_flow_new; it formats no text of its own (a row's
+# addresses are ppc_format_addr's, a DNS name ppc_dns_name's, cut and
+# printable); it has no unbounded loop, no goto, no clock, nothing of
+# libpcap, a socket or stdio; and only the helper runs it: the app and the
+# shell read protocol 12.
+hits=$(code $C/ppc_flow.c | grep -nE '\b(malloc|calloc|realloc|v?s?n?printf|fprintf|puts)\(')
+check "FLOW's tables allocate once, in ppc_flow_new, and call no printf" \
+    "$([ "$(echo "$hits" | grep -c .)" = "1" ] &&
+       sed -n -E '/^struct ppc_flow \*ppc_flow_new\(/,/^}/p' $C/ppc_flow.c | grep -q 'fl = calloc(1, sizeof(struct ppc_flow));' &&
+       echo 1 || echo 0)"
+hits=$(code $C/ppc_flow.c |
+       grep -nE '\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(pcap|sys/socket|netinet|arpa|unistd|time|net/|stdio)|\b(clock_gettime|gettimeofday|time|socket|setsockopt|recv|read)\(')
+check "FLOW has no unbounded loop, no goto, no clock, nothing of libpcap, a socket or stdio" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(grep -lE 'ppc_flow_(new|frame|tick|blind|list|get|of|filter|talkers|services|totals|set_self)\(' \
+       $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
+check "the flow engine runs in the helper alone: the app and the shell read protocol 12 ($hits)" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
 # R1.0: the session record's writer. No allocation, no file, no clock, no
 # socket; no text from a packet: a DHCP host name (->name) is never read,
 # a network name (->ssid) only to make its pseudonym under HEADERS or to
