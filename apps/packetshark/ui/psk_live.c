@@ -495,6 +495,7 @@ static void on_fit_style(lv_event_t *e)
     struct psk_app *a = lv_event_get_user_data(e);
 
     a->fit_due = true;
+    a->state_due = true;
 }
 
 /* The summary's captions one column wide at the text size in force: as wide
@@ -2428,6 +2429,20 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             snprintf(text, sizeof(text), "%s · %s", iface, sz);
         }
         psk_text(a->elapsed, el);
+    }
+    if (a->wide && v != PSK_VIEW_LIVE && text[0]) {
+        /* Setup's and the error panel's line in the wide top row: whole, or
+         * left out where five tabs (FLOW) leave it no room at a larger text
+         * size; never cut to dots (the chip says READY or STOPPED). */
+        int32_t room = lv_obj_get_width(a->status_text);
+
+        if (room <= 0) {
+            lv_obj_update_layout(a->top);
+            room = lv_obj_get_width(a->status_text);
+        }
+        if (pocketui_text_width(a->status_text, text) > (room > 0 ? room : 1)) {
+            text[0] = '\0';
+        }
     }
     if (a->wide && a->reading) {
         /* The wide shape has no shell header: its own top row says it

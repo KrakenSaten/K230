@@ -236,7 +236,8 @@ static void on_node(lv_event_t *e)
     if (i < 0 || i >= PSK_MAP_NODES) {
         return;
     }
-    t = lv_label_get_text(a->fl.node_label[i]);
+    /* the address whole: a dotted label's text is cut */
+    t = a->fl.node_addr[i];
     if (t[0]) {
         psk_flows_host(a, t);
     }
@@ -702,14 +703,18 @@ static void paint_map(struct psk_app *a, bool relabel)
             psk_set_hidden(f->node[i], !on);
             psk_set_hidden(f->node_label[i], !on);
             if (!on) {
+                f->node_addr[i][0] = '\0';
                 continue;
             }
+            snprintf(f->node_addr[i], sizeof(f->node_addr[i]), "%s", mp.node[i].addr);
             psk_flowmap_node_at(f->map, i, &x, &y, &r);
             lv_obj_set_pos(f->node[i], x - TARGET / 2, y - TARGET / 2);
-            psk_text(f->node_label[i], mp.node[i].addr);
-            /* One line, as wide as the address and no wider than
-             * LABEL_MAX_W; a longer one is cut with dots. */
-            lw = pocketui_text_width(f->node_label[i], mp.node[i].addr) + 8 + 2;
+            /* (set whole each time: a dotted label's own text is cut) */
+            lv_label_set_text(f->node_label[i], mp.node[i].addr);
+            /* One line, as wide as the address (with room for the face's
+             * last advance) and no wider than LABEL_MAX_W; a longer one is
+             * cut with dots. */
+            lw = pocketui_text_width(f->node_label[i], mp.node[i].addr) + 8 + 8;
             if (lw > LABEL_MAX_W) {
                 lw = LABEL_MAX_W;
             }

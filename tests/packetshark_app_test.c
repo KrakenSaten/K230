@@ -4064,19 +4064,7 @@ static void open_finding(const char *title, const struct ppc_evt_net_event *seen
     uint32_t i;
 
     if (r) {
-        lv_area_t ra;
-        int k;
-
-        lv_obj_get_coords(r, &ra);
-        for (k = 0; k < PSK_NV_FINDS; k++) {
-            if (app()->nv_find[k] == r) {
-                printf("     DEBUG open_finding '%s': row %d at %d,%d-%d,%d, its finding kind %u\n", title, k, (int)ra.x1,
-                       (int)ra.y1, (int)ra.x2, (int)ra.y2, (unsigned)app()->nv_finds[k].ev.kind);
-            }
-        }
         tap_obj(r);
-        printf("     DEBUG after the tap: sheet %d kind %u event %u\n", psk_dsheet_shown(app()), app()->ds_kind,
-               (unsigned)app()->ds_event.kind);
         return;
     }
     if (seen && seen->kind) {
@@ -7706,7 +7694,7 @@ static void flows_part(bool portrait)
 
         psk_flow_map(&m->flows, m->have_talk ? &m->talk : NULL, a->wide ? PSK_MAP_RING_WIDE : PSK_MAP_RING, &mp);
         ok = mp.nn >= 2 && part_shown("flowmap") && part_shown("flownode0") && part_shown("flownode1") &&
-             strcmp(lv_label_get_text(a->fl.node_label[0]), mp.node[0].addr) == 0;
+             strcmp(a->fl.node_addr[0], mp.node[0].addr) == 0 && dotted(a->fl.map) == 0;
         for (i = 0; i < PSK_MAP_NODES; i++) {
             ok = ok && lv_obj_has_flag(a->fl.node[i], LV_OBJ_FLAG_HIDDEN) == (i >= mp.nn); /* one target a node */
         }
@@ -7724,7 +7712,7 @@ static void flows_part(bool portrait)
     {
         char host[PPC_ADDR_TEXT];
 
-        snprintf(host, sizeof(host), "%s", lv_label_get_text(a->fl.node_label[1]));
+        snprintf(host, sizeof(host), "%s", a->fl.node_addr[1]);
         w = m->want_flows;
         tap_obj(part("flownode1"));
         ok = strcmp(a->fl_host, host) == 0 && wait_page(w, 1500) && part_shown("flowonly") &&

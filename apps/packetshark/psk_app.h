@@ -196,6 +196,7 @@ struct psk_flowui {
     lv_obj_t *map;       /* ui/psk_flowmap.c, a custom-draw object */
     lv_obj_t *node[PSK_MAP_NODES];      /* each a finger's target: FLOWS of that address */
     lv_obj_t *node_label[PSK_MAP_NODES];
+    char node_addr[PSK_MAP_NODES][PPC_ADDR_TEXT]; /* each node's address whole (its label may be cut) */
     lv_obj_t *map_cap;
     lv_obj_t *legend;
     lv_obj_t *legend_word[PPC_CLASS_COUNT];
@@ -455,6 +456,7 @@ struct psk_app {
     bool sig_words_wrap;   /* tall: the findings' words on two lines, as one does not fit its cell */
     bool fit_due;          /* LIVE's fits to be made again once it is shown: its shape or the text
                             * size changed, which a quiet capture would not repaint */
+    bool state_due;        /* the same for the state's line, on every view (the wide top row) */
     lv_obj_t *later;     /* what leaving does to the capture */
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
     lv_obj_t *sig_cell[PPC_SIGNAL_COUNT];

@@ -1927,6 +1927,10 @@ static void on_poll(lv_timer_t *t)
     }
     if (changed) {
         psk_live_paint(a, changed);
+    } else if (a->state_due) {
+        /* a new size or text size: the wide state's line is fitted again */
+        a->state_due = false;
+        psk_live_paint(a, PSK_CHANGED_STATE);
     }
     if (changed || a->fit_due) {
         psk_live_fit(a);
@@ -2426,6 +2430,7 @@ static void layout(struct psk_app *a)
         psk_back_reach_place(a);
     }
     a->fit_due = true; /* a new size: the fits follow at the next poll */
+    a->state_due = true;
 }
 
 static void on_frame_size(lv_event_t *e)
