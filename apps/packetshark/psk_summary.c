@@ -7,6 +7,7 @@
 #include "psk_summary.h"
 
 #include "psk_net.h"
+#include "psk_port.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -89,6 +90,18 @@ const char *psk_reopen_record_text(unsigned rec, unsigned version, char *buf, si
     return buf;
 }
 
+/* What the switch said of the port (PORT, protocol 11): the identity the
+ * helper headlines, or what not hearing one means. AIR has no PORT: its
+ * line stays empty, and is not shown. */
+static void port_line(const struct psk_model *m, const struct psk_sum_setup *s, struct psk_sum *o)
+{
+    line(o, PSK_SUM_PORT, "PORT", PSK_SEV_NOTE);
+    if (!m->air) {
+        o->sev[PSK_SUM_PORT] = (uint8_t)psk_port_summary(m, s ? s->cfilter : PPC_CFILTER_ALL, o->text[PSK_SUM_PORT],
+                                                         sizeof(o->text[0]));
+    }
+}
+
 /* R5: a reopened capture. What the record says of how it was made and seen;
  * what the packets say of what was in it; nothing the record did not hold
  * is made up (a replay has no losses, no HOLD, no marks of its own). */
@@ -154,6 +167,7 @@ static void reopen_summary(const struct psk_model *m, const struct psk_sum_setup
         snprintf(o->text[PSK_SUM_SEEN], sizeof(o->text[0]), "NOT ANALYZED");
         o->sev[PSK_SUM_SEEN] = PSK_SEV_NOTE;
     }
+    port_line(m, s, o);
     line(o, PSK_SUM_FINDINGS, "FINDINGS", PSK_SEV_NOTE);
     if (m->air) {
         snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "NONE DRAWN IN AIR");
@@ -265,6 +279,7 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
         snprintf(o->text[PSK_SUM_SEEN], sizeof(o->text[0]), "NOT ANALYZED");
         o->sev[PSK_SUM_SEEN] = PSK_SEV_NOTE;
     }
+    port_line(m, s, o);
 
     /* What is worth a look: counted, then the first two named as the
      * overview names them. AIR W1 draws no conclusions (ADR-016

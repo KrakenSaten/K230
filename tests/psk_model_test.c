@@ -8,7 +8,10 @@
  * only for the newest request (a stale answer is dropped whole) and never
  * holds more than PSK_ROW_CACHE rows; damaged and unknown lines change
  * nothing; a helper that leaves by itself during a capture is UNEXPECTED,
- * one that leaves when idle is NORMAL; the exit texts.
+ * one that leaves when idle is NORMAL; the exit texts. PORT (protocol 11):
+ * its totals and identity with no request, its answer taken whole for the
+ * newest request only and bounded, dropped with the helper, forgotten by a
+ * new capture.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -50,6 +53,142 @@ static void stats_line(char *buf, size_t n, uint64_t seen)
     c.stored = seen;
     c.elapsed_ms = seen * 10u;
     ppc_evt_format_stats(buf, n, &c);
+}
+
+/* ---- PORT (protocol 11): put into the model as the helper words it -------------------------- */
+
+static unsigned port_evt(enum ppc_evt_kind kind, uint32_t req)
+{
+    struct ppc_evt e;
+
+    memset(&e, 0, sizeof(e));
+    e.kind = kind;
+    switch (kind) {
+    case PPC_EVT_PORT_BEGIN:
+    case PPC_EVT_PORT_END:
+        e.u.port_head.req = req;
+        e.u.port_head.listen_ms = 5000;
+        e.u.port_head.wired = 1;
+        break;
+    case PPC_EVT_PORT_NBR:
+        e.u.port_nbr.proto = PPC_L2C_LLDP;
+        snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "02:00:00:00:00:%02x", (unsigned)(req & 0xffu));
+        break;
+    case PPC_EVT_PORT_EVT:
+        e.u.port_evt.kind = (uint8_t)req; /* the kind, here */
+        break;
+    default:
+        break;
+    }
+    return psk_model_apply(&M, &e, 2000);
+}
+
+static void port_state(void)
+{
+    struct ppc_evt e;
+    unsigned ch;
+    unsigned i;
+
+    psk_model_init(&M);
+    psk_model_helper_started(&M, 0);
+    line("hello\t11\t0.6.0\tpcap");
+    line("state\tcapturing\tnone\teth0\t1000\t1");
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT;
+    e.u.port.joined = PPC_PJ_TRIED | PPC_PJ_ALL;
+    e.u.port.lldp = 3;
+    e.u.port.events_warn = 1;
+    check("PORT: the totals say what changed, and are kept",
+          psk_model_apply(&M, &e, 1500) == PSK_CHANGED_PORT && M.have_port && M.pt.lldp == 3 &&
+              M.pt.joined == (PPC_PJ_TRIED | PPC_PJ_ALL));
+    memset(&e, 0, sizeof(e));
+    e.kind = PPC_EVT_PORT_ID;
+    e.u.port_id.src = PPC_PS_LLDP;
+    e.u.port_id.seq = 41;
+    snprintf(e.u.port_id.name, sizeof(e.u.port_id.name), "SW-ACCESS-12");
+    snprintf(e.u.port_id.port, sizeof(e.u.port_id.port), "Gi1/0/14");
+    e.u.port_id.vlan = 20;
+    check("PORT: the identity, whole, at any time, with no request",
+          psk_model_apply(&M, &e, 1700) == PSK_CHANGED_PORT && M.have_port_id && M.pid.vlan == 20 &&
+              strcmp(M.pid.port, "Gi1/0/14") == 0 && M.port_id_ms == 1700 && !M.have_port_lists);
+
+    check("PORT: an answer nobody asked for is not opened", port_evt(PPC_EVT_PORT_BEGIN, 5) == 0 && !M.port_open);
+    M.want_port = 5;
+    port_evt(PPC_EVT_PORT_BEGIN, 5);
+    for (i = 0; i < PPC_PORT_WIRE_NBRS + 3; i++) {
+        port_evt(PPC_EVT_PORT_NBR, i);
+    }
+    port_evt(PPC_EVT_PORT_EVT, PPC_PK_STP_ROOT);
+    port_evt(PPC_EVT_PORT_EVT, PPC_PK_COUNT + 4); /* a kind this app does not know: left out */
+    check("PORT: half an answer is never shown", !M.have_port_lists && M.port.nnbr == 0);
+    ch = port_evt(PPC_EVT_PORT_END, 5);
+    check("PORT: the whole answer is taken at its end, at most the wire's rows",
+          ch == PSK_CHANGED_PORTLIST && M.have_port_lists && M.port.nnbr == PPC_PORT_WIRE_NBRS && M.port.nevt == 1 &&
+              M.port.head.listen_ms == 5000 && M.port.head.wired == 1);
+    M.want_port = 6;
+    port_evt(PPC_EVT_PORT_BEGIN, 5);
+    port_evt(PPC_EVT_PORT_NBR, 1);
+    check("PORT: a late answer to an older request is dropped whole",
+          port_evt(PPC_EVT_PORT_END, 5) == 0 && M.port.nnbr == PPC_PORT_WIRE_NBRS);
+    port_evt(PPC_EVT_PORT_BEGIN, 6);
+    port_evt(PPC_EVT_PORT_NBR, 1);
+    check("PORT: the newest answer replaces the last whole",
+          port_evt(PPC_EVT_PORT_END, 6) == PSK_CHANGED_PORTLIST && M.port.nnbr == 1 && M.port.nevt == 0);
+    M.want_port = 7;
+    port_evt(PPC_EVT_PORT_BEGIN, 7);
+    psk_model_helper_stopped(&M, PSK_EXIT_CRASHED, 128 + 11, 3000);
+    check("PORT: the lists go with the helper (they name packets); the totals and the identity stay",
+          !M.have_port_lists && !M.port_open && M.want_port == 0 && M.port.nnbr == 0 && M.have_port &&
+              M.have_port_id && M.pt.lldp == 3);
+    psk_model_helper_started(&M, 4000);
+    line("hello\t11\t0.6.0\tpcap");
+    line("state\tidle\tnone\t-\t0\t0");
+    line("state\tcapturing\tnone\teth0\t1000\t1");
+    check("PORT: a new capture forgets the last one's port", !M.have_port && !M.have_port_id && M.pid.src == 0 &&
+                                                                 M.pt.lldp == 0);
+
+    /* The same, as lines the helper writes (ppc_proto.c's PORT lines). */
+    {
+        char buf[PPC_LINE_MAX];
+        struct ppc_port_totals t;
+        struct ppc_evt_port_id id;
+        struct ppc_evt_port_head h;
+        struct ppc_evt_port_nbr nb;
+
+        memset(&t, 0, sizeof(t));
+        t.joined = PPC_PJ_TRIED | PPC_PJ_LLDP;
+        t.stp = 7;
+        ppc_evt_format_port(buf, sizeof(buf), &t);
+        ch = line(buf);
+        memset(&id, 0, sizeof(id));
+        id.src = PPC_PS_CDP;
+        id.seq = 99;
+        snprintf(id.name, sizeof(id.name), "sw-core");
+        snprintf(id.port, sizeof(id.port), "Te1/1/1");
+        id.vlan = 30;
+        ppc_evt_format_port_id(buf, sizeof(buf), &id);
+        ch |= line(buf);
+        check("PORT lines: the totals and the identity, parsed and applied",
+              ch == PSK_CHANGED_PORT && M.pt.stp == 7 && M.pid.src == PPC_PS_CDP && strcmp(M.pid.port, "Te1/1/1") == 0 &&
+                  M.pid.vlan == 30);
+        M.want_port = 41;
+        memset(&h, 0, sizeof(h));
+        h.req = 41;
+        h.listen_ms = 9000;
+        h.wired = 1;
+        ppc_evt_format_port_begin(buf, sizeof(buf), &h);
+        line(buf);
+        memset(&nb, 0, sizeof(nb));
+        nb.proto = PPC_L2C_CDP;
+        snprintf(nb.mac, sizeof(nb.mac), "02:00:00:00:00:41");
+        snprintf(nb.name, sizeof(nb.name), "sw-core");
+        ppc_evt_format_port_nbr(buf, sizeof(buf), &nb);
+        line(buf);
+        ppc_evt_format_port_end(buf, sizeof(buf), 41);
+        check("PORT lines: an answer, parsed and taken whole",
+              line(buf) == PSK_CHANGED_PORTLIST && M.port.nnbr == 1 && strcmp(M.port.nbr[0].name, "sw-core") == 0 &&
+                  M.port.head.listen_ms == 9000);
+    }
 }
 
 int main(void)
@@ -394,6 +533,7 @@ int main(void)
         }
     }
 
+    port_state();
     printf("psk_model_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

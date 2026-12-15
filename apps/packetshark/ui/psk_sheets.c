@@ -725,6 +725,9 @@ void psk_dsheet_build(struct psk_app *a)
         lv_obj_set_flex_flow(left, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_style_pad_row(left, 2, 0);
         lv_obj_add_flag(left, LV_OBJ_FLAG_EVENT_BUBBLE);
+        /* PORT: what kind of statement the line is, over it (DS §59.14) */
+        a->ds_tag[i] = pocketui_label(left, "", POS_STYLE_CAPTION);
+        lv_obj_add_flag(a->ds_tag[i], LV_OBJ_FLAG_HIDDEN);
         a->ds_text[i] = pocketui_label(left, "", POS_STYLE_VALUE);
         lv_label_set_long_mode(a->ds_text[i], LV_LABEL_LONG_WRAP);
         lv_obj_set_width(a->ds_text[i], LV_PCT(100));
@@ -767,12 +770,18 @@ void psk_dsheet_paint(struct psk_app *a)
 {
     static const char *const title[PSK_DIAG_ALL] = { "DNS diagnosis", "TCP diagnosis", "DHCP diagnosis",
                                                      "ARP diagnosis", "Network",       "Finding",
-                                                     "Device" };
+                                                     "Device",        "Port" };
     char note[512];
     unsigned i;
     bool present = psk_capture_present(a);
 
-    if (a->ds_kind == PSK_DIAG_FINDING) {
+    if (a->ds_kind == PSK_DIAG_PORT) {
+        /* PORT (protocol 11): a tile, an event, a neighbour or a router,
+         * from the lists as they are now; each line says its kind. */
+        a->ds_n = psk_port_sheet_lines(a->model, (unsigned)a->cfilter, &a->ds_port, a->ds_lines, PSK_DIAG_LINES);
+        psk_text(a->ds_title, psk_port_sheet_title(&a->ds_port));
+        psk_text(a->ds_note, psk_port_sheet_note(a->model, (unsigned)a->cfilter, &a->ds_port, note, sizeof(note)));
+    } else if (a->ds_kind == PSK_DIAG_FINDING) {
         /* The event as the helper tells it now (it may have been seen
          * again); when it has left the helper's ring, as it was. */
         const struct ppc_evt_net_event *now = psk_net_event_same(a->model, &a->ds_event);
@@ -787,8 +796,10 @@ void psk_dsheet_paint(struct psk_app *a)
     } else {
         a->ds_n = psk_diag_lines(a->model, a->ds_kind, a->ds_lines, PSK_DIAG_LINES);
     }
-    psk_text(a->ds_title, title[a->ds_kind < PSK_DIAG_ALL ? a->ds_kind : 0]);
-    psk_text(a->ds_note, psk_diag_confidence(a->model, a->ds_kind, note, sizeof(note)));
+    if (a->ds_kind != PSK_DIAG_PORT) {
+        psk_text(a->ds_title, title[a->ds_kind < PSK_DIAG_ALL ? a->ds_kind : 0]);
+        psk_text(a->ds_note, psk_diag_confidence(a->model, a->ds_kind, note, sizeof(note)));
+    }
     for (i = 0; i < PSK_DIAG_LINES; i++) {
         const struct psk_diag_line *l = &a->ds_lines[i];
         char t[sizeof(l->text) + 4];
@@ -801,6 +812,8 @@ void psk_dsheet_paint(struct psk_app *a)
         /* status_warn always with `!` and a word (DS §59.2). */
         snprintf(t, sizeof(t), "%s%s", l->sev == PSK_SEV_WARN ? "! " : "", l->text);
         psk_text(a->ds_text[i], t);
+        psk_text(a->ds_tag[i], psk_port_tag_word(l->tag));
+        psk_set_hidden(a->ds_tag[i], l->tag == PSK_TAG_NONE);
         ds_tone(a, (int)i, l->sev);
         psk_text(a->ds_why[i], l->why);
         go = present && l->go != PSK_GO_NONE;
@@ -817,7 +830,11 @@ void psk_dsheet_paint(struct psk_app *a)
 void psk_dsheet_show(struct psk_app *a, unsigned kind)
 {
     a->ds_kind = kind < PSK_DIAG_ALL && kind != PSK_DIAG_NET ? kind : PSK_DIAG_DNS;
-    a->net_due = true; /* what DHCP, ARP and a finding show comes with the lists */
+    if (a->ds_kind == PSK_DIAG_PORT) {
+        a->port_due = true; /* PORT's sheets come with PORT's lists */
+    } else {
+        a->net_due = true; /* what DHCP, ARP and a finding show comes with the lists */
+    }
     psk_dsheet_paint(a);
     psk_set_hidden(a->dsheet, false);
     lv_obj_scroll_to_y(a->dsheet, 0, LV_ANIM_OFF);
