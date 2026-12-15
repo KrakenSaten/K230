@@ -2380,7 +2380,7 @@ static void test_evidence_out(void)
           "expression is not sent",
           ok);
     check("xcount and export: damaged commands are refused and leave nothing behind",
-          cmd_bad("export 1 7 0 0 0 0 0 - -") && cmd_bad("export 1 0 4 0 0 0 0 - -") && cmd_bad("export 1 0 0 5 0 0 0 - -") &&
+          cmd_bad("export 1 7 0 0 0 0 0 - -") && cmd_bad("export 1 0 4 0 0 0 0 - -") && cmd_bad("export 1 0 0 6 0 0 0 - -") &&
               cmd_bad("export 1 0 0 0 -1 0 0 - -") && cmd_bad("export 1 0 0 0 0 x 0 - -") &&
               cmd_bad("export 1 0 0 0 0 0 1844674407370955161600 - -") && cmd_bad("export x 0 0 0 0 0 0 - -") &&
               cmd_bad("export 1 0 0 0 0 0 0 ../etc -") && cmd_bad("export 1 0 0 0 0 0 0 a\"b -") &&
@@ -2543,6 +2543,9 @@ static void test_evidence_out(void)
               strcmp(ppc_export_format_word(PPC_XF_COUNT), "?") == 0 &&
               strcmp(ppc_export_table_word(PPC_XT_FLOWS), "FLOWS") == 0 &&
               strcmp(ppc_export_table_word(PPC_XT_PORT), "PORT") == 0 && strcmp(ppc_export_table_word(99), "?") == 0);
+    check("the SERVICES table, added after PORT: its word, and `export ... 5` carries it",
+          PPC_XT_SERVICES == 5 && PPC_XT_COUNT == 6 && strcmp(ppc_export_table_word(PPC_XT_SERVICES), "SERVICES") == 0 &&
+              ppc_cmd_parse("export 9 0 2 5 0 0 0 - -", &c) == PPC_CMD_EXPORT && c.xs.table == PPC_XT_SERVICES);
     printf("     widest export command: %zu bytes\n", w_cmd);
 }
 

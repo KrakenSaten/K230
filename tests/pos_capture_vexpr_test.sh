@@ -13,8 +13,8 @@
 # grows while capturing; `view` keeps the expression and `vexpr` keeps the
 # chips, ANDed; "-" clears it; more words than a command's fields; a command
 # with a bad view, sort or a tab in its expression is refused; AIR captures
-# take expressions too (no flow); xcount and export are answered
-# `export.fail <req> state` until they are made; every vexpr line has
+# take expressions too (no flow); xcount of the stopped capture counts it,
+# and export without a captures folder fails `io`; every vexpr line has
 # exactly its fields and no stray byte.
 #
 # Copyright (c) 2026 PocketOS authors.
@@ -156,8 +156,11 @@ check "32 terms, more words than a command has fields, compile; a 33rd is refuse
        grep -qP '^vexpr\.bad\t73\t192\tTOO MANY TERMS$' "$T/a" && echo 1 || echo 0)"
 check "a bad view id, a bad sort, a tab in the expression, no expression or a bad scope is refused as a command" \
     "$([ "$(grep -cP '^error\tbadarg\t' "$T/a")" = "5" ] && ! grep -qP '^vexpr\.(ok|bad)\t7[456]\t' "$T/a" && echo 1 || echo 0)"
-check "xcount and export: refused, state, until they are made (a bad scope is a bad command)" \
-    "$(grep -qP '^export\.fail\t80\tstate$' "$T/a" && grep -qP '^export\.fail\t81\tstate$' "$T/a" &&
+# (exports themselves: tests/pos_capture_export_test.sh; this folder is
+# under /tmp, which a capture's folder may not be, so an export has nowhere
+# to go)
+check "xcount and export of the stopped capture: counted; no folder, io (a bad scope is a bad command)" \
+    "$(grep -qP "^xcount\t80\t$all\t$all\t0\t0\t[1-9][0-9]*$" "$T/a" && grep -qP '^export\.fail\t81\tio$' "$T/a" &&
        ! grep -qP '^export\.fail\t82\t' "$T/a" && echo 1 || echo 0)"
 check "every vexpr line has exactly its fields, and no stray byte" \
     "$(awk -F'\t' '$1 == "vexpr.ok" && NF != 3 { bad = 1 } $1 == "vexpr.bad" && NF != 4 { bad = 1 } END { print bad ? 0 : 1 }' "$T/a" |

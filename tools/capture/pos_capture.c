@@ -62,6 +62,7 @@
 #include "pocketpcap/ppc_decode.h"
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_evid.h"
+#include "pocketpcap/ppc_export.h"
 #include "pocketpcap/ppc_flow.h"
 #include "pocketpcap/ppc_intel.h"
 #include "pocketpcap/ppc_format.h"
@@ -286,6 +287,14 @@ struct helper {
     uint32_t save_mark_ms[PPC_EV_MARKS];
     uint32_t save_mark_seq[PPC_EV_MARKS];
     uint64_t save_last_ns;    /* the last written packet's time */
+    /* EVIDENCE OUT's exports (protocol 13; ppc_export.h): one at a time, of
+     * a stopped or reopened capture, written a batch a turn as SAVE is */
+    int xp_active;            /* an export is being written */
+    int xp_fd;                /* its part file in the captures folder; -1: none */
+    uint32_t xp_req;
+    char xp_name[PPC_EXPORT_NAME];
+    char xp_part[PPC_EXPORT_NAME + 8];
+    char xp_source[PPC_SAVE_NAME]; /* the capture this helper saved, once whole; "" none */
     /* the session record (R1.0): written whole when the capture file is,
      * under the same name with .json, renamed after it */
     char rec_name[PPC_SAVE_NAME];
@@ -1442,7 +1451,7 @@ static void ingest(struct helper *h)
 
 static int part_name_ok(const char *name)
 {
-    char inner[PPC_SAVE_NAME];
+    char inner[PPC_EXPORT_NAME > PPC_SAVE_NAME ? PPC_EXPORT_NAME : PPC_SAVE_NAME];
     size_t len = strlen(name);
 
     if (len < 7 || name[0] != '.' || strcmp(name + len - 5, ".part") != 0 || len - 6 >= sizeof(inner)) {
@@ -1450,7 +1459,8 @@ static int part_name_ok(const char *name)
     }
     memcpy(inner, name + 1, len - 6);
     inner[len - 6] = '\0';
-    return ppc_save_name_ok(inner) || ppc_record_name_ok(inner);
+    /* a capture's, its record's, or an export's (EVIDENCE OUT) */
+    return ppc_save_name_ok(inner) || ppc_record_name_ok(inner) || ppc_export_name_ok(inner);
 }
 
 static int part_abandoned(const struct stat *sb, time_t now)
@@ -2038,21 +2048,6 @@ static void cmd_vexpr(struct helper *h, const struct ppc_cmd *c)
     ev.ok = 1;
     ppc_expr_text(&f.expr, ev.text, sizeof(ev.text));
     out_line(h, line, ppc_evt_format_vexpr(line, sizeof(line), &ev), 0);
-}
-
-/* Protocol 13's xcount and export: not made by this helper yet (a later
- * EVIDENCE OUT workstream counts and writes them). Every one is refused
- * with `export.fail <req> state`, so the app is never left waiting. */
-static void cmd_export_stub(struct helper *h, const struct ppc_cmd *c)
-{
-    char line[PPC_LINE_MAX];
-    struct ppc_evt_export x;
-
-    memset(&x, 0, sizeof(x));
-    x.req = c->req;
-    x.phase = PPC_XP_FAIL;
-    snprintf(x.name, sizeof(x.name), "state");
-    out_line(h, line, ppc_evt_format_export(line, sizeof(line), &x), 0);
 }
 
 /* Where the view's findings are (M7): the view cut into `buckets` equal
@@ -2786,8 +2781,8 @@ static int save_create(struct helper *h, const char *part)
 }
 
 /* fsync, and in the test-hooks build a failure on demand:
- * POS_CAPTURE_TEST_SYNC_FAIL=capture|record|folder makes that one sync fail
- * as a broken disk would (EIO). */
+ * POS_CAPTURE_TEST_SYNC_FAIL=capture|record|export|folder makes that one
+ * sync fail as a broken disk would (EIO). */
 static int save_sync(int fd, const char *what)
 {
 #if POS_CAPTURE_TEST_HOOKS
@@ -3392,8 +3387,8 @@ static void cmd_save(struct helper *h, const struct ppc_cmd *c)
     int ng = c->save_format != PPC_XF_PCAP;
     int gap;
 
-    if (h->state != PPC_STATE_STOPPED || !h->store_ready || h->save_fd >= 0) {
-        say_error(h, "state", "only a stopped capture can be saved");
+    if (h->state != PPC_STATE_STOPPED || !h->store_ready || h->save_fd >= 0 || h->xp_active) {
+        say_error(h, "state", "only a stopped capture can be saved, and not while an export is written");
         return;
     }
     if (h->reopen) {
@@ -3860,6 +3855,7 @@ static void save_step(struct helper *h)
         return;
     }
     h->state = PPC_STATE_STOPPED;
+    snprintf(h->xp_source, sizeof(h->xp_source), "%s", h->save_name); /* what an export names as its source */
     {
         unsigned long long size = h->save_bytes;
 
@@ -3873,6 +3869,310 @@ static void save_step(struct helper *h)
     say_state(h);
     say_record(h, rec_code == NULL, rec_code ? rec_code : h->rec_name);
     say_saved(h, PPC_SAVE_DONE, h->save_name, 0);
+}
+
+/* ---- exports (EVIDENCE OUT, protocol 13; docs/apps/packetshark/EVIDENCE.md §3) ------------------ *
+ *
+ * `xcount` and `export` of a stopped or reopened capture (ADR-016
+ * amendment 9, proposed, rule 53): never while capturing or saving, one at
+ * a time. The engine (ppc_export.h) reads the helper's tables and writes to
+ * one descriptor; everything about the file is SAVE's: a name this helper
+ * makes, a part file made through the captures folder's descriptor
+ * (save_create), written a batch a turn, synced, renamed without replacing,
+ * the folder synced. A failure, `quit`, `discard`, a signal or the shell
+ * going removes the part file. Nothing about it is logged but its counts. */
+
+#define XP_BATCH 1024u
+
+static struct ppc_export xp;           /* the engine and its buffers */
+static struct ppc_export_view xp_view; /* what it reads: the helper's tables */
+
+static void xp_view_fill(struct helper *h)
+{
+    struct ppc_export_view *v = &xp_view;
+
+    memset(v, 0, sizeof(*v));
+    v->store = h->store_ready ? &h->store : NULL;
+    v->st = &h->st;
+    v->tb = &h->tb;
+    v->sig = h->sig_ready ? &h->sig : NULL;
+    v->net = h->net_ready ? &h->net : NULL;
+    v->port = h->port;
+    v->flow = h->flow;
+    v->ev = h->ev_ready ? &h->ev : NULL;
+    v->airt = h->air_ready ? &h->airt : NULL;
+    v->keep = h->keep;
+    v->air = h->air;
+    v->iface = h->iface; /* what the person chose; written only for a live interface */
+    v->live = h->src.live;
+    v->wireless = h->wireless;
+    v->promisc = h->promisc;
+    v->cfilter = h->cfilter;
+    v->losses_known = h->ev_ready ? !h->ev.failing : 1;
+    v->lead_ms = h->ev_lead_set ? h->ev_lead_ms : 0;
+    v->start_wall_s = h->start_wall_s;
+    v->stop_wall_s = h->stop_wall_s;
+    v->duration_ms = h->frozen_ms;
+    v->source = h->reopen ? h->reopen_name : h->xp_source[0] ? h->xp_source : NULL;
+    v->reopened = h->reopen;
+    v->version = pocketlog_version();
+}
+
+static void export_fail(struct helper *h, uint32_t req, const char *code)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_export e;
+
+    memset(&e, 0, sizeof(e));
+    e.req = req;
+    e.phase = PPC_XP_FAIL;
+    snprintf(e.name, sizeof(e.name), "%s", code);
+    out_line(h, line, ppc_evt_format_export(line, sizeof(line), &e), 0);
+}
+
+static void say_export(struct helper *h, enum ppc_export_phase phase, int snapshot)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_export e;
+
+    memset(&e, 0, sizeof(e));
+    e.req = h->xp_req;
+    e.phase = (uint8_t)phase;
+    e.total = xp.total;
+    e.done = xp.done < xp.total ? xp.done : xp.total;
+    if (phase == PPC_XP_DONE) {
+        e.bytes = xp.out.bytes;
+        e.omitted = xp.omitted;
+        snprintf(e.name, sizeof(e.name), "%s", h->xp_name);
+    }
+    out_line(h, line, ppc_evt_format_export(line, sizeof(line), &e), snapshot);
+}
+
+/* Give up the export being written: its part file goes, nothing of it is
+ * left. code NULL: said to no one (the helper is ending). */
+static void export_abort(struct helper *h, const char *code)
+{
+    if (h->xp_fd >= 0) {
+        close(h->xp_fd);
+        h->xp_fd = -1;
+        unlinkat(h->cap_dirfd, h->xp_part, 0);
+    }
+    if (h->xp_active) {
+        h->xp_active = 0;
+        ppc_export_abort(&xp);
+        if (code) {
+            LOG_WARN("capture: export failed (%s)", code);
+            export_fail(h, h->xp_req, code);
+        }
+    }
+}
+
+/* A stopped capture (a reopened one once its replay ended), nothing being
+ * saved or exported. */
+static int export_state_ok(const struct helper *h)
+{
+    return h->state == PPC_STATE_STOPPED && h->store_ready && h->save_fd < 0 && !h->xp_active;
+}
+
+/* What an export of a scope would hold, at once, writing nothing. */
+static void cmd_xcount(struct helper *h, const struct ppc_cmd *c)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_export_counts n;
+    struct ppc_evt_xcount e;
+    int rc;
+
+    if (!export_state_ok(h)) {
+        export_fail(h, c->req, "state");
+        return;
+    }
+    xp_view_fill(h);
+    rc = ppc_export_count(&xp, &xp_view, &c->xs, &n);
+    if (rc != PPC_XE_OK) {
+        export_fail(h, c->req, ppc_export_err_code((unsigned)rc));
+        return;
+    }
+    memset(&e, 0, sizeof(e));
+    e.req = c->req;
+    e.packets = n.packets;
+    e.whole = n.whole;
+    e.summary_only = n.summary_only;
+    e.expired = n.expired;
+    e.bytes = n.bytes;
+    out_line(h, line, ppc_evt_format_xcount(line, sizeof(line), &e), 0);
+}
+
+/* A name no file has: "export-" the UTC time when the clock is set (else a
+ * number), the scope's word, the format's extension; its part name free
+ * too. Names only: the folder is the descriptor opened before the drop. */
+static int export_pick_name(struct helper *h, unsigned scope, unsigned format)
+{
+    char stem[32];
+    int set = clock_set_now();
+    int i;
+
+    if (set) {
+        time_t now = time(NULL);
+        struct tm tm;
+
+        if (!gmtime_r(&now, &tm) || strftime(stem, sizeof(stem), "export-%Y%m%d-%H%M%S", &tm) == 0) {
+            return -1;
+        }
+    } else {
+        snprintf(stem, sizeof(stem), "export");
+    }
+    for (i = set ? 0 : 1; i < 10000; i++) {
+        char sfx[16] = "";
+
+        if (i > 0) {
+            snprintf(sfx, sizeof(sfx), set ? "-%d" : "-%04d", set ? i + 1 : i);
+        }
+        if (snprintf(h->xp_name, sizeof(h->xp_name), "%s%s-%s.%s", stem, sfx, ppc_export_scope_name(scope),
+                     ppc_export_ext(format)) >= (int)sizeof(h->xp_name) ||
+            snprintf(h->xp_part, sizeof(h->xp_part), ".%s.part", h->xp_name) >= (int)sizeof(h->xp_part)) {
+            return -1;
+        }
+        if (name_free(h->cap_dirfd, h->xp_name) && name_free(h->cap_dirfd, h->xp_part)) {
+            return ppc_export_name_ok(h->xp_name) ? 0 : -1;
+        }
+    }
+    return -1;
+}
+
+/* `export`: refused before a byte is written when the scope is bad or
+ * empty, or there is no room for the file at its largest and SAVE's margin;
+ * then the part file, and the steps. */
+static void cmd_export(struct helper *h, const struct ppc_cmd *c)
+{
+    struct statvfs vfs;
+    int floor = 0;
+    int rc;
+
+    if (!export_state_ok(h)) {
+        export_fail(h, c->req, "state");
+        return;
+    }
+    xp_view_fill(h);
+    rc = ppc_export_begin(&xp, &xp_view, &c->xs, -1);
+    if (rc != PPC_XE_OK) {
+        export_fail(h, c->req, ppc_export_err_code((unsigned)rc));
+        return;
+    }
+    if (h->cap_dirfd < 0) {
+        LOG_WARN("capture: the captures folder cannot be used");
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, "io");
+        return;
+    }
+    floor = fstatvfs(h->cap_dirfd, &vfs) == 0 &&
+            (uint64_t)vfs.f_bavail * vfs.f_frsize < xp.cnt.bytes + PPC_EXPORT_MARGIN;
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_EXPORT_FAIL=floor: the folder has less room
+         * than the export at its largest and the margin. */
+        const char *t = getenv("POS_CAPTURE_TEST_EXPORT_FAIL");
+
+        floor |= t && strcmp(t, "floor") == 0;
+    }
+#endif
+    if (floor) {
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, "nospace");
+        return;
+    }
+    if (export_pick_name(h, c->xs.scope, c->xs.format) != 0) {
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, "io");
+        return;
+    }
+    h->xp_fd = save_create(h, h->xp_part);
+    if (h->xp_fd < 0) {
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, errno == ENOSPC ? "nospace" : "io");
+        return;
+    }
+    ppc_export_output(&xp, h->xp_fd);
+    h->xp_active = 1;
+    h->xp_req = c->req;
+    LOG_INFO("capture: exporting %u %s as %s", (unsigned)xp.total, c->xs.format <= PPC_XF_PCAP ? "packets" : "rows",
+             ppc_export_format_word(c->xs.format));
+    say_export(h, PPC_XP_RUN, 0);
+}
+
+/* One batch of the export. The loop calls this each turn while one runs. */
+static void export_step(struct helper *h)
+{
+    uint32_t batch = XP_BATCH;
+    int rc;
+
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_EXPORT_BATCH=<n>: n packets or rows a turn, so
+         * a test can stop an export halfway. */
+        const char *b = getenv("POS_CAPTURE_TEST_EXPORT_BATCH");
+
+        if (b && atoi(b) > 0) {
+            batch = (uint32_t)atoi(b);
+        }
+    }
+#endif
+    rc = ppc_export_step(&xp, batch);
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_EXPORT_FAIL=nospace: the disk fills halfway
+         * through the export's file. */
+        const char *t = getenv("POS_CAPTURE_TEST_EXPORT_FAIL");
+
+        if (rc >= 0 && t && strcmp(t, "nospace") == 0 && xp.done > 0 && xp.done * 2u >= xp.total) {
+            export_abort(h, "nospace");
+            return;
+        }
+    }
+#endif
+    if (rc < 0) {
+        export_abort(h, ppc_export_err_code(xp.err));
+        return;
+    }
+    if (rc > 0) {
+        say_export(h, PPC_XP_RUN, 1);
+        return;
+    }
+    if (ppc_export_finish(&xp) != 0) {
+        export_abort(h, ppc_export_err_code(xp.err));
+        return;
+    }
+    /* SAVE's durability: the part synced and closed, renamed without
+     * replacing, then the folder synced so the name outlives a power cut;
+     * a final name is never on a file that is not whole. */
+    if (save_sync(h->xp_fd, "export") != 0) {
+        export_abort(h, errno == ENOSPC ? "nospace" : "io");
+        return;
+    }
+    if (close(h->xp_fd) != 0) {
+        h->xp_fd = -1;
+        unlinkat(h->cap_dirfd, h->xp_part, 0);
+        export_abort(h, "io");
+        return;
+    }
+    h->xp_fd = -1;
+    if (save_publish(h->cap_dirfd, h->xp_part, h->xp_name) != 0) {
+        unlinkat(h->cap_dirfd, h->xp_part, 0);
+        export_abort(h, "io");
+        return;
+    }
+    if (save_sync(h->cap_dirfd, "folder") != 0) {
+        unlinkat(h->cap_dirfd, h->xp_name, 0);
+        (void)fsync(h->cap_dirfd);
+        export_abort(h, "io");
+        return;
+    }
+    h->xp_active = 0;
+    {
+        unsigned long long size = xp.out.bytes;
+
+        LOG_INFO("capture: exported %u of %u in a file of %llu B", (unsigned)xp.done, (unsigned)xp.total, size);
+    }
+    say_export(h, PPC_XP_DONE, 0);
 }
 
 /* ---- the network intelligence's answer (M12.1) ------------------------------------------ */
@@ -4770,8 +5070,10 @@ static int command(struct helper *h, const char *line)
         cmd_vexpr(h, &c);
         return 0;
     case PPC_CMD_XCOUNT:
+        cmd_xcount(h, &c);
+        return 0;
     case PPC_CMD_EXPORT:
-        cmd_export_stub(h, &c); /* EVIDENCE OUT stub: export.fail state */
+        cmd_export(h, &c);
         return 0;
     case PPC_CMD_INSPECT:
         cmd_inspect(h, &c);
@@ -4952,6 +5254,7 @@ static int run_session(const char *source_spec)
     h.pend_f.classes = PPC_CLASSES_ALL;
     h.lock_fd = -1;
     h.save_fd = -1;
+    h.xp_fd = -1;
     h.cap_dirfd = -1;
     h.reopen_fd = -1;
     h.conf_fd = -1;
@@ -4985,8 +5288,8 @@ static int run_session(const char *source_spec)
         int wait = (int)(h.next_stats_ms > now ? h.next_stats_ms - now : 0);
         int pr;
 
-        if (h.save_fd >= 0) {
-            wait = 0; /* a save in hand: its next batch, between the app's lines */
+        if (h.save_fd >= 0 || h.xp_active) {
+            wait = 0; /* a save or an export in hand: its next batch, between the app's lines */
         } else if (h.state == PPC_STATE_IDLE || h.state == PPC_STATE_STOPPED) {
             wait = 1000;
         } else if (wait > STATS_EVERY_MS) {
@@ -5027,9 +5330,13 @@ static int run_session(const char *source_spec)
         if (h.save_fd >= 0 && !leave) {
             save_step(&h);
         }
+        if (h.xp_active && !leave) {
+            export_step(&h);
+        }
         tick(&h, mono_ms());
     }
     save_abort(&h, NULL); /* a save cut short leaves no part file */
+    export_abort(&h, NULL); /* nor does an export */
     if (h.src_open) {
         ppc_source_close(&h.src);
         h.src_open = 0;

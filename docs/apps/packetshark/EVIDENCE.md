@@ -163,39 +163,83 @@ A 32-term expression fits the 255 bytes only with short terms, so the first two 
 
 **Memory** (ADR-016 rule 8: 32 MiB for an ordinary capture). The helper's large allocations at START: 65,536 records × 96 bytes = 6.0 MiB (5.0 MiB before, +1 MiB), the byte ring 16.0 MiB, the view's three index arrays 0.75 MiB, FLOW's tables 0.89 MiB (`ppc_flow_bytes()` = 934,624 bytes): 23.6 MiB. With both rings full (the synthetic source at 60,000 pps, FULL) the helper's peak RSS on the build host is 27,684 kB (27.0 MiB), against 26,628 kB before the record grew. It is not measured on the unit, where an earlier build with 80-byte records measured a peak RSS of 23.2 MB (PACKETSHARK.md §9, P3).
 
-**On the wire** (protocol 13, `ppc_proto.h` and `ppc_proto.c`, section EVIDENCE OUT): `vexpr <view-id> <time|newest|len> <expr...|->`, answered `vexpr.ok <view-id> <canonical|->` or `vexpr.bad <view-id> <pos> <why>`. The expression is the rest of the line: spaces kept, never a tab or a control byte, at most 255 bytes. `xcount` and `export <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->` are parsed, and until exports are made the helper answers both with `export.fail <req> state`.
+**On the wire** (protocol 13, `ppc_proto.h` and `ppc_proto.c`, section EVIDENCE OUT): `vexpr <view-id> <time|newest|len> <expr...|->`, answered `vexpr.ok <view-id> <canonical|->` or `vexpr.bad <view-id> <pos> <why>`. The expression is the rest of the line: spaces kept, never a tab or a control byte, at most 255 bytes. `xcount` and `export <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->` are §3's.
 
 ## 3. Exports (`core/pocketpcap/ppc_export.[ch]`)
 
-An export is made from a **stopped or reopened** capture, only by a person's tap, by the helper, into the captures folder, with SAVE's durability (part file, sync, rename without replacing, folder sync).
+**Implemented** on branch `evidence/export` (host-tested only; no unit has run it). The engine is `core/pocketpcap/ppc_export.[ch]`; the helper's side is `cmd_xcount`, `cmd_export` and `export_step` in `tools/capture/pos_capture.c`.
 
-| Scope | Packets |
+An export is made from a **stopped or reopened** capture (a reopened one once its replay has ended), only when the app asks, by the helper, into the captures folder, with SAVE's durability. Never while capturing, holding or saving; one at a time; no SAVE while one is written. Anything else is answered `export.fail <req> state`.
+
+**The engine** reads a const view of the helper's tables (`struct ppc_export_view`: the store and its pins, the counters, the timebase, findings, NETWORK, PORT, FLOW, the marks, AIR's tables, the mode, the medium, the interface, the capture filter, the saved or reopened file's name) and writes to one descriptor it is given. It allocates nothing (its buffers and tables are in `struct ppc_export`, which the helper keeps static: 285,728 bytes of BSS on the host, touched only when an export or a count runs), opens, renames and syncs no file, and reads no clock: the same tables give the same bytes, whatever the step's budget (tested). `ppc_export_count` answers `xcount`; `ppc_export_begin` resolves, counts and refuses what cannot be written before a byte is (badscope, empty, toolarge); `ppc_export_step(budget)` writes at most `budget` packets or rows; `ppc_export_finish` writes the end; `ppc_export_abort` forgets.
+
+| Scope | Resolved to | Notes |
+| --- | --- | --- |
+| ALL | every packet held | as SAVE |
+| SHOWN | `xs.expr`, compiled here | no expression: every packet (`SHOWN: no display filter`); one that does not compile: badscope |
+| FLOW | `flow <id>` | a flow the table holds; none for AIR or without FLOW: badscope |
+| DEVICE | `host <arg>`, else `mac <arg>` | neither: badscope |
+| TIME | `time <from>-<to>`, from_ms .. to_ms since the first packet | to <= from: badscope |
+| PINNED | `pinned` | the pins as they were when the export began |
+| FINDING `sig:<i>` | `finding <name>` | i the PPC_SIG_* bit index 0 to 5 (or the expression's name, `rst`); AIR: badscope |
+| FINDING `net:<kind>:<seq>` | the packet the event's evidence names | kind a number (enum ppc_net_kind); the NETWORK page's `EVIDENCE · PACKET #<seq>`; an event the ring does not hold: badscope |
+| FINDING `port:<kind>:<seq>` | the event's packet and the earlier one it is weighed against (`seq2`) | kind a number (enum ppc_port_kind); the PORT page's evidence |
+
+**What `xcount` says:** the scope's packets held (`packets`), of them `whole` (bytes still in the buffer: what a packet file holds) and `summary_only` (whose bytes left, or were never stored), `expired` (a FINDING's named packets gone from the store; for `sig:` the finding's count less those held; **0 for every other scope**, whose files say instead that the packets that left the buffer were not checked against the scope), and `bytes`, the file's size at most (packet files: SAVE's overheads and the evidence comment; CSV and REPORT: their rows times a bound per row, the rows counted exactly). It writes nothing.
+
+| Format | What it holds |
 | --- | --- |
-| ALL | every packet held (as SAVE) |
-| SHOWN | the display filter's |
-| FLOW | one flow's, both ways |
-| DEVICE | an address's (or a MAC's) |
-| FINDING | the packets a finding rests on |
-| TIME | an interval |
-| PINNED | the pinned packets |
+| PCAPNG | the scope's whole packets, `ppc_pcapng`; SHB comments: `EXPORT of <file>` (`(reopened)`, or `a capture that was not saved`), `scope: <words>`, `filter: <canonical expression>` (`none`, or `none: the packets the finding's evidence names`), SAVE's sentences (mode, AIR's names, source, where losses are counted and where not, counted and not stored, HOLD, what left the buffer, capture filter), then `the scope was not checked against the packets that left the buffer` (scopes other than ALL and FINDING, when some left), `<n> packets this finding names left the buffer: not in this file`, `<n> packets of the scope had their bytes leave the buffer (summary only)`, `<n> packets had no bytes stored`, the privacy line, marks after the last packet. EPB comments: SAVE's (the gap before a packet, `of the scope` for scopes other than ALL; a mark; the findings, none in AIR) and `PacketShark: evidence · …` on the packets a FINDING or FLOW scope names: every packet of a FINDING (`evidence · FINDING CONNECTION RESET`, `evidence · NETWORK ADDRESS MOVED TO ANOTHER MAC`, `evidence · PORT … · THE EARLIER PACKET IT IS WEIGHED AGAINST`), a FLOW's evidence packets with their roles (`evidence · FLOW 9 · FIRST PACKET · SYN`, `· SYN-ACK`, `· END`, `· LAST PACKET`). The ISB as SAVE's, `isb_usrdeliv` the packets in this file. Under AIR HEADERS each network name in the packets is pseudonymised as SAVE does (`ppc_air_export`) |
+| PCAP | the same packets, classic (`ppc_pcap_write_*`), no comments |
+| CSV | one table (`xs.table`): FLOWS, TALKERS, DEVICES (AIR: access points and stations), FINDINGS, PORT, SERVICES (`5`, added after PORT); RFC 4180 (CRLF records, a field with `,` or `"` quoted, quotes doubled); a header row; every statement row a `kind` column (ADVERTISED, SEEN, INFERRED) and, where a row holds more than one statement, `service_kind`, `initiator_kind`, `state_kind`, `ipv4_kind`, `network_kind`; times as `*_t_s` (seconds since the first packet, to the µs) and `*_utc` (ISO 8601, empty while the clock was not set) |
+| REPORT | one HTML file: inline CSS, no script, no external resource, no web font, every text escaped. Sections: the capture and its limits (source, medium, mode, start and stop in UTC, duration, frames seen and stored, losses counted and where they are not, HOLD, counted and not stored, what left the buffer, the capture filter); the scope and its counts; PORT (neighbours, bridges, 802.1X, VLANs, IPv6 routers and prefixes, DHCPv6 servers, events); NETWORK (devices, the first 64, DHCP servers, leases); FLOWS (the top 32 by bytes); talkers (the top 16); services; findings with the packet numbers they rest on and where each is (in the buffer, summary only, left the buffer); what the report leaves out and why. ADVERTISED, SEEN or INFERRED on every statement; the screens' titles for events; no verdict but the screens' `worth a look, not proof of a fault` |
 
-| Format | Content |
+**Rows in a scope.** ALL (and SHOWN without an expression) lists every table whole. Another scope lists the rows its packets still held touch: the flows they belong to (`flowof`), those flows' ends (talkers) and services, the devices that sent or received them, the findings and PORT rows whose evidence is one of them; a FLOW scope always keeps its flow, a FINDING scope its finding. The app asks CSV and REPORT for ALL only (§4).
+
+**The CSV's leading lines.** Before the header, lines that start with `# ` say the table and the file it came from, the scope and filter, the limits (SAVE's sentences), what one interface sees, AIR's pseudonyms, the kinds' legend, the privacy rules, the time columns and the format. RFC 4180 has no comments: a strict reader must skip them (Python: drop the `# ` lines, then `csv.reader`, as `tests/pos_capture_export_test.sh` does); pandas reads the file with `comment='#'`; a spreadsheet shows them as rows above the table. No field PacketShark writes holds `#`; an infrastructure neighbour's own advertised text could, and pandas' `comment` would cut that field.
+
+**Kinds.** A flow, a talker, a device, a VLAN and an event are SEEN; a service is INFERRED from its port (SEEN for ICMP and other IP); who began a flow SEEN (a SYN) or INFERRED; a flow's end SEEN (FIN both ways, a reset) or INFERRED (idle); a device's IPv4 and a DHCP server's, lease's and router's figures, a neighbour, a bridge, a router and a prefix ADVERTISED; a network event SEEN, but `DHCP DISCOVER NOT ANSWERED`, `DHCP REQUEST NOT ANSWERED`, `NO ARP REPLY` INFERRED and `VERY SHORT DHCP LEASE` ADVERTISED; PORT's events SEEN (as the PORT page); per-packet findings SEEN (reset, DNS failure, unreachable) or INFERRED (retransmission, the two unanswered).
+
+**Names and durability.** `export-YYYYMMDD-HHMMSS-<scope>.<pcapng|pcap|csv|html>` in UTC (`-2`, `-3` … when taken; `export-NNNN-<scope>…` while the clock is not set; the scope's word lower case, `ppc_export_name_ok`). The free-space floor is the estimate plus 4 MiB (`nospace`, nothing written). The file is `.<name>.part`, made through the folder's descriptor by SAVE's `save_create` (`O_EXCL`, `O_NOFOLLOW`, 0600), written 1,024 packets or rows a turn with `export.run`, synced (`save_sync`), renamed without replacing (`save_publish`), the folder synced; a failure, `quit`, `discard`, a signal or the shell going removes the part. A part left by a helper killed outright is hidden and swept by a later START as SAVE's are (`part_name_ok` takes export names). Nothing of an export is logged but its counts.
+
+**Privacy**, the session record's rules (amendments 5 and 7), in every format:
+
+| Rule | How |
 | --- | --- |
-| PCAPNG | the scope's packets, with the comments above and a section comment naming the scope and the filter |
-| PCAP | the same, classic (no comments, no statistics) |
-| CSV | one table: flows, talkers, devices or findings; one header row; the kind of each statement in its own column |
-| REPORT | one readable HTML file, no script, no external resource: the capture and its limits, PORT, NETWORK, FLOWS, the findings with the packets they rest on (packet numbers and, when a pcapng of the same scope exists, frame numbers), what the export leaves out and why |
+| No DNS name | a flow's and a talker's `name` is never read (lint) |
+| No EAP identity | PORT keeps none (rule 43); 802.1X is written as counts and methods |
+| No station identity text | a DHCP host name (`hosts[].name`, a lease's) is never read (lint) |
+| Neighbours named only for infrastructure unless FULL | a neighbour's names, port id, description, management address only when it advertises an infrastructure capability or the capture kept FULL (rule 44), else `WITHHELD`; **also** a neighbour event's `a`/`b` (`THE NEIGHBOUR CHANGED`, `A NEIGHBOUR WITHDREW`, `MORE THAN ONE SWITCH`, `LLDP AND CDP NAME DIFFERENT VLANS`), which carry its port ids or names: `withheld` unless its MAC is an infrastructure neighbour's |
+| AIR stations by pseudonym | the tables hold pseudonyms; an entry not in a pseudonym's form is withheld and counted; network names as the file has them (pseudonym under HEADERS, the name under FULL) |
+| No text from a packet in a comment | pcapng comments are PacketShark's own words (tested: every comment starts `PacketShark: `, none names a DNS name, a host name, an identity) |
+| A packet file holds what the store held | the store's bytes, HEADERS' minimisation included; under AIR HEADERS names pseudonymised |
 
-**Names:**
-- `export-<stamp>-<scope>.<pcapng|pcap|csv|html>`, made by the helper only.
-- The evidence workspace lists captures and exports, and deletes an export alone or a capture with its record.
+**Size and time (host figures: the build host, x86-64 WSL, the synthetic source at 60,000 pps for 1.6 s, the store full; not a K230).** Timed from the `export` or `xcount` line written to its `export.done` or `xcount` read, through pipes by a small Python driver (2026-12-15, not committed); several runs each, alternating formats:
 
-**Privacy:** exports keep the record's rules (amendments 5 and 7).
-- No DNS name, no EAP identity, no station identity text in CSV or REPORT.
-- Only infrastructure neighbours are named, unless the capture kept FULL.
-- AIR stations appear by pseudonym.
-- A pcapng or pcap holds what the store held: under HEADERS, headers and plumbing only.
-- Every export says its scope, how many packets of it left the buffer and are not in it, and its limits.
+| Export of a stopped capture | Packets or rows | File | Time |
+| --- | --- | --- | --- |
+| ALL, PCAPNG, HEADERS | 65,536 packets | 6,363,072 B | 29, 29, 30, 36 ms |
+| ALL, PCAP, HEADERS | 65,536 packets | 4,812,154 B | 59 to 64 ms |
+| ALL, PCAPNG, HEADERS, the MIRROR fixture | 65,536 packets | 6,009,564 B | 26, 26 ms |
+| ALL, PCAP, the same | 65,536 packets | 4,812,154 B | 67, 72 ms |
+| ALL, PCAPNG, FULL (both rings full: 29,807 summary only, omitted) | 35,729 packets | 17,733,448 B | 57 to 97 ms |
+| ALL, PCAP, FULL | 35,729 packets | 16,912,803 B | 91 to 95 ms |
+| CSV FLOWS, a busy session (the MIRROR fixture) | 4,075 rows | 768,470 B | 57 to 61 ms |
+| CSV TALKERS / DEVICES / FINDINGS / PORT / SERVICES, the same | 44 / 42 / 17 / 17 / 13 rows | 6,649 / 6,342 / 4,560 / 4,637 / 1,794 B | 5 to 13 ms each |
+| REPORT, the same | 147 rows | 48,413 B | 30 to 33 ms |
+
+| `xcount` over a full store (65,536 packets) | Time |
+| --- | --- |
+| ALL, PCAPNG (one pass) | 0.8 to 1.0 ms |
+| SHOWN `tcp and port 443` / DEVICE `192.0.2.10`, PCAPNG | 1.5 / 1.7 ms |
+| ALL, CSV FLOWS (the flows' rows counted) | 19 to 20 ms |
+| SHOWN `tcp`, CSV FLOWS (each packet's flow looked up, the talkers marked) | 46 to 48 ms |
+| ALL / SHOWN `udp`, REPORT (every section's rows counted) | 24 to 26 / 50 ms |
+| FULL, ALL, PCAPNG | 2.1 ms |
+
+pcapng is quicker than classic pcap here for the reason SAVE's is (one write a block, against a record header and its bytes in two). A step of 1,024 rows of the FLOWS table costs about 15 ms on this host (its pages are sorted again for each 64 rows); `xcount` of a table or a report is the dearest answer the helper gives at once. With the decoder's 5 to 8 times the host's cost on the C908, a FLOWS table or a report's count could take a few hundred milliseconds on the unit, during which the helper does not answer: **not measured on the K230**.
+
+**Interoperability (host).** The host's tcpdump 4.99.1 (libpcap 1.10.1) reads every pcapng and pcap export of `tests/pos_capture_export_test.sh` (nine scopes, AIR, a reopened capture) without a complaint and counts `whole` packets; the ALL export prints the same packets at the same nanosecond as SAVE's pcapng of the same capture, and its classic pcap the same again. Python's `csv` reads every CSV once the `# ` lines are dropped: one header, every row its width, as many rows as `export.done` says, a kind in its column. Python's HTML parser reads every report; none holds `<script`, `http://`, `https://`, `@import`, `url(`, a `src` or `href`, a DNS name or a DHCP host name. Wireshark and tshark are not installed here: **not verified**.
 
 ## 4. CAPTURES, the EXPORT sheet and the ways to it
 
@@ -233,7 +277,7 @@ As built on branch `evidence/ui` (UI design: DS §59.16, **proposed**). Every wo
 
 **SAVE** offers PCAPNG (the default, PacketShark's findings and marks as packet comments) or PCAP (classic, for old tools) on its sheet, and sends `save pcapng` or `save pcap`.
 
-**What checks this section** (host only): `tests/psk_xout_test.c` (the words, the scopes and their specs, the sheet's choices, the listing and deleting on a folder the test fills; in `make packetshark-test`) and the app test's part `evidence` (`PACKETSHARK_ONLY=evidence`, both shapes, Small to Large: every way in and its scope, the sheet's words, the targets, nothing cut). The helper does not make exports yet: it answers every `xcount` and `export` with `export.fail <req> state`. The part checks that refusal's words, then puts the answers a helper that makes exports would give into the model (a marked fake, `x_fake_count`, `x_fake_export`). The EXPRESSION runs on the helper's own `vexpr`. Not tried: a real export file, the touch keyboard on a unit, any unit at all.
+**What checks this section** (host only): `tests/psk_xout_test.c` (the words, the scopes and their specs, the sheet's choices, the listing and deleting on a folder the test fills; in `make packetshark-test`) and the app test's part `evidence` (`PACKETSHARK_ONLY=evidence`, both shapes, Small to Large: every way in and its scope, the sheet's words, the targets, nothing cut). Since the exports were merged (§3) the part runs on the helper's own answers: its counts reach the sheet (a reopened capture's three packets; the whole capture's, every packet held; a CSV table's; SHOWN's, FLOW's and DEVICE's), an EXPORT writes a real file whose name, packets and bytes the sheet says and CAPTURES lists, and two refusals the helper makes (badscope, empty) are said in their words. The progress line is checked only when the poll sees an export run: on the synthetic source a whole capture is written in a few turns of the helper's loop. The EXPRESSION runs on the helper's own `vexpr`. Not tried: the touch keyboard on a unit, any unit at all.
 
 ## 5. Validation
 
@@ -242,7 +286,8 @@ As built on branch `evidence/ui` (UI design: DS §59.16, **proposed**). Every wo
   - interoperability (`tests/pos_capture_pcapng_test.sh`, done for SAVE): the host's tcpdump 4.99.1 / libpcap 1.10.1 reads every pcapng SAVE writes without a complaint, counts the same packets, prints the pcapng and the classic save of one capture identically to the nanosecond, and agrees with `pos-capture decode`'s times; it reads a pcapng built by hand in microseconds as the .pcap it was made from. tcpdump 4.99 writes no pcapng, so a file libpcap itself wrote is not read;
   - the pcapng reader in the fuzz target (`tests/ppc_fuzz.c`), on whole files;
   - `ppc_expr_test`;
-  - `ppc_export_test`;
-  - the app test's part `evidence`.
+  - `ppc_export_test` (done for §3): a capture in miniature, the synthetic source's frames and frames that carry a DNS answer's name, an EAP-Response/Identity, a phone's LLDP names and port ids and a switch whose name needs quoting: every scope's resolution and refusal, its counts against the store, pcapng and pcap read back by the library's readers, the comments, CSV quoting and HTML escaping, the privacy rules under HEADERS, FULL and AIR, the same bytes whatever the budget, EMPTY, a full disk (NOSPACE) and an unwritable descriptor (IO), the events' titles equal to the app's;
+  - `tests/pos_capture_export_test.sh` (done for §3): every scope in every format and every CSV table through the helper, xcount against export.done, tcpdump and Python's csv and HTML parsers, the refusals (state while capturing, saving and exporting; badscope; empty; nospace at the floor and halfway; io when a sync fails), a capture that turned, AIR, a reopened capture, an export ended by a signal or killed outright;
+  - the app test's part `evidence`, on the helper's own answers.
 - Wireshark and tshark are not installed on the build host. Their reading is **not** verified here.
 - No unit is used.

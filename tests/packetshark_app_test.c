@@ -44,8 +44,8 @@
  *     with PACKETSHARK_ONLY=flows; its cost with flows_cost());
  *   - EVIDENCE OUT (protocol 13): CAPTURES with captures and exports, a
  *     file's sheet, every way to the EXPORT sheet and its scope, its words
- *     for HEADERS and FULL, the count and the export (put into the model
- *     after today's helper refuses them, a marked fake), the filter's
+ *     for HEADERS and FULL, the helper's own count and export (a file
+ *     written, its refusals), the filter's
  *     EXPRESSION on the helper's vexpr, SAVE's format (evidence_part(),
  *     alone with PACKETSHARK_ONLY=evidence).
  * PACKETSHARK_SHOTS=<dir> keeps a picture of each state (mockups 04, 05, 07).
@@ -8375,12 +8375,13 @@ static void flows_cost(void)
  * the real helper's vexpr; SAVE's format; both shapes, Small and Large.
  * Alone with PACKETSHARK_ONLY=evidence (PACKETSHARK_SHAPE as for n1). */
 
-/* FAKE (EVIDENCE OUT, until the helper makes exports): today's helper
- * answers every `xcount` and `export` with `export.fail <req> state`
- * (pos_capture.c cmd_export_stub). Its refusal is waited for and checked;
- * then the answers a helper that makes exports would give are put into the
- * model as the helper words them, for the request the app asked last, and
- * painted as the poll would. Nothing else is faked. */
+/* The helper's own answers (pos_capture.c cmd_xcount, cmd_export): the
+ * count the sheet asked for, and an export to its end, waited for through
+ * the app's poll and painted as it paints them. Nothing is put into the
+ * model by the test. */
+static bool x_says(const char *name, const char *needle);
+static bool x_is(const char *name, const char *text);
+
 static bool x_wait_count(int ms)
 {
     int64_t end = mono_ms() + ms;
@@ -8391,43 +8392,54 @@ static bool x_wait_count(int ms)
     return app()->model->have_xcount;
 }
 
-static void x_fake_count(uint32_t packets, uint32_t summary_only, uint32_t expired, uint64_t bytes)
+/* The count came, not refused, and the poll painted it. */
+static bool x_counted(void)
 {
-    struct ppc_evt e;
+    const struct psk_model *m = app()->model;
+    bool ok = x_wait_count(3000) && m->xc_fail[0] == '\0';
 
-    memset(&e, 0, sizeof(e));
-    e.kind = PPC_EVT_XCOUNT;
-    e.u.xcount.req = app()->model->want_xcount;
-    e.u.xcount.packets = packets;
-    e.u.xcount.whole = packets - summary_only;
-    e.u.xcount.summary_only = summary_only;
-    e.u.xcount.expired = expired;
-    e.u.xcount.bytes = bytes;
-    psk_model_apply(app()->model, &e, mono_ms());
-    psk_xsheet_paint(app());
-    pump(40);
+    pump(60);
+    if (!ok) {
+        printf("     the count: %s\n", m->have_xcount ? m->xc_fail : "not answered");
+    }
+    return ok;
 }
 
-static void x_fake_export(enum ppc_export_phase phase, uint32_t done, uint32_t total, uint64_t bytes, uint32_t omitted,
-                          const char *name)
+/* A line of the sheet names a figure of the helper's, as the app writes
+ * figures ("48 417"), with what follows it. */
+static bool x_says_figure(const char *name, uint64_t n, const char *tail)
 {
-    struct ppc_evt e;
+    char a[32];
+    char want[160];
 
-    memset(&e, 0, sizeof(e));
-    e.kind = PPC_EVT_EXPORT;
-    e.u.export_.req = app()->model->want_export;
-    e.u.export_.phase = (uint8_t)phase;
-    e.u.export_.done = done;
-    e.u.export_.total = total;
-    e.u.export_.bytes = bytes;
-    e.u.export_.omitted = omitted;
-    snprintf(e.u.export_.name, sizeof(e.u.export_.name), "%s", name);
-    psk_model_apply(app()->model, &e, mono_ms());
-    if (phase == PPC_XP_DONE) {
-        psk_saves_refresh(app());
+    snprintf(want, sizeof(want), "%s%s", psk_fmt_count(n, a, sizeof(a)), tail);
+    return x_says(name, want);
+}
+
+/* An export asked for, to its end (written or refused). Whether the poll
+ * saw it run, and whether its progress was said then as the sheet says it. */
+static bool x_wait_export(int ms, bool *run_seen, bool *run_words)
+{
+    struct psk_model *m = app()->model;
+    int64_t end = mono_ms() + ms;
+
+    *run_seen = false;
+    *run_words = true;
+    while (mono_ms() < end && m->xp_phase != PSK_XP_DONE && m->xp_phase != PSK_XP_FAIL) {
+        if (m->xp_phase == PSK_XP_RUN && !*run_seen) {
+            char want[96];
+            char d[32];
+            char t[32];
+
+            *run_seen = true;
+            snprintf(want, sizeof(want), "WRITING \xc2\xb7 %s OF %s", psk_fmt_count(m->xp.done, d, sizeof(d)),
+                     psk_fmt_count(m->xp.total, t, sizeof(t)));
+            *run_words = x_is("xsout0", want) && lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED);
+        }
+        pump(5);
     }
-    psk_xsheet_paint(app());
     pump(40);
+    return m->xp_phase == PSK_XP_DONE || m->xp_phase == PSK_XP_FAIL;
 }
 
 /* A fitted label's words (psk_fit_words): its line breaks stand for a
@@ -8761,9 +8773,9 @@ static void evidence_part(bool portrait)
     CHECK("EXPORT… on a capture: it is reopened, then the EXPORT sheet, the whole capture",
           ok && !psk_cap_shown(a) && x_scope_is(PSK_XO_CAPTURES, PPC_XS_ALL) &&
               x_says("xsdetail", "capture-20261214-080000.pcap"));
-    CHECK("the count is asked, and today's helper refuses it in words",
-          m->want_xcount != 0 && x_wait_count(2000) && strcmp(m->xc_fail, "state") == 0 &&
-              x_says("xshold0", "! NOT COUNTED"));
+    CHECK("the count is asked, and the helper counts the reopened capture: its three packets, whole",
+          m->want_xcount != 0 && x_counted() && m->xc.packets == 3 && m->xc.whole == 3 && m->xc.summary_only == 0 &&
+              x_says("xshold0", "3 PACKETS IN SCOPE") && x_says("xshold1", "3 KEEP THEIR BYTES"));
     CHECK("a reopened capture kept without its record: it may hold payload",
           x_says("xspriv0", "MAY HOLD PAYLOAD"));
     app_packetshark.back(app_priv);
@@ -8815,12 +8827,16 @@ static void evidence_part(bool portrait)
           x_says("xspriv0", "HEADERS \xc2\xb7 HEADERS AND NETWORK PLUMBING ONLY, NO PAYLOAD") ||
               x_says("xspriv0", "HEADERS AND NETWORK PLUMBING ONLY"));
     CHECK("where: on this device, nothing sent", x_says("xswhere0", "NOTHING IS SENT"));
-    x_wait_count(2000);
-    x_fake_count(48417, 312, 3, 18400000);
-    CHECK("what it holds: in scope, kept whole, summary only, expired, its size",
-          x_says("xshold0", "48 417 PACKETS IN SCOPE") && x_says("xshold1", "48 105 KEEP THEIR BYTES") &&
-              x_starts("xshold2", "! 312 SUMMARY ONLY") && x_starts("xshold3", "! 3 EXPIRED") &&
-              x_says("xshold4", "ABOUT 18.4 MB"));
+    ok = x_counted();
+    CHECK("what it holds, as the helper counted it: every packet held in scope, kept whole or summary only, its size",
+          ok && m->xc.packets > 0 && m->xc.packets == m->c.last_seq - m->c.first_seq + 1u &&
+              m->xc.whole + m->xc.summary_only == m->xc.packets && m->xc.expired == 0 && m->xc.bytes > 0 &&
+              x_says_figure("xshold0", m->xc.packets, " PACKETS IN SCOPE") &&
+              x_says_figure("xshold1", m->xc.whole, " KEEP THEIR BYTES") &&
+              x_says_figure("xshold2", m->xc.summary_only, " SUMMARY ONLY") && x_says_figure("xshold3", 0, " EXPIRED") &&
+              x_starts("xshold4", "ABOUT "));
+    printf("     the helper's count: %u packets, %u whole, %u summary only, at most %llu bytes\n",
+           (unsigned)m->xc.packets, (unsigned)m->xc.whole, (unsigned)m->xc.summary_only, (unsigned long long)m->xc.bytes);
     CHECK("EXPORT is the one primary, and every target a finger's",
           !lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED) && x_targets() == 0);
     shot("evidence-export-all");
@@ -8844,58 +8860,83 @@ static void evidence_part(bool portrait)
     tap_obj(part("xstable3"));
     CHECK("a table chosen, a new count of it asked", a->xs.x.table == PPC_XT_FINDINGS && a->xs.spec.table == PPC_XT_FINDINGS &&
                                                       a->xs.spec.format == PPC_XF_CSV);
-    x_wait_count(2000);
-    x_fake_count(48417, 312, 3, 18000);
+    ok = x_counted();
+    CHECK("the table's count, the helper's: a summary of the whole capture, its packets",
+          ok && x_says("xshold0", "A SESSION SUMMARY OF THE WHOLE CAPTURE") &&
+              x_says_figure("xshold1", m->xc.packets, " PACKETS") && x_starts("xshold3", "ABOUT "));
     shot("evidence-export-csv");
     CHECK("CSV: nothing cut or wrapped, Small to Large", x_sizes("export-csv", a->xs.sheet, true) == 0);
     tap_obj(part("xsfmt0"));
-    x_wait_count(2000);
-    x_fake_count(48417, 312, 3, 18400000);
-    /* EXPORT: today's helper refuses; then a run and its file */
-    tap_obj(part("xsgo"));
-    CHECK("EXPORT asks the helper", m->want_export != 0 && m->xp_phase != PSK_XP_NONE);
+    CHECK("PCAPNG again: counted anew by the helper", x_counted() && x_says_figure("xshold0", m->xc.packets, " PACKETS IN SCOPE"));
+    /* EXPORT: the helper writes the file */
     {
-        int64_t end = mono_ms() + 2000;
+        uint32_t whole = m->xc.whole;
+        uint32_t left = m->xc.summary_only + m->xc.expired;
+        bool run_seen = false;
+        bool run_words = true;
+        char name[PPC_EXPORT_NAME];
 
-        while (mono_ms() < end && m->xp_phase != PSK_XP_FAIL) {
-            pump(20);
-        }
-    }
-    CHECK("today's helper refuses it, said in words", m->xp_phase == PSK_XP_FAIL && x_says("xsout0", "! NOT WRITTEN") &&
-                                                         x_says("xsout0", "STOPPED OR REOPENED"));
-    x_fake_export(PPC_XP_RUN, 1024, 4096, 0, 0, "");
-    CHECK("its progress; EXPORT waits", x_is("xsout0", "WRITING \xc2\xb7 1 024 OF 4 096") &&
-                                         lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED) &&
-                                         containing_in(part("xsgo"), "EXPORTING"));
-    shot("evidence-exporting");
-    CHECK("exporting: nothing cut or wrapped, Small to Large", x_sizes("exporting", a->xs.sheet, true) == 0);
-    x_file("export-20261215-133000-all.pcapng", "written by the helper", 0);
-    x_fake_export(PPC_XP_DONE, 4096, 4096, 1258291, 12, "export-20261215-133000-all.pcapng");
-    CHECK("written: its name, what was left out, and the way to CAPTURES",
-          x_says("xsout0", "WRITTEN \xc2\xb7 export-20261215-133000-all.pcapng") &&
-              x_starts("xsout2", "! 12 OF THE SCOPE LEFT OUT") && part_shown("xstocaps") &&
+        tap_obj(part("xsgo"));
+        CHECK("EXPORT asks the helper", m->want_export != 0 && m->xp_phase != PSK_XP_NONE);
+        ok = x_wait_export(10000, &run_seen, &run_words);
+        snprintf(name, sizeof(name), "%s", m->xp.name);
+        CHECK("the helper writes it: export.done, a name of its own, the file in the folder, the packets the count kept whole",
+              ok && m->xp_phase == PSK_XP_DONE && ppc_export_name_ok(name) && x_exists(name) && m->xp.done == whole &&
+                  m->xp.total == whole && m->xp.omitted == left && m->xp.bytes > 0);
+        printf("     %s: %u packets, %llu bytes, %s\n", name, (unsigned)m->xp.done, (unsigned long long)m->xp.bytes,
+               run_seen ? "its progress seen by the poll" : "written before the poll saw it run");
+        CHECK("while it ran, its progress in words and EXPORT waiting (when the poll saw it run)", !run_seen || run_words);
+        snprintf(b, sizeof(b), "WRITTEN \xc2\xb7 %s", name);
+        CHECK("written: its name, its size, what was left out, and the way to CAPTURES",
+              x_says("xsout0", b) && x_says_figure("xsout1", m->xp.done, " WRITTEN") &&
+              (left ? x_starts("xsout2", "! ") : x_says("xsout2", "NOTHING OF THE SCOPE LEFT OUT")) && part_shown("xstocaps") &&
               target_ok(in_view(part("xstocaps")), POCKETUI_TOUCH_MIN, "OPEN CAPTURES"));
-    shot("evidence-done");
-    CHECK("done: nothing cut or wrapped, Small to Large", x_sizes("done", a->xs.sheet, true) == 0);
+        shot("evidence-done");
+        CHECK("done: nothing cut or wrapped, Small to Large", x_sizes("done", a->xs.sheet, true) == 0);
+    }
     {
-        static const char *const codes[] = { "nospace", "io", "empty", "toolarge", "state", "badscope" };
+        /* the helper's own refusals, asked through the session as the sheet
+         * asks: a flow it does not hold, a time with nothing in it */
+        static const struct {
+            unsigned scope;
+            uint32_t id;
+            uint64_t from_ms;
+            uint64_t to_ms;
+            const char *code;
+        } bad[] = { { PPC_XS_FLOW, 999999u, 0, 0, "badscope" }, { PPC_XS_TIME, 0, 999000000ull, 999001000ull, "empty" } };
+        struct ppc_export_spec s;
+        bool run_seen;
+        bool run_words;
 
         ok = 1;
-        for (i = 0; i < 6; i++) {
-            char want[200];
-
-            x_fake_export(PPC_XP_FAIL, 0, 0, 0, 0, codes[i]);
-            snprintf(want, sizeof(want), "! NOT WRITTEN \xc2\xb7 %s", psk_xo_fail_text(codes[i]));
-            /* the words may be broken over lines at a separator */
-            ok = ok && x_starts("xsout0", "! NOT WRITTEN") &&
-                 strstr(want, psk_xo_fail_text(codes[i])) != NULL && !part_shown("xstocaps");
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            memset(&s, 0, sizeof(s));
+            s.scope = (uint8_t)bad[i].scope;
+            s.format = PPC_XF_PCAPNG;
+            s.id = bad[i].id;
+            s.from_ms = bad[i].from_ms;
+            s.to_ms = bad[i].to_ms;
+            ok = ok && psk_session_export(a->session, m, &s) == 0 && x_wait_export(3000, &run_seen, &run_words) &&
+                 m->xp_phase == PSK_XP_FAIL && strcmp(m->xp.name, bad[i].code) == 0 && x_starts("xsout0", "! NOT WRITTEN") &&
+                 !part_shown("xstocaps");
+            if (!ok) {
+                printf("     %s: phase %u, '%s'\n", bad[i].code, (unsigned)m->xp_phase, m->xp.name);
+            }
         }
-        CHECK("every refusal in its words, none with a way to CAPTURES", ok);
+        CHECK("the helper's refusals (badscope, empty) in their words, none with a way to CAPTURES", ok);
     }
-    x_fake_export(PPC_XP_DONE, 4096, 4096, 1258291, 0, "export-20261215-133000-all.pcapng");
-    tap_obj(part("xstocaps"));
-    CHECK("OPEN CAPTURES: the file is listed", psk_cap_shown(a) && !psk_xsheet_shown(a) &&
-                                                  saved_index("export-20261215-133000-all.pcapng") >= 0);
+    {
+        bool run_seen;
+        bool run_words;
+        char name[PPC_EXPORT_NAME];
+
+        tap_obj(part("xsgo"));
+        ok = x_wait_export(10000, &run_seen, &run_words) && m->xp_phase == PSK_XP_DONE;
+        snprintf(name, sizeof(name), "%s", m->xp.name);
+        tap_obj(part("xstocaps"));
+        CHECK("EXPORT again, then OPEN CAPTURES: the file the helper wrote is listed",
+              ok && psk_cap_shown(a) && !psk_xsheet_shown(a) && saved_index(name) >= 0);
+    }
     app_packetshark.back(app_priv);
     pump(60);
 
@@ -9000,8 +9041,10 @@ static void evidence_part(bool portrait)
           x_scope_is(PSK_XO_PACKETS, PPC_XS_SHOWN) && x_is("xsdetail", "udp") &&
               strcmp(a->xs.spec.expr, "udp") == 0 && a->xs.x.nscopes == (m->pins ? 3u : 2u) &&
               (!m->pins || strcmp(a->xs.x.scopes[1].chip, "PINNED") == 0));
-    x_wait_count(2000);
-    x_fake_count(812, 0, 0, 120000);
+    ok = x_counted();
+    CHECK("SHOWN: the helper counts the packets the expression keeps", ok && m->xc.packets > 0 &&
+                                                                        m->xc.packets < m->c.last_seq - m->c.first_seq + 1u &&
+                                                                        x_says_figure("xshold0", m->xc.packets, " PACKETS IN SCOPE"));
     shot("evidence-export-shown");
     CHECK("SHOWN: nothing cut or wrapped, Small to Large", x_sizes("export-shown", a->xs.sheet, true) == 0);
     tap_obj(part("xsscope1"));
@@ -9026,8 +9069,10 @@ static void evidence_part(bool portrait)
         CHECK("a flow's EXPORT…: FLOW, its id and its ends", x_scope_is(PSK_XO_FLOW, PPC_XS_FLOW) &&
                                                                a->xs.spec.id == r.id && x_is("xshead", b) &&
                                                                x_says("xsdetail", "\xe2\x87\x84"));
-        x_wait_count(2000);
-        x_fake_count(840, 12, 0, 96000);
+        ok = x_counted();
+        CHECK("FLOW: the helper counts its packets, or says it does not hold the flow",
+              ok ? m->xc.packets > 0 && x_says_figure("xshold0", m->xc.packets, m->xc.packets == 1 ? " PACKET IN SCOPE" : " PACKETS IN SCOPE")
+                 : strcmp(m->xc_fail, "badscope") == 0 && x_starts("xshold0", "! NOT COUNTED"));
         shot("evidence-export-flow");
         CHECK("FLOW: nothing cut or wrapped, Small to Large", x_sizes("export-flow", a->xs.sheet, true) == 0);
         tap_obj(part("xsfmt2"));
@@ -9048,8 +9093,11 @@ static void evidence_part(bool portrait)
     tap_obj(k >= 0 ? a->ds_row[k] : NULL);
     CHECK("a device's EXPORT…: DEVICE, by its address or MAC", x_scope_is(PSK_XO_DEVICE, PPC_XS_DEVICE) &&
                                                                  a->xs.spec.arg[0] && x_starts("xshead", "DEVICE "));
-    x_wait_count(2000);
-    x_fake_count(1204, 4, 0, 160000);
+    ok = x_counted();
+    CHECK("DEVICE: the helper counts its packets, sent or received",
+          ok && (m->xc.packets > 0 ? x_says_figure("xshold0", m->xc.packets,
+                                                   m->xc.packets == 1 ? " PACKET IN SCOPE" : " PACKETS IN SCOPE")
+                                   : x_starts("xshold0", "! NO PACKET OF THIS SCOPE IS HELD")));
     shot("evidence-export-device");
     CHECK("DEVICE: nothing cut or wrapped, Small to Large", x_sizes("export-device", a->xs.sheet, true) == 0);
     psk_xsheet_show(a, false);
