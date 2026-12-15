@@ -509,9 +509,9 @@ static void map(void)
         check("a line weighs its bytes: the heaviest is the scale's top", mp.edge_max == 9001000 && mp.node_max >= 9001000);
         (void)group_line;
     }
-    check("the scale: least at nothing, most at the top, a log between",
+    check("the scale: least at nothing, most at the top, the square root between (a quarter of the bytes, half the way)",
           psk_flow_map_scale(0, 1000, 12, 28) == 12 && psk_flow_map_scale(1000, 1000, 12, 28) == 28 &&
-              psk_flow_map_scale(100, 1000, 12, 28) < 28 && psk_flow_map_scale(100, 1000, 12, 28) > 12 &&
+              psk_flow_map_scale(250, 1000, 12, 28) == 20 && psk_flow_map_scale(100, 1000, 12, 28) > 12 &&
               psk_flow_map_scale(1, 1000000, 12, 28) == 12);
     psk_flow_map_caption(&M, &mp, b, sizeof(b));
     check("the caption: around whom, how many flows drawn, what the lines mean",

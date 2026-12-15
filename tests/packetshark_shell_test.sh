@@ -10,7 +10,8 @@
 # for the replayed fixtures (N1.0). PACKETSHARK_ONLY=n1 runs MARK and its
 # evidence alone, in both shapes, and nothing of the rest;
 # PACKETSHARK_ONLY=back the wide back slab's reach alone (H6);
-# PACKETSHARK_ONLY=port the PORT tab alone (protocol 11).
+# PACKETSHARK_ONLY=port the PORT tab alone (protocol 11);
+# PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12).
 #
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0

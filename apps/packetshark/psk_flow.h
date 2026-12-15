@@ -185,8 +185,9 @@ struct psk_flow_map {
  * Talkers say which address is this device's (may be NULL). */
 void psk_flow_map(const struct psk_flow_page *p, const struct psk_flow_talk *talk, unsigned ring,
                   struct psk_flow_map *out);
-/* A circle's radius from its bytes, between min and max px (a log scale:
- * ten times the bytes, a step); a line's width the same way. */
+/* A circle's radius from its bytes, between min and max px, by the square
+ * root of its share of the largest (its area follows the bytes); a line's
+ * width the same way. */
 int32_t psk_flow_map_scale(uint64_t v, uint64_t max, int32_t min_px, int32_t max_px);
 /* Under the map: "THIS DEVICE AND THE 6 ADDRESSES IT TALKS TO MOST · 11 OF 24
  * FLOWS DRAWN", "AROUND 192.0.2.10, THE BUSIEST: THIS DEVICE IS NOT IN THE

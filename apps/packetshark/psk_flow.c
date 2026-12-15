@@ -774,11 +774,9 @@ int32_t psk_flow_map_scale(uint64_t v, uint64_t max, int32_t min_px, int32_t max
     if (v >= max) {
         return max_px;
     }
-    /* four decades below the largest is the least */
-    f = (log10((double)v) - log10((double)max) + 4.0) / 4.0;
-    if (f <= 0.0) {
-        return min_px;
-    }
+    /* By the square root: a circle's area (a line's weight) follows the
+     * bytes, so the busiest stand apart and a trickle stays visible. */
+    f = sqrt((double)v / (double)max);
     return min_px + (int32_t)((double)(max_px - min_px) * f + 0.5);
 }
 

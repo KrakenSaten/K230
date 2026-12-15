@@ -101,6 +101,12 @@ static void on_end(lv_event_t *e)
     }
 }
 
+/* ITS FLOW (protocol 12): the conversation the packet belongs to. */
+static void on_its_flow(lv_event_t *e)
+{
+    psk_its_flow(lv_event_get_user_data(e));
+}
+
 static void on_nav(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
@@ -301,6 +307,35 @@ void psk_inspect_build(struct psk_app *a, lv_obj_t *page)
         }
     }
 
+    /* ITS FLOW (protocol 12): a slab to the sheet of the flow the packet is
+     * in, a finger's target high, with a chevron as every way on. */
+    {
+        lv_obj_t *left;
+        lv_obj_t *chev;
+
+        a->in_flow = line(a->in_body, 10);
+        lv_obj_set_style_min_height(a->in_flow, POCKETUI_TOUCH_MIN, 0);
+        lv_obj_set_style_radius(a->in_flow, POCKETUI_RADIUS, 0);
+        pos_style_add(a->in_flow, POS_STYLE_SLAB, 0);
+        lv_obj_set_style_pad_hor(a->in_flow, 12, 0);
+        lv_obj_set_style_pad_ver(a->in_flow, 6, 0);
+        tappable(a->in_flow, on_its_flow, a, 0);
+        left = col(a->in_flow, 2);
+        lv_obj_set_width(left, 1);
+        lv_obj_set_flex_grow(left, 1);
+        lv_obj_set_style_min_height(left, POCKETUI_TOUCH_MIN - 12, 0);
+        lv_obj_set_flex_align(left, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_add_flag(left, LV_OBJ_FLAG_EVENT_BUBBLE);
+        lv_obj_add_flag(label(left, "ITS FLOW", POS_STYLE_ROW_TITLE, LV_LABEL_LONG_WRAP), LV_OBJ_FLAG_EVENT_BUBBLE);
+        a->in_flow_text = label(left, "", POS_STYLE_CAPTION, LV_LABEL_LONG_WRAP);
+        lv_obj_set_width(a->in_flow_text, LV_PCT(100));
+        lv_obj_add_flag(a->in_flow_text, LV_OBJ_FLAG_EVENT_BUBBLE);
+        chev = pocketui_label(a->in_flow, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
+        pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
+        lv_obj_add_flag(chev, LV_OBJ_FLAG_EVENT_BUBBLE);
+        psk_set_hidden(a->in_flow, true);
+    }
+
     /* The layers, each with a column for its fields; the fields are a pool
      * moved into the column of the layer they belong to. */
     layers = col(a->in_body, 0);
@@ -404,6 +439,7 @@ static void new_packet(struct psk_app *a, const struct psk_packet *p)
 
     a->insp_shown = p->head.seq;
     a->insp_field = -1;
+    a->fo_note[0] = '\0'; /* ITS FLOW's word was of the packet before */
     for (i = 0; i < PSK_LAYERS; i++) {
         a->layer_open[i] = p->nlayers > 0 && i == p->nlayers - 1u;
     }
@@ -511,6 +547,18 @@ static void paint_head(struct psk_app *a, const struct psk_packet *p)
         psk_text(a->in_end_addr[i], e->addr);
         psk_text(a->in_end_sub[i], e->sub);
         psk_set_hidden(a->in_end_sub[i], e->sub[0] == '\0');
+    }
+    /* ITS FLOW (protocol 12): for a packet of IP (ARP has no flow), where
+     * FLOWS is offered; what the helper said of it last. */
+    {
+        bool on = psk_flows_offered(a) && p->head.cls != PPC_CLASS_ARP && !a->model->air;
+
+        psk_set_hidden(a->in_flow, !on);
+        if (on) {
+            psk_text(a->in_flow_text, a->fo_seq == p->head.seq ? "ASKING THE HELPER"
+                                      : a->fo_note[0]          ? a->fo_note
+                                                               : "THE CONVERSATION THIS PACKET IS PART OF");
+        }
     }
 }
 
