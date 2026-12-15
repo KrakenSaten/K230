@@ -2396,6 +2396,9 @@ PPC_CORE_OBJS := $(PPC_APP_OBJS) $(PPC_DIR)/ppc_format.o $(PPC_DIR)/ppc_decode.o
                  $(PPC_DIR)/ppc_store.o $(PPC_DIR)/ppc_stats.o $(PPC_DIR)/ppc_view.o $(PPC_DIR)/ppc_dissect.o \
                  $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o \
                  $(PPC_DIR)/ppc_l2ctl.o $(PPC_DIR)/ppc_nd6.o $(PPC_DIR)/ppc_port.o $(PPC_DIR)/ppc_flow.o
+# EVIDENCE OUT (docs/apps/packetshark/EVIDENCE.md §1): pcapng, which SAVE
+# writes by default and every reader of a capture file reads.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
 PPC_SRC_OBJS := $(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2405,9 +2408,6 @@ else
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_none.o
 PPC_LIBS :=
 endif
-# EVIDENCE OUT (docs/apps/packetshark/EVIDENCE.md §1): pcapng, which SAVE
-# writes by default and every reader of a capture file reads.
-PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
 PPC_OBJS := $(PPC_CORE_OBJS) $(PPC_SRC_OBJS) $(PPC_LIVE_OBJ)
 # The intelligence engine (N1.1, frozen in G0.md §8.5), linked into the
 # capture helper since N1.2: the comparisons answer protocol 7's `intel`.
