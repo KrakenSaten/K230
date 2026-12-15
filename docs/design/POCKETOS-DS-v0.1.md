@@ -5941,9 +5941,11 @@ never opens FLOWS pays nothing for them. While it shows, the list's page,
 the map's page (only when the list asks another question), the talkers
 and, on SERVICES, the services are asked for once a second; a label is
 written only when its text changes; the map redraws only when what it
-shows changed. Host, the app's poll at 8,000 pps with FLOWS showing: worst
-0.46 to 0.86 ms (a flow's sheet 0.53 to 0.97 ms), against 4 ms; not a K230
-figure (FLOW.md §6).
+shows changed. Host, the app's poll at 8,000 pps with FLOWS showing and
+the helper's engine answering: worst 2.0 to 2.4 ms (a flow's sheet 2.0 to
+2.6 ms), against 4 ms; not a K230 figure (FLOW.md §6, the C908 measured at
+about 5 to 8 times the host's cost elsewhere: a device figure waits for
+H-ETH).
 
 **For the owner.** Accept, change or reject: (1) FLOWS as the fourth of
 five tabs, none for AIR; (2) the tall tab row shared by the words' lengths
