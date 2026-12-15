@@ -4,7 +4,7 @@
  *
  * Two rings, both allocated once when the session starts and never grown:
  *
- *   - a summary ring of `summaries` 80-byte records, indexed by seq: slot
+ *   - a summary ring of `summaries` 96-byte records, indexed by seq: slot
  *     (seq - 1) & (summaries - 1). The valid range is first_seq..last_seq;
  *     when it is full the oldest record is dropped;
  *   - a byte ring of `ring_bytes` holding each record's stored bytes behind

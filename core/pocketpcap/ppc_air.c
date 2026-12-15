@@ -1111,12 +1111,14 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
     }
     if (fl >= 10) {
         memcpy(r->dst, f + 4, 6);
+        memcpy(r->dmac, r->dst, 6); /* the filter's `mac` (EVIDENCE OUT): the receiver, as stored */
     }
     if (h.ta >= 0 && (uint32_t)h.ta + 6 <= fl) {
         memcpy(r->src, f + h.ta, 6);
         if (bw_ta) {
             r->src[0] &= (uint8_t)~0x01u; /* the station's pseudonym, as its other frames have it */
         }
+        memcpy(r->smac, r->src, 6); /* the transmitter, as stored */
         if (has_bssid && memcmp(f + h.ta, bssid, 6) == 0) {
             r->b |= PPC_AIRF_TA_AP; /* the only address kept as sent (is_ap) */
         }
