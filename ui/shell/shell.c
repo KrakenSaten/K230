@@ -1052,6 +1052,14 @@ static void brightness_restore(void)
  * landscape once instead of correcting itself afterwards; and a change waits
  * out a settle window here, on top of the debounce in kbd_presence, so a
  * connector making and breaking contact costs nothing.
+ *
+ * The restart closes the open app, so an app holding work only in memory (a
+ * capture's packets) may hold a turn off (app.h pocketos_shell_hold_turn).
+ * The turn is settled exactly as above and then waits (turn_waiting) rather
+ * than restarting; it is applied, once, when the hold ends, and dropped if
+ * the mode or the keyboard puts the orientation back first. Nothing about
+ * the settle window changes, so a held turn cannot loop or flicker either:
+ * at most one wait per settled change, and one restart when it ends.
  */
 
 /* Long enough that a mode tapped twice in Settings, or a base board finding
@@ -1097,6 +1105,15 @@ static bool app_turn;
  * (a backend that could not open it there), the app opens as it is rather
  * than asking for the same restart over and over. */
 static const struct pocketos_app *turned_for;
+/* The open app holds turns off (app.h pocketos_shell_hold_turn), and a
+ * settled turn waits for it to let go. Both end as the app closes;
+ * turn_closing makes a call from its destroy() a no-op. */
+static bool turn_hold;
+static bool turn_waiting;
+static bool turn_closing;
+/* A turn that waited was let go: its restart comes back in the app open
+ * when it goes (none after Home), as an app's own turn does. */
+static bool turn_resume;
 
 _Static_assert((int)POCKETOS_ROTATION_AUTOMATIC == (int)ORIENTATION_AUTOMATIC &&
                    (int)POCKETOS_ROTATION_PORTRAIT == (int)ORIENTATION_PORTRAIT &&
@@ -1151,6 +1168,25 @@ static void rotation_to_json(cJSON *o)
     } else {
         cJSON_AddNullToObject(o, "portrait_app");
     }
+    /* The open app holds turns off, and one waits for it (app.h). */
+    cJSON_AddBoolToObject(o, "turn_hold", turn_hold);
+    cJSON_AddBoolToObject(o, "turn_waiting", turn_waiting);
+}
+
+static void announce_rotation(void);
+
+/* A turn that waited for the open app is not wanted any more (the
+ * orientation was put back): it is dropped, and said. */
+static void turn_drop(const char *why)
+{
+    turn_resume = false;
+    if (!turn_waiting) {
+        return;
+    }
+    turn_waiting = false;
+    LOG_INFO("display: %s puts the orientation back to rotation %d; the turn that waited is dropped", why,
+             pos_rotation_degrees(sh.display.geometry.rotation));
+    announce_rotation();
 }
 
 static void rotate_settled(lv_timer_t *timer)
@@ -1164,7 +1200,24 @@ static void rotate_settled(lv_timer_t *timer)
         LOG_INFO("display: rotation %d again before it was applied; the shell stays up",
                  pos_rotation_degrees(next));
         app_turn = false;
+        turn_drop("the settle window");
         return;
+    }
+    /* Settled, and held off by the open app (pocketos_shell_hold_turn): it
+     * waits for the app to let go. An app's own turn is never held. */
+    if (turn_hold && !turn_app && !app_turn) {
+        if (!turn_waiting) {
+            turn_waiting = true;
+            LOG_INFO("display: rotation %d waits: %s holds the display while its work is in memory",
+                     pos_rotation_degrees(next), sh.app ? sh.app->id : "the open app");
+            announce_rotation();
+        }
+        return;
+    }
+    if (turn_resume) {
+        /* A turn that waited comes back in the app open now (app.h). */
+        turn_resume = false;
+        app_turn = true;
     }
     restart_pending = true;
 }
@@ -1189,6 +1242,7 @@ static void rotation_apply_soon(const char *why, uint32_t settle_ms)
                      pos_rotation_degrees(next));
         }
         app_turn = false;
+        turn_drop(why);
         return;
     }
     if (rotate_timer) {
@@ -1280,6 +1334,44 @@ static void on_keyboard_presence(enum kbd_presence now, void *user)
     announce_rotation();
     snprintf(why, sizeof(why), "the keyboard being %s", kbd_presence_name(now));
     rotation_apply_soon(why, ROTATE_SETTLE_MS);
+}
+
+/* The hold on turns ended (the app let go, or closed): a turn that waited
+ * is applied on the next timer pass - it was settled before it waited - and
+ * comes back in the app open then (turn_resume). */
+static void turn_let_go(const char *who)
+{
+    char why[64];
+
+    if (!turn_waiting) {
+        return;
+    }
+    turn_waiting = false;
+    announce_rotation();
+    if (stop_requested) {
+        return; /* the shell is stopping, not turning */
+    }
+    turn_resume = true;
+    snprintf(why, sizeof(why), "%s letting go of the display", who);
+    rotation_apply_soon(why, ROTATE_APP_MS);
+}
+
+void pocketos_shell_hold_turn(bool hold)
+{
+    if (!sh.app || turn_closing || hold == turn_hold) {
+        return; /* only the open app holds, and not on its way out (app_close) */
+    }
+    turn_hold = hold;
+    LOG_INFO("display: %s %s", sh.app->id,
+             hold ? "holds turns of the display off while its work is in memory" : "lets turns of the display go");
+    if (!hold) {
+        turn_let_go(sh.app->id);
+    }
+}
+
+bool pocketos_shell_turn_waiting(void)
+{
+    return turn_waiting;
 }
 
 /* ---- the one touch keyboard (DS §17.3, §17.4) -------------------------- *
@@ -1535,19 +1627,27 @@ static void announce_current(void)
 
 static void app_close(void)
 {
+    const char *id;
+
     if (!sh.app) {
         return;
     }
-    LOG_INFO("close app %s", sh.app->id);
+    id = sh.app->id;
+    LOG_INFO("close app %s", id);
     /* Before destroy(), so an app that autosaves on the way out is not
      * looking at a body that is about to change height. */
     pocketos_shell_keyboard_hide();
     /* And the keyboard base's offered capital: it was for a field of this
      * app, whose memory the next app's may take. */
     (void)shell_kbd_offer_capital(0);
+    /* A hold on turns ends with the app (app.h), whatever destroy() says;
+     * a turn that waited for it is applied below, once the app is gone. */
+    turn_hold = false;
+    turn_closing = true;
     if (sh.app->destroy) {
         sh.app->destroy(sh.app_priv);
     }
+    turn_closing = false;
     sh.app_fullscreen = false;
     sh.app = NULL;
     sh.app_priv = NULL;
@@ -1564,6 +1664,7 @@ static void app_close(void)
     pocketos_shell_set_status_hint("");
     announce_current();
     orientation_follow(NULL);
+    turn_let_go(id);
 }
 
 static void open_requested(void *user);

@@ -32,7 +32,11 @@
  *     timer and no object behind (I4);
  *   - MARK and a mark's evidence (N1.0): n1(), alone with PACKETSHARK_ONLY=n1;
  *   - the wide back slab's reach (H6): back_reach(), alone with
- *     PACKETSHARK_ONLY=back.
+ *     PACKETSHARK_ONLY=back;
+ *   - a turn of the display while packets are in memory: held off, the
+ *     TURN sheet, KEEP CAPTURE, TURN NOW, DISCARD and leaving letting it go
+ *     (turn_journey(), alone with PACKETSHARK_ONLY=turn); a helper of
+ *     another protocol refused and said with both numbers (faults()).
  * PACKETSHARK_SHOTS=<dir> keeps a picture of each state (mockups 04, 05, 07).
  *
  * Needs: PACKETSHARK_HELPER, the path of tools/capture/pos-capture.
@@ -199,11 +203,56 @@ int pocketos_shell_keyboard_visible(void)
     return 0;
 }
 
+/* The shell's hold on a turn of the display (app.h pocketos_shell_hold_turn),
+ * as shell.c keeps it: a turn the mode or the keyboard asks for
+ * (turn_request) is applied at once unless the app holds, and then waits
+ * until the app lets go; one put back meanwhile (turn_put_back) is dropped.
+ * g_turned counts turns applied - each the shell's restart, which would
+ * close the app. tests/turn_hold_shell_test.sh holds the shell's own side. */
+static bool g_turn_hold;
+static bool g_turn_wanted;
+static int g_turn_holds;
+static int g_turned;
+
+void pocketos_shell_hold_turn(bool hold)
+{
+    if (hold == g_turn_hold) {
+        return;
+    }
+    g_turn_hold = hold;
+    if (hold) {
+        g_turn_holds++;
+    } else if (g_turn_wanted) {
+        g_turn_wanted = false;
+        g_turned++;
+    }
+}
+
+bool pocketos_shell_turn_waiting(void)
+{
+    return g_turn_hold && g_turn_wanted;
+}
+
+static void turn_request(void)
+{
+    if (g_turn_hold) {
+        g_turn_wanted = true;
+    } else {
+        g_turned++;
+    }
+}
+
+static void turn_put_back(void)
+{
+    g_turn_wanted = false;
+}
+
 void pocketos_shell_orientation(struct pocketos_orientation *out)
 {
     memset(out, 0, sizeof(*out));
     out->landscape = pocketui_display_geometry()->width > pocketui_display_geometry()->height;
-    out->next_landscape = out->landscape;
+    out->next_landscape = pocketos_shell_turn_waiting() ? !out->landscape : out->landscape;
+    out->applying = out->next_landscape != out->landscape;
 }
 
 void pocketlog_write(enum pocketlog_level level, const char *fmt, ...)
@@ -663,6 +712,13 @@ static int64_t app_stop(void)
 
     app_packetshark.destroy(app_priv);
     t0 = mono_ms() - t0;
+    /* As shell.c app_close: a hold on turns ends with the app, and a turn
+     * that waited for it is applied. */
+    if (pocketos_shell_turn_waiting()) {
+        g_turned++;
+    }
+    g_turn_hold = false;
+    g_turn_wanted = false;
     app_priv = NULL;
     lv_obj_delete(app_root);
     app_root = NULL;
@@ -1315,6 +1371,147 @@ static void capture_journey(void)
         CHECK("closing a capturing app takes at most 500 ms", took <= 500);
     }
     CHECK("and leaves no helper", no_child());
+}
+
+/* ---- a turn of the display while packets are in memory ------------------------------------ *
+ *
+ * The shell's restart would close the app, so a capture whose packets are in
+ * memory holds a turn off (app.h pocketos_shell_hold_turn): setup does not,
+ * a capture does from its start to DISCARD, NEW CAPTURE or TURN NOW. A turn
+ * that waits is said once a hold, on the TURN sheet; KEEP CAPTURE and Back
+ * keep the capture as it was; TURN NOW discards it as DISCARD does, which
+ * lets the turn go. Run alone with PACKETSHARK_ONLY=turn (and in journey). */
+static void clear_saved(void);
+
+static void turn_journey(void)
+{
+    struct psk_app *a;
+    uint64_t seen;
+    pid_t helper;
+    int turned;
+    const char *other = landscape() ? "to portrait" : "to landscape";
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1", 1);
+    g_turn_hold = false;
+    g_turn_wanted = false;
+    g_turn_holds = 0;
+    g_turned = 0;
+    app_start();
+    a = app_priv;
+    pump(200);
+    CHECK("turn: setup holds no turn, and one asked for is applied as before",
+          !g_turn_hold && (turn_request(), g_turned == 1) && a->sheet_kind == PSK_SHEET_NONE);
+    tap("START CAPTURE");
+    CHECK("turn: START, capturing", wait_for("CAPTURING", 3500));
+    pump(200);
+    CHECK("turn: a capture with packets in memory holds turns off, once", g_turn_hold && g_turn_holds == 1);
+    pump(800);
+    seen = a->model->c.seen;
+    helper = child_pid();
+    turn_request();
+    pump(150);
+    CHECK("turn: a turn asked for now waits, and the sheet says so at once",
+          g_turned == 1 && pocketos_shell_turn_waiting() && a->sheet_kind == PSK_SHEET_TURN &&
+              shown("Turn the screen after this capture?"));
+    CHECK("turn: which way, that the packets go, that nothing was saved, and what ends the wait",
+          containing_in(app_body, other) != NULL && containing_in(app_body, "removes its ") != NULL &&
+              containing_in(app_body, "Nothing has been saved.") != NULL &&
+              containing_in(app_body, "DISCARD, NEW CAPTURE or leaving PacketShark") != NULL);
+    CHECK("turn: KEEP CAPTURE and TURN NOW are full targets",
+          target_ok(clickable_of(shown("KEEP CAPTURE")), POCKETUI_TOUCH_MIN, "KEEP CAPTURE") &&
+              target_ok(clickable_of(shown("TURN NOW")), POCKETUI_TOUCH_MIN, "TURN NOW"));
+    shot("turn-sheet");
+    tap("KEEP CAPTURE");
+    pump(1200);
+    CHECK("turn: KEEP CAPTURE keeps the capture as it was: capturing, its helper, its packets rising",
+          a->sheet_kind == PSK_SHEET_NONE && shown("CAPTURING") && child_pid() == helper && helper > 0 &&
+              a->model->c.seen > seen && g_turned == 1);
+    CHECK("turn: the turn still waits, and the sheet is not shown again",
+          pocketos_shell_turn_waiting() && a->sheet_kind == PSK_SHEET_NONE);
+    turn_put_back();
+    pump(150);
+    turn_request();
+    pump(300);
+    CHECK("turn: a turn put back and asked again still waits, and asks nothing more this capture",
+          g_turned == 1 && pocketos_shell_turn_waiting() && a->sheet_kind == PSK_SHEET_NONE);
+    tap("STOP");
+    CHECK("turn: STOP: stopped, its packets still in memory, the turn still held",
+          wait_has("BY YOU", 2000) && g_turn_hold && g_turned == 1);
+    tap("DISCARD");
+    tap_last("DISCARD");
+    CHECK("turn: DISCARD lets the turn go, and the shell applies it", wait_for("START CAPTURE", 1000) &&
+                                                                          (pump(150), !g_turn_hold) && g_turned == 2);
+    pump(400);
+    CHECK("turn: and the helper has gone", no_child());
+
+    /* TURN NOW: the turn is let go with the capture in hand, and the shell's
+     * restart closes the app the ordinary way, as LEAVE does. */
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(400);
+    turn_request();
+    pump(150);
+    CHECK("turn: a new capture holds again, and is told again", g_turn_hold && g_turn_holds == 2 &&
+                                                                  a->sheet_kind == PSK_SHEET_TURN);
+    CHECK("turn: Back closes the sheet and keeps the capture",
+          app_packetshark.back(app_priv) == 1 && a->sheet_kind == PSK_SHEET_NONE && shown("CAPTURING"));
+    a->turn_told = false; /* as if this were a new hold: the sheet again */
+    pump(150);
+    CHECK("turn: (the sheet again)", a->sheet_kind == PSK_SHEET_TURN);
+    turn_put_back();
+    pump(150);
+    CHECK("turn: a turn put back while the sheet shows takes the sheet down", a->sheet_kind == PSK_SHEET_NONE &&
+                                                                               shown("CAPTURING") && g_turned == 2);
+    a->turn_told = false;
+    turn_request();
+    pump(150);
+    tap("TURN NOW");
+    pump(100);
+    CHECK("turn: TURN NOW lets the turn go at once, which the shell applies (its restart closes the app)",
+          !g_turn_hold && g_turned == 3 && a->sheet_kind == PSK_SHEET_NONE);
+    pump(PSK_TURN_NOW_MS + 300);
+    CHECK("turn: should that restart not come, the capture is still there and held again",
+          g_turn_hold && g_turn_holds == 3 && shown("CAPTURING") && child_pid() > 0);
+    app_stop();
+    CHECK("turn: the restart closes the app the ordinary way: no helper is left", no_child());
+    app_start();
+    a = app_priv;
+    CHECK("turn: and PacketShark comes back on setup", shown("START CAPTURE") && !g_turn_hold);
+
+    /* A saved capture: the sheet says the file stays, and it does. */
+    clear_saved();
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(600);
+    tap("STOP");
+    wait_has("BY YOU", 2000);
+    tap("SAVE");
+    tap_last("SAVE");
+    wait_for("SAVED · ", 5000);
+    turned = g_turned;
+    turn_request();
+    pump(150);
+    CHECK("turn: on a saved capture the sheet says the file stays",
+          a->sheet_kind == PSK_SHEET_TURN && containing_in(app_body, "The file you saved stays in Captures.") != NULL);
+    tap("TURN NOW");
+    pump(100);
+    CHECK("turn: TURN NOW: the turn is applied", g_turned == turned + 1 && !g_turn_hold);
+    app_stop();
+    CHECK("turn: and when the restart has closed the app, the saved file stays", saved_files() == 2 && no_child());
+    app_start();
+    a = app_priv;
+    clear_saved();
+
+    /* Leaving: the shell ends a hold as the app closes (shell.c app_close). */
+    tap("START CAPTURE");
+    wait_for("CAPTURING", 3500);
+    pump(300);
+    turned = g_turned;
+    CHECK("turn: a turn asked for before leaving waits for the app", (turn_request(), g_turned == turned) &&
+                                                                     g_turn_hold);
+    app_stop();
+    CHECK("turn: closing the app ends the hold, the turn is applied, and no helper is left",
+          !g_turn_hold && g_turned == turned + 1 && no_child());
 }
 
 /* ---- capture.hold, capture.stop and the events (H3) ------------------------------------ */
@@ -2792,6 +2989,7 @@ static void faults(void)
     CHECK("capture.status on the error panel: ended, the helper crashed, LAST SESSION's figures",
           remote_is("ended", "helper_crashed") && remote_matches_screen(true));
     CHECK("NEW CAPTURE is the one way on", shown("NEW CAPTURE") && enabled("NEW CAPTURE"));
+    CHECK("the error panel holds no turn of the display: nothing of the capture is left to lose", !g_turn_hold);
     shot("helper-stopped");
     tap("NEW CAPTURE");
     CHECK("NEW CAPTURE: setup again", wait_for("START CAPTURE", 1000) && shown("READY"));
@@ -2820,6 +3018,33 @@ static void faults(void)
     CHECK("a missing helper is said on setup", wait_for("! THE CAPTURE HELPER IS NOT INSTALLED", 2000));
     CHECK("capture.status with no helper: idle", remote_is("idle", "none"));
     app_stop();
+
+    /* A helper of another install (ppc_proto.h: lockstep): its hello names
+     * another protocol. Refused, and said with both numbers. */
+    {
+        char script[200];
+        char want[PSK_EXIT_TEXT_MAX + 4];
+        FILE *f;
+
+        snprintf(script, sizeof(script), "%s/other-protocol.sh", root);
+        f = fopen(script, "w");
+        if (f) {
+            fprintf(f, "#!/bin/sh\nprintf 'hello\\t%d\\t0.0.0\\tsynth\\n'\nexec sleep 30\n", PPC_PROTO_VERSION - 1);
+            fclose(f);
+            chmod(script, 0700);
+        }
+        snprintf(want, sizeof(want), "! HELPER PROTOCOL %d \xC2\xB7 THIS SHELL NEEDS %d \xC2\xB7 INSTALL THEM TOGETHER",
+                 PPC_PROTO_VERSION - 1, PPC_PROTO_VERSION);
+        setenv("POCKETOS_CAPTURE_HELPER", script, 1);
+        app_start();
+        tap("START CAPTURE");
+        CHECK("a helper of another protocol is refused, and setup says which each side speaks",
+              wait_for(want, 3000) && !wait_for("CAPTURING", 200));
+        pump(300);
+        CHECK("and it is not left running", no_child());
+        app_stop();
+        unlink(script);
+    }
 }
 
 static int timers(void)
@@ -5699,6 +5924,7 @@ static void r5(bool portrait)
     CHECK("R5: no SAVE and no MARK; CLOSE in DISCARD's place",
           !shown("SAVE") && !part_shown("mark") && shown("CLOSE") && !psk_key(a, 'm') && !psk_mark_offered(a));
     CHECK("R5: a companion is told of no capture", remote_is("idle", "none"));
+    CHECK("R5: a reopened capture holds no turn of the display: its file is on disk", !g_turn_hold);
     shot("r5-reopened");
 
     /* NETWORK, PACKETS and INSPECT on the file */
@@ -6581,12 +6807,28 @@ int main(void)
             }
             return 0;
         }
+        if (only && strcmp(only, "turn") == 0) {
+            /* A turn of the display while packets are in memory, both shapes. */
+            turn_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            turn_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (turn): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "journey") == 0) {
-            /* The capture's journey alone (START to DISCARD), both shapes. */
+            /* The capture's journey alone (START to DISCARD), both shapes,
+             * and a turn of the display during one. */
             capture_journey();
+            turn_journey();
             shot_orientation = "landscape";
             use_display(POS_ROTATION_90);
             capture_journey();
+            turn_journey();
             snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
             if (system(cmd) != 0) {
                 printf("note: could not remove %s\n", root);
@@ -6656,6 +6898,7 @@ int main(void)
     setup_screens();
     wifi_screens();
     capture_journey();
+    turn_journey();
     air_journey();
     remote_control();
     remote_request();
@@ -6676,6 +6919,7 @@ int main(void)
     setup_screens();
     wifi_screens();
     capture_journey();
+    turn_journey();
     request_shape();
     m4_live(false);
     m5_m6(false);

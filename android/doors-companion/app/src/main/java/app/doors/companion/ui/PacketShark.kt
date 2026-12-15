@@ -50,7 +50,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.doors.companion.Link
 import app.doors.companion.core.CaptureAccess
 import app.doors.companion.core.CaptureCommand
-import app.doors.companion.core.CaptureDiag
 import app.doors.companion.core.CaptureLimits
 import app.doors.companion.core.CaptureSample
 import app.doors.companion.core.CaptureSignal
@@ -60,6 +59,8 @@ import app.doors.companion.core.CaptureStatus
 import app.doors.companion.core.CaptureView
 import app.doors.companion.core.GatewayCapture
 import app.doors.companion.core.LinkState
+import app.doors.companion.core.Observation
+import app.doors.companion.core.Severity
 import app.doors.companion.core.StartRequest
 import app.doors.companion.core.Telemetry
 import app.doors.companion.core.TrafficClass
@@ -290,7 +291,7 @@ private fun Instrument(view: CaptureView, s: CaptureStatus, telemetry: Telemetry
         ProtocolsBezel(s, view.history.lastOrNull())
         SessionBezel(s)
         SignalsBezel(s)
-        DiagnosisBezel(s.diag)
+        DiagnosisBezel(s)
         ResourcesBezel(s, telemetry, view.simulated)
         InterfacesBezel(ifaces, s.iface.takeIf { !view.simulated })
         Spacer(Modifier.height(4.dp))
@@ -434,31 +435,28 @@ private fun SignalsBezel(s: CaptureStatus) {
     }
 }
 
-private class Verdict(val word: String, val color: Color)
-
-private fun dnsVerdict(d: CaptureDiag): Verdict = when {
-    d.dnsQueries == 0L -> Verdict("No queries seen", Doors.Muted)
-    d.dnsFailures == 0L -> Verdict("Answering", Doors.Ok)
-    d.dnsFailures * 20 >= d.dnsQueries -> Verdict("${Fmt.share(d.dnsFailures, d.dnsQueries)} failing", Doors.Error)
-    else -> Verdict("${d.dnsFailures} failed", Doors.Warn)
-}
-
-private fun tcpVerdict(d: CaptureDiag): Verdict = when {
-    d.tcpAttempts == 0L -> Verdict("No new connections seen", Doors.Muted)
-    d.tcpFailures == 0L -> Verdict("Connecting", Doors.Ok)
-    d.tcpFailures * 20 >= d.tcpAttempts -> Verdict("${Fmt.share(d.tcpFailures, d.tcpAttempts)} failing", Doors.Error)
-    else -> Verdict("${d.tcpFailures} failed", Doors.Warn)
+/*
+ * The unit's grades in the unit's colours (DS §59.2): a warning in the warning
+ * colour, a note plain, nothing wrong in the OK colour. Never the error colour:
+ * what one interface did not see is not proof that something failed.
+ */
+private fun Severity.color(): Color = when (this) {
+    Severity.NONE -> Doors.Muted
+    Severity.OK -> Doors.Ok
+    Severity.NOTE -> Doors.Text
+    Severity.WARN -> Doors.Warn
 }
 
 @Composable
-private fun DiagnosisBezel(d: CaptureDiag) {
+private fun DiagnosisBezel(s: CaptureStatus) {
+    val d = s.diag
     Bezel("Diagnosis") {
         DiagBlock(
-            "DNS", dnsVerdict(d), d.dnsAnswered + d.dnsLate, d.dnsQueries, ClassHue[TrafficClass.DNS.ordinal],
+            "DNS", s.dnsObservation(), d.dnsAnswers, d.dnsQueries, ClassHue[TrafficClass.DNS.ordinal],
             listOf(
-                "Queries" to Fmt.count(d.dnsQueries), "Answered" to Fmt.share(d.dnsAnswered + d.dnsLate, d.dnsQueries),
-                "No reply" to Fmt.count(d.dnsNoReply), "Asked again" to Fmt.count(d.dnsRetries),
-                "No such name" to Fmt.count(d.dnsNxdomain), "Server failed" to Fmt.count(d.dnsServfail + d.dnsRefused),
+                "Queries" to Fmt.count(d.dnsQueries), "Answers seen" to Fmt.count(d.dnsAnswers),
+                "Not answered here" to Fmt.count(d.dnsUnanswered), "Asked again" to Fmt.count(d.dnsRetries),
+                "Name not found" to Fmt.count(d.dnsNxdomain), "Error answers" to Fmt.count(d.dnsErrorAnswers),
                 "Response, mean" to Fmt.latency(d.dnsRttAvgUs), "Response, slowest" to Fmt.latency(d.dnsRttMaxUs.takeIf { it > 0 }),
             ),
         )
@@ -466,23 +464,27 @@ private fun DiagnosisBezel(d: CaptureDiag) {
         Hairline()
         Spacer(Modifier.height(14.dp))
         DiagBlock(
-            "TCP", tcpVerdict(d), d.tcpConnected, d.tcpAttempts, ClassHue[TrafficClass.TCP.ordinal],
+            "TCP", s.tcpObservation(), d.tcpConnected, d.tcpAttempts, ClassHue[TrafficClass.TCP.ordinal],
             listOf(
-                "Attempts" to Fmt.count(d.tcpAttempts), "Connected" to Fmt.share(d.tcpConnected, d.tcpAttempts),
-                "Refused" to Fmt.count(d.tcpRefused), "Reset while open" to Fmt.count(d.tcpAborted),
+                "Attempts" to Fmt.count(d.tcpAttempts), "Opened" to Fmt.count(d.tcpConnected),
+                "SYN not answered" to Fmt.count(s.tcpUnanswered), "Refused" to Fmt.count(d.tcpRefused),
+                "Reset while open" to Fmt.count(d.tcpAborted),
                 "Handshake, mean" to Fmt.latency(d.tcpHsAvgUs), "Handshake, slowest" to Fmt.latency(d.tcpHsMaxUs.takeIf { it > 0 }),
             ),
         )
+        Spacer(Modifier.height(10.dp))
+        Text("What this interface saw. An answer not seen here is not proof that it failed.", style = Type.MonoSmall)
     }
 }
 
 @Composable
-private fun DiagBlock(name: String, verdict: Verdict, good: Long, all: Long, hue: Color, rows: List<Pair<String, String>>) {
+private fun DiagBlock(name: String, seen: Observation, good: Long, all: Long, hue: Color, rows: List<Pair<String, String>>) {
+    val color = seen.severity.color()
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(name, style = Type.Label, color = hue, modifier = Modifier.width(44.dp))
-        Dot(verdict.color)
+        Dot(color)
         Spacer(Modifier.width(8.dp))
-        Text(verdict.word, style = Type.BodyStrong, color = verdict.color, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(seen.text, style = Type.BodyStrong, color = color, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     Spacer(Modifier.height(8.dp))
     Meter(if (all > 0) good.toFloat() / all else null, hue, Modifier.height(3.dp))

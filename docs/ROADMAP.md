@@ -85,11 +85,14 @@ keys (pull request #141), Wi-Fi capture in managed mode (M10, #146), DNS
 and TCP diagnosis (M11.1, #149) and network intelligence (M12.1, #185:
 devices, DHCP exchanges, servers and leases, ARP pairs and conflicts,
 findings with their evidence). All are host-tested; M5 to M12.1 were run on
-Unit B. The line-rate gate on Unit A is not started. N1.0, MARK and a
-mark's evidence (one tap marks a moment; the page says what was seen of
-DHCP, ARP and DNS in the minute either side of it, PACKETSHARK.md §4d), is
-on a draft pull request: host-tested only, not run on a unit, not in an
-image.
+Unit B. **Doors 0.6.0** adds, through R5: N1.0, MARK and a mark's evidence
+(#188, the wide back target #191; run on Unit A, PACKETSHARK.md §9.16),
+WHEN, observation only (N1.1-N1.2, #196; host only), the helper's least
+privilege (#197), AIR, monitor capture on a USB RTL8822BU adapter (#198;
+Unit B), the session record and summary (R1, #199; Unit B), trust,
+durability and navigation (R2-R4, #203-#205; Unit B) and reopening a saved
+capture (R5, #206; Unit B) - docs/releases/v0.6.0.md. The line-rate gate on
+Unit A is not started.
 
 ## History
 

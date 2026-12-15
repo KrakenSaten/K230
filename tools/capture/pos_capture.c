@@ -13,7 +13,7 @@
  *       accepted): one capture file is ever written, by `save` on a stopped
  *       capture, 0600 in the 0700 captures folder (ADR-016 rule 9, M8),
  *       with its session record beside it under the same name, .json
- *       (R1.0, ppc_report.h; ADR-016 amendment 5, proposed).
+ *       (R1.0, ppc_report.h; ADR-016 amendment 5, accepted 2026-12-01).
  *       SPEC: an interface (the default: the one `start` names), file:PATH,
  *       or synth:PPS[:SEED][:crash=N][:step=N,S] (ppc_source.h).
  *       $POCKETOS_CAPTURE_SOURCE is the default for SPEC.

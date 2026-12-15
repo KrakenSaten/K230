@@ -13,8 +13,9 @@
  * is refused and leaves the helper idle; a helper that crashes is reported
  * with its signal; one that stops answering while capturing is killed
  * within the watchdog; one that never says hello is killed at the deadline;
- * a missing helper; protocol damage (over-long and unparsable lines) kills
- * it; abandoning a capturing helper takes at most grace + reap; twenty
+ * a missing helper; a helper of another protocol (older or newer) is
+ * refused at its hello as another version, with the protocol it named;
+ * protocol damage (over-long and unparsable lines) kills it; abandoning a capturing helper takes at most grace + reap; twenty
  * capture cycles leave no child and no descriptor behind.
  *
  * Copyright (c) 2026 PocketOS authors.
@@ -434,11 +435,48 @@ static void test_faults(void)
     POLL_UNTIL(&s, &m, !s.running, 2000);
     check("a missing helper", !s.running && m.exit == PSK_EXIT_START);
 
-    /* Lines that do not parse, then one that never ends. */
+    /* A helper of another install: its hello names another protocol. The
+     * contract is lockstep (ppc_proto.h): refused at the hello, and said as
+     * that, with both numbers - not as damage. Older and newer alike. */
+    snprintf(script, sizeof(script), "%s/other.sh", dir);
+    {
+        static const unsigned other[2] = { PPC_PROTO_VERSION - 1, PPC_PROTO_VERSION + 1 };
+        int i;
+
+        for (i = 0; i < 2; i++) {
+            char want[PSK_EXIT_TEXT_MAX];
+            char got[PSK_EXIT_TEXT_MAX];
+            char what[160];
+
+            f = fopen(script, "w");
+            if (f) {
+                fprintf(f, "#!/bin/sh\nprintf 'hello\\t%u\\t0.0.0\\tsynth\\n'\nexec sleep 30\n", other[i]);
+                fclose(f);
+                chmod(script, 0700);
+            }
+            start(&s, &m, script, NULL);
+            t0 = now_ms();
+            POLL_UNTIL(&s, &m, !s.running, 3000);
+            snprintf(what, sizeof(what), "a helper speaking protocol %u: refused at its hello as another version, %s",
+                     other[i], "with the protocol it named");
+            check(what, !s.running && m.exit == PSK_EXIT_VERSION && m.exit_value == (int)other[i] && !m.hello &&
+                            now_ms() - t0 < PSK_HELLO_MS && no_child());
+            snprintf(want, sizeof(want), "HELPER PROTOCOL %u \xC2\xB7 THIS SHELL NEEDS %d \xC2\xB7 INSTALL THEM TOGETHER",
+                     other[i], PPC_PROTO_VERSION);
+            psk_exit_text(m.exit, m.exit_value, got, sizeof(got));
+            check("  and the text says both protocols and what to do", strcmp(got, want) == 0);
+            printf("     %s\n", got);
+        }
+    }
+    unlink(script);
+
+    /* Lines that do not parse (after a hello of this protocol, so that it
+     * is the lines that are refused), then one that never ends. */
     snprintf(script, sizeof(script), "%s/bad.sh", dir);
     f = fopen(script, "w");
     if (f) {
-        fprintf(f, "#!/bin/sh\nprintf 'hello\\t1\\tx\\ty\\n'\nwhile :; do printf 'stats\\tx\\n'; sleep 0.02; done\n");
+        fprintf(f, "#!/bin/sh\nprintf 'hello\\t%d\\tx\\ty\\n'\nwhile :; do printf 'stats\\tx\\n'; sleep 0.02; done\n",
+                PPC_PROTO_VERSION);
         fclose(f);
         chmod(script, 0700);
     }

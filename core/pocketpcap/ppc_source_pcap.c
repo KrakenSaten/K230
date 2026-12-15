@@ -364,8 +364,9 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
     return PPC_OPEN_OK;
 }
 
-/* For the host test: does a preset compile? 0, or -1 with why. Uses a dead
- * handle, so no interface and no privilege are needed. */
+/* Does a preset compile? 0, or -1 with why. Uses a dead handle, so no
+ * interface and no privilege are needed. A seam for a host test built with
+ * libpcap (PACKETSHARK_PCAP=1); no target calls it yet (ppc_proto.h). */
 int ppc_source_pcap_compile_check(enum ppc_cfilter f, char *why, size_t whylen);
 
 int ppc_source_pcap_compile_check(enum ppc_cfilter f, char *why, size_t whylen)

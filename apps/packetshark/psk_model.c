@@ -658,6 +658,11 @@ const char *psk_exit_text(enum psk_exit e, int value, char *buf, size_t buflen)
     case PSK_EXIT_UNEXPECTED:
         snprintf(buf, buflen, "EXITED (%d)", value);
         break;
+    case PSK_EXIT_VERSION:
+        /* Lockstep (ppc_proto.h): what each side speaks, and the remedy. */
+        snprintf(buf, buflen, "HELPER PROTOCOL %d \xC2\xB7 THIS SHELL NEEDS %d \xC2\xB7 INSTALL THEM TOGETHER", value,
+                 PPC_PROTO_VERSION);
+        break;
     case PSK_EXIT_NORMAL:
         snprintf(buf, buflen, "ENDED");
         break;

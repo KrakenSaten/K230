@@ -269,6 +269,28 @@ int main(void)
                             strcmp(psk_exit_text(PSK_EXIT_START, 127, t, sizeof(t)), "HELPER MISSING") == 0 &&
                             strcmp(psk_exit_text(PSK_EXIT_PROTOCOL, 0, t, sizeof(t)), "PROTOCOL ERROR") == 0);
     {
+        /* Lockstep (ppc_proto.h): another protocol is said with both
+         * numbers and the remedy, not as protocol damage. */
+        char v[PSK_EXIT_TEXT_MAX];
+        char want[PSK_EXIT_TEXT_MAX];
+        char small[8];
+
+        snprintf(want, sizeof(want), "HELPER PROTOCOL 9 \xC2\xB7 THIS SHELL NEEDS %d \xC2\xB7 INSTALL THEM TOGETHER",
+                 PPC_PROTO_VERSION);
+        check("another protocol: both numbers and what to do",
+              strcmp(psk_exit_text(PSK_EXIT_VERSION, 9, v, sizeof(v)), want) == 0);
+        check("  and the longest such text fits PSK_EXIT_TEXT_MAX",
+              snprintf(v, sizeof(v), "HELPER PROTOCOL %d \xC2\xB7 THIS SHELL NEEDS %d \xC2\xB7 INSTALL THEM TOGETHER",
+                       INT32_MAX, PPC_PROTO_VERSION) < (int)sizeof(v));
+        check("  and a short buffer is cut, not overrun",
+              strlen(psk_exit_text(PSK_EXIT_VERSION, 9, small, sizeof(small))) == sizeof(small) - 1);
+        psk_model_init(&M);
+        psk_model_helper_started(&M, 5000);
+        psk_model_helper_stopped(&M, PSK_EXIT_VERSION, 11, 5100);
+        check("  a helper refused for its protocol stays VERSION, with the protocol it named",
+              M.exit == PSK_EXIT_VERSION && M.exit_value == 11 && !M.running && !psk_model_has_packets(&M));
+    }
+    {
         char b[32];
 
         check("count grouping", strcmp(psk_fmt_count(48417, b, sizeof(b)), "48 417") == 0 &&

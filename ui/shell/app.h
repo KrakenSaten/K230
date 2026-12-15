@@ -372,7 +372,8 @@ struct pocketos_orientation {
     bool mode_valid;                  /* false: the stored value was not a mode */
     bool landscape;                   /* this run */
     bool next_landscape;              /* what the mode and the keyboard now ask for */
-    bool applying;                    /* the two differ: the shell is restarting itself to apply it */
+    bool applying;                    /* the two differ: the shell is restarting itself to apply it,
+                                         or the turn waits for the open app (pocketos_shell_hold_turn) */
     enum pocketos_keyboard keyboard;
     /* The display is an external monitor (HDMI) rather than the panel: it
      * runs at rotation 0 and landscape is the monitor's shape, while the
@@ -389,6 +390,29 @@ struct pocketos_orientation {
 
 void pocketos_shell_orientation(struct pocketos_orientation *out);
 int pocketos_shell_set_rotation_mode(enum pocketos_rotation_mode mode);
+
+/* ---- holding a turn of the display off (DS §21) ------------------------- *
+ *
+ * Applying a turn re-executes the shell, which closes the open app the
+ * ordinary way first: whatever the app holds only in memory goes. An app
+ * that holds such work - a capture's packets - holds the turn off while it
+ * does: _hold_turn(true) when the work begins, _hold_turn(false) when it
+ * ends. A turn the stored mode or the keyboard asks for meanwhile is settled
+ * as always (the keyboard's debounce, the settle window), and then waits
+ * instead of being applied; _turn_waiting() says that one does, so that the
+ * app can say so on its own screen and offer to end its work now. A turn
+ * put back before it was applied (the keyboard attached and removed again)
+ * is dropped and never applied.
+ *
+ * When the hold ends - the app lets go, or closes (the shell ends a hold as
+ * the app closes, whatever it does) - a turn still wanted is applied on the
+ * next timer pass, and the shell comes back in the app that is open then:
+ * the one that let go, or none after Home (the launcher). Only the open
+ * app holds; a call from no app, or from destroy(), is ignored. An app's
+ * own turn (`orientation` above, another app opened) is never held. Called
+ * on the LVGL thread. An app that never calls it is unchanged. */
+void pocketos_shell_hold_turn(bool hold);
+bool pocketos_shell_turn_waiting(void);
 
 /* ---- the touch keyboard (DS §17.3, §17.4) ------------------------------ *
  *

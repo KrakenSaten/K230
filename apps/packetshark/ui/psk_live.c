@@ -2525,7 +2525,7 @@ static void paint_traffic(struct psk_app *a)
 static void paint_error(struct psk_app *a)
 {
     const struct psk_model *m = a->model;
-    char b[48];
+    char b[PSK_EXIT_TEXT_MAX];
 
     psk_text(a->err_reason, psk_exit_text(m->exit, m->exit_value, b, sizeof(b)));
     psk_text(a->last[0], psk_fmt_count(m->c.seen, b, sizeof(b)));

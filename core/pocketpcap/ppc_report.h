@@ -1,6 +1,6 @@
 /*
  * pocketpcap session record (PacketShark R1.0; docs/apps/packetshark/
- * SESSION_RECORD.md is the schema; ADR-016 amendment 5, proposed).
+ * SESSION_RECORD.md is the schema; ADR-016 amendment 5, accepted 2026-12-01).
  *
  * A stopped capture's own account of itself, written as JSON beside the
  * .pcap that SAVE writes, under the same name: what was captured, how, for

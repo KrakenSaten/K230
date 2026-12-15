@@ -35,6 +35,9 @@
 #include <stdint.h>
 
 #define PSK_POLL_MS 33
+/* TURN NOW lets the display's turn go; the shell's restart comes within a
+ * timer pass or two. Should it not come, the capture is held again. */
+#define PSK_TURN_NOW_MS 1000
 #define PSK_IFACE_POLL_MS 2000
 #define PSK_IFACES 6
 #define PSK_TAB_H 56
@@ -157,6 +160,7 @@ enum psk_sheet {
     PSK_SHEET_SAVE,     /* SAVE: where the file goes and who can read it (ADR-016 rule 16) */
     PSK_SHEET_DELETE,   /* delete one saved capture (ADR-016 rule 10) */
     PSK_SHEET_REQUEST,  /* a companion asks for a capture: START or REFUSE (ADR-016 rule 1a) */
+    PSK_SHEET_TURN,     /* the display is asked to turn while packets are in memory: KEEP CAPTURE or TURN NOW */
 };
 
 /* What a window was last asked to be anchored at, so its answer can put the
@@ -446,6 +450,14 @@ struct psk_app {
     lv_obj_t *sheet_safe;
     lv_obj_t *sheet_go;
     enum psk_sheet sheet_kind;
+
+    /* A turn of the display while packets are in memory (app.h
+     * pocketos_shell_hold_turn): the shell holds it off while turn_held,
+     * and the TURN sheet says so once a hold (turn_told); TURN NOW lets it
+     * go for PSK_TURN_NOW_MS from turn_now_ms (psk_app.c turn_watch). */
+    bool turn_held;
+    bool turn_told;
+    int64_t turn_now_ms;
 
     /* the saved captures (M8): the newest few, read from the folder */
     lv_obj_t *ssheet;

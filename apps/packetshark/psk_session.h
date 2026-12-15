@@ -21,6 +21,10 @@
  *     helper may be silent;
  *   - protocol damage: an over-long line, or more than PSK_BAD_LINES lines
  *     that do not parse, kills it (PSK_EXIT_PROTOCOL);
+ *   - another protocol: a hello naming any protocol but PPC_PROTO_VERSION
+ *     kills it (PSK_EXIT_VERSION, the protocol it named as the exit value).
+ *     The shell and the helper are installed together (ppc_proto.h);
+ *     nothing is negotiated;
  *   - abandon: `quit`, SIGTERM, up to grace_ms, then SIGKILL and at most
  *     PSK_KILL_REAP_MS more. Never longer, whatever the helper does.
  *
@@ -71,6 +75,7 @@ struct psk_session {
     int64_t hello_by;    /* 0 when not waiting */
     int64_t last_line_ms;
     uint32_t next_req;
+    uint32_t helper_proto; /* the protocol a refused hello named (PSK_EXIT_VERSION) */
 };
 
 void psk_session_init(struct psk_session *s);

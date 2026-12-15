@@ -241,8 +241,12 @@
  *     note <key> <value>
  *     bye
  *
- * Unknown words are ignored on both sides, so an older app and a newer
- * helper (or the reverse) keep working on what they share.
+ * Unknown words are ignored on both sides, for robustness: a line that is
+ * not understood is skipped, not acted on. That is not compatibility
+ * between versions. The contract is lockstep: the shell and the helper are
+ * installed together, and the shell refuses a helper whose hello names
+ * another protocol than its own PPC_PROTO_VERSION, saying both
+ * (apps/packetshark/psk_session.c, PSK_EXIT_VERSION; PACKETSHARK.md §6).
  *
  * Pure C, no LVGL, no allocation (tests/ppc_proto_test.c).
  *
@@ -284,8 +288,12 @@ enum ppc_reason {
     PPC_REASON_ERROR,  /* the source failed */
 };
 
-/* Capture-filter presets (ARCHITECTURE §7.1). Fixed strings: they compile on
- * the device because they compile in the host test. */
+/* Capture-filter presets (ARCHITECTURE §7.1). Fixed strings, whose text
+ * tests/ppc_proto_test.c checks. No host test compiles them with libpcap
+ * (the host build has no libpcap unless PACKETSHARK_PCAP=1, and nothing calls
+ * ppc_source_pcap_compile_check yet): a live source compiles the one asked
+ * for at START and refuses the capture if it does not compile. All four
+ * were applied on a live source on Unit A (PACKETSHARK.md §9.16). */
 enum ppc_cfilter {
     PPC_CFILTER_ALL = 0,
     PPC_CFILTER_IP,

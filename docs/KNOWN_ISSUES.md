@@ -40,8 +40,10 @@ history when resolved.
   one, and RotorTerror also asks for raw keys. Several host shell tests
   (card games, chrome, display geometry, 2048, favourites and others) fail
   in the same way on master; docs/releases/v0.6.0.md lists them.
-- **PacketShark** (0.5.0, docs/apps/PACKETSHARK.md §10): no monitor mode;
-  Wi-Fi capture sees the unit's own link only. The Unit A line-rate gate is
+- **PacketShark** (0.5.0, docs/apps/PACKETSHARK.md §10): the unit's own
+  Wi-Fi has no monitor mode, so a capture on it sees the unit's own link
+  only; monitor capture needs a USB RTL8822BU adapter (AIR, since 0.6.0,
+  docs/apps/packetshark/WIFI_MONITOR.md). The Unit A line-rate gate is
   not run; M10-M12.1 were seen on Unit B by injected taps, not by finger,
   and not with the keyboard base.
 - **Zabbix console** (0.5.0, PR #152): DS §35 and docs/apps/ZABBIX.md still
