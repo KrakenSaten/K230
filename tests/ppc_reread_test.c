@@ -3,8 +3,9 @@
  * docs/apps/packetshark/REOPEN.md; ADR-016 amendment 6, accepted 2026-12-02).
  *
  * What is checked: a record the writer made reads back with its figures,
- * with its flows object too (schema 4); a version 3, 2 or 1 record reads
- * too; a newer version, another
+ * with its flows object too (schema 4); a version 4, 3, 2 or 1 record reads
+ * too; schema 5 names its capture's format, which must be the file's
+ * (.pcapng or .pcap, EVIDENCE OUT); a newer version, another
  * capture's record, text that is not JSON, JSON cut short, a field of the
  * wrong type or out of its form, and a record larger than any can be are
  * each said for what they are, and nothing of them is kept; an interface
@@ -42,6 +43,10 @@ static void check(const char *what, int ok)
     }
 }
 
+/* The capture's format the records below are written for: classic pcap,
+ * whose names the checks use, unless a check says otherwise (schema 5). */
+static unsigned w_format = PPC_XF_PCAP;
+
 static int written(void)
 {
     static struct ppc_stats st;
@@ -53,6 +58,7 @@ static int written(void)
     st.shed = 3;
     st.held = 40;
     memset(&in, 0, sizeof(in));
+    in.format = w_format;
     in.stem = "capture-20261201-101500";
     in.version = "0.5.0";
     in.build = "r5test";
@@ -109,6 +115,7 @@ static int written_with_flows(void)
     st.shed = 3;
     st.held = 40;
     memset(&in, 0, sizeof(in));
+    in.format = w_format;
     in.stem = "capture-20261201-101500";
     in.version = "0.5.0";
     in.build = "r5test";
@@ -161,7 +168,7 @@ int main(void)
     check("a record is written to read back", n > 0);
     check("it reads back as the capture's own",
           ppc_reread_parse(buf, (size_t)n, "capture-20261201-101500.pcap", &r) == PPC_RR_OK && r.status == PPC_RR_OK &&
-              r.version == 4);
+              r.version == 5);
     check("its figures: medium, keep, interface, start, why it stopped, duration",
           !r.air && r.keep == PPC_KEEP_FULL && strcmp(r.iface, "eth0") == 0 &&
               strcmp(r.started_utc, "2026-12-01T10:00:00Z") == 0 && r.stopped_by == PPC_REASON_USER &&
@@ -175,18 +182,21 @@ int main(void)
           ppc_reread_matches(&r, 1487, 900000) == 0 && r.status == PPC_RR_MISMATCH && r.frames_lost == 0 &&
               r.keep == PPC_RR_KEEP_UNKNOWN);
 
-    len = swap("\"schema_version\":4,", "\"schema_version\":3,");
+    len = swap("\"schema_version\":5,", "\"schema_version\":4,");
+    check("version 4 (no format: a .pcap) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
+                                                    r.version == 4);
+    len = swap("\"schema_version\":5,", "\"schema_version\":3,");
     check("version 3 (no flows) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
                                           r.version == 3);
-    len = swap("\"schema_version\":4,", "\"schema_version\":2,");
+    len = swap("\"schema_version\":5,", "\"schema_version\":2,");
     check("version 2 (no port) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
                                          r.version == 2);
-    len = swap("\"schema_version\":4,", "\"schema_version\":1,");
+    len = swap("\"schema_version\":5,", "\"schema_version\":1,");
     check("version 1 (no loss scope) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
                                                  r.version == 1);
-    len = swap("\"schema_version\":4,", "\"schema_version\":5,");
+    len = swap("\"schema_version\":5,", "\"schema_version\":6,");
     check("a newer version is said to be one, and its figures are not taken",
-          ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_NEWER && r.version == 5 &&
+          ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_NEWER && r.version == 6 &&
               r.frames_lost == 0 && r.keep == PPC_RR_KEEP_UNKNOWN);
     {
         /* version 4 with its flows object (FLOW): read as any record, the
@@ -196,9 +206,35 @@ int main(void)
         check("a record with its flows reads back the same", m > 0 && strstr(buf, "\"flows\":{") &&
                                                                  ppc_reread_parse(buf, (size_t)m, "capture-20261201-101500.pcap", &r) ==
                                                                      PPC_RR_OK &&
-                                                                 r.version == 4 && r.frames_lost == 12);
+                                                                 r.version == 5 && r.frames_lost == 12);
         n = written();
     }
+    /* schema 5 (EVIDENCE OUT): the format it names must be the file's */
+    len = swap("\"format\":\"pcap\"}", "\"format\":\"pcapng\"}");
+    check("version 5: a record that calls its .pcap pcapng is refused",
+          len && ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_BAD && r.version == 0);
+    len = swap(",\"format\":\"pcap\"}", "}");
+    check("version 5: a record that names no format is refused",
+          len && ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_BAD);
+    w_format = PPC_XF_PCAPNG;
+    {
+        int m = written();
+
+        check("version 5: a pcapng's record reads back as its own",
+              m > 0 && strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcapng\"") &&
+                  ppc_reread_parse(buf, (size_t)m, "capture-20261201-101500.pcapng", &r) == PPC_RR_OK && r.version == 5 &&
+                  r.capture_packets == 1488);
+        check("version 5: and not as the .pcap of the same stem",
+              ppc_reread_parse(buf, (size_t)m, "capture-20261201-101500.pcap", &r) == PPC_RR_OTHER);
+        len = swap("\"format\":\"pcapng\"}", "\"format\":\"pcap\"}");
+        check("version 5: a pcapng's record that calls it pcap is refused",
+              len && ppc_reread_parse(work, len, "capture-20261201-101500.pcapng", &r) == PPC_RR_BAD);
+        len = swap("\"schema_version\":5,", "\"schema_version\":4,");
+        check("version 4 naming a .pcapng (never written, but well formed) reads",
+              len && ppc_reread_parse(work, len, "capture-20261201-101500.pcapng", &r) == PPC_RR_OK && r.version == 4);
+    }
+    w_format = PPC_XF_PCAP;
+    n = written();
     check("another capture's record is not this one's",
           ppc_reread_parse(buf, (size_t)n, "capture-20261201-101501.pcap", &r) == PPC_RR_OTHER);
     check("text that is not JSON", ppc_reread_parse("not json", 8, "capture-20261201-101500.pcap", &r) == PPC_RR_BAD);

@@ -185,6 +185,17 @@ enum ppc_rr ppc_reread_parse(const char *buf, size_t len, const char *pcap, stru
         u64(session, "capture_bytes", &out->capture_bytes) != 0) {
         goto done;
     }
+    /* Version 5 (EVIDENCE OUT) names the file's format; it must be the
+     * name's. Versions 1 to 4 have no such key: their files are .pcap. */
+    if (out->version >= 5) {
+        size_t nl = strlen(want);
+        int ng = nl > 7 && strcmp(want + nl - 7, ".pcapng") == 0;
+
+        s = str(cap, "format");
+        if (!s || strcmp(s, ng ? "pcapng" : "pcap") != 0) {
+            goto done;
+        }
+    }
     s = str(cap, "medium");
     if (!s || (strcmp(s, "ethernet") != 0 && strcmp(s, "air") != 0)) {
         goto done;

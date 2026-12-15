@@ -286,11 +286,21 @@ static void test_empty(void)
     check("empty: a record is written", n > 0 && (size_t)n == strlen(buf));
     check("empty: it is JSON", json_ok(buf));
     check("empty: schema and version first",
-          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":4,", 57) == 0);
-    check("empty: the session's id and both file names",
+          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":5,", 57) == 0);
+    check("empty: the session's id and both file names, the capture pcapng (schema 5)",
           strstr(buf, "\"id\":\"capture-20261201-101500\"") &&
-              strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
-              strstr(buf, "\"record_file\":\"capture-20261201-101500.json\""));
+              strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcapng\"") &&
+              strstr(buf, "\"record_file\":\"capture-20261201-101500.json\"") &&
+              strstr(buf, "\"capture_format\":\"pcapng-ethernet\"") &&
+              strstr(buf, "\"stopped_by\":\"user\",\"format\":\"pcapng\"}"));
+    in.format = PPC_XF_PCAP;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("empty: a classic save names its .pcap and says pcap",
+          n > 0 && json_ok(buf) && strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
+              strstr(buf, "\"capture_format\":\"pcap-ethernet\"") && strstr(buf, "\"format\":\"pcap\"}") &&
+              !strstr(buf, "pcapng"));
+    in.format = PPC_XF_PCAPNG;
+    n = ppc_report_write(&in, buf, sizeof(buf));
     check("empty: the wall clock in UTC", strstr(buf, "\"started_utc\":\"2026-12-01T10:00:00Z\"") &&
                                               strstr(buf, "\"stopped_utc\":\"2026-12-01T10:01:00Z\""));
     check("empty: no analysis says so, marks are null",
@@ -970,6 +980,11 @@ static void test_names(void)
               !ppc_record_name_ok(".capture-1.json.part") && !ppc_record_name_ok("capture-1.json/x") &&
               !ppc_record_name_ok("x.json") && !ppc_record_name_ok(NULL));
     check("names: no room, no name", ppc_record_name_of("capture-1.pcap", out, 5) != 0);
+    check("names: a pcapng capture's record is its stem with .json too (EVIDENCE OUT)",
+          ppc_record_name_of("capture-20261201-101500.pcapng", out, sizeof(out)) == 0 &&
+              strcmp(out, "capture-20261201-101500.json") == 0 &&
+              ppc_record_name_of("capture-0007.pcapng", out, sizeof(out)) == 0 && strcmp(out, "capture-0007.json") == 0 &&
+              ppc_record_name_of("capture-1.pcapng", out, 15) == 0 && ppc_record_name_of("capture-1.pcapng", out, 14) != 0);
     check("words: every evidence kind and every network event has a word",
           strcmp(ppc_report_kind_id(PPC_EV_AIR_LEAVE), "air_leave") == 0 &&
               strcmp(ppc_report_kind_id(PPC_EV_KINDS), "unknown") == 0 &&
@@ -1036,7 +1051,7 @@ static void test_port(void)
     base_in(&in, &st);
     in.port = p;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("port: a record, JSON, schema 4", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":4,") != NULL);
+    check("port: a record, JSON, schema 5", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":5,") != NULL);
     check("port: the object and its groups", strstr(buf, "\"port\":{\"memberships_tried\":false,\"groups_joined\":[]") != NULL);
     check("port: an infrastructure neighbour is named (rule 44)",
           strstr(buf, "\"system_name\":\"sw-access-12.example.net\"") && strstr(buf, "\"port_id\":\"Gi1/0/14\"") &&
@@ -1273,7 +1288,7 @@ static void test_flow(void)
     in.locate = locate;
     in.ctx = &l;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("flows: a record, JSON, schema 4", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":4,") != NULL);
+    check("flows: a record, JSON, schema 5", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":5,") != NULL);
     printf("     %d bytes\n", n);
     n2 = ppc_report_write(&in, buf2, sizeof(buf2));
     check("flows: the same tables give the same bytes", n == n2 && memcmp(buf, buf2, (size_t)n) == 0);

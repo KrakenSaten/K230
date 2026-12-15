@@ -5,7 +5,9 @@
 #   tests/pos_capture_reopen_test.sh <pos-capture> <ppc_mkfixtures> <pos-capture-testhooks>
 #
 # What is checked: a capture SAVE wrote reopens as a stopped capture of the
-# same packets, its record read back (Ethernet HEADERS and FULL, AIR), with
+# same packets, its record read back (Ethernet HEADERS and FULL, AIR; pcapng,
+# SAVE's default since EVIDENCE OUT, and classic pcap, as `save pcap` and
+# every save before wrote it, with a record of schema 5 or 4), with
 # the system call filter on and no interface; SAVE and MARK are refused and
 # neither file is changed; a capture without a record, with a record that is
 # damaged, of another capture, of a newer or older schema, larger than a
@@ -33,11 +35,12 @@ export POCKETOS_RUNTIME_DIR="$T/run" POCKETOS_LOG_DIR="$T/log" POCKETOS_LOG_STDE
 unset POCKETOS_CAPTURE_SOURCE
 mkdir -p "$T/run" "$T/log"
 
-# save <out> <keep> [air]: a capture of the synthetic source, saved; prints the pcap's name
+# save <out> <keep> [air|-] [save line]: a capture of the synthetic source,
+# saved (`save`: pcapng); prints the capture file's name
 save() {
     local spec="synth0 $2 0 all 0"
     [ "${3:-}" = "air" ] && spec="air0 $2 0 all 0 air 20:250:1,6,11"
-    { printf 'start %s\n' "$spec"; sleep 1.5; printf 'stop\n'; sleep 0.3; printf 'save\n'; sleep 1.5; printf 'quit\n'; } |
+    { printf 'start %s\n' "$spec"; sleep 1.5; printf 'stop\n'; sleep 0.3; printf '%s\n' "${4:-save}"; sleep 1.5; printf 'quit\n'; } |
         "$HELPER" session --source synth:2000:1 > "$1" 2>&1
     grep -P '^saved\tdone\t' "$1" | head -1 | cut -f6
 }
@@ -54,8 +57,9 @@ sums() { (cd "$SV" && sha256sum capture-* 2> /dev/null; stat -c '%n %Y %a' captu
 
 # ---- Ethernet, HEADERS -----------------------------------------------------------------------
 pcap=$(save "$T/s1" headers)
-json=${pcap%.pcap}.json
-check "a capture and its record to reopen (${pcap:-none})" "$([ -n "$pcap" ] && [ -f "$SV/$pcap" ] && [ -f "$SV/$json" ] && echo 1 || echo 0)"
+json=${pcap%.pcapng}.json
+check "a capture and its record to reopen (${pcap:-none}, pcapng)" \
+    "$([ -n "$pcap" ] && [ "${pcap%.pcapng}" != "$pcap" ] && [ -f "$SV/$pcap" ] && [ -f "$SV/$json" ] && echo 1 || echo 0)"
 packets=$(grep -P '^saved\tdone\t' "$T/s1" | head -1 | cut -f3)
 sums > "$T/before"
 reopen "$T/r1" "$pcap" stats save mark 'flows 9 0 0 0 0 0 - 0 24'
@@ -65,8 +69,8 @@ check "reopen: FLOW follows the replayed file, its clock where the file ends ($(
     "$(awk -F'\t' '$1 == "flows.begin" && $2 == 9 { now = $5; total = $3 } $1 == "flows.row" { n++; if ($18 > last) last = $18 }
                   END { print (total > 0 && n > 0 && now >= last && now < 60000000) ? 1 : 0 }' "$T/r1")"
 check "reopen: it ends as a stopped capture whose file ended" "$([ "$(state_of "$T/r1")" = "$(printf 'stopped\tend')" ] && echo 1 || echo 0)"
-check "reopen: its record was read and is this file's (ok, schema 4, headers, Ethernet)" \
-    "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "4" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&
+check "reopen: its record was read and is this file's (ok, schema 5, headers, Ethernet)" \
+    "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "5" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&
        [ "$(field "$T/r1" 6)" = "ethernet" ] && [ "$(field "$T/r1" 2)" = "$pcap" ] && echo 1 || echo 0)"
 seen=$(grep -P '^stats\t' "$T/r1" | tail -1 | cut -f3)
 check "reopen: every packet of the file, and no more ($seen of $packets)" "$([ -n "$seen" ] && [ "$seen" = "$packets" ] && echo 1 || echo 0)"
@@ -96,14 +100,20 @@ printf 'not a record' > "$SV/$json"; chmod 600 "$SV/$json"
 rec_case "damaged" bad
 head -c 300 "$T/json" > "$SV/$json"
 rec_case "cut short" bad
-sed 's/"schema_version":4/"schema_version":9/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":5/"schema_version":9/' "$T/json" > "$SV/$json"
 rec_case "of a newer schema" newer
-sed 's/"schema_version":4/"schema_version":3/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":5/"schema_version":4/' "$T/json" > "$SV/$json"
+rec_case "of schema 4" ok
+sed 's/"schema_version":5/"schema_version":3/' "$T/json" > "$SV/$json"
 rec_case "of schema 3" ok
-sed 's/"schema_version":4/"schema_version":2/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":5/"schema_version":2/' "$T/json" > "$SV/$json"
 rec_case "of schema 2" ok
-sed 's/"schema_version":4/"schema_version":1/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":5/"schema_version":1/' "$T/json" > "$SV/$json"
 rec_case "of schema 1" ok
+sed 's/"format":"pcapng"/"format":"pcap"/' "$T/json" > "$SV/$json"
+rec_case "of schema 5 naming another format than the file's" bad
+sed 's/,"format":"pcapng"//' "$T/json" > "$SV/$json"
+rec_case "of schema 5 without its format" bad
 sed "s/$pcap/capture-0001.pcap/" "$T/json" > "$SV/$json"
 rec_case "of another capture" other
 sed 's/"capture_packets":[0-9]*/"capture_packets":1/' "$T/json" > "$SV/$json"
@@ -124,6 +134,25 @@ reopen "$T/r3" "$pa"
 check "AIR: reopened as AIR, its record read" \
     "$([ -n "$pa" ] && [ "$(field "$T/r3" 3)" = "ok" ] && [ "$(field "$T/r3" 6)" = "air" ] &&
        grep -qP '^medium\tair' "$T/r3" && echo 1 || echo 0)"
+
+# ---- classic pcap: `save pcap`, and a capture saved before EVIDENCE OUT ------------------------
+pc=$(save "$T/s5" headers - 'save pcap')
+pcp=$(grep -P '^saved\tdone\t' "$T/s5" | head -1 | cut -f3)
+reopen "$T/r5" "$pc" stats
+check "classic: \`save pcap\` writes a .pcap that reopens, every packet, its record of schema 5 read ($pc)" \
+    "$([ -n "$pc" ] && [ "${pc%.pcap}" != "$pc" ] && [ "$(field "$T/r5" 3)" = "ok" ] && [ "$(field "$T/r5" 4)" = "5" ] &&
+       [ "$(grep -P '^stats\t' "$T/r5" | tail -1 | cut -f3)" = "$pcp" ] && echo 1 || echo 0)"
+# as SAVE wrote it before: classic pcap, a record of schema 4 without `format`
+sed -e 's/"schema_version":5/"schema_version":4/' -e 's/,"format":"pcap"//' "$SV/${pc%.pcap}.json" > "$T/old.json"
+cat "$T/old.json" > "$SV/${pc%.pcap}.json"
+reopen "$T/r6" "$pc" stats
+check "classic: a capture saved before (.pcap, a record of schema 4) still reopens, its record read" \
+    "$([ "$(field "$T/r6" 3)" = "ok" ] && [ "$(field "$T/r6" 4)" = "4" ] &&
+       [ "$(grep -P '^stats\t' "$T/r6" | tail -1 | cut -f3)" = "$pcp" ] && echo 1 || echo 0)"
+sed 's/"schema_version":4/"schema_version":5/' "$T/old.json" > "$SV/${pc%.pcap}.json"
+reopen "$T/r7" "$pc"
+check "classic: a record of schema 5 must name the file's format" "$([ "$(field "$T/r7" 3)" = "bad" ] && echo 1 || echo 0)"
+rm -f "$SV/$pc" "$SV/${pc%.pcap}.json"
 
 # ---- a large capture: every packet stored, none only counted (Unit B, 2026-12-02) ---------------
 { printf 'start synth0 full 0 all 0\n'; sleep 2.5; printf 'stop\n'; sleep 0.3; printf 'save\n'; sleep 4; printf 'quit\n'; } |
@@ -158,9 +187,16 @@ mkdir "$SV/capture-20200101-000005.pcap"
 refused "a folder" capture-20200101-000005.pcap unsafe
 cp "$SV/$pcap" "$SV/capture-20200101-000006.pcap"; chmod 620 "$SV/capture-20200101-000006.pcap"
 refused "writable by its group" capture-20200101-000006.pcap unsafe
-truncate -s 40M "$SV/capture-20200101-000007.pcap"; chmod 600 "$SV/capture-20200101-000007.pcap"
+truncate -s 64M "$SV/capture-20200101-000007.pcap"; chmod 600 "$SV/capture-20200101-000007.pcap"
 refused "larger than SAVE writes" capture-20200101-000007.pcap toolarge
+truncate -s 64M "$SV/capture-20200101-000009.pcapng"; chmod 600 "$SV/capture-20200101-000009.pcapng"
+refused "larger than SAVE writes, pcapng" capture-20200101-000009.pcapng toolarge
 refused "not there" capture-20200101-000008.pcap nofile
+cp "$SV/$pcap" "$SV/capture-20200101-000010.pcapng"
+truncate -s -7 "$SV/capture-20200101-000010.pcapng"
+reopen "$T/x" capture-20200101-000010.pcapng
+check "a pcapng cut short is rejected: badfile, never said to have been read to its end" \
+    "$(grep -qP '^error\tbadfile\t' "$T/x" && ! grep -qP '^reopened\t' "$T/x" && echo 1 || echo 0)"
 { printf 'reopen ../../etc/passwd\n'; sleep 0.4; printf 'reopen /tmp/capture-0001.pcap\n'; sleep 0.4; printf 'quit\n'; } |
     "$HELPER" session > "$T/x" 2>&1
 check "a path is never taken for a name: the command does not parse, nothing opens" \

@@ -151,7 +151,7 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
          * rules 9 and 16). */
         title = "Save this capture?";
         snprintf(text, sizeof(text),
-                 "The %s packets in the buffer are written to a .pcap file in Captures on this device, with %s.%s "
+                 "The %s packets in the buffer are written to a capture file in Captures on this device, with %s.%s "
                  "A summary of the session goes beside it as .json: figures, findings and addresses, %s. "
                  "Files in /root can be read over SSH on this image until a device password is set.",
                  psk_fmt_count(in_buffer, held, sizeof(held)),
@@ -638,7 +638,7 @@ void psk_ssheet_paint(struct psk_app *a)
 
     if (a->saves_count == 0) {
         snprintf(note, sizeof(note),
-                 "No capture has been saved. STOP a capture and press SAVE to keep it as a .pcap file in Captures.");
+                 "No capture has been saved. STOP a capture and press SAVE to keep it as a capture file in Captures.");
     } else {
         snprintf(note, sizeof(note),
                  "%u in Captures on this device, %s%s. Files in /root can be read over SSH on this image until a "

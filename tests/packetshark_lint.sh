@@ -178,7 +178,7 @@ hits=$(code $H | grep -nE 'ppc_pcap_write_(header|record)\(' | grep -vE 'save_fd
 check "packets are written to SAVE's file and nowhere else" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(code $H | grep -cE 'case PPC_CMD_SAVE:')
 check "only the save command starts a save" \
-    "$([ "$hits" = "1" ] && [ "$(code $H | grep -cE '\bcmd_save\(h\)')" = "1" ] && echo 1 || echo 0)"
+    "$([ "$hits" = "1" ] && [ "$(code $H | grep -cE '\bcmd_save\(h, &c\)')" = "1" ] && echo 1 || echo 0)"
 hits=$(code $C/ppc_decode.c $C/ppc_signals.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf)\(')
 check "the findings allocate once, at init, and format nothing (M7)" \
     "$([ "$(echo "$hits" | grep -c .)" = "1" ] && echo "$hits" | grep -q 'calloc(flows' && echo 1 || echo 0)"

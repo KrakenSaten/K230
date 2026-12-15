@@ -16,7 +16,7 @@
 # address from the packets it saw (S7); a session that is not saved leaves
 # no file but its lock and its log (S5); the five findings are counted, a
 # view shows them alone and the rail's marks say where they are (M7); SAVE
-# writes one 0600 .pcap in a 0700 folder, only from a stopped capture, never
+# writes one 0600 capture file (.pcapng since EVIDENCE OUT) in a 0700 folder, only from a stopped capture, never
 # under /tmp, and the file reads back packet for packet (M8); the bench runs.
 #
 # PACKETSHARK_UPDATE_EXPECTED=1 rewrites the expected files from the
@@ -232,7 +232,7 @@ first=$(echo "$names" | cut -d' ' -f1)
 npk=$(grep -P '^saved\tdone\t' "$T/s3" | head -1 | cut -f3)
 check "two saves, two files, each named by the helper ($names)" \
     "$([ "$(echo "$names" | wc -w)" = "2" ] && [ "$(echo "$names" | tr ' ' '\n' | sort -u | grep -c .)" = "2" ] &&
-       echo "$names" | tr ' ' '\n' | grep . | grep -qvE '^capture-[0-9-]+\.pcap$'; [ "$?" = "1" ] && echo 1 || echo 0)"
+       echo "$names" | tr ' ' '\n' | grep . | grep -qvE '^capture-[0-9-]+\.pcapng$'; [ "$?" = "1" ] && echo 1 || echo 0)"
 check "the folder is 0700 and the file 0600" \
     "$([ "$(stat -c %a "$SV")" = "700" ] && [ "$(stat -c %a "$SV/$first")" = "600" ] && echo 1 || echo 0)"
 check "no part file is left" "$([ -z "$(find "$SV" -name '*.part' | head -1)" ] && echo 1 || echo 0)"

@@ -2560,6 +2560,7 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
     bash tests/pos_capture_record_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
     bash tests/pos_capture_reopen_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
+    bash tests/pos_capture_pcapng_test.sh tools/capture/pos-capture tests/ppc_mkfixtures && \
     bash tests/pos_capture_flow_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
@@ -2650,6 +2651,8 @@ packetshark-san-test:
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_reopen_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_pcapng_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_flow_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 
