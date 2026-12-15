@@ -14,8 +14,9 @@
  * into http: a plain-http address is only fetched when it says http://.
  *
  * Not supported, and refused with a reason rather than guessed at:
- * international (non-ASCII) host names, user names or passwords in the
- * address, and anything with a space in it (there is no built-in search).
+ * international (non-ASCII) host names and user names or passwords in the
+ * address. Words are not an address either: the screen sends them to the
+ * one search provider instead (web_input_is_search, below).
  *
  * Pure C, no allocation, bounded by WEB_URL_MAX: tests/web_url_test.c.
  *
@@ -86,6 +87,31 @@ bool web_url_is_secure(const struct web_url *u);
 /* Copy src into dst (cap bytes), cut at a UTF-8 character boundary when it
  * does not fit. Returns the length copied. */
 size_t web_copy(char *dst, size_t cap, const char *src);
+
+/* ---- search (docs/apps/BROWSER.md) -----------------------------------------------
+ *
+ * DuckDuckGo is the one search provider: its HTML interface, which needs no
+ * JavaScript, over https. There is no other, no setting to choose one, and
+ * nothing is ever sent to it but a search the person asked for: no
+ * suggestions, nothing while typing. */
+#define WEB_SEARCH_NAME "DuckDuckGo"
+#define WEB_SEARCH_HOST "html.duckduckgo.com"
+#define WEB_SEARCH_URL "https://" WEB_SEARCH_HOST "/html/?q="
+/* The longest query sent, in bytes before encoding. */
+#define WEB_SEARCH_QUERY_MAX 400
+
+/* Whether what was typed is words to look for rather than an address: it
+ * has a space, or it is one word that does not look like a host (no dot, not
+ * localhost, no port, no path) and names no scheme. Something written as an
+ * address - "http://x", "file:///etc" - is never a search: it is opened or
+ * refused as the address it is. */
+bool web_input_is_search(const char *typed);
+/* The address of the search for query. Returns its length, or -1 (an empty
+ * query, or no room). */
+int web_search_url(const char *query, char *out, size_t outlen);
+/* The query of a search address, decoded: what the address field shows on a
+ * page of results. False when url is not one. */
+bool web_search_query(const char *url, char *out, size_t outlen);
 
 /* A short sentence for the screen. */
 const char *web_url_err_text(enum web_url_err e);

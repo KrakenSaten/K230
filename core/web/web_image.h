@@ -6,14 +6,18 @@
  * JPEG with libjpeg (BROWSER_HAVE_JPEG) and PNG with libpng's simplified API
  * (BROWSER_HAVE_PNG); both libraries are in the K230 image already
  * (docs/apps/BROWSER.md). WebP with libwebp (BROWSER_HAVE_WEBP), also in
- * the image, is built only into the Library's helper (docs/apps/LIBRARY.md),
- * whose Wikipedia archives carry their pictures as WebP; Browser's helper
- * does not decode it. GIF, SVG, AVIF and everything else are
+ * the image: the Library's helper has it for its archives' pictures
+ * (docs/apps/LIBRARY.md), and Browser's since 2.0 (BROWSER_WEBP=1, ADR-009
+ * Amendment 3). An animated WebP, GIF, SVG, AVIF and everything else are
  * refused as a format, never guessed at.
  *
  * BOUNDED. A JPEG is decoded at 1/2, 1/4 or 1/8 of its size when it will be
  * shown smaller, and one row at a time; a PNG is read whole but only up to
- * WEB_PNG_PIXELS_MAX source pixels. Either is refused past
+ * WEB_PNG_PIXELS_MAX source pixels. A WebP is scaled by libwebp as it is
+ * decoded, so only the shown size is handed back, but what the library holds
+ * meanwhile is the source's: a lossless one, or one with transparency, is
+ * held whole and is bounded as a PNG is; a plain lossy one is decoded a row
+ * of blocks at a time and may be WEB_WEBP_LOSSY_PIXELS_MAX. Each is refused past
  * WEB_IMAGE_SOURCE_SIDE_MAX per side. The result is at most max_w wide,
  * max_h high and max_pixels in all. Transparency is laid over white, as a
  * browser shows it on a page with no background of its own.
@@ -34,6 +38,7 @@
 #define WEB_IMAGE_SOURCE_SIDE_MAX 16384
 #define WEB_JPEG_PIXELS_MAX (64u * 1024u * 1024u)
 #define WEB_PNG_PIXELS_MAX (4u * 1024u * 1024u)
+#define WEB_WEBP_LOSSY_PIXELS_MAX (16u * 1024u * 1024u)
 
 enum web_image_err {
     WEB_IMAGE_OK = 0,

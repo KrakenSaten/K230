@@ -257,6 +257,70 @@ int main(void)
     refused("a field too many", "block\t0\t0\t-1\t9\n");
     refused("a number with junk", "block\t0x1\t0\t-1\n");
     refused("an unknown line", "exec\t/bin/sh\n");
+    /* Protocol 2: forms, anchors, rows. */
+#define ACTION "link\t0\t1\thttps://example.com/s\n"
+    refused("a form after a block", ACTION "block\t0\t0\t-1\nrun\t0\t-1\tx\nform\t0\t0\t1\tq\t\t\t\n");
+    refused("a form whose address Browser would not open", "link\t0\t0\tmailto:\nform\t0\t0\t1\tq\t\t\t\n");
+    refused("a form with no link at all", "form\t0\t0\t1\tq\t\t\t\n");
+    refused("a form whose fixed fields are not encoded", ACTION "form\t0\t0\t1\tq\t\t\ta=b c\n");
+    refused("a form whose field name is a query of its own", ACTION "form\t0\t0\t1\tq=1&x\t\t\t\n");
+    refused("a form with a field and no name for it", ACTION "form\t0\t0\t1\t\t\t\t\n");
+    refused("a form out of order", ACTION "form\t1\t0\t1\tq\t\t\t\n");
+    refused("a form block that names no form", "block\t9\t0\t0\n");
+    refused("a form block without a form", "block\t9\t0\t-1\n");
+    refused("a form that no block draws", ACTION "form\t0\t0\t1\tq\t\t\t\nblock\t0\t0\t-1\nrun\t0\t-1\tx\n");
+    refused("a form drawn twice", ACTION "form\t0\t0\t1\tq\t\t\t\nblock\t9\t0\t0\nblock\t9\t0\t0\n");
+    refused("a row with no columns", "block\t8\t0\t-1\n");
+    refused("a row with too many columns", "block\t8\t9\t-1\n");
+    refused("a row level with stray bits", "block\t8\t34\t-1\n");
+    refused("an anchor past the last block", "block\t0\t0\t-1\nrun\t0\t-1\tx\nanchor\t5\ttop\n");
+    refused("an anchor with a space in its name", "block\t0\t0\t-1\nrun\t0\t-1\tx\nanchor\t0\ta b\n");
+    refused("an anchor with no name", "block\t0\t0\t-1\nrun\t0\t-1\tx\nanchor\t0\t\n");
+    {
+        static const char two[] =
+            "<h1 id=top>T</h1><form action=/s><input type=hidden name=a value=\"1 2\"><input name=q value=v "
+            "placeholder=Find></form><table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td></td></tr></table>"
+            "<p id=end><a href=\"#top\">up</a> <b>bold</b></p>";
+        struct web_doc src;
+
+        web_doc_init(&src);
+        web_html_parse(two, strlen(two), &base, NULL, &src, NULL);
+        s.n = 0;
+        web_rx_init(&rx);
+        web_doc_init(&got);
+        check("a page with a form, a table and anchors is written",
+              web_proto_send_doc(emit, &s, 11, 0, 200, "https://example.com/page", &src) == 0 && src.nforms == 1 &&
+                  src.nanchors == 2);
+        check("and arrives whole", feed(&rx, s.buf, &got, &m) == WEB_RX_PAGE && same_doc(&src, &got));
+        check("the form is the one that was sent",
+              got.nforms == 1 && got.forms[0].has_field && strcmp(got.forms[0].name, "q") == 0 &&
+                  strcmp(got.forms[0].value, "v") == 0 && strcmp(got.forms[0].label, "Find") == 0 &&
+                  strcmp(got.forms[0].hidden, "a=1+2") == 0 && got.links[got.forms[0].action].supported);
+        check("the anchors name the same blocks", got.nanchors == 2 && web_doc_find_anchor(&got, "top") == 0 &&
+                                                      web_doc_find_anchor(&got, "end") ==
+                                                          web_doc_find_anchor(&src, "end"));
+        {
+            size_t b;
+            int rows = 0;
+            int cells = 0;
+
+            for (b = 0; b < got.nblocks; b++) {
+                size_t r;
+
+                if (got.blocks[b].type != WEB_BLOCK_ROW) {
+                    continue;
+                }
+                rows++;
+                for (r = got.blocks[b].run_first; r < got.blocks[b].run_first + got.blocks[b].run_count; r++) {
+                    cells += (got.runs[r].flags & WEB_RUN_CELL) != 0;
+                }
+            }
+            check("a table's rows keep their cells, the empty one too", rows == 2 && cells == 4);
+        }
+        web_doc_free(&got);
+        web_doc_free(&src);
+        web_rx_free(&rx);
+    }
     web_rx_init(&rx);
     check("a page line with a bad address", feed(&rx, "page\t1\t0\t200\tfile:///etc\tT", NULL, &m) == WEB_RX_BAD);
     check("pixels naming a path", feed(&rx, "pixels\t1\t0\t10\t10\t../../etc/passwd", NULL, &m) == WEB_RX_BAD);

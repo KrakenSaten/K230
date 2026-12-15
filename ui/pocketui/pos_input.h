@@ -131,6 +131,24 @@ bool pos_input_raw_decode(uint32_t delivered, pos_key_t *key, unsigned *mods);
  * delivers to - the moment a raw key would reach it. */
 bool pos_input_raw_focused(void);
 
+/* ---- an app's shortcuts -------------------------------------------------- *
+ *
+ * A key pressed with Ctrl or Alt held types nothing useful into a field (the
+ * modifiers are dropped on delivery, so Ctrl+L would be an l). An app with
+ * shortcuts of its own - Browser's Ctrl+L, Ctrl+T, Alt+Left - names a
+ * function here while it is open, and such a chord is offered to it first:
+ * return true and the key goes nowhere else, false and it is delivered as it
+ * always was. Only chords are offered, never a plain key or Shift alone, so
+ * typing is untouched; and none is offered while a raw target (the Terminal)
+ * or an alert (DS §18.8) has the keys.
+ *
+ * The function is called from the key device's read, between frames: it
+ * records what was asked and returns; the app acts on its own timer. An app
+ * clears it (NULL) when it closes; the shell's own keys - the function row -
+ * never come this way (hw_actions.h). */
+typedef bool (*pos_input_shortcut_t)(void *user, pos_key_t key, unsigned mods);
+void pos_input_set_shortcuts(pos_input_shortcut_t cb, void *user);
+
 /* ---- raw-only keys: the function row ----------------------------------- *
  *
  * A function key has no LVGL constant and no character, and a field must

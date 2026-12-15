@@ -180,7 +180,7 @@ int main(int argc, char **argv)
     open_url(s, v, "doors.test");
     POLL_UNTIL(s, v, v->state == BROWSER_PAGE && !v->images_loading, 5000);
     check("the demo page arrives", v->state == BROWSER_PAGE && strcmp(v->doc.title, "Doors Browser demo") == 0 &&
-                                        v->doc.nlinks == 5);
+                                        v->doc.nlinks == 6 && v->doc.nforms == 1);
     printf("     page and picture in %lld ms\n", (long long)(now() - t0));
     check("its picture arrives as pixels, scaled to the width asked for",
           v->img[0].state == BROWSER_IMAGE_READY && v->img[0].w == 480 && v->img[0].h == 270);

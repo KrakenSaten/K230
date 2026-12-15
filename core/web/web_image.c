@@ -34,6 +34,8 @@ const char *web_image_formats(void)
     return "jpeg";
 #elif defined(BROWSER_HAVE_PNG)
     return "png";
+#elif defined(BROWSER_HAVE_WEBP)
+    return "webp";
 #else
     return "";
 #endif
@@ -404,6 +406,16 @@ static enum web_image_err webp(const unsigned char *data, size_t len, int want_w
     }
     if (cfg.input.width < 1 || cfg.input.height < 1 || cfg.input.width > WEB_IMAGE_SOURCE_SIDE_MAX ||
         cfg.input.height > WEB_IMAGE_SOURCE_SIDE_MAX) {
+        return WEB_IMAGE_TOO_LARGE;
+    }
+    /* What libwebp holds while it decodes is the source's, not the shown
+     * size's: a lossless picture is decoded whole (4 bytes a pixel) and a
+     * lossy one's alpha plane is too (1 byte a pixel); only a plain lossy
+     * picture is decoded a row of blocks at a time. So the source is
+     * bounded here, before anything is allocated for it: as a PNG is when
+     * the whole picture must be held, more generously when it need not. */
+    if ((uint64_t)cfg.input.width * (uint64_t)cfg.input.height >
+        (cfg.input.format == 1 && !cfg.input.has_alpha ? WEB_WEBP_LOSSY_PIXELS_MAX : WEB_PNG_PIXELS_MAX)) {
         return WEB_IMAGE_TOO_LARGE;
     }
     web_image_fit(cfg.input.width, cfg.input.height, want_w, max_w, max_h, max_pixels, &w, &h);
