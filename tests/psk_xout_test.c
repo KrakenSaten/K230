@@ -241,7 +241,7 @@ static void test_scopes(void)
 
     psk_xo_scope_device(&s, "192.0.2.7", "02:00:5e:10:00:07");
     check("DEVICE by its address", s.ok && s.spec.scope == PPC_XS_DEVICE && strcmp(s.spec.arg, "192.0.2.7") == 0 &&
-                                       strcmp(s.head, "DEVICE 192.0.2.7") == 0 && strstr(s.detail, "MAC 02:00:5e") != NULL);
+                                       strcmp(s.head, "DEVICE 192.0.2.7") == 0 && strstr(s.detail, "MAC\xc2\xa0" "02:00:5e") != NULL);
     psk_xo_scope_device(&s, "", "02:00:5e:10:00:07");
     check("or by its MAC", s.ok && strcmp(s.spec.arg, "02:00:5e:10:00:07") == 0 && strstr(s.detail, "BY ITS MAC"));
     psk_xo_scope_device(&s, "", "");

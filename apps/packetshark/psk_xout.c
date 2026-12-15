@@ -307,7 +307,8 @@ void psk_xo_scope_device(struct psk_xo_scope *s, const char *ip, const char *mac
         snprintf(s->head, sizeof(s->head), "A DEVICE");
         snprintf(s->warn, sizeof(s->warn), "THE DEVICE HAS NO ADDRESS OR MAC TO EXPORT BY");
     } else if (by_ip && mac && mac[0]) {
-        snprintf(s->detail, sizeof(s->detail), "ITS PACKETS, BOTH WAYS, ARP INCLUDED" DOT "MAC %s", mac);
+        /* MAC and its address held together by a no-break space */
+        snprintf(s->detail, sizeof(s->detail), "ITS PACKETS, BOTH WAYS, ARP INCLUDED" DOT "MAC\xc2\xa0%s", mac);
     } else if (by_ip) {
         snprintf(s->detail, sizeof(s->detail), "ITS PACKETS, BOTH WAYS, ARP INCLUDED");
     } else {

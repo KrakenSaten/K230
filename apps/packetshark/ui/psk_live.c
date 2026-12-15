@@ -1523,7 +1523,9 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
         lv_obj_t *chev;
 
         grow(s);
-        lv_obj_set_style_min_height(s, POCKETUI_TOUCH_MIN, 0);
+        /* a fixed height: this LVGL places a row's items by its content,
+         * not by a min_height, and the words sit in the middle of it */
+        lv_obj_set_height(s, POCKETUI_TOUCH_MIN);
         pos_style_add(s, POS_STYLE_BUTTON_SECONDARY, 0);
         pos_style_add(s, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
         lv_obj_set_style_pad_hor(s, 12, 0);
