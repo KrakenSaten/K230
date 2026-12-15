@@ -1640,6 +1640,142 @@ const char *ppc_bridge_text(const uint8_t id[8], char *buf, size_t n)
     return buf;
 }
 
+/* ---- FLOW's services (protocol 12) ------------------------------------------------- */
+
+static const char *const flow_service_words[PPC_SVC_COUNT] = {
+    "NONE",   "OTHER TCP", "OTHER UDP", "ICMP",   "ICMPV6", "OTHER IP", "HTTP", "HTTPS", "QUIC",  "DNS",
+    "DOT",    "MDNS",      "LLMNR",     "NETBIOS", "SMB",   "SSH",      "TELNET", "FTP", "SMTP",  "IMAP",
+    "POP3",   "NTP",       "SNMP",      "SYSLOG", "DHCP",   "DHCPV6",   "SSDP", "RDP",   "VNC",   "MQTT",
+    "COAP",   "RTSP",      "SIP",       "LDAP",   "KERBEROS", "IPP",    "DB",
+};
+
+_Static_assert(sizeof(flow_service_words) / sizeof(flow_service_words[0]) == PPC_SVC_COUNT,
+               "a word for every service");
+
+const char *ppc_flow_service_word(unsigned service)
+{
+    return service < PPC_SVC_COUNT ? flow_service_words[service] : "?";
+}
+
+/* The service one TCP or UDP port is taken for; PPC_SVC_NONE when none. */
+static unsigned flow_service_port(uint8_t l4, uint16_t p)
+{
+    switch (p) {
+    case 80:
+    case 8080:
+        return PPC_SVC_HTTP;
+    case 443:
+    case 8443:
+        return l4 == 17 ? PPC_SVC_QUIC : PPC_SVC_HTTPS; /* HTTP/3 runs on UDP's 443 */
+    case 53:
+        return PPC_SVC_DNS;
+    case 853:
+        return PPC_SVC_DOT;
+    case 5353:
+        return PPC_SVC_MDNS;
+    case 5355:
+        return PPC_SVC_LLMNR;
+    case 137:
+    case 138:
+    case 139:
+        return PPC_SVC_NETBIOS;
+    case 445:
+        return PPC_SVC_SMB;
+    case 22:
+        return PPC_SVC_SSH;
+    case 23:
+        return PPC_SVC_TELNET;
+    case 20:
+    case 21:
+        return PPC_SVC_FTP;
+    case 25:
+    case 465:
+    case 587:
+        return PPC_SVC_SMTP;
+    case 143:
+    case 993:
+        return PPC_SVC_IMAP;
+    case 110:
+    case 995:
+        return PPC_SVC_POP3;
+    case 123:
+        return PPC_SVC_NTP;
+    case 161:
+    case 162:
+        return PPC_SVC_SNMP;
+    case 514:
+        return PPC_SVC_SYSLOG;
+    case 67:
+    case 68:
+        return PPC_SVC_DHCP;
+    case 546:
+    case 547:
+        return PPC_SVC_DHCP6;
+    case 1900:
+        return PPC_SVC_SSDP;
+    case 3389:
+        return PPC_SVC_RDP;
+    case 5900:
+        return PPC_SVC_VNC;
+    case 1883:
+    case 8883:
+        return PPC_SVC_MQTT;
+    case 5683:
+        return PPC_SVC_COAP;
+    case 554:
+        return PPC_SVC_RTSP;
+    case 5060:
+    case 5061:
+        return PPC_SVC_SIP;
+    case 389:
+    case 636:
+        return PPC_SVC_LDAP;
+    case 88:
+        return PPC_SVC_KERBEROS;
+    case 631:
+    case 9100:
+        return PPC_SVC_IPP;
+    case 1433:
+    case 3306:
+    case 5432:
+    case 6379:
+    case 27017:
+        return PPC_SVC_DB;
+    default:
+        return PPC_SVC_NONE;
+    }
+}
+
+unsigned ppc_flow_service_of(uint8_t l4, uint16_t port_a, uint16_t port_b)
+{
+    unsigned sa;
+    unsigned sb;
+
+    switch (l4) {
+    case 6:
+    case 17:
+        break;
+    case 1:
+        return PPC_SVC_ICMP;
+    case 58:
+        return PPC_SVC_ICMP6;
+    default:
+        return PPC_SVC_OTHER_IP;
+    }
+    sa = flow_service_port(l4, port_a);
+    sb = flow_service_port(l4, port_b);
+    if (sa != PPC_SVC_NONE && sb != PPC_SVC_NONE) {
+        return port_a <= port_b ? sa : sb;
+    }
+    if (sa != PPC_SVC_NONE) {
+        return sa;
+    }
+    if (sb != PPC_SVC_NONE) {
+        return sb;
+    }
+    return l4 == 6 ? PPC_SVC_OTHER_TCP : PPC_SVC_OTHER_UDP;
+}
+
 /* A number from a line held to its field's width. */
 static int u16in(const char *s, uint16_t *out)
 {
