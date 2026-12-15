@@ -227,6 +227,48 @@ static void fit_parts(lv_obj_t *lb, const struct psk_flow_parts *ps)
 
 /* ---- events -------------------------------------------------------------------------------- */
 
+/* A node, a conversation or a talker pressed: what it shows now is what its
+ * tap opens, though a new answer orders them again before the finger lifts. */
+static void on_press(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+    struct psk_flowui *f = &a->fl;
+    lv_obj_t *t = lv_event_get_current_target(e);
+    const struct psk_model *m = a->model;
+    int i = index_of(e);
+
+    f->press_obj = NULL;
+    if (lv_event_get_code(e) != LV_EVENT_PRESSED || i < 0) {
+        return;
+    }
+    if (i < PSK_MAP_NODES && t == f->node[i] && f->node_addr[i][0]) {
+        snprintf(f->press_addr, sizeof(f->press_addr), "%s", f->node_addr[i]);
+        f->press_obj = t;
+    } else if ((unsigned)i < PSK_FL_ROWS && t == f->row[i] && (uint32_t)i < m->flows.nrows &&
+               m->flows.row[i].id == f->row_id[i]) {
+        f->press_row = m->flows.row[i];
+        f->press_obj = t;
+    } else if ((unsigned)i < PSK_FL_TALK && t == f->trow[i] && (uint32_t)i < m->talk.n) {
+        snprintf(f->press_addr, sizeof(f->press_addr), "%s", m->talk.t[i].ip);
+        f->press_obj = t;
+    }
+}
+
+static void pressing(lv_obj_t *o, struct psk_app *a)
+{
+    lv_obj_add_event_cb(o, on_press, LV_EVENT_PRESSED, a);
+    lv_obj_add_event_cb(o, on_press, LV_EVENT_PRESS_LOST, a);
+}
+
+/* Whether this tap is on what was pressed (and the press is used once). */
+static bool pressed_here(struct psk_app *a, lv_event_t *e)
+{
+    bool here = a->fl.press_obj && a->fl.press_obj == lv_event_get_current_target(e);
+
+    a->fl.press_obj = NULL;
+    return here;
+}
+
 static void on_node(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
@@ -236,10 +278,13 @@ static void on_node(lv_event_t *e)
     if (i < 0 || i >= PSK_MAP_NODES) {
         return;
     }
-    /* the address whole: a dotted label's text is cut */
-    t = a->fl.node_addr[i];
+    /* the address whole (a dotted label's text is cut), as it was pressed */
+    t = pressed_here(a, e) ? a->fl.press_addr : a->fl.node_addr[i];
     if (t[0]) {
-        psk_flows_host(a, t);
+        char host[PPC_ADDR_TEXT];
+
+        snprintf(host, sizeof(host), "%s", t);
+        psk_flows_host(a, host);
     }
 }
 
@@ -269,6 +314,12 @@ static void on_row(lv_event_t *e)
     int i = index_of(e);
     const struct psk_flow_page *p = &a->model->flows;
 
+    if (pressed_here(a, e)) {
+        struct ppc_evt_flow_row r = a->fl.press_row;
+
+        psk_flow_open(a, r.id, &r);
+        return;
+    }
     if (i < 0 || (uint32_t)i >= p->nrows || p->row[i].id != a->fl.row_id[i]) {
         return;
     }
@@ -290,9 +341,14 @@ static void on_talker(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
     int i = index_of(e);
+    char host[PPC_ADDR_TEXT];
 
-    if (i >= 0 && (uint32_t)i < a->model->talk.n) {
-        psk_flows_host(a, a->model->talk.t[i].ip);
+    if (pressed_here(a, e)) {
+        snprintf(host, sizeof(host), "%s", a->fl.press_addr);
+        psk_flows_host(a, host);
+    } else if (i >= 0 && (uint32_t)i < a->model->talk.n) {
+        snprintf(host, sizeof(host), "%s", a->model->talk.t[i].ip);
+        psk_flows_host(a, host);
     }
 }
 
@@ -337,6 +393,7 @@ static void build_hero(struct psk_app *a, lv_obj_t *parent)
         lv_obj_set_style_bg_opa(n, LV_OPA_TRANSP, LV_STATE_PRESSED);
         lv_obj_set_user_data(n, (void *)(intptr_t)i);
         lv_obj_add_event_cb(n, on_node, LV_EVENT_CLICKED, a);
+        pressing(n, a);
         /* An address on the screen's own fill, so a line stops at it (as a
          * panel's title on its hairline). */
         pos_style_add(lb, POS_STYLE_CAPTION, 0);
@@ -462,6 +519,7 @@ static void build_conv(struct psk_app *a, lv_obj_t *parent)
             f->row_fig[i] = bubbling(wrapping(col, POS_STYLE_CAPTION));
             chevron(r);
             f->row[i] = r;
+            pressing(r, a);
             lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
         }
     }
@@ -501,6 +559,7 @@ static void build_talk(struct psk_app *a, lv_obj_t *parent)
         f->trow_l2[i] = bubbling(wrapping(col, POS_STYLE_CAPTION));
         chevron(r);
         f->trow[i] = r;
+        pressing(r, a);
         lv_obj_add_flag(r, LV_OBJ_FLAG_HIDDEN);
     }
     lv_obj_add_flag(f->talk, LV_OBJ_FLAG_HIDDEN);
@@ -522,7 +581,7 @@ static void build_svc(struct psk_app *a, lv_obj_t *parent)
         lv_obj_set_flex_flow(top, LV_FLEX_FLOW_ROW_WRAP);
         lv_obj_set_flex_align(top, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
         f->srow_l1[i] = pocketui_label(top, "", POS_STYLE_ROW_TITLE);
-        pocketui_label(top, psk_flow_kind_word(PSK_TAG_INFERRED), POS_STYLE_CAPTION);
+        f->srow_tag[i] = pocketui_label(top, psk_flow_kind_word(PSK_TAG_INFERRED), POS_STYLE_CAPTION);
         f->srow_bar[i] = psk_box(col);
         pos_style_add(f->srow_bar[i], POS_STYLE_BUTTON_PRIMARY, 0);
         lv_obj_set_style_radius(f->srow_bar[i], 0, 0);
@@ -862,6 +921,7 @@ static void paint_svc(struct psk_app *a)
         }
         psk_flow_svc_lines(&m->svc.s[i], l1, sizeof(l1), l2, sizeof(l2));
         psk_text(f->srow_l1[i], l1);
+        psk_text(f->srow_tag[i], psk_flow_kind_word(psk_flow_svc_kind(m->svc.s[i].service)));
         psk_flow_svc_parts(&m->svc.s[i], &p2);
         fit_parts(f->srow_l2[i], &p2);
         share_set(f->srow_bar[i], m->svc.s[i].bytes, max);
@@ -982,6 +1042,7 @@ void psk_fw_build(struct psk_app *a)
     /* The two ends: who began it, and how that is known. */
     r = row(f->s_body, PSK_GAP);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_set_style_pad_row(r, PSK_GAP, 0); /* when ends_fit stacks them */
     for (i = 0; i < 2; i++) {
         lv_obj_t *s = column(r, 2);
 
@@ -1087,6 +1148,35 @@ static void go_slab(lv_obj_t *s, lv_obj_t *chev, bool can)
     clickable(s, can);
 }
 
+/* The two ends side by side when each address with its port fits its half
+ * on one line; else one above the other, so an address is never broken at
+ * a dot or its port's colon (LVGL breaks lines there). */
+static void ends_fit(struct psk_flowui *f, const struct psk_flow_sheet *s)
+{
+    lv_obj_t *r = lv_obj_get_parent(f->s_end[0]);
+    int32_t w = lv_obj_get_content_width(r);
+    int32_t half;
+    bool stack = false;
+    unsigned i;
+
+    if (w <= 0) {
+        return; /* not laid out yet: the next paint fits them (once a second) */
+    }
+    /* each slab pads 12 a side; a margin for the face's last advance */
+    half = (w - PSK_GAP) / 2 - 24 - 8;
+    for (i = 0; i < 2; i++) {
+        stack = stack || pocketui_text_width(f->s_end_addr[i], s->end[i].addr) > half;
+    }
+    if ((lv_obj_get_style_flex_flow(r, 0) == LV_FLEX_FLOW_COLUMN) == stack) {
+        return;
+    }
+    lv_obj_set_flex_flow(r, stack ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+    for (i = 0; i < 2; i++) {
+        lv_obj_set_width(f->s_end[i], stack ? LV_PCT(100) : 1);
+        lv_obj_set_flex_grow(f->s_end[i], stack ? 0 : 1);
+    }
+}
+
 void psk_fw_paint(struct psk_app *a)
 {
     struct psk_flowui *f = &a->fl;
@@ -1128,6 +1218,7 @@ void psk_fw_paint(struct psk_app *a)
         psk_text(f->s_end_addr[i], s->end[i].addr);
         psk_text(f->s_end_why[i], s->end[i].why);
     }
+    ends_fit(f, s);
     kind_head(f->s_svc, s->service_tag, "SERVICE");
     psk_text(f->s_svc_text, s->service);
     psk_text(f->s_svc_why, s->service_why);

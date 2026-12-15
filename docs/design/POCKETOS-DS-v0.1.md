@@ -5819,15 +5819,22 @@ before.
   words** (LIVE and PORT 73 px, NETWORK and PACKETS 129, FLOWS 92 at every
   text size); four or fewer keep §59.1's equal shares (AIR's three). Every
   tab stays 56 px high and wider than `POCKETUI_TOUCH_MIN`, its word whole.
-- *Wide:* each tab as wide as its word, as R4 and §59.14 made them; the
-  fifth fits beside the back slab, the state chip, MARK and the capture's
-  buttons at every text size without a new rule: the state's line keeps
-  what room is left and is shortened, then left out, by §59.14's rule (at
-  Large beside MARK and the marks' count it has none, and is left out
-  rather than drawn as dots: the chip states the capture). The app test
-  measures it (`top_row_fits`: nothing past the row's end, no two parts
-  overlapping, no word cut or dotted, at Small, Medium and Large, on setup,
-  capturing, with a mark and stopped).
+- *Wide:* each tab as wide as its word, as R4 and §59.14 made them. The
+  fifth takes 76 px of the top row; the state's line keeps what room is
+  left and is shortened from its end, then left out, by §59.14's rule (a
+  stopped capture beside the marks' count keeps where and why, `SYNTH0 ·
+  BY YOU`, and loses how long, which LIVE's summary still says; at Large
+  beside MARK and its count the line has no room and is left out rather
+  than drawn as dots). The chip is never cut (ADR-016 rule 13): where the
+  row leaves it less than its width (Large, MARK and its count, on Unit
+  A's landscape panel with its wider inset) the row **closes up**: its
+  gaps, the tabs' and the buttons' 4 px instead of 8, and the tabs' own
+  padding none, measured each time the state is painted and opened again
+  where the chip would still fit (the one rule FLOW adds to the wide row).
+  The app test measures it (`top_row_fits`: nothing past the row's end, no
+  two parts overlapping, no word cut or dotted, at Small, Medium and
+  Large, on setup, capturing, with a mark and stopped; H6's check on both
+  panels: no label cut by a box around it).
 
 **Layout, tall (528 px).** Top to bottom:
 
@@ -5837,7 +5844,7 @@ before.
 | segments | CONVERSATIONS, TALKERS, SERVICES, sharing the row by their words, 56 px | secondary button faces; the chosen one `SELECTED` with its word in the accent |
 | CONVERSATIONS | SORT chips (BYTES, RATE, RECENT, LONGEST) and SHOW chips (ALL, TCP, UDP, MINE, ENDED), the address the list is held to (a slab that lets it go), a row per flow, pages of 24 | §9's 36 px chips in holders that are their targets, the chosen one `CHIP_ACTIVE`; rows: a 4 px bar in the flow's protocol hue, `a ⇄ b · SERVICE` in `ROW_TITLE`, its figures in `CAPTION`, a chevron |
 | TALKERS (a panel) | addresses ranked by bytes, THIS DEVICE and BROADCAST OR MULTICAST said, out and in as two 3 px bars, flows, peers, rate | `ROW_TITLE` and `CAPTION`; OUT in the accent, IN in `text_secondary`, as NETWORK's share bars |
-| SERVICES (a panel) | a row per service with INFERRED beside its name and a 3 px share bar | `ROW_TITLE`, `CAPTION` |
+| SERVICES (a panel) | a row per service with its kind beside its name (INFERRED from a port; SEEN for ICMP, ICMPv6 and another IP protocol) and a 3 px share bar | `ROW_TITLE`, `CAPTION` |
 | WHAT THIS CAN AND CANNOT TELL | the port's visibility sentence first, then what bounds the figures | `TEXT_SECONDARY` |
 
 **Hierarchy.** One thing is large: how many conversations are going on
@@ -5868,7 +5875,11 @@ only, never text.
   lines; one line, cut with dots past 160 px (an IPv6 address).
 - *Targets:* each node a 64 px circle laid over the map, slots at least
   66 px apart each way, so no two overlap; a tap holds the list to that
-  address, a second tap (or the slab under the chips) lets it go.
+  address, a second tap (or the slab under the chips) lets it go. What a
+  tap opens is what was under the finger when it went down: the map, the
+  conversations and the talkers are ordered again each second, and a new
+  order before the finger lifts does not change it (NETWORK's findings
+  likewise).
 - *Words:* under it, what was drawn (`THIS DEVICE AT THE CENTRE · 18 OF 24
   FLOWS DRAWN · LINES BY BYTES`) and the protocols in their hues. On AMOLED
   black the hues and the raised circles carry; nothing fills an area.
@@ -5879,7 +5890,7 @@ seen) or `BEGAN IT · INFERRED` (the first packet seen, or the ephemeral
 port), `SERVICE · INFERRED` (from its port: "a port says what usually runs
 there"), `NAME · INFERRED` (from a DNS answer this capture saw: another
 name may map to it), `ENDED · SEEN` (FIN each way, a reset) or `ENDED ·
-INFERRED` (silent for 120 s). SERVICES says INFERRED on every row. Counts
+INFERRED` (silent for 120 s). SERVICES says INFERRED beside every service taken from a port (ICMP, ICMPv6 and another IP protocol are SEEN). Counts
 are never claimed complete: PARTIAL is said as `FRAMES PASSED UNSEEN:
 COUNTS ARE LOW`. The visibility sentence of a switch port is always on the
 page and the sheet: `THIS PORT SEES THIS DEVICE'S CONVERSATIONS AND OTHERS'
@@ -5896,7 +5907,8 @@ counts keep their groups with no-break spaces (`1 251`). §46.5's rule,
 held on wrapping lines too.
 
 **A flow's sheet.** The two ends side by side, each with its role and kind
-and why; the service and the name, each with its kind; EACH WAY: the
+and why (one above the other where an address and its port would not fit
+its half on one line: an address is never broken at a dot); the service and the name, each with its kind; EACH WAY: the
 direction, its bytes and packets, a 6 px bar of its bytes (in the flow's
 hue) and a 3 px bar of its packets; THE LAST MINUTE: each direction's last
 60 s as columns in the flow's hue (custom draw), while the helper follows
@@ -5955,7 +5967,10 @@ bytes in the busiest flow's protocol hue, dashed and hollow for broadcast
 and multicast, labels on the outer side, eight around (six in the wide
 shape); (5) the kinds as caption words over each statement of a flow's
 sheet; (6) wrapping figure lines broken only between figures; (7) the
-sheet over the right column in the wide shape.
+sheet over the right column in the wide shape; (8) in the wide top row,
+the state's line losing how long after STOP beside the marks' count (N1's
+"room back" now means where and why), and the row closing up so the chip
+stays whole on Unit A's panel at Large.
 
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 

@@ -372,6 +372,10 @@ static void lists(void)
     psk_flow_svc_lines(&s, l1, sizeof(l1), l2, sizeof(l2));
     check("a service's lines", strcmp(l1, "HTTPS") == 0 && strcmp(sound(l2), "4.1 MB" DOT "12 FLOWS" DOT "2" NBSP "300 PKT") == 0);
     check("services before an answer", strcmp(psk_flow_svc_empty(&M, b, sizeof(b)), "READING WHAT THE CAPTURE HAS SEEN") == 0);
+    check("a service from a port is INFERRED; ICMP, ICMPv6 and another IP protocol are what the frames say (SEEN)",
+          psk_flow_svc_kind(PPC_SVC_HTTPS) == PSK_TAG_INFERRED && psk_flow_svc_kind(PPC_SVC_OTHER_UDP) == PSK_TAG_INFERRED &&
+              psk_flow_svc_kind(PPC_SVC_ICMP) == PSK_TAG_SEEN && psk_flow_svc_kind(PPC_SVC_ICMP6) == PSK_TAG_SEEN &&
+              psk_flow_svc_kind(PPC_SVC_OTHER_IP) == PSK_TAG_SEEN);
 }
 
 static void totals_words(void)

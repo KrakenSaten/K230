@@ -116,6 +116,9 @@ void psk_flow_talker_parts(const struct ppc_evt_flow_talker *t, struct psk_flow_
  * kind is always INFERRED: a port says what usually runs there. */
 void psk_flow_svc_lines(const struct ppc_evt_flow_svc *s, char *l1, size_t n1, char *l2, size_t n2);
 void psk_flow_svc_parts(const struct ppc_evt_flow_svc *s, struct psk_flow_parts *l2);
+/* A service's kind: INFERRED from a port (HTTPS, DNS, OTHER TCP ...); SEEN
+ * for ICMP, ICMPv6 and another IP protocol, which the frames say. */
+unsigned psk_flow_svc_kind(unsigned service);
 /* The busiest talker's bytes (in and out), and the services' busiest, for
  * the bars' scale. */
 uint64_t psk_flow_talk_max(const struct psk_model *m);

@@ -197,6 +197,12 @@ struct psk_flowui {
     lv_obj_t *node[PSK_MAP_NODES];      /* each a finger's target: FLOWS of that address */
     lv_obj_t *node_label[PSK_MAP_NODES];
     char node_addr[PSK_MAP_NODES][PPC_ADDR_TEXT]; /* each node's address whole (its label may be cut) */
+    /* What the finger pressed: the map's nodes, the conversations and the
+     * talkers are ordered again each second, and a tap opens what was under
+     * the finger when it went down, not what came to its place since. */
+    lv_obj_t *press_obj;
+    char press_addr[PPC_ADDR_TEXT];
+    struct ppc_evt_flow_row press_row;
     lv_obj_t *map_cap;
     lv_obj_t *legend;
     lv_obj_t *legend_word[PPC_CLASS_COUNT];
@@ -240,6 +246,7 @@ struct psk_flowui {
     lv_obj_t *svc_none;
     lv_obj_t *srow[PSK_FL_SVC];
     lv_obj_t *srow_l1[PSK_FL_SVC];
+    lv_obj_t *srow_tag[PSK_FL_SVC]; /* its kind: INFERRED, or SEEN for ICMP and IP */
     lv_obj_t *srow_l2[PSK_FL_SVC];
     lv_obj_t *srow_bar[PSK_FL_SVC];
     /* WHAT THIS CAN AND CANNOT TELL */
@@ -457,6 +464,7 @@ struct psk_app {
     bool fit_due;          /* LIVE's fits to be made again once it is shown: its shape or the text
                             * size changed, which a quiet capture would not repaint */
     bool state_due;        /* the same for the state's line, on every view (the wide top row) */
+    bool top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
     lv_obj_t *later;     /* what leaving does to the capture */
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
     lv_obj_t *sig_cell[PPC_SIGNAL_COUNT];
@@ -677,6 +685,9 @@ struct psk_app {
     lv_obj_t *nv_find_lim[PSK_NV_FINDS];  /* its limits and what else it could be */
     int nv_find_tone[PSK_NV_FINDS];
     struct psk_find_entry nv_finds[PSK_NV_FINDS];
+    struct psk_find_entry nv_press; /* the finding under the finger when it went down: what its row opens,
+                                     * though a new warning moves the rows before the finger lifts */
+    lv_obj_t *nv_press_obj;
     unsigned nv_nfinds;
     unsigned nv_total;   /* findings in all, shown or not */
     lv_obj_t *nv_empty;  /* NETWORK without a capture */

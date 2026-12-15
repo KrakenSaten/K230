@@ -438,6 +438,12 @@ void psk_flow_svc_parts(const struct ppc_evt_flow_svc *s, struct psk_flow_parts 
     parts_add(l2, "%s PKT", count(s->packets, a, sizeof(a)));
 }
 
+unsigned psk_flow_svc_kind(unsigned service)
+{
+    return service == PPC_SVC_ICMP || service == PPC_SVC_ICMP6 || service == PPC_SVC_OTHER_IP ? PSK_TAG_SEEN
+                                                                                              : PSK_TAG_INFERRED;
+}
+
 void psk_flow_svc_lines(const struct ppc_evt_flow_svc *s, char *l1, size_t n1, char *l2, size_t n2)
 {
     struct psk_flow_parts p2;

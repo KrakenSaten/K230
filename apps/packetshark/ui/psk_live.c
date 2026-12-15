@@ -1674,6 +1674,51 @@ static void two_columns(lv_obj_t *holder, lv_obj_t *left, lv_obj_t *right, bool 
     }
 }
 
+/* The wide top row closed up: its gaps, the tabs' and MARK's, and the tabs'
+ * own padding 4 px less each, so the state's chip stays whole (ADR-016 rule
+ * 13) where five tabs, MARK and its count and the capture's buttons leave
+ * it too little room (Large, on a panel with a wide inset: Unit A's). */
+static void top_close_up(struct psk_app *a, bool on)
+{
+    int32_t gap = on ? PSK_GAP - 4 : PSK_GAP;
+    int i;
+
+    a->top_closed = on;
+    lv_obj_set_style_pad_column(a->top, gap, 0);
+    lv_obj_set_style_pad_column(a->tabs, gap, 0);
+    lv_obj_set_style_pad_column(a->mark_strip, gap, 0);
+    lv_obj_set_style_pad_column(a->bar, gap, 0);
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        if (a->wide) {
+            lv_obj_set_style_pad_hor(a->tab[i], on ? 0 : 4, 0);
+        }
+    }
+}
+
+/* Whether the state's chip has its whole width in the wide top row: the
+ * row closed up where it has not. Fresh (a new size or text size, MARK or
+ * the buttons changed) it is opened and measured anew, laid out at once;
+ * else measured as last laid out, so the poll lays nothing out for it and
+ * a close-up shows at the next frame. */
+static void top_fit_chip(struct psk_app *a, bool fresh)
+{
+    if (!a->wide) {
+        return;
+    }
+    if (fresh) {
+        if (a->top_closed) {
+            top_close_up(a, false);
+        }
+        lv_obj_update_layout(a->top);
+    }
+    if (!a->top_closed && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip)) {
+        top_close_up(a, true);
+        if (fresh) {
+            lv_obj_update_layout(a->top);
+        }
+    }
+}
+
 void psk_shape(struct psk_app *a)
 {
     bool w = a->wide;
@@ -1706,6 +1751,7 @@ void psk_shape(struct psk_app *a)
             grow(a->tab[i]);
         }
     }
+    top_close_up(a, false); /* a new shape: the state's line fits it again (top_fit_chip) */
     /* The state: beside the tabs on every tab (ADR-016 rule 13), or the
      * first line of LIVE under the shell's header, which states it there. */
     lv_obj_set_parent(a->status_row, w ? a->top : a->page[PSK_TAB_LIVE]);
@@ -2278,7 +2324,7 @@ static void paint_hint(struct psk_app *a, enum psk_view v)
     }
 }
 
-static void paint_status(struct psk_app *a, enum psk_view v)
+static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
 {
     const struct psk_model *m = a->model;
     char text[160];
@@ -2343,6 +2389,7 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             chip_set(a->chip, CHIP_ACTIVE, "CAPTURING");
             break;
         }
+        top_fit_chip(a, fresh);
         if (a->wide) {
             /* One line of the session beside the chip (mockup 08): the
              * elapsed time and the counts the tall shape shows on LIVE.
@@ -2429,6 +2476,9 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             snprintf(text, sizeof(text), "%s · %s", iface, sz);
         }
         psk_text(a->elapsed, el);
+    }
+    if (a->wide && v != PSK_VIEW_LIVE) {
+        top_fit_chip(a, fresh);
     }
     if (a->wide && v != PSK_VIEW_LIVE && text[0]) {
         /* Setup's and the error panel's line in the wide top row: whole, or
@@ -2661,6 +2711,7 @@ static void paint_error(struct psk_app *a)
 void psk_live_paint(struct psk_app *a, unsigned changed)
 {
     enum psk_view v = view_of(a);
+    bool fresh;
 
     a->view = v;
     if (a->ev_view && (v != PSK_VIEW_LIVE || !psk_capture_present(a))) {
@@ -2678,11 +2729,13 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
      * called from the poll and from taps). */
     paint_mark(a, v);
     paint_bar(a, v);
+    fresh = a->top_moved || a->state_due; /* or a new size or text size */
     if (a->top_moved && a->wide) {
         lv_obj_update_layout(a->top);
     }
     a->top_moved = false;
-    paint_status(a, v);
+    a->state_due = false;
+    paint_status(a, v, fresh);
     paint_hint(a, v);
     if (v == PSK_VIEW_LIVE) {
         paint_summary(a);

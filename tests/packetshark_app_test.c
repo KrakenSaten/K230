@@ -4065,7 +4065,21 @@ static void open_finding(const char *title, const struct ppc_evt_net_event *seen
 
     if (r) {
         tap_obj(r);
-        return;
+        if (psk_dsheet_shown(app()) && !containing_in(app()->dsheet, title)) {
+            /* A new warning moved the rows after the row was found and
+             * before the finger went down (what is pressed is what opens):
+             * as a person would, back and press it where it is now. */
+            printf("     the rows moved before the finger went down on '%s': pressed again\n", title);
+            app_packetshark.back(app_priv);
+            pump(60);
+            r = finding_row(title);
+            if (r) {
+                tap_obj(r);
+                return;
+            }
+        } else {
+            return;
+        }
     }
     if (seen && seen->kind) {
         /* the very finding opened before, as its row would open it */
@@ -5478,11 +5492,16 @@ static void n1(bool portrait)
               !part_shown("mark") && part_shown("marks") && containing_in(part("marks"), "3") &&
                   target_ok(part("marks"), 56, "the count of marks") && shown("SAVE") && shown("NEW CAPTURE") &&
                   shown("DISCARD"));
-        fits = containing_in(part("top"), "SYNTH0 · BY YOU · ") != NULL && !containing_in(part("top"), "...");
+        /* Where and why whole; how long too where the row has room for it
+         * (FLOW's fifth tab took 76 px of the row: §59.14's rule shortens
+         * the line from its end, DS §59.15). */
+        fits = containing_in(part("top"), "SYNTH0 · BY YOU") != NULL && !containing_in(part("top"), "...");
         if (!fits) {
             dump_in(part("top"));
         }
-        CHECK("and the state's line has its room back: where, why and how long, not cut", fits);
+        printf("     the state's line after STOP: '%s'\n", lv_label_get_text(a->status_text));
+        CHECK("and the state's line has its room back: where and why (how long where the row has room), not cut",
+              fits);
         CHECK("M marks nothing there", !psk_key(a, 'm') && (pump(300), m->nmarks == held) && !a->mark_wait);
         shot("n1-stopped");
         psk_evp_show(a, false);
@@ -7249,6 +7268,33 @@ static bool wait_page(uint32_t before, int ms)
     }
 }
 
+/* The page answered for the list held to an address: every row has it at
+ * one end, quietly, within ms (a question asked before the hold, by the
+ * once-a-second cadence, may be answered first). */
+static bool wait_page_held(const char *host, int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    for (;;) {
+        const struct psk_model *m = app()->model;
+        const struct psk_flow_page *p = &m->flows;
+        bool all = m->have_flows && p->head.req == m->want_flows && !m->flows_open;
+        uint32_t i;
+
+        for (i = 0; all && i < p->nrows; i++) {
+            all = strcmp(p->row[i].a, host) == 0 || strcmp(p->row[i].b, host) == 0;
+        }
+        if (all) {
+            fpump(60);
+            return true;
+        }
+        if (mono_ms() >= end) {
+            return false;
+        }
+        fpump(20);
+    }
+}
+
 /* Every row of the page has the address at one end. */
 static bool page_has(const char *host)
 {
@@ -7464,6 +7510,7 @@ static int flows_sizes(const char *what)
     for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
         char where[96];
         int n;
+        int n2;
 
         pos_theme_select_text_size((enum pos_text_size)k);
         fpump(150);
@@ -7480,6 +7527,16 @@ static int flows_sizes(const char *what)
             lv_obj_update_layout(app_body);
             pocketui_audit(a->fl.sheet, audit_issue, &n, NULL);
             n += dots_wrapped(a->fl.sheet) + cut_labels(a->fl.sheet, a->frame, where);
+            for (n2 = 0; n2 < 2; n2++) {
+                /* an end's address and port on one line, never broken at a dot */
+                lv_obj_t *l = a->fl.s_end_addr[n2];
+
+                if (!lv_obj_has_flag(a->fl.s_body, LV_OBJ_FLAG_HIDDEN) && lv_label_get_text(l)[0] &&
+                    lv_obj_get_content_height(l) > pocketui_role_line_height(POS_STYLE_VALUE) * 3 / 2) {
+                    printf("     %s: the address '%s' is broken over lines\n", where, lv_label_get_text(l));
+                    n++;
+                }
+            }
         } else {
             n = audit_page() + dots_wrapped(app_body) + cut_on_screen(a, where);
         }
@@ -7708,17 +7765,39 @@ static void flows_part(bool portrait)
     shot("flows-conversations");
     lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
 
-    /* a node: the list held to that address, and let go */
+    /* a node: the list held to the address the finger pressed, and let go.
+     * The map is ordered again each second: a new order before the finger
+     * lifts (made here by hand) does not change what the tap opens. */
     {
         char host[PPC_ADDR_TEXT];
+        char other[PPC_ADDR_TEXT];
+        lv_obj_t *n1 = part("flownode1");
+        lv_area_t ar;
 
-        snprintf(host, sizeof(host), "%s", a->fl.node_addr[1]);
         w = m->want_flows;
-        tap_obj(part("flownode1"));
-        ok = strcmp(a->fl_host, host) == 0 && wait_page(w, 1500) && part_shown("flowonly") &&
+        lv_obj_scroll_to_view_recursive(n1, LV_ANIM_OFF);
+        lv_obj_update_layout(n1);
+        lv_obj_get_coords(n1, &ar);
+        finger_point.x = ar.x1 + lv_area_get_width(&ar) / 2;
+        finger_point.y = ar.y1 + lv_area_get_height(&ar) / 2;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(40);
+        snprintf(host, sizeof(host), "%s", a->fl.press_obj == n1 ? a->fl.press_addr : "");
+        snprintf(other, sizeof(other), "%s", a->fl.node_addr[0]);
+        snprintf(a->fl.node_addr[1], sizeof(a->fl.node_addr[1]), "%s", other);
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(60);
+        ok = host[0] && strcmp(host, other) != 0 && strcmp(a->fl_host, host) == 0 && wait_page(w, 1500) &&
+             wait_page_held(host, 2500) && part_shown("flowonly") &&
              strcmp(lv_label_get_text(a->fl.only_text), host) == 0;
+        if (!ok) {
+            printf("     pressed '%s' (node 0 '%s'), held to '%s', the slab says '%s'\n", host, other, a->fl_host,
+                   lv_label_get_text(a->fl.only_text));
+        }
         psk_flows_paint(a);
-        CHECK("a map node's tap holds the list to its address: every row has it at one end", ok && page_has(host));
+        CHECK("a map node's tap holds the list to the address it pressed, though the map is ordered again before "
+              "the finger lifts: every row has it at one end",
+              ok && page_has(host));
         lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
         fpump(60);
         shot("flows-node");
@@ -7825,7 +7904,7 @@ static void flows_part(bool portrait)
         w = m->want_flows;
         tap_obj(part("flowtalk0"));
         CHECK("a talker's tap: its conversations", a->fl_seg == PSK_FSEG_CONV && strcmp(a->fl_host, host) == 0 &&
-                                                       wait_page(w, 1500) && page_has(host));
+                                                       wait_page(w, 1500) && wait_page_held(host, 2500));
         tap_obj(part("flowonly"));
         fpump(200);
     }
@@ -7838,14 +7917,24 @@ static void flows_part(bool portrait)
         char l2[128];
         struct psk_flow_parts p2;
 
+        int seen = 0;
+
         ok = a->fl_seg == PSK_FSEG_SVC && part_shown("flowsvc") && m->want_svc != w && m->have_svc && m->svc.n > 0 &&
-             part_shown("flowsvc0") && containing_in(part("flowsvc0"), "INFERRED");
+             part_shown("flowsvc0");
         if (ok) {
             psk_flow_svc_lines(&m->svc.s[0], l1, sizeof(l1), l2, sizeof(l2));
             psk_flow_svc_parts(&m->svc.s[0], &p2);
             ok = strcmp(lv_label_get_text(a->fl.srow_l1[0]), l1) == 0 && says_parts(a->fl.srow_l2[0], &p2);
         }
-        CHECK("SERVICES: asked for only on SERVICES; a share bar each, each INFERRED", ok);
+        for (i = 0; ok && i < m->svc.n && i < PSK_FL_SVC; i++) {
+            unsigned kind = psk_flow_svc_kind(m->svc.s[i].service);
+
+            ok = strcmp(lv_label_get_text(a->fl.srow_tag[i]), psk_flow_kind_word(kind)) == 0;
+            seen += kind == PSK_TAG_SEEN;
+        }
+        CHECK("SERVICES: asked for only on SERVICES; a share bar each, each with its kind: INFERRED from a port, "
+              "ICMP SEEN",
+              ok && seen > 0);
     }
     in_view(a->fl.svc);
     shot("flows-services");
@@ -8096,7 +8185,7 @@ static void flows_part(bool portrait)
                 tap_obj(part(n));
                 CHECK("its tap: FLOWS held to the device's address, every row its own",
                       psk_flows_shown(a) && strcmp(a->fl_host, ip) == 0 && a->origin.set && a->origin.to_flows &&
-                          wait_page(w, 1500) && page_has(ip));
+                          wait_page(w, 1500) && wait_page_held(ip, 2500));
                 shot("flows-device");
                 ok = app_packetshark.back(app_priv) == 1;
                 fpump(200);

@@ -1925,12 +1925,10 @@ static void on_poll(lv_timer_t *t)
         }
         psk_paint_ifaces(a);
     }
-    if (changed) {
-        psk_live_paint(a, changed);
-    } else if (a->state_due) {
-        /* a new size or text size: the wide state's line is fitted again */
-        a->state_due = false;
-        psk_live_paint(a, PSK_CHANGED_STATE);
+    if (changed || a->state_due) {
+        /* a new size or text size: the wide state's line and chip are fitted
+         * again, measured afresh (paint_status takes state_due) */
+        psk_live_paint(a, changed | (a->state_due ? PSK_CHANGED_STATE : 0));
     }
     if (changed || a->fit_due) {
         psk_live_fit(a);
