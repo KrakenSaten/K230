@@ -5917,7 +5917,7 @@ static void r5(bool portrait)
     CHECK("R5: the header says a saved capture is reopened", hint_is("REOPENED · SAVED CAPTURE"));
     CHECK("R5: the banner names the file and says HEADERS ONLY",
           containing_in(app_body, "REOPENED · HEADERS ONLY · ") != NULL);
-    ok = summary_on() && summary_says(PSK_SUM_RECORD, "RECORD READ (SCHEMA 2)") &&
+    ok = summary_on() && summary_says(PSK_SUM_RECORD, "RECORD READ (SCHEMA 3)") &&
          summary_says(PSK_SUM_LIMITS, "REOPENED FROM A FILE") && summary_says(PSK_SUM_COVERAGE, "PACKETS IN THE FILE") &&
          summary_says(PSK_SUM_DURATION, "STOPPED BY YOU");
     CHECK("R5: the summary takes how it was made and seen from the record", ok);
