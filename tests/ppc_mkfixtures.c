@@ -1,6 +1,7 @@
 /*
  * The PacketShark decoder fixtures: deterministic synthetic captures, one
- * .pcap per protocol family, written into a directory.
+ * .pcap per protocol family, written into a directory; and two of them
+ * again as .pcapng (EVIDENCE OUT, below).
  *
  *   ppc_mkfixtures <dir>
  *
@@ -15,6 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "pocketpcap/ppc_pcapfile.h"
+#include "pocketpcap/ppc_pcapng.h"
 #include "ppc_portframes.h"
 #include "ppc_testframes.h"
 
@@ -744,6 +746,190 @@ static void fixture_port(const char *dir)
     end();
 }
 
+/* ---- pcapng (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md §1) ------------------------------ *
+ *
+ * Two of the captures above again as pcapng, for the fuzz target's seeds
+ * and the interoperability check (tests/pos_capture_pcapng_test.sh), which
+ * decodes each to the rows of the .pcap it was made from:
+ *   dns-ng.pcapng   dns.pcap through PacketShark's own writer: nanoseconds,
+ *                   a section comment, a packet comment on every third
+ *                   packet, the statistics at the end;
+ *   ng-usec.pcapng  http.pcap built here byte by byte, as another tool
+ *                   writes pcapng: no if_tsresol (so microseconds), a custom
+ *                   block between packets, no statistics.
+ * Neither carries a direction, so their rows are their .pcap's. */
+
+static uint8_t ng_blk[PPC_PCAPNG_BLOCK_MAX];
+
+static int ng_write(int fd, const void *p, size_t n)
+{
+    return write(fd, p, n) == (ssize_t)n ? 0 : -1;
+}
+
+static void fixture_ng_writer(const char *dir)
+{
+    static const char *const lines[] = { "PacketShark: a fixture: dns.pcap as pcapng" };
+    static const char *const cm[] = { "PacketShark: DNS FAILURE" };
+    struct ppc_pcapng_section s = { "Doors fixture", "ppc_mkfixtures", lines, 1 };
+    struct ppc_pcapng_iface ifc = { 1, 65535, "eth0", "HEADERS", NULL };
+    struct ppc_pcapng_stats st;
+    struct ppc_capfile in;
+    struct ppc_frame f;
+    char path[512];
+    uint64_t n = 0;
+    uint64_t last = 0;
+    int fd;
+    int ok;
+
+    snprintf(path, sizeof(path), "%s/dns.pcap", dir);
+    if (ppc_capfile_open(&in, path) != 0) {
+        failed = 1;
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/dns-ng.pcapng", dir);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ok = fd >= 0;
+    if (ok) {
+        int k = ppc_pcapng_section(ng_blk, sizeof(ng_blk), &s);
+
+        ok = k > 0 && ng_write(fd, ng_blk, (size_t)k) == 0;
+        k = ppc_pcapng_iface(ng_blk, sizeof(ng_blk), &ifc);
+        ok = ok && k > 0 && ng_write(fd, ng_blk, (size_t)k) == 0;
+    }
+    while (ok && ppc_capfile_next(&in, &f) == 1) {
+        int k = ppc_pcapng_packet(ng_blk, sizeof(ng_blk), f.ts_ns, f.data, f.cap_len, f.wire_len,
+                                  PPC_PCAPNG_DIR_UNKNOWN, cm, n % 3u == 0 ? 1u : 0u);
+
+        ok = k > 0 && ng_write(fd, ng_blk, (size_t)k) == 0;
+        last = f.ts_ns;
+        n++;
+    }
+    if (ok) {
+        int k;
+
+        memset(&st, 0, sizeof(st));
+        st.ifrecv = n;
+        st.usrdeliv = n;
+        st.have_ifrecv = st.have_usrdeliv = 1;
+        k = ppc_pcapng_stats(ng_blk, sizeof(ng_blk), last, &st);
+        ok = k > 0 && ng_write(fd, ng_blk, (size_t)k) == 0;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    ppc_capfile_close(&in);
+    if (!ok) {
+        fprintf(stderr, "ppc_mkfixtures: cannot write %s\n", path);
+        failed = 1;
+    }
+}
+
+/* A little-endian block by hand: type, length, body, padding, length. */
+static size_t hb_n;
+
+static void hb_u32(uint32_t v)
+{
+    ng_blk[hb_n++] = (uint8_t)v;
+    ng_blk[hb_n++] = (uint8_t)(v >> 8);
+    ng_blk[hb_n++] = (uint8_t)(v >> 16);
+    ng_blk[hb_n++] = (uint8_t)(v >> 24);
+}
+
+static void hb_bytes(const void *p, size_t n)
+{
+    memcpy(ng_blk + hb_n, p, n);
+    hb_n += n;
+    while (hb_n & 3u) {
+        ng_blk[hb_n++] = 0;
+    }
+}
+
+static int hb_flush(int fd)
+{
+    uint32_t len = (uint32_t)hb_n + 4u;
+
+    hb_u32(len);
+    ng_blk[4] = (uint8_t)len;
+    ng_blk[5] = (uint8_t)(len >> 8);
+    ng_blk[6] = (uint8_t)(len >> 16);
+    ng_blk[7] = (uint8_t)(len >> 24);
+    return ng_write(fd, ng_blk, hb_n);
+}
+
+static void hb_begin(uint32_t type)
+{
+    hb_n = 0;
+    hb_u32(type);
+    hb_u32(0);
+}
+
+static void fixture_ng_usec(const char *dir)
+{
+    struct ppc_capfile in;
+    struct ppc_frame f;
+    char path[512];
+    uint64_t n = 0;
+    int fd;
+    int ok;
+
+    snprintf(path, sizeof(path), "%s/http.pcap", dir);
+    if (ppc_capfile_open(&in, path) != 0) {
+        failed = 1;
+        return;
+    }
+    snprintf(path, sizeof(path), "%s/ng-usec.pcapng", dir);
+    fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ok = fd >= 0;
+    if (ok) {
+        /* SHB 1.0, section length unknown, one comment */
+        hb_begin(0x0A0D0D0Au);
+        hb_u32(0x1A2B3C4Du);
+        hb_u32(0x00000001u);
+        hb_u32(0xffffffffu);
+        hb_u32(0xffffffffu);
+        hb_u32(0x00140001u); /* opt_comment, 20 bytes */
+        hb_bytes("built by hand, in us", 20);
+        hb_u32(0);
+        ok = hb_flush(fd) == 0;
+        /* IDB: Ethernet, snaplen 262144, if_name, no if_tsresol */
+        hb_begin(1);
+        hb_u32(1);
+        hb_u32(262144);
+        hb_u32(0x00040002u);
+        hb_bytes("eth9", 4);
+        hb_u32(0);
+        ok = ok && hb_flush(fd) == 0;
+    }
+    while (ok && ppc_capfile_next(&in, &f) == 1) {
+        uint64_t us = f.ts_ns / 1000u;
+
+        if (n == 1) {
+            /* a custom block a reader skips (PEN 32473, the example number) */
+            hb_begin(0x00000BADu);
+            hb_u32(32473);
+            hb_bytes("skip me", 7);
+            ok = hb_flush(fd) == 0;
+        }
+        hb_begin(6);
+        hb_u32(0);
+        hb_u32((uint32_t)(us >> 32));
+        hb_u32((uint32_t)us);
+        hb_u32(f.cap_len);
+        hb_u32(f.wire_len);
+        hb_bytes(f.data, f.cap_len);
+        ok = ok && hb_flush(fd) == 0;
+        n++;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    ppc_capfile_close(&in);
+    if (!ok) {
+        fprintf(stderr, "ppc_mkfixtures: cannot write %s\n", path);
+        failed = 1;
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -758,5 +944,7 @@ int main(int argc, char **argv)
     fixture_tcp(argv[1]);
     fixture_control(argv[1]);
     fixture_port(argv[1]);
+    fixture_ng_writer(argv[1]);
+    fixture_ng_usec(argv[1]);
     return failed;
 }

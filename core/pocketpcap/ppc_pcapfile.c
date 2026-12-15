@@ -6,7 +6,10 @@
  */
 #include "ppc_pcapfile.h"
 
+#include "ppc_pcapng.h"
+
 #include <errno.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -207,4 +210,110 @@ void ppc_pcap_close(struct ppc_pcap_reader *r)
     free(r->buf);
     r->f = NULL;
     r->buf = NULL;
+}
+
+/* ---- either format ----------------------------------------------------------------------- */
+
+int ppc_capfile_open(struct ppc_capfile *c, const char *path)
+{
+    int fd;
+
+    memset(c, 0, sizeof(*c));
+    c->fd = -1;
+    fd = path ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (fd < 0) {
+        snprintf(c->err, sizeof(c->err), "cannot open: %s", path ? strerror(errno) : "no file");
+        return -1;
+    }
+    return ppc_capfile_open_fd(c, fd);
+}
+
+int ppc_capfile_open_fd(struct ppc_capfile *c, int fd)
+{
+    uint8_t head[4];
+    ssize_t got = 0;
+
+    memset(c, 0, sizeof(*c));
+    c->fd = -1;
+    if (fd < 0) {
+        snprintf(c->err, sizeof(c->err), "cannot read: no file");
+        return -1;
+    }
+    while (got < (ssize_t)sizeof(head)) {
+        ssize_t k = read(fd, head + got, sizeof(head) - (size_t)got);
+
+        if (k < 0 && errno == EINTR) {
+            continue;
+        }
+        if (k <= 0) {
+            break;
+        }
+        got += k;
+    }
+    if (lseek(fd, 0, SEEK_SET) != 0) {
+        snprintf(c->err, sizeof(c->err), "cannot read it again from its start: %s", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    if (!ppc_pcapng_sniff(head, got > 0 ? (size_t)got : 0)) {
+        if (ppc_pcap_open_fd(&c->pc, fd) != 0) {
+            snprintf(c->err, sizeof(c->err), "%s", c->pc.err);
+            return -1;
+        }
+        c->linktype = c->pc.linktype;
+        return 0;
+    }
+    c->png = malloc(sizeof(*c->png));
+    if (!c->png) {
+        snprintf(c->err, sizeof(c->err), "out of memory");
+        close(fd);
+        return -1;
+    }
+    if (ppc_pcapng_open(c->png, fd) != 0) {
+        snprintf(c->err, sizeof(c->err), "%s", c->png->why);
+        free(c->png);
+        c->png = NULL;
+        close(fd);
+        return -1;
+    }
+    c->ng = 1;
+    c->fd = fd;
+    c->linktype = c->png->linktype;
+    return 0;
+}
+
+int ppc_capfile_next(struct ppc_capfile *c, struct ppc_frame *out)
+{
+    int r;
+
+    if (!c->ng) {
+        r = ppc_pcap_next(&c->pc, out);
+        if (r < 0) {
+            snprintf(c->err, sizeof(c->err), "%s", c->pc.err);
+        }
+        return r;
+    }
+    if (!c->png) {
+        return -1;
+    }
+    r = ppc_pcapng_next(c->png, out);
+    if (r < 0) {
+        snprintf(c->err, sizeof(c->err), "%s", c->png->why);
+    }
+    return r;
+}
+
+void ppc_capfile_close(struct ppc_capfile *c)
+{
+    if (c->ng) {
+        free(c->png);
+        c->png = NULL;
+        if (c->fd >= 0) {
+            close(c->fd);
+        }
+        c->fd = -1;
+        c->ng = 0;
+    } else {
+        ppc_pcap_close(&c->pc);
+    }
 }
