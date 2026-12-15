@@ -5651,11 +5651,11 @@ said where the figures are, in the warning colour, never only in a summary.
 | Wide shape | the list on the left, the selected comparison's sheet on the right | the panel heads the left column, the observations stay on the right | the evidence page's two columns are N1.0's (59.11); a comparison sheet needs a verdict to open on |
 | A comparison opened (mockup i6) | a sheet with the verdict, what it rests on, SEEING and the packet references | the packet references are on the panel itself with their state; no sheet | the sheet's head is the verdict; the references, the reason and the limits are all on the panel |
 
-### 59.14 PORT [PROPOSED]
+### 59.14 PORT [ACCEPTED]
 
-**Proposed 2026-12-14** with PacketShark PORT (protocol 11,
+**Accepted by the owner on 2026-12-15** (proposed 2026-12-14) with PacketShark PORT (protocol 11,
 [../apps/packetshark/PORT.md](../apps/packetshark/PORT.md) §7; ADR-016
-amendment 7, accepted 2026-12-15), for the product owner's decision. No mockup was
+amendment 7, accepted 2026-12-15). No mockup was
 drawn: the app test's screenshots (`PACKETSHARK_SHOTS`, part `port`) are the
 reference. Only existing parts, roles and tokens; no new colour, font, size or
 role.
