@@ -5890,7 +5890,7 @@ static void r4(bool portrait)
     pump(100);
     tap("SAVE");
     tap_last("SAVE");
-    wait_for("SAVED · ", 5000);
+    wait_for("SAVED · ", 10000); /* pcapng since EVIDENCE OUT: a host loaded by the full run may take longer */
     pump(300);
     CHECK("R4: once written, RECORD leads to the saved captures", clickable_part(sum_row_name(PSK_SUM_RECORD)));
     tap_obj(part(sum_row_name(PSK_SUM_RECORD)));
@@ -8627,8 +8627,8 @@ static int x_sizes(const char *what, lv_obj_t *obj, bool sheet)
             char s[64];
 
             snprintf(s, sizeof(s), "evidence-%s-large", what);
-            if (strcmp(what, "done") == 0) {
-                in_view(a->xs.to_caps); /* the outcome, over the buttons */
+            if (strcmp(what, "done") == 0 || strcmp(what, "exporting") == 0) {
+                in_view(shown_in_frame(a->xs.to_caps) ? a->xs.to_caps : a->xs.go); /* the outcome, over the buttons */
             }
             shot(s);
         }
@@ -8805,6 +8805,8 @@ static void evidence_part(bool portrait)
           summary_on() && part_shown("sumexport") && part_shown("sumfiles") &&
               target_ok(in_view(part("sumexport")), POCKETUI_TOUCH_MIN, "EXPORT…") &&
               target_ok(in_view(part("sumfiles")), POCKETUI_TOUCH_MIN, "CAPTURES"));
+    in_view(part("sumways"));
+    shot("evidence-summary");
     tap_obj(part("sumexport"));
     CHECK("the summary's EXPORT…: the whole capture, PCAPNG", x_scope_is(PSK_XO_SUMMARY, PPC_XS_ALL) &&
                                                                a->xs.x.format == PPC_XF_PCAPNG &&
@@ -8866,6 +8868,7 @@ static void evidence_part(bool portrait)
                                          lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED) &&
                                          containing_in(part("xsgo"), "EXPORTING"));
     shot("evidence-exporting");
+    CHECK("exporting: nothing cut or wrapped, Small to Large", x_sizes("exporting", a->xs.sheet, true) == 0);
     x_file("export-20261215-133000-all.pcapng", "written by the helper", 0);
     x_fake_export(PPC_XP_DONE, 4096, 4096, 1258291, 12, "export-20261215-133000-all.pcapng");
     CHECK("written: its name, what was left out, and the way to CAPTURES",
