@@ -144,7 +144,7 @@ check "SAVE: the record's size is what the line says" \
     "$([ "$(grep -P '^record\tdone\t' "$T/e1" | head -1 | cut -f3)" = "$(stat -c %s "$SV/$rec" 2> /dev/null)" ] && echo 1 || echo 0)"
 python3 -I "$T/read.py" "$SV/$rec" "$SV/$pcap" eth > "$T/r1" 2>&1
 check "ethernet: the record is JSON of the schema" \
-    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/2" ] && echo 1 || echo 0)"
+    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/3" ] && echo 1 || echo 0)"
 check "ethernet: it names its capture and record, with the capture's packet count and size" \
     "$([ "$(field capture_file "$T/r1")" = "$pcap" ] && [ "$(field record_file "$T/r1")" = "$rec" ] &&
        [ "$(field packets_ok "$T/r1")" = "1" ] && [ "$(field bytes_ok "$T/r1")" = "1" ] && echo 1 || echo 0)"

@@ -59,10 +59,10 @@ check "a capture and its record to reopen (${pcap:-none})" "$([ -n "$pcap" ] && 
 packets=$(grep -P '^saved\tdone\t' "$T/s1" | head -1 | cut -f3)
 sums > "$T/before"
 reopen "$T/r1" "$pcap" stats save mark
-check "reopen: the protocol is 10" "$(grep -qP '^hello\t10\t' "$T/r1" && echo 1 || echo 0)"
+check "reopen: the protocol is 11" "$(grep -qP '^hello\t11\t' "$T/r1" && echo 1 || echo 0)"
 check "reopen: it ends as a stopped capture whose file ended" "$([ "$(state_of "$T/r1")" = "$(printf 'stopped\tend')" ] && echo 1 || echo 0)"
-check "reopen: its record was read and is this file's (ok, schema 2, headers, Ethernet)" \
-    "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "2" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&
+check "reopen: its record was read and is this file's (ok, schema 3, headers, Ethernet)" \
+    "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "3" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&
        [ "$(field "$T/r1" 6)" = "ethernet" ] && [ "$(field "$T/r1" 2)" = "$pcap" ] && echo 1 || echo 0)"
 seen=$(grep -P '^stats\t' "$T/r1" | tail -1 | cut -f3)
 check "reopen: every packet of the file, and no more ($seen of $packets)" "$([ -n "$seen" ] && [ "$seen" = "$packets" ] && echo 1 || echo 0)"
@@ -92,9 +92,11 @@ printf 'not a record' > "$SV/$json"; chmod 600 "$SV/$json"
 rec_case "damaged" bad
 head -c 300 "$T/json" > "$SV/$json"
 rec_case "cut short" bad
-sed 's/"schema_version":2/"schema_version":9/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":3/"schema_version":9/' "$T/json" > "$SV/$json"
 rec_case "of a newer schema" newer
-sed 's/"schema_version":2/"schema_version":1/' "$T/json" > "$SV/$json"
+sed 's/"schema_version":3/"schema_version":2/' "$T/json" > "$SV/$json"
+rec_case "of schema 2" ok
+sed 's/"schema_version":3/"schema_version":1/' "$T/json" > "$SV/$json"
 rec_case "of schema 1" ok
 sed "s/$pcap/capture-0001.pcap/" "$T/json" > "$SV/$json"
 rec_case "of another capture" other

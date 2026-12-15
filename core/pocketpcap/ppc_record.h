@@ -72,6 +72,10 @@ enum ppc_info {
     PPC_INFO_DHCP6,       /* a: message type, b: transaction id */
     PPC_INFO_NTP,         /* a: version << 8 | mode, b: stratum */
     PPC_INFO_AIR,         /* an 802.11 frame (PPC_F_AIR): a and b as ppc_air.h says */
+    PPC_INFO_L2CTL,       /* a switch's own protocol (PORT, ppc_l2ctl.h); class OTHER. a: enum ppc_l2c_kind;
+                           * b: LLDP 0x10000 | TTL when the TTL was read; CDP version << 8 | TTL;
+                           * STP version << 16 | BPDU type << 8 | flags, 0x1000000 for PVST+;
+                           * EAPOL packet type << 16 | EAP code << 8 | EAP type (0: none) */
 };
 
 /* Record flags. */

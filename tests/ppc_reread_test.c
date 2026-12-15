@@ -96,7 +96,7 @@ int main(void)
     check("a record is written to read back", n > 0);
     check("it reads back as the capture's own",
           ppc_reread_parse(buf, (size_t)n, "capture-20261201-101500.pcap", &r) == PPC_RR_OK && r.status == PPC_RR_OK &&
-              r.version == 2);
+              r.version == 3);
     check("its figures: medium, keep, interface, start, why it stopped, duration",
           !r.air && r.keep == PPC_KEEP_FULL && strcmp(r.iface, "eth0") == 0 &&
               strcmp(r.started_utc, "2026-12-01T10:00:00Z") == 0 && r.stopped_by == PPC_REASON_USER &&
@@ -110,12 +110,15 @@ int main(void)
           ppc_reread_matches(&r, 1487, 900000) == 0 && r.status == PPC_RR_MISMATCH && r.frames_lost == 0 &&
               r.keep == PPC_RR_KEEP_UNKNOWN);
 
-    len = swap("\"schema_version\":2,", "\"schema_version\":1,");
+    len = swap("\"schema_version\":3,", "\"schema_version\":2,");
+    check("version 2 (no port) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
+                                         r.version == 2);
+    len = swap("\"schema_version\":3,", "\"schema_version\":1,");
     check("version 1 (no loss scope) reads", ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_OK &&
                                                  r.version == 1);
-    len = swap("\"schema_version\":2,", "\"schema_version\":3,");
+    len = swap("\"schema_version\":3,", "\"schema_version\":4,");
     check("a newer version is said to be one, and its figures are not taken",
-          ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_NEWER && r.version == 3 &&
+          ppc_reread_parse(work, len, "capture-20261201-101500.pcap", &r) == PPC_RR_NEWER && r.version == 4 &&
               r.frames_lost == 0 && r.keep == PPC_RR_KEEP_UNKNOWN);
     check("another capture's record is not this one's",
           ppc_reread_parse(buf, (size_t)n, "capture-20261201-101501.pcap", &r) == PPC_RR_OTHER);

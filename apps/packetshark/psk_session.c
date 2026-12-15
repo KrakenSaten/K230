@@ -220,6 +220,19 @@ int psk_session_net(struct psk_session *s, struct psk_model *m)
     return 0;
 }
 
+int psk_session_port(struct psk_session *s, struct psk_model *m)
+{
+    char line[32];
+    uint32_t req = ++s->next_req ? s->next_req : ++s->next_req;
+    int n = ppc_cmd_format_port(line, sizeof(line), req);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_port = req;
+    return 0;
+}
+
 int psk_session_mark(struct psk_session *s)
 {
     char line[16];

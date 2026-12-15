@@ -62,6 +62,7 @@
 #include "pocketpcap/ppc_intel.h"
 #include "pocketpcap/ppc_format.h"
 #include "pocketpcap/ppc_pcapfile.h"
+#include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_report.h"
@@ -119,6 +120,8 @@
 #define LOCK_NAME "capture.lock"
 #define SIGNAL_EVERY_MS 500
 #define DIAG_EVERY_MS 1000
+/* PORT (protocol 11): its clock, and how often its identity is checked. */
+#define PORT_EVERY_MS 1000
 #define ORIGINAL_LOOKBACK 8192u
 #define SAVE_BATCH 1024u
 #define SAVE_SNAPLEN 65535u
@@ -187,6 +190,12 @@ struct helper {
     /* the network intelligence (M12.1): devices, ARP, DHCP, events */
     struct ppc_net net;
     int net_ready;
+    /* PORT (protocol 11, docs/apps/packetshark/PORT.md): the switch's own
+     * protocols and IPv6's infrastructure. NULL: not running (AIR, or its
+     * allocation failed: the capture runs without it and `port` says so). */
+    struct ppc_port *port;
+    uint32_t port_gen;        /* the identity last sent as port.id; 0: none yet */
+    uint64_t next_port_ms;
     uint64_t next_net_ms;
     /* marks and their evidence (N1.0): the history, the session clock it
      * runs on, and what tells this device's own frames from the rest */
@@ -859,11 +868,43 @@ static int say_net(struct helper *h, int snapshot)
     return out_line(h, line, ppc_evt_format_net(line, sizeof(line), &t), snapshot);
 }
 
+/* PORT's totals (protocol 11). A snapshot like the network's. */
+static int say_port(struct helper *h, int snapshot)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_port_totals t;
+
+    if (!h->port) {
+        return 0;
+    }
+    ppc_port_totals(h->port, &t);
+    return out_line(h, line, ppc_evt_format_port(line, sizeof(line), &t), snapshot);
+}
+
+/* PORT's identity (protocol 11), queued whole, only when it changed
+ * since it was last said (or force: after START and an answer). */
+static void say_port_id(struct helper *h, int force)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_port_id id;
+    uint32_t gen;
+
+    if (!h->port) {
+        return;
+    }
+    gen = ppc_port_identity(h->port, &id);
+    if (!force && gen == h->port_gen) {
+        return;
+    }
+    h->port_gen = gen;
+    out_line(h, line, ppc_evt_format_port_id(line, sizeof(line), &id), 0);
+}
+
 /* Both once a second, as one snapshot: two snapshots in a turn would have
  * the second dropped as unread behind the first. */
 static int say_figures(struct helper *h)
 {
-    char line[2 * PPC_LINE_MAX];
+    char line[3 * PPC_LINE_MAX];
     struct ppc_diag d;
     struct ppc_net_totals t;
     int len = 0;
@@ -877,6 +918,13 @@ static int say_figures(struct helper *h)
     if (h->net_ready) {
         ppc_net_totals(&h->net, &t);
         k = ppc_evt_format_net(line + len, PPC_LINE_MAX, &t);
+        len += k > 0 ? k : 0;
+    }
+    if (h->port) {
+        struct ppc_port_totals pt;
+
+        ppc_port_totals(h->port, &pt);
+        k = ppc_evt_format_port(line + len, PPC_LINE_MAX, &pt);
         len += k > 0 ? k : 0;
     }
     if (h->air_ready && len == 0) {
@@ -1087,6 +1135,9 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         if ((r.flags & PPC_F_OUT) && !h->self_known && f->cap_len >= 12) {
             memcpy(h->self_mac, f->data + 6, 6);
             h->self_known = 1;
+            if (h->port) {
+                ppc_port_set_self(h->port, h->self_mac);
+            }
         }
     }
     if (h->in_ready) {
@@ -1122,6 +1173,9 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
     }
     if (h->net_ready) {
         ppc_net_frame(&h->net, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
+    }
+    if (h->port) {
+        ppc_port_frame(h->port, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
     }
     ppc_store_add(&h->store, &r, f->data, ppc_store_len(&r, pay, f->cap_len, h->keep));
     ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_STORED);
@@ -1166,6 +1220,8 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
         say_stats(h, 0);
         say_diag(h, 0);
         say_net(h, 0);
+        say_port(h, 0);
+        say_port_id(h, 0);
         say_air(h, 0);
     }
     /* R5: however a reopened capture's replay ended (its end, or STOP part
@@ -1227,6 +1283,9 @@ static void ingest(struct helper *h)
             }
             if (h->net_ready) {
                 ppc_net_blind(&h->net);
+            }
+            if (h->port) {
+                ppc_port_blind(h->port);
             }
             if (h->air_ready) {
                 ppc_air_blind(&h->airt);
@@ -1352,6 +1411,9 @@ static void start_undo(struct helper *h)
         ppc_net_free(&h->net);
         h->net_ready = 0;
     }
+    ppc_port_free(h->port);
+    h->port = NULL;
+    h->port_gen = 0;
     if (h->ev_ready) {
         ppc_evid_free(&h->ev);
         h->ev_ready = 0;
@@ -1407,6 +1469,11 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->sig_ready = ppc_signals_init(&h->sig, PPC_SIG_FLOWS) == 0;
     /* The same of the network intelligence and its tables. */
     h->net_ready = ppc_net_init(&h->net) == 0;
+    /* PORT (protocol 11): one allocation, here, before the privilege drop;
+     * not for AIR, whose frames carry no switch protocol (rule 29). */
+    h->port = c->air ? NULL : ppc_port_new();
+    h->port_gen = 0;
+    h->next_port_ms = 0;
 #if POS_CAPTURE_TEST_HOOKS
     {
         const char *fail = getenv("POS_CAPTURE_TEST_STATS_FAIL");
@@ -1434,6 +1501,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         if (no && strstr(no, "net") && h->net_ready) {
             ppc_net_free(&h->net);
             h->net_ready = 0;
+        }
+        if (no && strstr(no, "port")) {
+            ppc_port_free(h->port);
+            h->port = NULL;
         }
     }
 #endif
@@ -1541,6 +1612,8 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
             ppc_intel_free(&h->intl);
             h->in_ready = 0;
         }
+        ppc_port_free(h->port);
+        h->port = NULL;
         if (ppc_air_init(&h->airt) == 0) {
             uint8_t rkey[PPC_AIR_KEY];
 
@@ -1574,6 +1647,19 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     }
     h->src_open = 1;
     h->used = 1;
+    if (h->port) {
+        /* What the source joined for PORT (ADR-016 amendment 7, rule 42),
+         * before the drop: said once, never an address. */
+        uint8_t joined = ppc_source_joined(&h->src);
+        char jtext[8];
+
+        ppc_port_set_joined(h->port, joined);
+        if (joined & PPC_PJ_TRIED) {
+            snprintf(jtext, sizeof(jtext), "%02x", (unsigned)joined);
+            say_note(h, "port.joined", jtext);
+            LOG_INFO("capture: port groups joined %s", jtext);
+        }
+    }
     /* The captures folder, while the helper may still reach it: SAVE writes
      * through this descriptor after the drop (ADR-016 rule 9, amended). */
     if (h->cap_dirfd < 0) {
@@ -1652,6 +1738,9 @@ static void cmd_hold(struct helper *h, int on)
         }
         if (h->net_ready) {
             ppc_net_blind(&h->net);
+        }
+        if (h->port) {
+            ppc_port_blind(h->port);
         }
         if (h->air_ready) {
             ppc_air_blind(&h->airt);
@@ -2947,6 +3036,7 @@ static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_loc
     in->store = h->store_ready ? &h->store : NULL;
     in->sig = h->sig_ready ? &h->sig : NULL;
     in->net = h->net_ready ? &h->net : NULL;
+    in->port = h->port;
     in->ev = h->ev_ready ? &h->ev : NULL;
     in->intl = h->in_ready ? &h->intl : NULL;
     in->airt = h->air_ready ? &h->airt : NULL;
@@ -3233,6 +3323,91 @@ static const char *mac_text(const uint8_t *m, char *b, size_t n)
 /* The devices, servers, leases and events as they stand, after the totals:
  * built first and queued whole, like the inspector's packet. An answer that
  * does not fit now is not sent; the app asks again within a second. */
+/* `port <req>` (protocol 11): PORT's lists, queued whole after the totals,
+ * as `net` answers. Asked once a second while the PORT tab shows. */
+static void cmd_port(struct helper *h, const struct ppc_cmd *c)
+{
+    static char buf[32 * 1024];
+    static struct ppc_evt_port_nbr nbr;
+    struct ppc_evt_port_head head;
+    struct ppc_evt_port_stp stp;
+    struct ppc_evt_port_dot1x dx;
+    struct ppc_evt_port_vlan vl;
+    struct ppc_evt_port_rtr rt;
+    struct ppc_evt_port_pfx pf;
+    struct ppc_evt_port_d6 d6;
+    struct ppc_evt_port_event ev;
+    char line[PPC_LINE_MAX];
+    size_t len = 0;
+    uint32_t i;
+    int k;
+
+    if (!h->port) {
+        say_error(h, "state", h->used ? "port is not analysed in this capture" : "nothing has been captured");
+        return;
+    }
+#define PORT_ADD(expr)                                                                                                 \
+    do {                                                                                                               \
+        k = (expr);                                                                                                    \
+        if (k > 0 && len + (size_t)k <= sizeof(buf)) {                                                                 \
+            memcpy(buf + len, line, (size_t)k);                                                                        \
+            len += (size_t)k;                                                                                          \
+        }                                                                                                              \
+    } while (0)
+    memset(&head, 0, sizeof(head));
+    head.req = c->req;
+    head.now_us = h->tb.started ? ppc_timebase_rel(&h->tb, h->src_open && h->src.ops->wall_ns
+                                                                ? h->src.ops->wall_ns(&h->src)
+                                                                : clock_ns(CLOCK_REALTIME)) /
+                                      1000u
+                                : 0;
+    head.listen_ms = elapsed_ms(h);
+    {
+        struct ppc_port_totals t;
+
+        ppc_port_totals(h->port, &t);
+        head.joined = (uint8_t)t.joined;
+    }
+    head.cfilter = (uint8_t)h->cfilter;
+    head.wired = !h->wireless && !h->air;
+    PORT_ADD(ppc_evt_format_port_begin(line, sizeof(line), &head));
+    for (i = 0; i < PPC_PORT_WIRE_NBRS && ppc_port_nbr(h->port, i, &nbr) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_nbr(line, sizeof(line), &nbr));
+    }
+    for (i = 0; i < PPC_PORT_WIRE_STP && ppc_port_stp(h->port, i, &stp) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_stp(line, sizeof(line), &stp));
+    }
+    if (ppc_port_dot1x(h->port, &dx) == 0) {
+        PORT_ADD(ppc_evt_format_port_dot1x(line, sizeof(line), &dx));
+    }
+    for (i = 0; i < PPC_PORT_WIRE_VLANS && ppc_port_vlan(h->port, i, &vl) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_vlan(line, sizeof(line), &vl));
+    }
+    for (i = 0; i < PPC_PORT_WIRE_RTRS && ppc_port_rtr(h->port, i, &rt) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_rtr(line, sizeof(line), &rt));
+    }
+    for (i = 0; i < PPC_PORT_WIRE_PFX && ppc_port_pfx(h->port, i, &pf) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_pfx(line, sizeof(line), &pf));
+    }
+    for (i = 0; i < PPC_PORT_WIRE_D6 && ppc_port_d6(h->port, i, &d6) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_d6(line, sizeof(line), &d6));
+    }
+    for (i = 0; i < PPC_PORT_WIRE_EVENTS && ppc_port_event(h->port, i, &ev) == 0; i++) {
+        PORT_ADD(ppc_evt_format_port_evt(line, sizeof(line), &ev));
+    }
+    PORT_ADD(ppc_evt_format_port_end(line, sizeof(line), c->req));
+#undef PORT_ADD
+    if (sizeof(h->out) - h->out_len < len + 2 * PPC_LINE_MAX) {
+        say_error(h, "busy", "the answer does not fit now");
+        return;
+    }
+    say_port(h, 0);
+    say_port_id(h, 1);
+    memcpy(h->out + h->out_len, buf, len);
+    h->out_len += len;
+    out_flush(h);
+}
+
 static void cmd_net(struct helper *h, const struct ppc_cmd *c)
 {
     static char buf[8 * 1024];
@@ -3786,10 +3961,14 @@ static int command(struct helper *h, const char *line)
         say_stats(h, 0);
         say_diag(h, 0);
         say_net(h, 0);
+        say_port(h, 0);
         say_air(h, 0);
         return 0;
     case PPC_CMD_NET:
         cmd_net(h, &c);
+        return 0;
+    case PPC_CMD_PORT:
+        cmd_port(h, &c);
         return 0;
     case PPC_CMD_AIR:
         cmd_air(h, &c);
@@ -3930,7 +4109,18 @@ static void tick(struct helper *h, uint64_t now)
         h->next_net_ms = now + SIGNAL_EVERY_MS;
         ppc_net_expire(&h->net, ppc_timebase_rel(&h->tb, wall));
     }
-    if ((h->sig_ready || h->net_ready || h->air_ready) &&
+    /* PORT's clock (TTLs, waits) only while every frame is seen; its
+     * identity said when it changed, from the first second on. */
+    if (h->port && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_port_ms) {
+        h->next_port_ms = now + PORT_EVERY_MS;
+        if (h->tb.started && h->state == PPC_STATE_CAPTURING && !h->shed) {
+            uint64_t wall = h->src_open && h->src.ops->wall_ns ? h->src.ops->wall_ns(&h->src) : clock_ns(CLOCK_REALTIME);
+
+            ppc_port_tick(h->port, ppc_timebase_rel(&h->tb, wall));
+        }
+        say_port_id(h, h->port_gen == 0);
+    }
+    if ((h->sig_ready || h->net_ready || h->port || h->air_ready) &&
         (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_diag_ms &&
         say_figures(h) == 0) {
         h->next_diag_ms = now + (h->air_ready ? AIR_EVERY_MS : DIAG_EVERY_MS);

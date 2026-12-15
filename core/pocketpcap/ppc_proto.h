@@ -18,7 +18,9 @@
  * monitoring on a USB adapter, since protocol 8: start's air plan, the air
  * command, the medium, air and air.* lines, and four evidence kinds;
  * ADR-016 amendment 4; the session record SAVE writes beside the capture,
- * and the record line, since protocol 9, R1.0):
+ * and the record line, since protocol 9, R1.0; PORT, what the switch's own
+ * protocols and IPv6's infrastructure messages say about the port, the port
+ * command and the port lines, since protocol 11, ADR-016 amendment 7):
  *
  *   shell -> helper
  *     start <iface> <headers|full> <promisc 0|1> <cfilter> <limit_s> [air <plan>]
@@ -60,6 +62,10 @@
  *                                     five in.cmp and in.end, queued whole
  *     air <req>                       the access points, stations and
  *                                     channels as they stand (protocol 8)
+ *     port <req>                      the port's neighbours, bridges, 802.1X,
+ *                                     VLANs, routers, prefixes, DHCPv6
+ *                                     servers and events as they stand
+ *                                     (protocol 11, PORT)
  *     stats                           one snapshot now
  *     quit
  *
@@ -172,6 +178,56 @@
  *                                     stations (most frames first) and every
  *                                     channel. Stations appear by pseudonym
  *                                     only (ADR-016 amendment 4, rule 24)
+ *     port <PPC_PORT_FIELDS figures of struct ppc_port_totals, in its order>
+ *                                     PORT's totals (protocol 11), once a
+ *                                     second while capturing, on stop, and
+ *                                     before each answer below
+ *     port.id <src> <seq> <last_us> <ttl_s> <name|-> <chassis|-> <port|->
+ *             <port_desc|-> <vlan> <voice_vlan> <poe> <poe_class>
+ *             <poe_alloc_dw> <nbrs>
+ *                                     what PORT headlines (src 0 nothing
+ *                                     heard yet, 1 LLDP, 2 CDP), queued whole
+ *                                     whenever it changes and once after START
+ *     port.begin <req> <now_us> <listen_ms> <joined> <cfilter> <wired 0|1>
+ *     port.nbr <proto> <nflags> <mac> <seq> <count> <first_us> <last_us> <ttl_s>
+ *              <chassis_sub> <chassis|-> <port_sub> <port|-> <port_desc|->
+ *              <name|-> <sys_desc|-> <platform|-> <caps> <caps_on> <mgmt|->
+ *              <pvid> <voice_vlan> <voice_prio> <voice_dscp> <vlans|-> <poe>
+ *              <poe_class> <poe_req_dw> <poe_alloc_dw> <mau_type> <macphy>
+ *              <duplex> <max_frame> <med_class> <vtp|->
+ *                                     vlans is <id>:<name> for each 802.1 VLAN
+ *                                     name, joined by commas (a name's own
+ *                                     commas are sent as dots; its first colon
+ *                                     ends the id)
+ *     port.stp <bridge> <root|-> <mac|-> <root_cost> <port_id> <version> <bflags>
+ *              <pvst> <pvst_vlan> <hello_ms> <max_age_ms> <fwd_delay_ms> <count>
+ *              <tc> <seq> <first_us> <last_us> <mst_name|-> <mst_rev>
+ *                                     bridge and root as PPC_BRIDGE_TEXT
+ *     port.dot1x <frames> <starts> <logoffs> <keys> <requests> <id_requests>
+ *                <responses> <successes> <failures> <own> <methods|->
+ *                <auth_mac|-> <seq> <first_us> <last_us>
+ *                                     methods: EAP types in decimal joined by
+ *                                     commas; never an identity or method data
+ *     port.vlan <vid> <prios> <advertised> <frames> <seq> <last_us>
+ *     port.rtr <ip> <mac|-> <raflags> <rflags> <hop_limit> <lifetime_s> <mtu>
+ *              <prefixes_n> <dns_n> <dns|-> <count> <seq> <first_us> <last_us>
+ *     port.pfx <prefix> <len> <pflags> <valid_s> <preferred_s> <router|->
+ *              <routers> <seq> <last_us>
+ *     port.d6 <duid_type> <duid_len> <ip|-> <mac|-> <advertises> <replies>
+ *             <dns|-> <seq> <first_us>
+ *     port.evt <kind> <sev> <count> <seq> <seq2> <first_us> <last_us> <a|-> <b|->
+ *              <mac|-> <mac2|-> <v1> <v2>
+ *                                     a and b as enum ppc_port_kind says: an
+ *                                     address, a bridge id, a port or a name,
+ *                                     as printable text
+ *     port.end <req>                  the answer to `port`, queued whole: at
+ *                                     most PPC_PORT_WIRE_NBRS neighbours,
+ *                                     _STP bridges, one dot1x, _VLANS, _RTRS,
+ *                                     _PFX, _D6 and _EVENTS. Every figure in
+ *                                     decimal; text from a frame is printable
+ *                                     ASCII cut to its field; a PORT line may
+ *                                     carry words after its fields, which an
+ *                                     older app ignores
  *     saved <run|done|fail> <packets> <total> <bytes> <name|code>
  *                                     SAVE's progress and outcome (M8); name is
  *                                     the file's name, without its folder
@@ -201,12 +257,13 @@
 #define PPC_PROTO_H
 
 #include "ppc_format.h"
+#include "ppc_l2ctl.h"
 #include "ppc_record.h"
 
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 10 /* R5: reopen, reopened */
+#define PPC_PROTO_VERSION 11 /* PORT: port, port.id, port.* */
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -290,6 +347,7 @@ enum ppc_cmd_kind {
     PPC_CMD_INTEL, /* N1.2 */
     PPC_CMD_AIR,   /* protocol 8 */
     PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
+    PPC_CMD_PORT,   /* protocol 11 (PORT): the port's lists, u.req */
 };
 
 /* ---- AIR's channel plan (protocol 8; ADR-016 amendment 4, rule 28) ----------------- */
@@ -462,6 +520,18 @@ enum ppc_evt_kind {
     PPC_EVT_AIR_END,   /* u.air_head (req only) */
     PPC_EVT_RECORD,    /* protocol 9: u.saved (phase PPC_SAVE_DONE or PPC_SAVE_FAIL, bytes, name) */
     PPC_EVT_REOPENED,  /* protocol 10: u.reopened */
+    PPC_EVT_PORT,      /* protocol 11 (PORT): u.port, the totals */
+    PPC_EVT_PORT_ID,   /* u.port_id */
+    PPC_EVT_PORT_BEGIN,/* u.port_head */
+    PPC_EVT_PORT_NBR,  /* u.port_nbr */
+    PPC_EVT_PORT_STP,  /* u.port_stp */
+    PPC_EVT_PORT_DOT1X,/* u.port_dot1x */
+    PPC_EVT_PORT_VLAN, /* u.port_vlan */
+    PPC_EVT_PORT_RTR,  /* u.port_rtr */
+    PPC_EVT_PORT_PFX,  /* u.port_pfx */
+    PPC_EVT_PORT_D6,   /* u.port_d6 */
+    PPC_EVT_PORT_EVT,  /* u.port_evt */
+    PPC_EVT_PORT_END,  /* u.port_head (req only) */
 };
 
 #define PPC_FIELD_NAME 24
@@ -961,6 +1031,278 @@ struct ppc_evt_end {
     char filter[PPC_FILTER_TEXT];
 };
 
+/* ---- PORT (protocol 11; docs/apps/packetshark/PORT.md, ADR-016 amendment 7) -------- */
+
+/* The link-layer groups the capture socket joins on a wired Ethernet
+ * capture, before the privilege drop (PORT.md §2). The `port` totals'
+ * `joined` carries them; PPC_PJ_TRIED says memberships were attempted at
+ * all (a live, wired, Ethernet-framed source). */
+#define PPC_PJ_STP 0x01u   /* 01:80:c2:00:00:00 bridge group: STP, RSTP, MSTP */
+#define PPC_PJ_PAE 0x02u   /* 01:80:c2:00:00:03 802.1X PAE, LLDP nearest non-TPMR bridge */
+#define PPC_PJ_LLDP 0x04u  /* 01:80:c2:00:00:0e LLDP nearest bridge */
+#define PPC_PJ_CDP 0x08u   /* 01:00:0c:cc:cc:cc CDP, VTP, DTP */
+#define PPC_PJ_PVST 0x10u  /* 01:00:0c:cc:cc:cd PVST+ */
+#define PPC_PJ_D6 0x20u    /* 33:33:00:01:00:02 All_DHCP_Relay_Agents_and_Servers */
+#define PPC_PJ_ALL 0x3fu
+#define PPC_PJ_TRIED 0x80u
+
+/* What PORT tells (PORT.md §4). Part of the protocol (`port.evt`). The
+ * comment says what a, b, mac, mac2, v1 and v2 carry. */
+enum ppc_port_kind {
+    PPC_PK_NONE = 0,
+    PPC_PK_RA_SECOND,     /* a second IPv6 router advertises: a it, mac its MAC, b the first router */
+    PPC_PK_RA_CONFLICT,   /* routers disagree: a, b the two routers; v1 1 M/O flags, 2 a prefix, 3 MTU */
+    PPC_PK_RA_ZERO,       /* a router lifetime of 0: a the router, mac */
+    PPC_PK_D6_SERVERS,    /* a second DHCPv6 server: a its address, mac, b the first's address */
+    PPC_PK_ND_DUPLICATE,  /* two MACs claim one IPv6 address: a the address, mac, mac2 */
+    PPC_PK_ND_DAD,        /* a DAD probe for an address another MAC claims: a, mac the claimant */
+    PPC_PK_STP_ROOT,      /* the root bridge changed: a the new root, b the old */
+    PPC_PK_STP_TC,        /* topology changes flagged: a the bridge, count rising */
+    PPC_PK_STP_BRIDGES,   /* BPDUs from more than one bridge: a, b the two bridge ids */
+    PPC_PK_NBR_CHANGED,   /* the neighbour's chassis or port changed: a the new port, b the old, mac */
+    PPC_PK_NBR_MANY,      /* more than one neighbour advertises the bridge capability: a, b their names or chassis */
+    PPC_PK_NBR_LEFT,      /* a neighbour withdrew (TTL 0) or went silent past its TTL: a its port, mac */
+    PPC_PK_VLAN_MISMATCH, /* LLDP's PVID and CDP's native VLAN differ: v1 LLDP's, v2 CDP's */
+    PPC_PK_VLAN_TAGGED,   /* frames with a VLAN tag arrive: v1 the first VLAN id */
+    PPC_PK_DOT1X_ASKED,   /* the switch asks for 802.1X (EAP-Request/Identity): mac the authenticator */
+    PPC_PK_DOT1X_FAILURE, /* an EAP-Failure: mac the authenticator */
+    PPC_PK_COUNT
+};
+/* Severities: enum ppc_net_sev (PPC_NS_NOTE, PPC_NS_WARN). */
+
+/* The `port` line: totals since START, in this order. */
+struct ppc_port_totals {
+    uint32_t joined;      /* PPC_PJ_* */
+    uint32_t lldp;        /* LLDP frames */
+    uint32_t cdp;
+    uint32_t stp;         /* BPDUs */
+    uint32_t stp_tc;      /* of those, with the topology change flag */
+    uint32_t eapol;
+    uint32_t eap_req;     /* EAP requests from an authenticator */
+    uint32_t eap_fail;
+    uint32_t bad;         /* control or ND/DHCPv6 messages that did not parse */
+    uint32_t nbrs;        /* neighbours in the table now */
+    uint32_t bridges;     /* BPDU senders in the table now */
+    uint32_t tagged;      /* frames that carried a VLAN tag */
+    uint32_t untagged;
+    uint32_t vlans;       /* VLAN ids in the table now */
+    uint32_t rs;          /* router solicitations */
+    uint32_t ra;          /* router advertisements */
+    uint32_t routers;     /* routers in the table now */
+    uint32_t prefixes;
+    uint32_t ns;
+    uint32_t na;
+    uint32_t dad;         /* NS from the unspecified address (DAD probes) */
+    uint32_t d6_msgs;     /* DHCPv6 messages */
+    uint32_t d6_servers;
+    uint32_t d6_tx;       /* exchanges seen */
+    uint32_t d6_complete; /* of those, answered with a REPLY */
+    uint32_t events_warn; /* in the ring now */
+    uint32_t events_note;
+    uint32_t events_lost;
+    uint32_t replaced;    /* table entries let go for room */
+    uint32_t blinded;     /* times frames passed unjudged (HOLD, shedding) */
+};
+#define PPC_PORT_FIELDS 30
+
+#define PPC_PORT_WIRE_NBRS 8u
+#define PPC_PORT_WIRE_STP 4u
+#define PPC_PORT_WIRE_VLANS 16u
+#define PPC_PORT_WIRE_RTRS 8u
+#define PPC_PORT_WIRE_PFX 16u
+#define PPC_PORT_WIRE_D6 4u
+#define PPC_PORT_WIRE_EVENTS 12u
+#define PPC_BRIDGE_TEXT 24 /* "8000.aa:bb:cc:dd:ee:ff": priority in hex, a dot, the MAC */
+#define PPC_PORT_EAP_METHODS 4u
+
+/* Where a neighbour's identity came from. */
+enum ppc_port_src { PPC_PS_NONE = 0, PPC_PS_LLDP = PPC_L2C_LLDP, PPC_PS_CDP = PPC_L2C_CDP };
+
+/* Neighbour flags (`port.nbr`). */
+#define PPC_PN_PRIMARY 0x01u  /* the one PORT headlines (port.id) */
+#define PPC_PN_SHUTDOWN 0x02u /* it sent TTL 0 */
+#define PPC_PN_EXPIRED 0x04u  /* silent longer than its TTL */
+#define PPC_PN_CHANGED 0x08u  /* its chassis or port changed during the capture */
+
+/* `port.id`: what PORT headlines, queued whole when it changes. src
+ * PPC_PS_NONE: nothing heard yet (the rest empty). */
+struct ppc_evt_port_id {
+    uint8_t src;                   /* enum ppc_port_src */
+    uint32_t seq;                  /* the frame it came from */
+    uint64_t last_us;              /* when it was heard last, capture clock */
+    uint16_t ttl_s;
+    char name[PPC_L2C_NAME];       /* system name or CDP device id; "" */
+    char chassis[PPC_L2C_ID];
+    char port[PPC_L2C_ID];
+    char port_desc[PPC_L2C_DESC];
+    uint16_t vlan;                 /* LLDP PVID, else CDP native VLAN; 0 none */
+    uint16_t voice_vlan;           /* 0 none */
+    uint8_t poe;                   /* PPC_POE_* */
+    uint8_t poe_class;
+    uint16_t poe_alloc_dw;
+    uint8_t nbrs;                  /* neighbours in the table */
+};
+
+/* `port.begin`: the answer's head. */
+struct ppc_evt_port_head {
+    uint32_t req;
+    uint64_t now_us;               /* the capture clock when answered */
+    uint64_t listen_ms;            /* how long the capture has listened (watched time, not HOLD) */
+    uint8_t joined;                /* PPC_PJ_* */
+    uint8_t cfilter;               /* enum ppc_cfilter the source applied */
+    uint8_t wired;                 /* the interface is wired Ethernet (sysfs has no `wireless`) */
+};
+
+struct ppc_evt_port_nbr {
+    uint8_t proto;                 /* PPC_L2C_LLDP or PPC_L2C_CDP */
+    uint8_t nflags;                /* PPC_PN_* */
+    char mac[PPC_MAC_TEXT];        /* the frames' source */
+    uint32_t seq;                  /* its latest frame */
+    uint32_t count;
+    uint64_t first_us;
+    uint64_t last_us;
+    uint16_t ttl_s;
+    uint8_t chassis_sub;
+    char chassis[PPC_L2C_ID];
+    uint8_t port_sub;              /* LLDP's subtype; 0 for CDP */
+    char port[PPC_L2C_ID];
+    char port_desc[PPC_L2C_DESC];
+    char name[PPC_L2C_NAME];
+    char sys_desc[PPC_L2C_DESC];
+    char platform[PPC_L2C_PLAT];   /* CDP */
+    uint16_t caps;                 /* PPC_CAP_* */
+    uint16_t caps_on;
+    char mgmt[PPC_ADDR_TEXT];      /* the management address as text; "" none */
+    uint16_t pvid;                 /* LLDP PVID or CDP native VLAN; 0 none */
+    uint16_t voice_vlan;
+    uint8_t voice_prio;
+    uint8_t voice_dscp;
+    uint8_t vlans_n;               /* LLDP 802.1 VLAN names */
+    uint16_t vlan_id[PPC_L2C_VLANS];
+    char vlan_name[PPC_L2C_VLANS][PPC_L2C_VNAME];
+    uint8_t poe;                   /* PPC_POE_* */
+    uint8_t poe_class;
+    uint16_t poe_req_dw;
+    uint16_t poe_alloc_dw;
+    uint16_t mau_type;
+    uint8_t macphy;
+    uint8_t duplex;                /* CDP: 0 none, 1 half, 2 full */
+    uint16_t max_frame;
+    uint8_t med_class;
+    char vtp[PPC_L2C_VTP];         /* CDP VTP domain */
+};
+
+struct ppc_evt_port_stp {
+    char bridge[PPC_BRIDGE_TEXT];  /* the sender */
+    char root[PPC_BRIDGE_TEXT];
+    char mac[PPC_MAC_TEXT];        /* the frames' source */
+    uint32_t root_cost;
+    uint16_t port_id;
+    uint8_t version;               /* 0 STP, 2 RSTP, 3 MSTP */
+    uint8_t bflags;                /* the latest BPDU's PPC_STP_FLAG_* */
+    uint8_t pvst;
+    uint16_t pvst_vlan;
+    uint16_t hello_ms;
+    uint16_t max_age_ms;
+    uint16_t fwd_delay_ms;
+    uint32_t count;
+    uint32_t tc;                   /* BPDUs with the TC flag */
+    uint32_t seq;
+    uint64_t first_us;
+    uint64_t last_us;
+    char mst_name[PPC_L2C_MST];
+    uint16_t mst_rev;
+};
+
+struct ppc_evt_port_dot1x {
+    uint32_t frames;
+    uint32_t starts;
+    uint32_t logoffs;
+    uint32_t keys;
+    uint32_t requests;
+    uint32_t id_requests;          /* EAP-Request/Identity */
+    uint32_t responses;
+    uint32_t successes;
+    uint32_t failures;
+    uint32_t own;                  /* EAPOL this device sent (Doors has no supplicant: expected 0) */
+    uint8_t methods_n;
+    uint8_t method[PPC_PORT_EAP_METHODS]; /* EAP types the authenticator asked for, first seen first */
+    char auth_mac[PPC_MAC_TEXT];   /* the authenticator: the source of EAP requests; "" none */
+    uint32_t seq;                  /* the latest EAPOL frame */
+    uint64_t first_us;
+    uint64_t last_us;
+};
+
+struct ppc_evt_port_vlan {
+    uint16_t vid;
+    uint8_t prios;                 /* bit p: 802.1p priority p was seen */
+    uint8_t advertised;            /* bit 0 an LLDP PVID, 1 an LLDP VLAN name, 2 a CDP native VLAN, 3 a voice VLAN */
+    uint32_t frames;
+    uint32_t seq;
+    uint64_t last_us;
+};
+
+/* Router flags (`port.rtr`). */
+#define PPC_PR_ZERO 0x01u      /* it advertised lifetime 0 */
+#define PPC_PR_CONFLICT 0x02u  /* it disagrees with another router */
+
+struct ppc_evt_port_rtr {
+    char ip[PPC_ADDR_TEXT];        /* its link-local source address */
+    char mac[PPC_MAC_TEXT];        /* its frames' source */
+    uint8_t raflags;               /* PPC_RA_* (ppc_nd6.h) */
+    uint8_t rflags;                /* PPC_PR_* */
+    uint8_t hop_limit;
+    uint16_t lifetime_s;
+    uint32_t mtu;
+    uint8_t prefixes_n;
+    uint8_t dns_n;
+    char dns[PPC_ADDR_TEXT];       /* the first RDNSS server; "" */
+    uint32_t count;
+    uint32_t seq;
+    uint64_t first_us;
+    uint64_t last_us;
+};
+
+struct ppc_evt_port_pfx {
+    char prefix[PPC_ADDR_TEXT];
+    uint8_t len;
+    uint8_t pflags;                /* PPC_PFX_* (ppc_nd6.h) */
+    uint32_t valid_s;
+    uint32_t preferred_s;
+    char router[PPC_ADDR_TEXT];    /* who advertised it last */
+    uint8_t routers;               /* how many routers advertise it */
+    uint32_t seq;
+    uint64_t last_us;
+};
+
+struct ppc_evt_port_d6 {
+    uint16_t duid_type;            /* never the DUID itself */
+    uint8_t duid_len;
+    char ip[PPC_ADDR_TEXT];        /* its source address */
+    char mac[PPC_MAC_TEXT];
+    uint32_t advertises;
+    uint32_t replies;
+    char dns[PPC_ADDR_TEXT];       /* the first DNS server it gave; "" */
+    uint32_t seq;
+    uint64_t first_us;
+};
+
+struct ppc_evt_port_event {
+    uint8_t kind;                  /* enum ppc_port_kind */
+    uint8_t sev;                   /* enum ppc_net_sev */
+    uint32_t count;
+    uint32_t seq;                  /* the latest packet that showed it */
+    uint32_t seq2;                 /* the earlier packet it is weighed against; 0 none */
+    uint64_t first_us;
+    uint64_t last_us;
+    char a[PPC_ADDR_TEXT];         /* as the kind says; "" none */
+    char b[PPC_ADDR_TEXT];
+    char mac[PPC_MAC_TEXT];
+    char mac2[PPC_MAC_TEXT];
+    uint32_t v1;
+    uint32_t v2;
+};
+
 struct ppc_evt {
     enum ppc_evt_kind kind;
     union {
@@ -1072,6 +1414,17 @@ struct ppc_evt {
         struct ppc_evt_air_bss air_bss;
         struct ppc_evt_air_sta air_sta;
         struct ppc_evt_air_ch air_ch;
+        struct ppc_port_totals port;
+        struct ppc_evt_port_id port_id;
+        struct ppc_evt_port_head port_head;
+        struct ppc_evt_port_nbr port_nbr;
+        struct ppc_evt_port_stp port_stp;
+        struct ppc_evt_port_dot1x port_dot1x;
+        struct ppc_evt_port_vlan port_vlan;
+        struct ppc_evt_port_rtr port_rtr;
+        struct ppc_evt_port_pfx port_pfx;
+        struct ppc_evt_port_d6 port_d6;
+        struct ppc_evt_port_event port_evt;
     } u;
 };
 
@@ -1164,5 +1517,24 @@ int ppc_record_name_ok(const char *name);
  * $HOME/Captures, which is /root/Captures on the unit. Returns buf, or NULL
  * when it does not fit or names a place under /tmp, where no capture goes. */
 const char *ppc_captures_dir(char *buf, size_t n);
+
+/* PORT (protocol 11): `port <req>`, the totals, the identity and the
+ * answer's lines. Text fields are sanitized and cut to their size; an empty
+ * text travels as "-". */
+int ppc_cmd_format_port(char *buf, size_t n, uint32_t req);
+int ppc_evt_format_port(char *buf, size_t n, const struct ppc_port_totals *t);
+int ppc_evt_format_port_id(char *buf, size_t n, const struct ppc_evt_port_id *id);
+int ppc_evt_format_port_begin(char *buf, size_t n, const struct ppc_evt_port_head *h);
+int ppc_evt_format_port_nbr(char *buf, size_t n, const struct ppc_evt_port_nbr *x);
+int ppc_evt_format_port_stp(char *buf, size_t n, const struct ppc_evt_port_stp *x);
+int ppc_evt_format_port_dot1x(char *buf, size_t n, const struct ppc_evt_port_dot1x *x);
+int ppc_evt_format_port_vlan(char *buf, size_t n, const struct ppc_evt_port_vlan *x);
+int ppc_evt_format_port_rtr(char *buf, size_t n, const struct ppc_evt_port_rtr *x);
+int ppc_evt_format_port_pfx(char *buf, size_t n, const struct ppc_evt_port_pfx *x);
+int ppc_evt_format_port_d6(char *buf, size_t n, const struct ppc_evt_port_d6 *x);
+int ppc_evt_format_port_evt(char *buf, size_t n, const struct ppc_evt_port_event *x);
+int ppc_evt_format_port_end(char *buf, size_t n, uint32_t req);
+/* A bridge id (8 bytes: priority, MAC) as PPC_BRIDGE_TEXT. Returns buf. */
+const char *ppc_bridge_text(const uint8_t id[8], char *buf, size_t n);
 
 #endif

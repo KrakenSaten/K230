@@ -61,7 +61,9 @@ for f in "$T"/fx/*.pcap; do
         diff "$DATA/$name.expected" "$T/$name.rows" | head -10
     fi
     if command -v tcpdump >/dev/null 2>&1; then
-        want=$(tcpdump -nn -r "$f" 2>/dev/null | wc -l)
+        # One line per frame starts with its time: tcpdump continues some
+        # (CDP's TLVs) on lines of their own.
+        want=$(tcpdump -nn -r "$f" 2>/dev/null | grep -c '^[0-9]')
         have=$(grep -vc '^#' "$T/$name.rows")
         check "$name: tcpdump reads the same $want frames" "$([ "$want" = "$have" ] && echo 1 || echo 0)"
     fi
@@ -82,7 +84,7 @@ check "the backend is named" "$("$HELPER" backend | grep -qxE 'pcap|none' && ech
 } | "$HELPER" session --source synth:500:1 > "$T/s1" 2>&1
 rc=$?
 check "the session leaves with 0" "$([ "$rc" = "0" ] && echo 1 || echo 0)"
-check "hello first" "$(head -1 "$T/s1" | grep -qP '^hello\t10\t' && echo 1 || echo 0)"
+check "hello first" "$(head -1 "$T/s1" | grep -qP '^hello\t11\t' && echo 1 || echo 0)"
 check "capturing, hold, capturing, stopped by the user" \
     "$(grep -P '^state\t' "$T/s1" | cut -f2,3 | tr '\t\n' ' ' | grep -q 'idle none capturing none hold none capturing none stopped user' && echo 1 || echo 0)"
 check "a window of 5 rows" "$([ "$(grep -cP '^row\t' "$T/s1")" = "5" ] && grep -qP '^rows.end\t1$' "$T/s1" && echo 1 || echo 0)"
@@ -237,7 +239,8 @@ check "no part file is left" "$([ -z "$(find "$SV" -name '*.part' | head -1)" ] 
 check "the saved file reads back packet for packet ($npk)" \
     "$("$HELPER" decode "$SV/$first" --keep full | tail -1 | grep -q "^# frames=$npk " && [ "${npk:-0}" -gt 1000 ] && echo 1 || echo 0)"
 if command -v tcpdump > /dev/null 2>&1; then
-    check "and tcpdump reads it too" "$([ "$(tcpdump -nn -r "$SV/$first" 2> /dev/null | wc -l)" = "$npk" ] && echo 1 || echo 0)"
+    # a frame per line that starts with its time (CDP and LLDP continue on more lines)
+    check "and tcpdump reads it too" "$([ "$(tcpdump -nn -r "$SV/$first" 2> /dev/null | grep -c '^[0-9]')" = "$npk" ] && echo 1 || echo 0)"
 fi
 { printf 'start synth0 headers 0 all 0\n'; sleep 0.4; printf 'stop\nsave\n'; sleep 0.3; printf 'quit\n'; } |
     POCKETOS_CAPTURES_DIR="$T/captures" "$HELPER" session --source synth:500:1 > "$T/s4" 2>&1

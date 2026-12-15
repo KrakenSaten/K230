@@ -4,8 +4,10 @@
  * never touches a network: frames are built in memory.
  *
  * Every address is a documentation address (192.0.2.0/24, 198.51.100.0/24,
- * 2001:db8::/32) or a locally administered MAC (02:...), and every name is
- * under example.net, so nothing it produces can be mistaken for real traffic.
+ * 2001:db8::/32, and the MACs 00:00:5e:00:53:xx of RFC 7042), a locally
+ * administered MAC (02:...), an IPv6 link-local address (fe80::/64), or a
+ * protocol's own group address, and every name is under example.net, so
+ * nothing it produces can be mistaken for real traffic.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -457,6 +459,558 @@ static uint32_t network_frame(uint64_t n, uint8_t *b)
     }
 }
 
+/* ---- PORT: the switch's own protocols and IPv6's infrastructure (protocol 11) -------- */
+
+/* The port this capture is patched into (docs/apps/packetshark/PORT.md):
+ * the access switch sw-access-12.example.net, its port Gi1/0/14 ("desk 3.14
+ * east", VLAN 20, voice VLAN 30, PoE class 4 with 25.5 W), the root bridge
+ * behind it, two IPv6 routers (fe80::1 is the IPv4 router's MAC; fe80::2
+ * says M=1 where fe80::1 says M=0), two DHCPv6 servers and their clients,
+ * and two stations that claim one IPv6 address. Documentation MACs
+ * (00:00:5e:00:53:xx, RFC 7042, and 02:00:5e:...) and addresses only. */
+static const uint8_t mac_swport[6] = { 0x00, 0x00, 0x5e, 0x00, 0x53, 0x12 };  /* the port's own MAC: the source */
+static const uint8_t mac_chassis[6] = { 0x00, 0x00, 0x5e, 0x00, 0x53, 0x10 }; /* the switch's chassis id */
+static const uint8_t mac_root[6] = { 0x00, 0x00, 0x5e, 0x00, 0x53, 0x01 };    /* the root bridge */
+static const uint8_t mac_rtr2[6] = { 0x00, 0x00, 0x5e, 0x00, 0x53, 0x02 };    /* the second IPv6 router */
+static const uint8_t mac_d6srv[2][6] = { { 0x00, 0x00, 0x5e, 0x00, 0x53, 0x35 }, { 0x00, 0x00, 0x5e, 0x00, 0x53, 0x36 } };
+static const uint8_t grp_stp[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 };
+static const uint8_t grp_pae[6] = { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x03 };
+static const uint8_t grp_cdp[6] = { 0x01, 0x00, 0x0c, 0xcc, 0xcc, 0xcc };
+static const uint8_t grp_d6[6] = { 0x33, 0x33, 0x00, 0x01, 0x00, 0x02 };  /* ff02::1:2 */
+static const uint8_t grp_all6[6] = { 0x33, 0x33, 0x00, 0x00, 0x00, 0x01 }; /* ff02::1 */
+
+/* fe80::<last> */
+static void ip6_ll(uint8_t *a, uint16_t last)
+{
+    memset(a, 0, 16);
+    a[0] = 0xfe;
+    a[1] = 0x80;
+    put16(a + 14, last);
+}
+
+/* fe80:: with the modified EUI-64 of a MAC */
+static void ip6_eui(uint8_t *a, const uint8_t *mac)
+{
+    memset(a, 0, 16);
+    a[0] = 0xfe;
+    a[1] = 0x80;
+    a[8] = (uint8_t)(mac[0] ^ 0x02u);
+    a[9] = mac[1];
+    a[10] = mac[2];
+    a[11] = 0xff;
+    a[12] = 0xfe;
+    a[13] = mac[3];
+    a[14] = mac[4];
+    a[15] = mac[5];
+}
+
+/* 2001:db8:1::<last> */
+static void ip6_db8(uint8_t *a, uint16_t last)
+{
+    memset(a, 0, 16);
+    a[0] = 0x20;
+    a[1] = 0x01;
+    a[2] = 0x0d;
+    a[3] = 0xb8;
+    a[5] = 0x01;
+    put16(a + 14, last);
+}
+
+/* ff02::<last> */
+static void ip6_mc(uint8_t *a, uint16_t last)
+{
+    memset(a, 0, 16);
+    a[0] = 0xff;
+    a[1] = 0x02;
+    put16(a + 14, last);
+}
+
+static uint32_t sum16(uint32_t sum, const uint8_t *p, uint32_t n)
+{
+    uint32_t i;
+
+    for (i = 0; i + 1 < n; i += 2) {
+        sum += (uint32_t)p[i] << 8 | p[i + 1];
+    }
+    if (n & 1u) {
+        sum += (uint32_t)p[n - 1] << 8;
+    }
+    return sum;
+}
+
+static uint16_t fold16(uint32_t sum)
+{
+    while (sum >> 16) {
+        sum = (sum & 0xffffu) + (sum >> 16);
+    }
+    return (uint16_t)~sum;
+}
+
+/* An IPv6 header at b and its upper layer of len bytes after it, with the
+ * upper layer's checksum (at csum_at within it) over the pseudo-header. */
+static uint32_t ip6_wrap(uint8_t *b, const uint8_t *src, const uint8_t *dst, uint8_t nh, uint8_t hops, uint32_t len,
+                         uint32_t csum_at)
+{
+    uint8_t ph[8] = { 0 };
+    uint32_t s;
+
+    memset(b, 0, 40);
+    b[0] = 0x60;
+    put16(b + 4, len);
+    b[6] = nh;
+    b[7] = hops;
+    memcpy(b + 8, src, 16);
+    memcpy(b + 24, dst, 16);
+    put32(ph, len);
+    ph[7] = nh;
+    put16(b + 40 + csum_at, 0);
+    s = sum16(0, b + 8, 32);
+    s = sum16(s, ph, 8);
+    s = sum16(s, b + 40, len);
+    put16(b + 40 + csum_at, fold16(s));
+    return 40 + len;
+}
+
+/* An LLDP TLV: 7 bits of type, 9 of length. */
+static uint32_t lldp_tlv(uint8_t *p, unsigned type, const void *v, uint32_t len)
+{
+    put16(p, (uint32_t)type << 9 | len);
+    memcpy(p + 2, v, len);
+    return 2 + len;
+}
+
+/* An organizationally specific LLDP TLV (127): OUI, subtype, data. */
+static uint32_t lldp_org(uint8_t *p, uint32_t oui, uint8_t sub, const void *v, uint32_t len)
+{
+    put16(p, 127u << 9 | (4 + len));
+    p[2] = (uint8_t)(oui >> 16);
+    p[3] = (uint8_t)(oui >> 8);
+    p[4] = (uint8_t)oui;
+    p[5] = sub;
+    memcpy(p + 6, v, len);
+    return 6 + len;
+}
+
+/* The switch's LLDPDU (IEEE 802.1AB with the 802.1, 802.3 and LLDP-MED TLVs
+ * PORT reads), to the nearest-bridge group. */
+static uint32_t lldp_frame(uint8_t *b)
+{
+    static const char sys_name[] = "sw-access-12.example.net";
+    static const char sys_desc[] = "ExampleOS 4.2 access switch (synthetic)";
+    static const char port_desc[] = "desk 3.14 east";
+    uint32_t l = eth(b, mac_lldp, mac_swport, 0x88cc);
+    uint8_t v[32];
+    uint32_t pol;
+
+    v[0] = 4; /* chassis id: a MAC */
+    memcpy(v + 1, mac_chassis, 6);
+    l += lldp_tlv(b + l, 1, v, 7);
+    v[0] = 5; /* port id: an interface name */
+    memcpy(v + 1, "Gi1/0/14", 8);
+    l += lldp_tlv(b + l, 2, v, 9);
+    put16(v, 120); /* TTL */
+    l += lldp_tlv(b + l, 3, v, 2);
+    l += lldp_tlv(b + l, 4, port_desc, sizeof(port_desc) - 1);
+    l += lldp_tlv(b + l, 5, sys_name, sizeof(sys_name) - 1);
+    l += lldp_tlv(b + l, 6, sys_desc, sizeof(sys_desc) - 1);
+    put16(v, 0x0014);     /* bridge and router available */
+    put16(v + 2, 0x0004); /* bridge enabled */
+    l += lldp_tlv(b + l, 7, v, 4);
+    v[0] = 5;             /* management address: length of subtype and address */
+    v[1] = 1;             /* IPv4 */
+    ip_last(v + 2, 2);    /* 192.0.2.2 */
+    v[6] = 2;             /* ifIndex numbering */
+    put32(v + 7, 14);
+    v[11] = 0;            /* no OID */
+    l += lldp_tlv(b + l, 8, v, 12);
+    /* IEEE 802.1: the port VLAN id and two VLAN names */
+    put16(v, 20);
+    l += lldp_org(b + l, 0x0080c2, 1, v, 2);
+    put16(v, 20);
+    v[2] = 4;
+    memcpy(v + 3, "DATA", 4);
+    l += lldp_org(b + l, 0x0080c2, 3, v, 7);
+    put16(v, 30);
+    v[2] = 5;
+    memcpy(v + 3, "VOICE", 5);
+    l += lldp_org(b + l, 0x0080c2, 3, v, 8);
+    /* IEEE 802.3: MAC/PHY (autonegotiation supported and on, 1000BASE-T
+     * full duplex), power via MDI (a PSE, class 4, 25.5 W asked for and
+     * allocated), the largest frame */
+    v[0] = 0x03;
+    put16(v + 1, 0x6c01);
+    put16(v + 3, 30);
+    l += lldp_org(b + l, 0x00120f, 1, v, 5);
+    v[0] = 0x0f; /* PSE, MDI power supported, enabled, pairs controllable */
+    v[1] = 0x01; /* the signal pairs */
+    v[2] = 0x05; /* class 4 */
+    v[3] = 0x13; /* type 2 PSE, primary source, low priority */
+    put16(v + 4, 255);
+    put16(v + 6, 255);
+    l += lldp_org(b + l, 0x00120f, 2, v, 8);
+    put16(v, 1522);
+    l += lldp_org(b + l, 0x00120f, 4, v, 2);
+    /* LLDP-MED: capabilities of a network connectivity device, the voice
+     * policy (VLAN 30, tagged, priority 5, DSCP 46), extended power */
+    put16(v, 0x002f);
+    v[2] = 4;
+    l += lldp_org(b + l, 0x0012bb, 1, v, 3);
+    pol = 1u << 22 | 30u << 9 | 5u << 6 | 46u;
+    v[0] = 1; /* voice */
+    v[1] = (uint8_t)(pol >> 16);
+    v[2] = (uint8_t)(pol >> 8);
+    v[3] = (uint8_t)pol;
+    l += lldp_org(b + l, 0x0012bb, 2, v, 4);
+    v[0] = 0x13; /* PSE, primary source, low priority */
+    put16(v + 1, 255);
+    l += lldp_org(b + l, 0x0012bb, 4, v, 3);
+    put16(b + l, 0); /* end */
+    return l + 2;
+}
+
+/* A CDP TLV: type, length with its own four bytes, value. */
+static uint32_t cdp_tlv(uint8_t *p, uint16_t type, const void *v, uint32_t len)
+{
+    put16(p, type);
+    put16(p + 2, 4 + len);
+    memcpy(p + 4, v, len);
+    return 4 + len;
+}
+
+/* The same switch's CDPv2, over 802.3 LLC/SNAP (OUI 00000c, PID 0x2000):
+ * native VLAN 20, voice VLAN 30, full duplex, 25.5 W. */
+static uint32_t cdp_frame(uint8_t *b)
+{
+    static const char dev[] = "sw-access-12.example.net";
+    static const char port[] = "GigabitEthernet1/0/14";
+    static const char sw[] = "ExampleOS 4.2 (synthetic)";
+    static const char plat[] = "Example AS-48";
+    static const char vtp[] = "example";
+    uint32_t l = eth(b, grp_cdp, mac_swport, 0);
+    uint32_t llc = l;
+    uint32_t c;
+    uint8_t v[16];
+
+    memcpy(b + l, "\xaa\xaa\x03\x00\x00\x0c\x20\x00", 8);
+    l += 8;
+    c = l;
+    b[l] = 2;    /* version */
+    b[l + 1] = 180; /* TTL */
+    put16(b + l + 2, 0);
+    l += 4;
+    l += cdp_tlv(b + l, 0x0001, dev, sizeof(dev) - 1);
+    put32(v, 1); /* one address: NLPID, IP, 192.0.2.2 */
+    v[4] = 1;
+    v[5] = 1;
+    v[6] = 0xcc;
+    put16(v + 7, 4);
+    ip_last(v + 9, 2);
+    l += cdp_tlv(b + l, 0x0002, v, 13);
+    l += cdp_tlv(b + l, 0x0003, port, sizeof(port) - 1);
+    put32(v, 0x28); /* switch, IGMP */
+    l += cdp_tlv(b + l, 0x0004, v, 4);
+    l += cdp_tlv(b + l, 0x0005, sw, sizeof(sw) - 1);
+    l += cdp_tlv(b + l, 0x0006, plat, sizeof(plat) - 1);
+    l += cdp_tlv(b + l, 0x0009, vtp, sizeof(vtp) - 1);
+    put16(v, 20);
+    l += cdp_tlv(b + l, 0x000a, v, 2);
+    v[0] = 1; /* full duplex */
+    l += cdp_tlv(b + l, 0x000b, v, 1);
+    v[0] = 1; /* VoIP VLAN reply */
+    put16(v + 1, 30);
+    l += cdp_tlv(b + l, 0x000e, v, 3);
+    put16(v, 25500); /* power, mW */
+    l += cdp_tlv(b + l, 0x0010, v, 2);
+    put32(v, 1);
+    v[4] = 1;
+    v[5] = 1;
+    v[6] = 0xcc;
+    put16(v + 7, 4);
+    ip_last(v + 9, 2);
+    l += cdp_tlv(b + l, 0x0016, v, 13);
+    put16(b + c + 2, fold16(sum16(0, b + c, l - c)));
+    put16(b + 12, l - llc); /* 802.3 length */
+    return l;
+}
+
+/* An RSTP BPDU from the switch: designated, learning and forwarding, root
+ * 8000.00:00:5e:00:53:01 at cost 20000 behind it; tc sets topology change. */
+static uint32_t bpdu_frame(uint8_t *b, int tc)
+{
+    uint32_t l = eth(b, grp_stp, mac_swport, 3 + 36);
+    uint8_t *p;
+
+    b[l] = 0x42; /* LLC: the spanning tree SAP */
+    b[l + 1] = 0x42;
+    b[l + 2] = 0x03;
+    l += 3;
+    p = b + l;
+    memset(p, 0, 36);
+    p[2] = 2;                           /* version: RSTP */
+    p[3] = 0x02;                        /* a RST BPDU */
+    p[4] = (uint8_t)(0x3cu | (tc ? 0x01u : 0u)); /* designated, learning, forwarding */
+    p[5] = 0x80;                        /* root: priority 32768 */
+    memcpy(p + 7, mac_root, 6);
+    put32(p + 13, 20000);               /* root path cost */
+    p[17] = 0x80;                       /* bridge: priority 32768 */
+    memcpy(p + 19, mac_chassis, 6);
+    put16(p + 25, 0x800e);              /* port 14, priority 128 */
+    put16(p + 27, 1 * 256);             /* message age 1 s */
+    put16(p + 29, 20 * 256);            /* max age */
+    put16(p + 31, 2 * 256);             /* hello time */
+    put16(p + 33, 15 * 256);            /* forward delay */
+    p[35] = 0;                          /* version 1 length */
+    return l + 36;
+}
+
+/* The switch asks for 802.1X: EAP-Request/Identity, no identity data. */
+static uint32_t eap_identity_frame(uint8_t *b, uint8_t id)
+{
+    uint32_t l = eth(b, grp_pae, mac_swport, 0x888e);
+
+    b[l] = 2; /* EAPOL version */
+    b[l + 1] = 0; /* EAP packet */
+    put16(b + l + 2, 5);
+    b[l + 4] = 1; /* Request */
+    b[l + 5] = id;
+    put16(b + l + 6, 5);
+    b[l + 8] = 1; /* Identity */
+    return l + 9;
+}
+
+/* A Router Advertisement to all nodes. Router 0 (fe80::1): M=0 O=1, the
+ * prefix 2001:db8:1::/64, RDNSS 2001:db8:1::53, MTU 1500. Router 1
+ * (fe80::2): M=1 O=1 for the same prefix, so the two disagree. */
+static uint32_t ra_frame(uint8_t *b, unsigned router)
+{
+    const uint8_t *mac = router ? mac_rtr2 : mac_peer;
+    uint32_t l = eth(b, grp_all6, mac, 0x86dd);
+    uint8_t src[16];
+    uint8_t dst[16];
+    uint8_t *p = b + l + 40;
+    uint32_t o = 16;
+
+    ip6_ll(src, (uint16_t)(router ? 2 : 1));
+    ip6_mc(dst, 1);
+    memset(p, 0, 16);
+    p[0] = 134;
+    p[4] = 64; /* hop limit */
+    p[5] = router ? 0xc0 : 0x40;
+    put16(p + 6, 1800); /* router lifetime */
+    p[o] = 1; /* source link-layer address */
+    p[o + 1] = 1;
+    memcpy(p + o + 2, mac, 6);
+    o += 8;
+    p[o] = 5; /* MTU */
+    p[o + 1] = 1;
+    put16(p + o + 2, 0);
+    put32(p + o + 4, 1500);
+    o += 8;
+    memset(p + o, 0, 32); /* prefix information */
+    p[o] = 3;
+    p[o + 1] = 4;
+    p[o + 2] = 64;
+    p[o + 3] = 0xc0; /* on-link, autonomous */
+    put32(p + o + 4, 2592000);
+    put32(p + o + 8, 604800);
+    ip6_db8(p + o + 16, 0);
+    o += 32;
+    if (!router) {
+        memset(p + o, 0, 24); /* RDNSS */
+        p[o] = 25;
+        p[o + 1] = 3;
+        put32(p + o + 4, 1800);
+        ip6_db8(p + o + 8, 0x53);
+        o += 24;
+    }
+    return l + ip6_wrap(b + l, src, dst, 58, 255, o, 2);
+}
+
+/* An unsolicited Neighbor Advertisement for 2001:db8:1::77 (override) from
+ * one of two stations that both claim it. */
+static uint32_t na_frame(uint8_t *b, unsigned which)
+{
+    uint8_t mac[6];
+    uint8_t src[16];
+    uint8_t dst[16];
+    uint32_t l;
+    uint8_t *p;
+
+    mac_id(mac, 0x50, (uint8_t)(0xa1u + which));
+    l = eth(b, grp_all6, mac, 0x86dd);
+    ip6_db8(src, 0x77);
+    ip6_mc(dst, 1);
+    p = b + l + 40;
+    memset(p, 0, 32);
+    p[0] = 136;
+    p[4] = 0x20; /* override */
+    ip6_db8(p + 8, 0x77);
+    p[24] = 2; /* target link-layer address */
+    p[25] = 1;
+    memcpy(p + 26, mac, 6);
+    return l + ip6_wrap(b + l, src, dst, 58, 255, 32, 2);
+}
+
+/* A DHCPv6 option. */
+static uint32_t d6_opt(uint8_t *p, uint16_t code, const void *v, uint32_t len)
+{
+    put16(p, code);
+    put16(p + 2, len);
+    memcpy(p + 4, v, len);
+    return 4 + len;
+}
+
+/* One message of a DHCPv6 exchange between client c (02:00:5e:40:00:1c,
+ * its EUI-64 link-local address, a DUID-LL) and server s (fe80::35 with a
+ * DUID-LLT, or fe80::36 with a DUID-LL): SOLICIT and REQUEST to
+ * All_DHCP_Relay_Agents_and_Servers, ADVERTISE and REPLY back to the
+ * client, offering 2001:db8:1::1xx (or ::2xx from the second server) and
+ * the DNS server 2001:db8:1::53 (::54). */
+static uint32_t d6_frame(uint8_t *b, uint8_t type, unsigned c, unsigned s, uint32_t xid)
+{
+    int from_server = type == 2 || type == 7;
+    uint8_t cmac[6];
+    uint8_t src[16];
+    uint8_t dst[16];
+    uint8_t v[48];
+    uint8_t duid[14];
+    uint32_t dlen;
+    uint32_t l;
+    uint8_t *p;
+    uint32_t o = 4;
+
+    mac_id(cmac, 0x40, (uint8_t)(0x10u + c));
+    l = eth(b, from_server ? cmac : grp_d6, from_server ? mac_d6srv[s] : cmac, 0x86dd);
+    if (from_server) {
+        ip6_ll(src, (uint16_t)(0x35u + s));
+        ip6_eui(dst, cmac);
+    } else {
+        ip6_eui(src, cmac);
+        ip6_mc(dst, 2);
+        dst[13] = 1; /* ff02::1:2 */
+    }
+    p = b + l + 40 + 8;
+    put32(p, xid & 0xffffffu);
+    p[0] = type;
+    /* the client's DUID-LL */
+    put16(v, 3);
+    put16(v + 2, 1);
+    memcpy(v + 4, cmac, 6);
+    o += d6_opt(p + o, 1, v, 10);
+    if (type != 1) {
+        /* the server's: DUID-LLT for the first, DUID-LL for the second */
+        if (s == 0) {
+            put16(duid, 1);
+            put16(duid + 2, 1);
+            put32(duid + 4, 0x2d1e5f00u);
+            memcpy(duid + 8, mac_d6srv[0], 6);
+            dlen = 14;
+        } else {
+            put16(duid, 3);
+            put16(duid + 2, 1);
+            memcpy(duid + 4, mac_d6srv[1], 6);
+            dlen = 10;
+        }
+        o += d6_opt(p + o, 2, duid, dlen);
+    }
+    if (!from_server) {
+        put16(v, 0);
+        o += d6_opt(p + o, 8, v, 2); /* elapsed time */
+        put16(v, 23);
+        o += d6_opt(p + o, 6, v, 2); /* asks for DNS servers */
+    }
+    /* IA_NA: IAID, T1, T2, and the address in all but a SOLICIT */
+    put32(v, c + 1u);
+    put32(v + 4, from_server ? 3600u : 0u);
+    put32(v + 8, from_server ? 5400u : 0u);
+    if (type == 1) {
+        o += d6_opt(p + o, 3, v, 12);
+    } else {
+        put16(v + 12, 5); /* IAADDR */
+        put16(v + 14, 24);
+        ip6_db8(v + 16, (uint16_t)((s ? 0x200u : 0x100u) + c));
+        put32(v + 32, from_server ? 7200u : 0u);
+        put32(v + 36, from_server ? 10800u : 0u);
+        o += d6_opt(p + o, 3, v, 40);
+    }
+    if (from_server) {
+        ip6_db8(v, (uint16_t)(s ? 0x54 : 0x53));
+        o += d6_opt(p + o, 23, v, 16);
+    }
+    udp(b + l + 40, from_server ? 547 : 546, from_server ? 546 : 547, o);
+    return l + ip6_wrap(b + l, src, dst, 17, from_server ? 64 : 1, 8 + o, 6);
+}
+
+/* PORT's scenes, in slots the other scenes never use (10..15, 29..31 of
+ * each group of 32 frames), so every DNS, TCP, DHCP and ARP scene above
+ * keeps its frames and its timing; a finding still wins its frame. At the
+ * default 100 frames a second a group is 0.32 s:
+ *   slot 31, every 6th group (1.9 s): an RSTP BPDU, every 40th with TC;
+ *   slot 30, every 96th group (31 s): LLDP; every 192nd (61 s): CDP;
+ *            every 288th (92 s): EAP-Request/Identity;
+ *   slot 29, every 32nd group (10 s): an RA from fe80::1; every 320th
+ *            (102 s): one from fe80::2 with M=1;
+ *   slots 10..13, every 64th group (20 s): a DHCPv6 SOLICIT, ADVERTISE,
+ *            REQUEST and REPLY of one of four clients; every 640th, slot
+ *            14 adds an ADVERTISE from a second server;
+ *   slots 14..15, every 640th group (205 s), offset: two stations claim
+ *            2001:db8:1::77 in two NAs.
+ * Returns 0 for the other frames. */
+static uint32_t port_frame(uint64_t n, uint8_t *b)
+{
+    uint32_t k = (uint32_t)(n / 32u);
+    unsigned slot = (unsigned)(n % 32u);
+
+    switch (slot) {
+    case 10:
+    case 11:
+    case 12:
+    case 13:
+    case 14:
+    case 15:
+        if (k % 64u == 20u) {
+            unsigned c = (k / 64u) % 4u;
+            uint32_t xid = 0x5e0000u + k;
+
+            switch (slot) {
+            case 10:
+                return d6_frame(b, 1, c, 0, xid);
+            case 11:
+                return d6_frame(b, 2, c, 0, xid);
+            case 12:
+                return d6_frame(b, 3, c, 0, xid + 0x10000u);
+            case 13:
+                return d6_frame(b, 7, c, 0, xid + 0x10000u);
+            case 14:
+                return k % 640u == 404u ? d6_frame(b, 2, c, 1, xid) : 0;
+            default:
+                return 0;
+            }
+        }
+        if (k % 640u == 250u && slot >= 14) {
+            return na_frame(b, slot - 14u);
+        }
+        return 0;
+    case 29:
+        if (k % 32u == 3u) {
+            return ra_frame(b, 0);
+        }
+        return k % 320u == 179u ? ra_frame(b, 1) : 0;
+    case 30:
+        if (k % 96u == 2u) {
+            return lldp_frame(b);
+        }
+        if (k % 192u == 5u) {
+            return cdp_frame(b);
+        }
+        return k % 288u == 11u ? eap_identity_frame(b, (uint8_t)(k / 288u + 1u)) : 0;
+    case 31:
+        return k % 6u == 1u ? bpdu_frame(b, (k / 6u) % 40u == 7u) : 0;
+    default:
+        return 0;
+    }
+}
+
 uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
 {
     uint32_t r = mix(n, seed);
@@ -478,6 +1032,9 @@ uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
         return len;
     }
     len = network_frame(n, b);
+    if (!len) {
+        len = port_frame(n, b);
+    }
     if (len) {
         if (len < 60) {
             memset(b + len, 0, 60 - len);
@@ -636,10 +1193,15 @@ uint32_t ppc_synth_frame(uint64_t n, uint32_t seed, uint8_t *b)
         break;
     }
     default: {
-        /* LLDP from a switch: an ethertype the decoder only names. */
-        uint32_t l = eth(b, mac_lldp, mac_peer, 0x88cc);
+        /* A PTPv2 Sync over Ethernet, to the peer-delay group (the
+         * nearest-bridge address): an ethertype the decoder only names.
+         * Until PORT this frame said LLDP with nothing in it; LLDP is now
+         * the switch's own, every 31 s (port_frame()). */
+        uint32_t l = eth(b, mac_lldp, mac_peer, 0x88f7);
 
         memset(b + l, 0, 46);
+        b[l + 1] = 2;        /* versionPTP */
+        put16(b + l + 2, 44); /* messageLength of a Sync */
         len = l + 46;
         break;
     }

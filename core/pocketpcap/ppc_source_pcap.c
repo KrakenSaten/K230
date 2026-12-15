@@ -14,6 +14,18 @@
  *   selectable descriptor, an optional preset filter, pcap_stats for drops.
  * Nothing is ever sent: there is no call here that can transmit.
  *
+ * PORT (ADR-016 amendment 7, rule 42; docs/apps/packetshark/PORT.md §2): on
+ * a wired Ethernet interface the capture socket alone joins six link-layer
+ * groups the switch's own protocols are sent to, so the adapter's multicast
+ * filter passes them (PACKET_ADD_MEMBERSHIP, PACKET_MR_MULTICAST). That is
+ * receive-only: the kernel programs the receive filter (dev_mc_add) and
+ * sends no IGMP or MLD report, and it drops the memberships itself when the
+ * socket closes for any reason, kill -9 included (packet_release,
+ * packet_flush_mclist) (DOCUMENTED, net/packet/af_packet.c). They are made
+ * here, as root, before the helper drops its privileges; after the drop
+ * setsockopt is refused (amendment 3). Never promiscuous or all-multicast
+ * for PORT, never another group (tests/packetshark_lint.sh).
+ *
  * Direction: libpcap's Ethernet framing carries no packet type, so a frame
  * whose source MAC is the interface's own is outgoing.
  *
@@ -28,10 +40,14 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
+#include <netpacket/packet.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 
 #define KERNEL_RING_BYTES (4 * 1024 * 1024)
 #define BLOCK_TIMEOUT_MS 100
@@ -128,8 +144,9 @@ static void pcap_close_src(struct ppc_source *s)
 
     if (ps) {
         if (ps->p) {
-            /* Closing the socket ends a promiscuous membership: the kernel
-             * reverts the flag itself (DOCUMENTED, packet(7)). */
+            /* Closing the socket ends a promiscuous membership and PORT's
+             * multicast ones: the kernel reverts them itself (DOCUMENTED,
+             * packet(7); packet_flush_mclist). */
             pcap_close(ps->p);
         }
         free(ps);
@@ -189,6 +206,60 @@ static int self_ipv4(const char *iface, char *out, size_t outlen)
     }
     freeifaddrs(ifa);
     return found;
+}
+
+/* Managed Wi-Fi: the interface has a `wireless` entry in sysfs (a read; no
+ * socket, no privilege). */
+static int iface_wireless(const char *iface)
+{
+    char path[96];
+    struct stat sb;
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/wireless", iface);
+    return stat(path, &sb) == 0 && S_ISDIR(sb.st_mode);
+}
+
+/* The six groups PORT joins (rule 42), in the order of their PPC_PJ_* bits:
+ * bit i of the result is port_groups[i]. Fixed: nothing else is joined. */
+static const uint8_t port_groups[6][6] = {
+    { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x00 }, /* PPC_PJ_STP: STP, RSTP, MSTP */
+    { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x03 }, /* PPC_PJ_PAE: 802.1X PAE, LLDP to the nearest non-TPMR bridge */
+    { 0x01, 0x80, 0xc2, 0x00, 0x00, 0x0e }, /* PPC_PJ_LLDP: LLDP, nearest bridge */
+    { 0x01, 0x00, 0x0c, 0xcc, 0xcc, 0xcc }, /* PPC_PJ_CDP: CDP, VTP, DTP */
+    { 0x01, 0x00, 0x0c, 0xcc, 0xcc, 0xcd }, /* PPC_PJ_PVST: PVST+ */
+    { 0x33, 0x33, 0x00, 0x01, 0x00, 0x02 }, /* PPC_PJ_D6: All_DHCP_Relay_Agents_and_Servers */
+};
+_Static_assert(PPC_PJ_STP == 1u << 0 && PPC_PJ_PAE == 1u << 1 && PPC_PJ_LLDP == 1u << 2 && PPC_PJ_CDP == 1u << 3 &&
+                   PPC_PJ_PVST == 1u << 4 && PPC_PJ_D6 == 1u << 5 && PPC_PJ_ALL == 0x3fu,
+               "port_groups[i] is PPC_PJ_* bit i");
+
+/* Add the six memberships to the capture socket, each on its own: one that
+ * fails costs the capture nothing and is simply not reported. Receive-side
+ * multicast only; promiscuous or all-multicast is never asked for here.
+ * Returns PPC_PJ_TRIED and the bits of the groups joined. */
+static uint8_t port_join(pcap_t *p, const char *iface)
+{
+    unsigned idx = if_nametoindex(iface);
+    int fd = pcap_fileno(p);
+    uint8_t joined = PPC_PJ_TRIED;
+    unsigned i;
+
+    if (idx == 0 || fd < 0) {
+        return joined;
+    }
+    for (i = 0; i < sizeof(port_groups) / sizeof(port_groups[0]); i++) {
+        struct packet_mreq mr;
+
+        memset(&mr, 0, sizeof(mr));
+        mr.mr_ifindex = (int)idx;
+        mr.mr_type = PACKET_MR_MULTICAST;
+        mr.mr_alen = 6;
+        memcpy(mr.mr_address, port_groups[i], 6);
+        if (setsockopt(fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP, &mr, sizeof(mr)) == 0) {
+            joined |= (uint8_t)(1u << i);
+        }
+    }
+    return joined;
 }
 
 static enum ppc_open_err fail(struct ppc_source *s, struct pcap_src *ps, enum ppc_open_err e,
@@ -277,6 +348,13 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
     ps->fd = pcap_get_selectable_fd(ps->p);
     if (ps->fd < 0) {
         return fail(s, ps, PPC_OPEN_OTHER, "no selectable descriptor");
+    }
+    /* PORT's memberships, past every way the open can fail: a wired
+     * Ethernet interface only (rule 42). Still root here; the helper drops
+     * its privileges after the open returns. */
+    s->joined = 0;
+    if (!ps->air && pcap_datalink(ps->p) == DLT_EN10MB && !iface_wireless(o->iface)) {
+        s->joined = port_join(ps->p, o->iface);
     }
     ps->have_mac = read_mac(o->iface, ps->mac);
     s->ops = &pcap_ops;

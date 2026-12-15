@@ -33,6 +33,7 @@
 #include "pos_input.h"
 #include "shell_ipc.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -579,7 +580,7 @@ void psk_nav_from(struct psk_app *a)
 {
     struct psk_origin *o = &a->origin;
 
-    if (a->cur != PSK_TAB_LIVE && a->cur != PSK_TAB_NETWORK) {
+    if (a->cur != PSK_TAB_LIVE && a->cur != PSK_TAB_NETWORK && a->cur != PSK_TAB_PORT) {
         return; /* from PACKETS or INSPECT itself: the way back stays the older one */
     }
     memset(o, 0, sizeof(*o));
@@ -588,6 +589,7 @@ void psk_nav_from(struct psk_app *a)
     o->sheet = psk_dsheet_shown(a) ? (int)a->ds_kind : -1;
     o->ev = a->ds_event;
     snprintf(o->mac, sizeof(o->mac), "%s", a->ds_mac);
+    o->port_ref = a->ds_port;
     o->scroll = lv_obj_get_scroll_y(a->page[a->cur]);
     o->sheet_scroll = o->sheet >= 0 ? lv_obj_get_scroll_y(a->dsheet) : 0;
     o->classes = a->classes;
@@ -641,6 +643,9 @@ bool psk_nav_return(struct psk_app *a)
         if (o.sheet == PSK_DIAG_DEVICE) {
             snprintf(a->ds_mac, sizeof(a->ds_mac), "%s", o.mac);
         }
+        if (o.sheet == PSK_DIAG_PORT) {
+            a->ds_port = o.port_ref;
+        }
         psk_dsheet_show(a, (unsigned)o.sheet);
         scroll_back(a->dsheet, o.sheet_scroll);
     }
@@ -682,6 +687,52 @@ void psk_tab_tapped(struct psk_app *a, enum psk_tab t)
 {
     a->origin.set = false; /* the person chose where to go */
     psk_select_tab(a, t);
+}
+
+/* ---- PORT (protocol 11, docs/apps/packetshark/PORT.md §7) ------------------------------------- */
+
+bool psk_port_offered(const struct psk_app *a)
+{
+    /* AIR has no PORT: the capture on the screen's medium, or on setup the
+     * adapter chosen for the next one. */
+    if (psk_capture_present(a)) {
+        return !a->model->air;
+    }
+    return !(a->sel >= 0 && a->sel < a->nifs && a->ifs[a->sel].air);
+}
+
+unsigned psk_screen_tabs(const struct psk_app *a, enum psk_tab *out)
+{
+    unsigned n = 0;
+
+    out[n++] = PSK_TAB_LIVE;
+    if (psk_port_offered(a)) {
+        out[n++] = PSK_TAB_PORT;
+    }
+    out[n++] = PSK_TAB_NETWORK;
+    out[n++] = PSK_TAB_PACKETS;
+    return n;
+}
+
+void psk_port_open(struct psk_app *a, const struct psk_port_ref *r)
+{
+    if (!r || !psk_capture_present(a)) {
+        return;
+    }
+    a->ds_port = *r;
+    psk_dsheet_show(a, PSK_DIAG_PORT);
+}
+
+/* The packet PORT's headline rests on, alone in the inspector; the list
+ * shows everything and stands at it. Back returns to PORT as it was. */
+void psk_port_packet(struct psk_app *a, uint32_t seq)
+{
+    if (!seq || !psk_capture_present(a)) {
+        return;
+    }
+    psk_nav_from(a);
+    a->origin.at_inspect = true;
+    psk_ev_packet(a, seq);
 }
 
 void psk_list_scroll_to(struct psk_app *a, uint32_t rank, bool final)
@@ -838,10 +889,14 @@ static void net_poll(struct psk_app *a)
     bool running = m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD;
     /* The session summary (R1.1) names the first findings of a stopped
      * capture: the lists are asked for once when it stopped (net_due). */
-    bool wanted = psk_net_shown(a) || (psk_dsheet_shown(a) && a->ds_kind >= PSK_DIAG_KINDS) ||
+    bool wanted = psk_net_shown(a) ||
+                  (psk_dsheet_shown(a) && a->ds_kind >= PSK_DIAG_KINDS && a->ds_kind != PSK_DIAG_PORT) ||
                   (psk_summary_shown(a) && !running && !m->air);
+    /* PORT's ROUTERS names the IPv4 router a DHCP server gave: the lists
+     * once when PORT opens, not each second (PORT asks for its own). */
+    bool port_once = psk_port_shown(a) && !m->air && a->net_due;
 
-    if (!wanted || !psk_capture_present(a)) {
+    if ((!wanted && !port_once) || !psk_capture_present(a)) {
         return;
     }
     if (a->net_asked && now - a->net_sent_ms >= PSK_NET_REFRESH_MS) {
@@ -857,6 +912,36 @@ static void net_poll(struct psk_app *a)
         a->net_due = false;
         a->net_asked = true;
         a->net_sent_ms = now;
+    }
+}
+
+/* PORT's lists (protocol 11): asked for when the tab or one of its sheets
+ * comes up, and once a second while it shows and the capture runs, as the
+ * network overview's are. Never otherwise: LIVE's PORT line and the summary
+ * need only the totals and the identity the helper sends by itself. */
+static void port_poll(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    int64_t now = psk_now();
+    bool running = m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD;
+    bool wanted = psk_port_shown(a) || (psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_PORT);
+
+    if (!wanted || !psk_capture_present(a) || m->air) {
+        return;
+    }
+    if (a->port_asked && now - a->port_sent_ms >= PSK_NET_REFRESH_MS) {
+        a->port_due = true; /* the helper had no room for the answer then */
+    }
+    if (!a->port_due && !(running && now - a->port_sent_ms >= PSK_NET_REFRESH_MS)) {
+        return;
+    }
+    if (now - a->port_sent_ms < 200) {
+        return; /* one asked for a moment ago is on its way */
+    }
+    if (psk_session_port(a->session, a->model) == 0) {
+        a->port_due = false;
+        a->port_asked = true;
+        a->port_sent_ms = now;
     }
 }
 
@@ -1161,9 +1246,26 @@ static void react(struct psk_app *a, unsigned changed)
     if (changed & PSK_CHANGED_STATE) {
         a->net_due = true; /* a capture that stopped: its last word */
         a->ev_due = true;  /* and its windows close where it stopped */
+        a->port_due = true;
     }
     if (changed & (PSK_CHANGED_NETLIST | PSK_CHANGED_AIRLIST)) {
         a->net_asked = false;
+    }
+    if (changed & PSK_CHANGED_PORTLIST) {
+        a->port_asked = false;
+    }
+    /* PORT (protocol 11): its page while it shows - the time listened and
+     * "12 S AGO" follow the stats line, a second at a time - and its sheet
+     * while that shows. */
+    if (((changed & (PSK_CHANGED_PORT | PSK_CHANGED_PORTLIST | PSK_CHANGED_STATE | PSK_CHANGED_NETLIST |
+                     PSK_CHANGED_MEDIUM)) ||
+         ((changed & PSK_CHANGED_STATS) && (int64_t)(m->c.elapsed_ms / 1000u) != a->pt_paint_s)) &&
+        psk_port_shown(a)) {
+        psk_port_paint(a);
+    }
+    if ((changed & (PSK_CHANGED_PORT | PSK_CHANGED_PORTLIST | PSK_CHANGED_STATE)) && psk_dsheet_shown(a) &&
+        a->ds_kind == PSK_DIAG_PORT) {
+        psk_dsheet_paint(a);
     }
     if ((changed & (PSK_CHANGED_AIR | PSK_CHANGED_AIRLIST | PSK_CHANGED_MEDIUM)) && psk_net_shown(a)) {
         psk_net_paint(a);
@@ -1479,10 +1581,14 @@ static void on_poll(lv_timer_t *t)
     psk_list_fit(a);
     list_poll(a);
     net_poll(a);
+    port_poll(a);
     ev_poll(a);
     psk_mark_fit(a);
     if (psk_net_shown(a) && a->nv_line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
         psk_net_paint(a); /* a new text size: its lines' heights follow */
+    }
+    if (psk_port_shown(a) && a->pt_line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
+        psk_port_paint(a); /* a new text size: the port id's size is fitted again */
     }
     t0 = now_us() - t0;
     if (t0 > a->worst_poll_us) {
@@ -1504,6 +1610,9 @@ void psk_select_tab(struct psk_app *a, enum psk_tab t)
     if (t == PSK_TAB_INSPECT && (a->insp_seq == 0 || !psk_capture_present(a))) {
         return; /* no packet has been opened */
     }
+    if (t == PSK_TAB_PORT && !psk_port_offered(a)) {
+        return; /* AIR has no PORT (protocol 11) */
+    }
     if (t == PSK_TAB_LIVE && a->cur == PSK_TAB_LIVE) {
         a->ev_view = false; /* LIVE tapped on LIVE: its first face */
     }
@@ -1512,6 +1621,11 @@ void psk_select_tab(struct psk_app *a, enum psk_tab t)
     if (psk_net_shown(a)) {
         a->net_due = true;
         psk_net_paint(a);
+    }
+    if (psk_port_shown(a)) {
+        a->port_due = true;
+        a->net_due = true; /* the IPv4 router of ROUTERS: the network's lists, once */
+        psk_port_paint(a);
     }
     if (psk_evp_shown(a)) {
         a->ev_due = true;
@@ -1961,7 +2075,8 @@ static void on_frame_size(lv_event_t *e)
  * an explicit START on the app's own screen).
  *
  *   Esc            one level back, as the Back action
- *   1 2 3, Tab     LIVE, PACKETS, INSPECT; Tab goes to the next
+ *   1 2 3 4, Tab   the tabs as the screen has them: LIVE, PORT, NETWORK,
+ *                  PACKETS (AIR: LIVE, NETWORK, PACKETS); Tab goes to the next
  *   Space          HOLD or RESUME
  *   S              STOP
  *   F              the filter sheet
@@ -2051,23 +2166,42 @@ bool psk_key(struct psk_app *a, uint32_t key)
         key += 'a' - 'A';
     }
     switch (key) {
-    /* The digits follow the tabs as the screen has them (R4): LIVE,
-     * NETWORK, PACKETS; INSPECT is Enter from PACKETS. */
+    /* The digits follow the tabs as the screen has them (R4, PORT): LIVE,
+     * PORT, NETWORK, PACKETS - LIVE, NETWORK, PACKETS for AIR, which has no
+     * PORT; INSPECT is Enter from PACKETS. */
     case '1':
-        psk_tab_tapped(a, PSK_TAB_LIVE);
-        return true;
     case '2':
-        psk_tab_tapped(a, PSK_TAB_NETWORK);
-        return true;
     case '3':
-        psk_tab_tapped(a, PSK_TAB_PACKETS);
+    case '4': {
+        enum psk_tab order[PSK_TAB_COUNT];
+        unsigned n = psk_screen_tabs(a, order);
+
+        if (key - '1' >= n) {
+            return false;
+        }
+        psk_tab_tapped(a, order[key - '1']);
         return true;
-    case LV_KEY_NEXT:
-        psk_tab_tapped(a, a->cur == PSK_TAB_LIVE      ? PSK_TAB_NETWORK
-                          : a->cur == PSK_TAB_NETWORK ? PSK_TAB_PACKETS
-                          : a->cur == PSK_TAB_PACKETS && !a->wide && a->insp_seq ? PSK_TAB_INSPECT
-                                                                                  : PSK_TAB_LIVE);
+    }
+    case LV_KEY_NEXT: {
+        /* The next tab on the screen; INSPECT after PACKETS once a packet
+         * has been opened in the tall shape. */
+        enum psk_tab order[PSK_TAB_COUNT];
+        unsigned n = psk_screen_tabs(a, order);
+        unsigned i;
+        enum psk_tab next = PSK_TAB_LIVE;
+
+        if (a->cur == PSK_TAB_PACKETS && !a->wide && a->insp_seq) {
+            next = PSK_TAB_INSPECT;
+        } else {
+            for (i = 0; i < n; i++) {
+                if (order[i] == a->cur) {
+                    next = i + 1 < n ? order[i + 1] : PSK_TAB_LIVE;
+                }
+            }
+        }
+        psk_tab_tapped(a, next);
         return true;
+    }
     case ' ':
         if (running) {
             psk_do(a, m->state == PPC_STATE_HOLD ? PSK_ACT_RESUME : PSK_ACT_HOLD);
@@ -2272,8 +2406,10 @@ static void psk_destroy(void *priv)
         LOG_INFO("packetshark: closed, the capture helper is ended");
     }
     psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
-    /* The evidence page's own screen is not under the app's root. */
+    /* The evidence page's own screen is not under the app's root, nor
+     * PORT's. */
     psk_evp_destroy(a);
+    psk_port_destroy(a);
     free(a->session);
     free(a->model);
     free(a);
@@ -2591,6 +2727,57 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
     }
     if (strncmp(name, "detail", 6) == 0 && (i = name[6] - '0') >= 0 && i < PSK_LAYERS) {
         return a->layer[i].detail;
+    }
+    /* PORT (protocol 11) */
+    if (strncmp(name, "port", 4) == 0) {
+        static const struct {
+            const char *name;
+            size_t off;
+        } one[] = {
+            { "portline", offsetof(struct psk_app, port_row) },   { "portempty", offsetof(struct psk_app, pt_empty) },
+            { "porthero", offsetof(struct psk_app, pt_hero) },    { "portid", offsetof(struct psk_app, pt_port) },
+            { "portname", offsetof(struct psk_app, pt_name) },    { "portdesc", offsetof(struct psk_app, pt_desc) },
+            { "portfrom", offsetof(struct psk_app, pt_from) },    { "portnote", offsetof(struct psk_app, pt_note) },
+            { "portfinds", offsetof(struct psk_app, pt_finds_panel) },
+            { "portnbrs", offsetof(struct psk_app, pt_nbr_panel) }, { "portv6", offsetof(struct psk_app, pt_v6_panel) },
+            { "portlimits", offsetof(struct psk_app, pt_limits) }, { "portchips", offsetof(struct psk_app, pt_chips) },
+            { "porttiles", offsetof(struct psk_app, pt_tiles) },
+        };
+        static const struct {
+            const char *prefix;
+            size_t off;
+            int count;
+        } many[] = {
+            { "portchip", offsetof(struct psk_app, pt_chip), PSK_PORT_CHIPS },
+            { "porttile", offsetof(struct psk_app, pt_tile), PSK_PORT_TILES },
+            { "porttag", offsetof(struct psk_app, pt_tile_tag), PSK_PORT_TILES },
+            { "portvalue", offsetof(struct psk_app, pt_tile_value), PSK_PORT_TILES },
+            { "portfind", offsetof(struct psk_app, pt_find), PSK_PT_FINDS },
+            { "portnbr", offsetof(struct psk_app, pt_nbr), PSK_PT_NBRS },
+            { "portrtr", offsetof(struct psk_app, pt_rtr), PSK_PT_RTRS },
+        };
+        size_t k;
+
+        if (strcmp(name, "portpage") == 0) {
+            return a->page[PSK_TAB_PORT];
+        }
+        for (k = 0; k < sizeof(one) / sizeof(one[0]); k++) {
+            if (strcmp(name, one[k].name) == 0) {
+                return *(lv_obj_t **)((char *)a + one[k].off);
+            }
+        }
+        for (k = 0; k < sizeof(many) / sizeof(many[0]); k++) {
+            size_t n = strlen(many[k].prefix);
+
+            if (strncmp(name, many[k].prefix, n) == 0 && name[n] >= '0' && name[n] <= '9' && name[n + 1] == '\0' &&
+                (i = name[n] - '0') < many[k].count) {
+                return ((lv_obj_t **)((char *)a + many[k].off))[i];
+            }
+        }
+        return NULL;
+    }
+    if (strncmp(name, "dtag", 4) == 0 && (i = atoi(name + 4)) >= 0 && i < PSK_DIAG_LINES) {
+        return a->ds_tag[i];
     }
     return NULL;
 }

@@ -2394,7 +2394,8 @@ PPC_DIR := core/pocketpcap
 PPC_APP_OBJS := $(PPC_DIR)/ppc_proto.o
 PPC_CORE_OBJS := $(PPC_APP_OBJS) $(PPC_DIR)/ppc_format.o $(PPC_DIR)/ppc_decode.o $(PPC_DIR)/ppc_pcapfile.o \
                  $(PPC_DIR)/ppc_store.o $(PPC_DIR)/ppc_stats.o $(PPC_DIR)/ppc_view.o $(PPC_DIR)/ppc_dissect.o \
-                 $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o
+                 $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o \
+                 $(PPC_DIR)/ppc_l2ctl.o $(PPC_DIR)/ppc_nd6.o $(PPC_DIR)/ppc_port.o
 PPC_SRC_OBJS := $(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2420,14 +2421,15 @@ POS_CAPTURE_OBJS := tools/capture/pos_capture.o tools/capture/capture_priv.o too
                     $(LOG_OBJS)
 PSK_DIR := apps/packetshark
 PSK_OBJS := $(PSK_DIR)/psk_session.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_saves.o \
-            $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_summary.o
+            $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_port.o
 PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_store_test \
                      tests/ppc_stats_test tests/ppc_proto_test tests/ppc_fuzz tests/ppc_mkfixtures \
                      tests/ppc_view_test tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test \
+                     tests/ppc_l2ctl_test tests/ppc_nd6_test tests/ppc_port_test \
                      tests/ppc_air_test tests/ppc_evid_test tests/ppc_evid_mkfixtures tests/pos-capture-testhooks \
                      tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
                      tests/psk_remote_test tests/ppc_intel_test tests/ppc_report_test tests/ppc_reread_test tests/psk_summary_test \
-                     tests/capture_priv_test tests/capture_tune_test
+                     tests/psk_port_test tests/capture_priv_test tests/capture_tune_test
 
 tools/capture/pos-capture: $(POS_CAPTURE_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
@@ -2444,6 +2446,7 @@ tests/psk_%.o: tests/psk_%.c
 tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_store_test tests/ppc_stats_test \
 tests/ppc_proto_test tests/ppc_fuzz tests/ppc_mkfixtures tests/ppc_view_test \
 tests/ppc_dissect_test tests/ppc_signals_test tests/ppc_net_test tests/ppc_evid_test tests/ppc_air_test \
+tests/ppc_l2ctl_test tests/ppc_nd6_test tests/ppc_port_test \
 tests/ppc_evid_mkfixtures: tests/%: tests/%.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 
@@ -2506,7 +2509,14 @@ tests/psk_ev_test: tests/psk_ev_test.o $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_model.
 tests/psk_in_test: tests/psk_in_test.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
-tests/psk_summary_test: tests/psk_summary_test.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+tests/psk_summary_test: tests/psk_summary_test.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/psk_model.o \
+                        $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+
+# PORT's words (docs/apps/packetshark/PORT.md §7): built model states, no
+# helper; the summary's PORT line with them.
+tests/psk_port_test: tests/psk_port_test.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_model.o \
+                     $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/psk_remote_test: tests/psk_remote_test.o $(PSK_DIR)/psk_remote.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
@@ -2522,11 +2532,9 @@ PACKETSHARK_FUZZ_S ?= 5
 PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/ppc_store_test && ./tests/ppc_stats_test && ./tests/ppc_proto_test && \
     ./tests/ppc_view_test && ./tests/ppc_dissect_test && ./tests/ppc_signals_test && ./tests/ppc_net_test && \
-    ./tests/ppc_air_test && ./tests/ppc_evid_test && ./tests/ppc_intel_test && ./tests/ppc_report_test && \
-    ./tests/ppc_reread_test && \
-    mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures &&     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
+    ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && ./tests/ppc_port_test && \n    ./tests/ppc_air_test && ./tests/ppc_evid_test && ./tests/ppc_intel_test && ./tests/ppc_report_test && \n    ./tests/ppc_reread_test && \n    mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures &&     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
     ./tests/psk_model_test && ./tests/psk_net_test && ./tests/psk_air_test && ./tests/psk_ev_test tests/data/packetshark && \
-    ./tests/psk_in_test && ./tests/psk_remote_test && ./tests/psk_summary_test && \
+    ./tests/psk_in_test && ./tests/psk_remote_test && ./tests/psk_summary_test && ./tests/psk_port_test && \
     ./tests/psk_session_test tools/capture/pos-capture && \
     bash tests/pos_capture_test.sh tools/capture/pos-capture tests/ppc_mkfixtures && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
@@ -2565,7 +2573,8 @@ packetshark-san-test:
 	rm -rf $(PSK_SAN_DIR) && mkdir -p $(PSK_SAN_DIR)/tests/data $(PSK_SAN_DIR)/tools/capture
 	cp -r tests/data/packetshark $(PSK_SAN_DIR)/tests/data/
 	set -e; for t in ppc_decode_test ppc_pcapfile_test ppc_store_test ppc_stats_test ppc_proto_test ppc_fuzz ppc_mkfixtures \
-	    ppc_view_test ppc_dissect_test ppc_signals_test ppc_net_test ppc_air_test ppc_evid_test ppc_evid_mkfixtures; do \
+	    ppc_view_test ppc_dissect_test ppc_signals_test ppc_net_test ppc_l2ctl_test ppc_nd6_test ppc_port_test \
+	    ppc_air_test ppc_evid_test ppc_evid_mkfixtures; do \
 	    $(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/$$t tests/$$t.c $(PPC_SAN_SRCS); done
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_intel_test tests/ppc_intel_test.c $(PPC_DIR)/ppc_intel.c \
 	    $(PPC_SAN_SRCS) -lm
@@ -2578,7 +2587,9 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_net_test tests/psk_net_test.c \
 	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_summary_test tests/psk_summary_test.c \
-	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_port_test tests/psk_port_test.c \
+	    $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_ev_test tests/psk_ev_test.c \
 	    $(PSK_DIR)/psk_ev.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_remote_test tests/psk_remote_test.c \
@@ -2595,11 +2606,12 @@ packetshark-san-test:
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 	    ASAN_OPTIONS=allocator_may_return_null=1 ./tests/ppc_store_test && \
 	    ./tests/ppc_stats_test && ./tests/ppc_proto_test && ./tests/ppc_view_test && ./tests/ppc_dissect_test && \
-	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_air_test && ./tests/ppc_evid_test && \
+	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && \
+	    ./tests/ppc_port_test && ./tests/ppc_air_test && ./tests/ppc_evid_test && \
 	    ./tests/ppc_intel_test && ./tests/ppc_report_test && ./tests/ppc_reread_test && \
 	    ./tests/psk_model_test && \
 	    ./tests/psk_net_test && ./tests/psk_ev_test tests/data/packetshark && ./tests/psk_remote_test && \
-	    ./tests/psk_summary_test && \
+	    ./tests/psk_summary_test && ./tests/psk_port_test && \
 	    mkdir -p fixtures && ./tests/ppc_mkfixtures fixtures && 	    ./tests/ppc_fuzz -seconds $(PACKETSHARK_SAN_FUZZ_S) tests/data/packetshark fixtures
 	cd $(PSK_SAN_DIR) && ASAN_OPTIONS=handle_segv=0 ./tests/psk_session_test tools/capture/pos-capture
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
@@ -2621,12 +2633,26 @@ packetshark-intel-test: tests/ppc_intel_test
 # amended). As root it proves the identity switch, what the identity can no
 # longer open, SAVE through the prepared folder, the parent-death signal and
 # the closed failure; without root it runs what needs none and says so.
-packetshark-priv-test: tools/capture/pos-capture tests/pos-capture-testhooks tests/capture_priv_test
+packetshark-priv-test: tools/capture/pos-capture tests/pos-capture-testhooks tests/capture_priv_test tests/ppc_join_drv
 	./tests/capture_priv_test && \
 	    bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
+	    bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture && \
 	    bash tests/packetshark_lint.sh
 
-.PHONY: packetshark-test packetshark-n1-test packetshark-san-test packetshark-intel-test packetshark-priv-test
+# PORT's receive-side memberships alone (ADR-016 amendment 7, rule 42). As
+# root with libpcap (PACKETSHARK_PCAP=1) it opens the source and the helper
+# on a dummy interface in a network namespace of its own and reads the
+# interface's groups while open, after STOP and after kill -9; otherwise it
+# checks that a replay and the generator join nothing and says what it
+# skipped.
+tests/ppc_join_drv: tests/ppc_join_drv.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+
+packetshark-join-test: tools/capture/pos-capture tests/ppc_join_drv
+	bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture
+
+.PHONY: packetshark-test packetshark-n1-test packetshark-san-test packetshark-intel-test packetshark-priv-test \
+        packetshark-join-test
 
 # Browser (docs/apps/BROWSER.md, ADR-009 accepted).
 #

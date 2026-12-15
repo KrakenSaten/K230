@@ -69,6 +69,8 @@ enum psk_exit {
 #define PSK_CHANGED_AIR 0x80000u    /* AIR's totals */
 #define PSK_CHANGED_AIRLIST 0x100000u /* AIR's access points, stations and channels arrived whole */
 #define PSK_CHANGED_REOPEN 0x200000u /* a saved capture was read to its end, and what its record said (R5) */
+#define PSK_CHANGED_PORT 0x400000u   /* PORT's totals or its identity (protocol 11) */
+#define PSK_CHANGED_PORTLIST 0x800000u /* PORT's lists arrived whole (protocol 11) */
 
 /* The inspector's packet, as text (M6). */
 struct psk_layer {
@@ -137,6 +139,29 @@ struct psk_air_lists {
     struct ppc_evt_air_sta sta[PPC_AIR_WIRE_STA];
     uint32_t nch;
     struct ppc_evt_air_ch ch[PPC_AIR_WIRE_CHANS];
+};
+
+/* PORT's lists as the helper last told them (protocol 11,
+ * docs/apps/packetshark/PORT.md §5): one whole answer to `port`, its head
+ * and its rows in the helper's order. Text and figures only. */
+struct psk_port_lists {
+    struct ppc_evt_port_head head;
+    uint32_t nnbr;
+    struct ppc_evt_port_nbr nbr[PPC_PORT_WIRE_NBRS];
+    uint32_t nstp;
+    struct ppc_evt_port_stp stp[PPC_PORT_WIRE_STP];
+    bool have_dot1x;                    /* an EAPOL frame was seen */
+    struct ppc_evt_port_dot1x dot1x;
+    uint32_t nvlan;
+    struct ppc_evt_port_vlan vlan[PPC_PORT_WIRE_VLANS];
+    uint32_t nrtr;
+    struct ppc_evt_port_rtr rtr[PPC_PORT_WIRE_RTRS];
+    uint32_t npfx;
+    struct ppc_evt_port_pfx pfx[PPC_PORT_WIRE_PFX];
+    uint32_t nd6;
+    struct ppc_evt_port_d6 d6[PPC_PORT_WIRE_D6];
+    uint32_t nevt;
+    struct ppc_evt_port_event evt[PPC_PORT_WIRE_EVENTS];
 };
 
 /* A mark's evidence as the helper last told it (N1.0, docs/apps/
@@ -289,6 +314,23 @@ struct psk_model {
     bool have_in[2];
     struct psk_insight insight[2];
     struct psk_insight in_next;
+
+    /* PORT (protocol 11): the totals the helper sends by itself, the
+     * identity it headlines (sent whole whenever it changes, so LIVE's line
+     * and the summary need no request), and the lists of the newest `port`
+     * request's answer, filled in port_next and copied whole at port.end. The
+     * lists name packets: they go with the helper, as the network's do; the
+     * totals and the identity stay with the last session's figures. */
+    bool have_port;
+    struct ppc_port_totals pt;
+    bool have_port_id;
+    struct ppc_evt_port_id pid;
+    int64_t port_id_ms;       /* when the identity last changed */
+    uint32_t want_port;
+    bool port_open;
+    bool have_port_lists;
+    struct psk_port_lists port;
+    struct psk_port_lists port_next;
 };
 
 void psk_model_init(struct psk_model *m);
@@ -402,6 +444,7 @@ enum {
     PSK_DIAG_NET,     /* the overview's summary: a line, no sheet of its own */
     PSK_DIAG_FINDING, /* one event and its evidence */
     PSK_DIAG_DEVICE,  /* one device and what names it (R4) */
+    PSK_DIAG_PORT,    /* PORT: a tile, an event or a neighbour, and its evidence (psk_port.h) */
     PSK_DIAG_ALL
 };
 
@@ -410,6 +453,7 @@ struct psk_diag_line {
     uint8_t go;        /* enum psk_go */
     uint8_t signals;   /* PSK_GO_LIST: the findings to show (PPC_SIG_*), or 0 */
     uint8_t diag;      /* PSK_GO_LIST: the diagnosis to show (enum ppc_diag_code), or 0 */
+    uint8_t tag;       /* PORT: what kind of statement it is (enum psk_port_tag, psk_port.h); 0 none */
     uint32_t seq;      /* PSK_GO_OPEN: the packet */
     uint8_t classes;   /* PSK_GO_HOST: the classes to show (a mask), */
     char host[PPC_HOST_TEXT]; /* and the host, "" for any (M12.1) */

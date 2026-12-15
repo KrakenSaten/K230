@@ -18,7 +18,11 @@ A=apps/packetshark
 ALL="$C/*.c $C/*.h $H $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h"
 
 # ---- receive only (ADR-016 rule 2, PRODUCT_SPEC S8) ------------------------------
-hits=$(code $ALL | grep -nE '\b(pcap_inject|pcap_sendpacket|sendto|sendmsg|sendmmsg)\(|PACKET_MR_|SOCK_RAW|AF_PACKET|ETH_P_ALL')
+# PORT's receive-side multicast memberships in the live source are the one
+# PACKET_MR_ allowed (amendment 7, rule 42).
+others=$(ls $ALL 2>/dev/null | grep -vx "$C/ppc_source_pcap.c")
+hits=$({ code $others; code $C/ppc_source_pcap.c | grep -v 'PACKET_MR_MULTICAST'; } |
+       grep -nE '\b(pcap_inject|pcap_sendpacket|sendto|sendmsg|sendmmsg)\(|PACKET_MR_|SOCK_RAW|AF_PACKET|ETH_P_ALL')
 check "nothing can transmit a frame: no inject, sendto, sendmsg or raw socket of our own" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
@@ -30,6 +34,45 @@ check "libpcap is included in one file only ($hits)" \
     "$([ "$hits" = "$C/ppc_source_pcap.c " ] && echo 1 || echo 0)"
 hits=$(code $C/ppc_source_pcap.c | grep -nE 'pcap_set_promisc\([^,]+, *1\)')
 check "promiscuous mode is never forced on: it is the caller's choice" "$([ -z "$hits" ] && echo 1 || echo 0)"
+
+# ---- PORT: receive-side memberships (ADR-016 amendment 7, rule 42) ---------------
+# Six link-layer groups on the capture socket, in the source's open, before
+# the helper drops its privileges; nothing else asked of the adapter.
+P=$C/ppc_source_pcap.c
+with_code() { # pattern files...: the files whose code (comments aside) matches
+    local pat=$1 f
+    shift
+    for f in "$@"; do code "$f" | grep -qE "$pat" && echo "$f"; done | tr '\n' ' '
+}
+hits=$(with_code 'PACKET_ADD_MEMBERSHIP|PACKET_DROP_MEMBERSHIP|PACKET_MR_|SOL_PACKET' \
+       $(ls $ALL tools/capture/*.c tools/capture/*.h 2>/dev/null | sort -u))
+check "PORT: link-layer memberships are asked for in the live source alone ($hits)" \
+    "$([ "$hits" = "$P " ] && echo 1 || echo 0)"
+hits=$(code $P | grep -oE '\bPACKET_[A-Z_]+' | sort -u | tr '\n' ' ')
+check "PORT: only PACKET_ADD_MEMBERSHIP of PACKET_MR_MULTICAST, never promiscuous, all-multicast or unicast ($hits)" \
+    "$([ "$hits" = "PACKET_ADD_MEMBERSHIP PACKET_MR_MULTICAST " ] &&
+       [ "$(code $P | grep -cE '\bsetsockopt\(')" = "1" ] &&
+       code $P | grep -qE 'setsockopt\(fd, SOL_PACKET, PACKET_ADD_MEMBERSHIP, &mr, sizeof\(mr\)\)' &&
+       code $P | grep -qE 'mr\.mr_type = PACKET_MR_MULTICAST;' && code $P | grep -qE 'mr\.mr_alen = 6;' &&
+       code $P | grep -qE 'memcpy\(mr\.mr_address, port_groups\[i\], 6\);' && echo 1 || echo 0)"
+groups=$(code $P | awk '/port_groups\[6\]\[6\] = \{/ { on = 1; next } on && /^\};/ { on = 0 } on' | tr -d ' \t\n')
+check "PORT: the six groups of rule 42 in PPC_PJ_* order, and no other" \
+    "$([ "$groups" = "{0x01,0x80,0xc2,0x00,0x00,0x00},{0x01,0x80,0xc2,0x00,0x00,0x03},{0x01,0x80,0xc2,0x00,0x00,0x0e},{0x01,0x00,0x0c,0xcc,0xcc,0xcc},{0x01,0x00,0x0c,0xcc,0xcc,0xcd},{0x33,0x33,0x00,0x01,0x00,0x02}," ] &&
+       echo 1 || echo 0)"
+hits=$(code $ALL | grep -nE '\b(IFF_PROMISC|IFF_ALLMULTI|SIOCADDMULTI|SIOCSIFFLAGS|PACKET_MR_PROMISC|PACKET_MR_ALLMULTI)\b')
+check "PORT: no promiscuous or all-multicast flag and no interface-wide multicast address of our own" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+open_at=$(code $H | grep -nE 'e = ppc_source_open\(&h->src, spec, &o\);' | head -1 | cut -d: -f1)
+drop_at=$(code $H | grep -nE 'if \(drop_privileges\(h, why, sizeof\(why\)\) != 0\)' | head -1 | cut -d: -f1)
+check "PORT: the memberships are made in the source's open, on wired Ethernet only, before the helper drops its privileges" \
+    "$([ "$(code $P | grep -cE '\bport_join\(')" = "2" ] &&
+       code $P | awk '/^enum ppc_open_err ppc_source_open_live\(/ { on = 1 } on && /port_join\(/ { n++ } on && /^}/ { on = 0 }
+                      END { exit n == 1 ? 0 : 1 }' &&
+       code $P | grep -qE 'if \(!ps->air && pcap_datalink\(ps->p\) == DLT_EN10MB && !iface_wireless\(o->iface\)\)' &&
+       [ -n "$open_at" ] && [ -n "$drop_at" ] && [ "$open_at" -lt "$drop_at" ] && echo 1 || echo 0)"
+check "protocol 11 (PORT): port, port.id and the port.* lines" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 11 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -48,7 +91,7 @@ check "the capture path calls neither the view nor the dissector" "$([ -z "$hits
 
 # ---- layering --------------------------------------------------------------------
 hits=$(grep -lE 'lvgl|lv_obj|lv_label|lv_timer' $C/*.[ch] $H $A/psk_session.[ch] $A/psk_model.[ch] $A/psk_net.[ch] \
-       $A/psk_ev.[ch] 2>/dev/null)
+       $A/psk_ev.[ch] $A/psk_port.[ch] 2>/dev/null)
 check "the library, the helper, the session, the model and its words are free of LVGL" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(code $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h | grep -nE '#include "(pocketpcap/)?(ppc_decode|ppc_store|ppc_stats|ppc_source|ppc_pcapfile|ppc_format)\.h"')
 check "the app includes nothing of the capture library but the protocol" "$([ -z "$hits" ] && echo 1 || echo 0)"
@@ -148,9 +191,14 @@ hits=$(code $C/ppc_net.c | grep -nE '\bwhile *\(1\)|\bfor *\(;;\)|goto|#include 
 check "it has no unbounded loop, no goto, and nothing of a socket in it" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
 hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_net\(')
+# (PORT: once more when the PORT tab opens, for the IPv4 router its ROUTERS
+# names - once, never each second.)
 check "its lists are asked for in one place, while the overview or its sheet shows (psk_session.c's definition aside)" \
     "$([ "$hits" = "2" ] && sed -n -E '/^static void net_poll\(/,/^}/p' $A/psk_app.c | grep -q 'psk_session_net(a->session, a->model)' &&
-       sed -n -E '/^static void net_poll\(/,/^}/p' $A/psk_app.c | grep -q 'if (!wanted || !psk_capture_present(a)) {' && echo 1 || echo 0)"
+       sed -n -E '/^static void net_poll\(/,/^}/p' $A/psk_app.c | grep -q 'if ((!wanted && !port_once) || !psk_capture_present(a)) {' &&
+       sed -n -E '/^static void net_poll\(/,/^}/p' $A/psk_app.c | grep -q 'bool port_once = psk_port_shown(a) && !m->air && a->net_due;' &&
+       sed -n -E '/^static void net_poll\(/,/^}/p' $A/psk_app.c |
+           grep -q 'if (!a->net_due && !(running && now - a->net_sent_ms >= PSK_NET_REFRESH_MS)) {' && echo 1 || echo 0)"
 # Marks and their evidence (N1.0, docs/apps/PACKETSHARK.md §4d) by the same
 # rules: one allocation, no text, no loop without a bound, nothing of a
 # socket; and it keeps figures and addresses, never a packet's bytes or a
@@ -188,6 +236,37 @@ hits=$(code $C/ppc_intel.c | grep -nE 'qname|->name\b|payload|->data\b|ppc_store
 check "nothing of a packet's bytes, a name or an address reaches the engine: counts, times and packet numbers" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
+# PORT (docs/apps/packetshark/PORT.md, ADR-016 amendment 7): the parsers of
+# the switch's protocols and of IPv6's infrastructure allocate nothing and
+# format with no printf; PORT's tables are one allocation, in ppc_port_new;
+# none of the three has an unbounded loop, a clock, libpcap or a socket. No
+# EAP data is read past its header, kept by HEADERS or shown as text.
+L2=$C/ppc_l2ctl.c
+hits=$(code $L2 $C/ppc_nd6.c | grep -nE '\b(malloc|calloc|realloc|free|v?s?n?printf|fprintf|puts)\(')
+check "PORT's parsers allocate nothing and call no printf (amendment 7)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $C/ppc_port.c | grep -nE '\b(malloc|calloc|realloc|v?s?n?printf|fprintf|puts)\(')
+check "PORT's tables allocate once, in ppc_port_new, and call no printf" \
+    "$([ "$(echo "$hits" | grep -c .)" = "1" ] &&
+       sed -n -E '/^struct ppc_port \*ppc_port_new\(/,/^}/p' $C/ppc_port.c | grep -q 'pt = calloc(1, sizeof(struct ppc_port));' &&
+       echo 1 || echo 0)"
+hits=$(code $L2 $C/ppc_nd6.c $C/ppc_port.c |
+       grep -nE '\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(pcap|sys/socket|netinet|arpa|unistd|time|net/)|\b(clock_gettime|gettimeofday|time|socket|setsockopt|recv|read)\(')
+check "PORT has no unbounded loop, no goto, no clock, nothing of libpcap or a socket" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+E=$(sed -n -E '/^int ppc_eapol_parse\(/,/^}/p' $L2)
+check "the EAPOL parser reads EAP's header by index, its type at p[8] the last byte, and copies nothing" \
+    "$(! echo "$E" | grep -qE 'memcpy|put_text|put_hex|strn?cpy|p *\+ *(9|[1-9][0-9])|p\[(9|[1-9][0-9]+)\]' &&
+       echo "$E" | grep -q 'out->eap_type = p\[8\];' && echo 1 || echo 0)"
+K=$(sed -n -E '/^uint32_t ppc_l2c_keep_len\(/,/^}/p' $L2)
+check "HEADERS keeps of EAPOL its header and at most 5 bytes of EAP's, never as plumbing (rule 43)" \
+    "$(echo "$K" | grep -q 'keep = 4;' && echo "$K" | grep -q '? 5u : 4u;' &&
+       sed -n -E '/^int ppc_is_plumbing\(/,/^}/p' $C/ppc_decode.c |
+         grep -q 'return r->a == PPC_L2C_LLDP || r->a == PPC_L2C_CDP || r->a == PPC_L2C_STP;' && echo 1 || echo 0)"
+D=$(sed -n -E '/^static void eapol_layer\(/,/^}/p' $C/ppc_dissect.c)
+check "INSPECT shows EAP's header and the size of what follows, never its bytes as text" \
+    "$(echo "$D" | grep -q 'payload_field(w, off + 8u' && ! echo "$D" | grep -qE 'pkt_text|hex_text|ppc_dns_name|%s.*p \+' &&
+       echo 1 || echo 0)"
 # R1.0: the session record's writer. No allocation, no file, no clock, no
 # socket; no text from a packet: a DHCP host name (->name) is never read,
 # a network name (->ssid) only to make its pseudonym under HEADERS or to
@@ -430,6 +509,33 @@ hits=$(code $A/ui/psk_evidence.c | grep -oE '"[^"]*"' | grep -vE '^"(psk_app\.h|
        grep -viE '^"(Mark|BACK|BEFORE|AFTER|WHAT WAS WATCHED|OBSERVED|MESSAGES COUNTED|OBSERVATIONS|TAP FOR THE PACKET|THE MARK|PACKET %s|WHEN|BEFORE AND AFTER THE MARK|DHCP, ARP AND DNS IN PACKETS|WHAT THIS CAN AND CANNOT TELL|Reading what the capture has seen\.| \\xc2\\xb7 |%s)"$')
 check "the page itself adds headings and no sentence of its own to them" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -8
+# PORT (protocol 11; ADR-016 amendment 7, rule 45): what PORT says is made in
+# one file, and no word of it calls an absence - or anything - a fault, a
+# failure, missing or misconfigured (a word's start: RFC 4861's "default
+# router" is no fault; EAP-Failure is a protocol message's name).
+hits=$(code $A/psk_port.c | grep -oE '"[^"]*"' |
+       grep -niE '\b(missing|unanswered|not answered|no reply|no answer|fault|broken|failed|score|confidence|health|likely|probably|diagnos|misconfig)|%%|\bfailure' |
+       grep -viE 'EAP-FAILURE' )
+check "PORT's words name no fault, failure, missing or misconfigured thing, and no score (rule 45)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $A/ui/psk_portview.c | grep -oE '"[^"]*"' | grep -iE '[a-z]{3,}' |
+       grep -vxE '"(psk_app\.h|psk_port\.h|CONNECTED TO|TO CHECK|TAP FOR EVIDENCE|NEIGHBOURS|AS THEY ADVERTISE|IPV6|ROUTERS AND PREFIXES|WHAT THIS CAN AND CANNOT TELL|AND %u MORE|THE TILES. SHEETS NAME THEM|appear here\.)"' |
+       grep -vxF '"No capture. Start one on LIVE: what the switch says of this port, and what the link shows, "')
+check "the PORT page adds headings and no sentence of its own: its words are psk_port.c's" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+# Its page is off the active screen while it does not show, as the
+# evidence page is; its lists are asked for in one place, the poll's.
+check "the PORT page is put on and taken off the active screen in one function, and its own screen goes with the app" \
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE 'lv_obj_set_parent\(page, (home|a->pt_park)\)')" = "2" ] &&
+       sed -n -E '/^void psk_port_place\(/,/^}/p' $A/ui/psk_portview.c | grep -q 'lv_obj_t \*home = shown ? a->content : a->pt_park;' &&
+       code $A/ui/psk_live.c | grep -q 'psk_port_place(a);' &&
+       sed -n -E '/^static void psk_destroy\(/,/^}/p' $A/psk_app.c | grep -q 'psk_port_destroy(a);' && echo 1 || echo 0)"
+check "PORT's lists are asked for by the poll alone, while PORT or one of its sheets shows" \
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_port\(a->')" = "1" ] &&
+       sed -n -E '/^static void port_poll\(/,/^}/p' $A/psk_app.c | grep -q 'psk_session_port(a->session, a->model)' &&
+       sed -n -E '/^static void port_poll\(/,/^}/p' $A/psk_app.c |
+           grep -q 'bool wanted = psk_port_shown(a) || (psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_PORT);' &&
+       echo 1 || echo 0)"
 # The one mention of /tmp is the refusal to save there (ppc_captures_dir).
 hits=$(code $H $C/*.c $A/*.c | grep -nE '"/tmp' | grep -vF 'strncmp(buf, "/tmp", 4) == 0')
 check "nothing goes to /tmp, and a captures folder there is refused" "$([ -z "$hits" ] && echo 1 || echo 0)"

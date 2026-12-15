@@ -1,0 +1,21 @@
+# seq	rel_us	dir	proto	src	dst	len	stored	class	info
+1	0	mcast	LLDP	00:00:5e:00:53:01	01:80:c2:00:00:0e	115	115	OTHER	LLDP sw-access-12.example.net, port Gi1/0/14, VLAN 20, TTL 120
+2	1500	mcast	LLDP	00:00:5e:00:53:01	01:80:c2:00:00:0e	60	60	OTHER	LLDP 00:00:5e:00:53:00, port Gi1/0/14, shutdown
+3	3000	mcast	CDP	00:00:5e:00:53:01	01:00:0c:cc:cc:cc	137	137	OTHER	CDP sw-access-12.example.net, port GigabitEthernet1/0/14, native VLAN 20, voice VLAN 30
+4	4500	mcast	RSTP	00:00:5e:00:53:01	01:80:c2:00:00:00	60	60	OTHER	RSTP root 8000.00:00:5e:00:53:00 cost 4, bridge 8000.00:00:5e:00:53:01 port 0x8001, designated forwarding, TC
+5	6000	mcast	RSTP	00:00:5e:00:53:01	01:00:0c:cc:cc:cd	64	64	OTHER	RSTP root 8014.00:00:5e:00:53:00 cost 4, bridge 8014.00:00:5e:00:53:01 port 0x8001, designated forwarding, PVST+ VLAN 20
+6	7500	mcast	MSTP	00:00:5e:00:53:01	01:80:c2:00:00:00	151	151	OTHER	MSTP root 8014.00:00:5e:00:53:00 cost 4, bridge 8014.00:00:5e:00:53:01 port 0x8001, designated forwarding
+7	9000	mcast	STP	00:00:5e:00:53:01	01:80:c2:00:00:00	60	60	OTHER	STP topology change notification
+8	10500	mcast	EAPOL	00:00:5e:00:53:01	01:80:c2:00:00:03	60	23	OTHER	EAPOL EAP Request, Identity, id 1
+9	12000	mcast	EAPOL	00:00:5e:00:53:02	01:80:c2:00:00:03	60	23	OTHER	EAPOL EAP Response, Identity, id 1
+10	13500	mcast	EAPOL	00:00:5e:00:53:01	01:80:c2:00:00:03	60	23	OTHER	EAPOL EAP Request, PEAP, id 2
+11	15000	mcast	EAPOL	00:00:5e:00:53:01	01:80:c2:00:00:03	60	22	OTHER	EAPOL EAP Failure, id 2
+12	16500	mcast	EAPOL	00:00:5e:00:53:02	01:80:c2:00:00:03	60	22	OTHER	EAPOL Start
+13	18000	mcast	NDP	fe80::1	ff02::1	118	118	IPV6	Router advertisement, lifetime 1800 s, M O, 1 prefix, MTU 1500
+14	19500	mcast	NDP	fe80::2	ff02::1	78	78	IPV6	Router advertisement, not a default router
+15	21000	mcast	NDP	::	ff02::1	78	78	IPV6	Neighbor solicitation for 2001:db8::20, duplicate address detection
+16	22500	mcast	NDP	2001:db8::20	ff02::1	86	86	IPV6	Neighbor advertisement of 2001:db8::20 at 00:00:5e:00:53:20, flags S O
+17	24000	in	DHCPv6	fe80::41	2001:db8::a	158	158	DHCP	Advertise, transaction 0x123456, address 2001:db8::100, DNS 2001:db8::53
+18	25500	in	DHCPv6	fe80::41	2001:db8::a	112	112	DHCP	Reply, transaction 0x123456, status NoAddrsAvail
+19	27000	mcast	DHCPv6	fe80::51	ff02::1:2	118	118	DHCP	Relay-forward, hop count 0
+# frames=19 wire_bytes=1695 stored_bytes=1508 keep=headers

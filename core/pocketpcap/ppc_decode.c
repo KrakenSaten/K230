@@ -12,6 +12,7 @@
  */
 #include "ppc_decode.h"
 #include "ppc_air.h"
+#include "ppc_l2ctl.h"
 
 #include <string.h>
 
@@ -468,6 +469,59 @@ static uint32_t ipv6(const uint8_t *d, uint32_t n, uint32_t off, struct ppc_reco
     return transport(d, h, end, nh, 1, r);
 }
 
+/* ---- the switch's own protocols (PORT) ------------------------------------------------ */
+
+/* The record's b for a control frame (ppc_record.h, PPC_INFO_L2CTL): a few
+ * fixed bytes read, no parse. */
+static uint32_t l2c_arg(enum ppc_l2c_kind k, const uint8_t *d, uint32_t n, uint32_t pdu)
+{
+    const uint8_t *p = d + pdu;
+    uint32_t len = n - pdu;
+
+    switch (k) {
+    case PPC_L2C_LLDP: {
+        /* The TTL is the third TLV, after the chassis and port ids. */
+        uint32_t off = 0;
+        unsigned i;
+
+        for (i = 0; i < 3 && len - off >= 2; i++) {
+            uint32_t tl = (uint32_t)(p[off] & 1u) << 8 | p[off + 1];
+
+            if ((unsigned)(p[off] >> 1) != i + 1u || tl > len - off - 2u) {
+                return 0;
+            }
+            if (i == 2) {
+                return tl >= 2 ? 0x10000u | rd16(p + off + 2) : 0;
+            }
+            off += 2u + tl;
+        }
+        return 0;
+    }
+    case PPC_L2C_CDP:
+        return len >= 2 ? (uint32_t)p[0] << 8 | p[1] : 0;
+    case PPC_L2C_STP: {
+        /* SNAP (PVST+) ends in the PID 0x010b, LLC in its control byte 0x03. */
+        uint32_t pvst = pdu >= 2 && d[pdu - 2] == 0x01 && d[pdu - 1] == 0x0b ? 0x1000000u : 0u;
+
+        if (len < 4) {
+            return pvst;
+        }
+        return pvst | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 8 | (len >= 5 ? p[4] : 0u);
+    }
+    case PPC_L2C_EAPOL:
+        if (len < 2) {
+            return 0;
+        }
+        if (p[1] != 0 || len < 5 || rd16(p + 2) < 4) {
+            return (uint32_t)p[1] << 16;
+        }
+        return (uint32_t)p[4] << 8 |
+               ((p[4] == 1 || p[4] == 2) && len >= 9 && rd16(p + 2) >= 5 && rd16(p + 6) >= 5 ? p[8] : 0u);
+    default:
+        return 0;
+    }
+}
+
 /* ---- the frame ------------------------------------------------------------------- */
 
 uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *r)
@@ -537,6 +591,20 @@ uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *r)
         r->l3 = PPC_L3_OTHER;
         r->info = PPC_INFO_ETHERTYPE;
         r->a = et;
+        if (et == 0x88cc || et == 0x888e || et < 0x0600) {
+            /* LLDP, CDP, BPDUs and EAPOL (PORT): named, and the offset
+             * returned is where the PDU starts, or for EAPOL where the
+             * headers HEADERS may keep end (ADR-016 amendment 7, rule 43). */
+            uint32_t pdu;
+            enum ppc_l2c_kind k = ppc_l2c_classify(d, n, &pdu);
+
+            if (k != PPC_L2C_NONE) {
+                r->info = PPC_INFO_L2CTL;
+                r->a = (uint32_t)k;
+                r->b = l2c_arg(k, d, n, pdu);
+                return k == PPC_L2C_EAPOL ? ppc_l2c_keep_len(k, d, n, pdu) : pdu;
+            }
+        }
         return off;
     }
 }
@@ -547,6 +615,11 @@ int ppc_is_plumbing(const struct ppc_record *r)
 {
     if (r->flags & (PPC_F_NONFIRST | PPC_F_AIR)) {
         return 0;
+    }
+    if (r->info == PPC_INFO_L2CTL) {
+        /* LLDP, CDP and BPDUs whole (amendment 7, rule 43); EAPOL's
+         * headers end where ppc_decode() said its payload starts. */
+        return r->a == PPC_L2C_LLDP || r->a == PPC_L2C_CDP || r->a == PPC_L2C_STP;
     }
     if (r->l3 == PPC_L3_ARP || r->info == PPC_INFO_ICMP || r->info == PPC_INFO_ICMP6) {
         return 1;
@@ -636,6 +709,9 @@ const char *ppc_proto_word(const struct ppc_record *r)
     }
     if (r->info == PPC_INFO_RUNT) {
         return "ETH";
+    }
+    if (r->info == PPC_INFO_L2CTL) {
+        return r->a == PPC_L2C_STP ? ppc_stp_version_word((uint8_t)(r->b >> 16)) : ppc_l2c_word((enum ppc_l2c_kind)r->a);
     }
     switch (r->l3) {
     case PPC_L3_ARP:

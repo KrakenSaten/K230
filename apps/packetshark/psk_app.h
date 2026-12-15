@@ -25,6 +25,7 @@
 #include "psk_ev.h"
 #include "psk_model.h"
 #include "psk_net.h"
+#include "psk_port.h"
 #include "psk_remote.h"
 #include "psk_saves.h"
 #include "psk_session.h"
@@ -92,6 +93,13 @@
 #define PSK_NV_HOSTS 8
 #define PSK_NV_AIR 10  /* NEARBY's access points and stations, each (protocol 8) */
 #define PSK_NET_REFRESH_MS 1000
+/* PORT (protocol 11, DS §59.14): its events' rows, its neighbours' and its
+ * IPv6 routers'; the hero's port id in HERO_48 where it fits. Its lists are
+ * asked for at the network overview's beat, PSK_NET_REFRESH_MS. */
+#define PSK_PT_FINDS 8
+#define PSK_PT_NBRS PPC_PORT_WIRE_NBRS
+#define PSK_PT_RTRS 4
+#define PSK_PT_TILE_H 88
 /* Marks and their evidence (N1.0): MARK's strip on LIVE; how often a mark's
  * evidence is asked for while its page shows - each second while the window
  * after the mark is filling, then only for what the buffer still holds of
@@ -105,11 +113,12 @@
 #define PSK_CLIENT_TEXT 28
 #define PSK_TOKEN_TEXT 33
 
-/* The pages (R4): LIVE, NETWORK and PACKETS have a tab each, in that order
- * on the screen; INSPECT is PACKETS' second page in the tall shape (its tab
- * stays PACKETS) and lies beside the list in the wide one. The values keep
- * their order before R4 (the test seams "tab0".."tab3" follow them). */
-enum psk_tab { PSK_TAB_LIVE = 0, PSK_TAB_PACKETS, PSK_TAB_INSPECT, PSK_TAB_NETWORK, PSK_TAB_COUNT };
+/* The pages (R4, PORT): LIVE, PORT, NETWORK and PACKETS have a tab each, in
+ * that order on the screen; INSPECT is PACKETS' second page in the tall
+ * shape (its tab stays PACKETS) and lies beside the list in the wide one.
+ * PORT has no tab on an AIR capture. The values keep their order before R4
+ * and PORT is appended (the test seams "tab0".."tab4" follow them). */
+enum psk_tab { PSK_TAB_LIVE = 0, PSK_TAB_PACKETS, PSK_TAB_INSPECT, PSK_TAB_NETWORK, PSK_TAB_PORT, PSK_TAB_COUNT };
 
 /* Where a way to packets was taken from (R4), so Back returns there as it
  * was: the page, the sheet it had open, how far it was scrolled, and the
@@ -118,10 +127,11 @@ enum psk_tab { PSK_TAB_LIVE = 0, PSK_TAB_PACKETS, PSK_TAB_INSPECT, PSK_TAB_NETWO
 struct psk_origin {
     bool set;
     bool at_inspect;      /* the way opened INSPECT itself, not the list */
-    enum psk_tab tab;     /* LIVE or NETWORK */
+    enum psk_tab tab;     /* LIVE, PORT or NETWORK */
     int sheet;            /* the diagnosis sheet open then (its kind), -1 none */
     struct ppc_evt_net_event ev; /* PSK_DIAG_FINDING's event */
     char mac[PPC_MAC_TEXT];      /* PSK_DIAG_DEVICE's device */
+    struct psk_port_ref port_ref; /* PSK_DIAG_PORT's tile, event, neighbour or router */
     int32_t scroll;       /* the page's scroll */
     int32_t sheet_scroll; /* the sheet's */
     uint8_t classes;      /* the list as it was */
@@ -309,6 +319,11 @@ struct psk_app {
     lv_obj_t *diag_sev[PSK_LIVE_DIAGS];  /* and the network's line (M12.1) */
     lv_obj_t *diag_word[PSK_LIVE_DIAGS]; /* their words: NETWORK becomes NEARBY for AIR */
     lv_obj_t *diag_text[PSK_LIVE_DIAGS];
+    /* PORT's line (protocol 11), first among them: from the identity and the
+     * totals alone, a tap to the PORT tab; not on an AIR capture */
+    lv_obj_t *port_row;
+    lv_obj_t *port_sev;
+    lv_obj_t *port_text;
     /* the session summary (R1.1): on LIVE above its panels once the capture
      * has stopped; its lines from psk_summary() */
     lv_obj_t *summary;
@@ -469,12 +484,14 @@ struct psk_app {
     lv_obj_t *ds_text[PSK_DIAG_LINES];
     lv_obj_t *ds_why[PSK_DIAG_LINES];
     lv_obj_t *ds_go[PSK_DIAG_LINES];
+    lv_obj_t *ds_tag[PSK_DIAG_LINES];  /* PORT: ADVERTISED, SEEN or INFERRED over the line */
     int ds_tone[PSK_DIAG_LINES];
     struct psk_diag_line ds_lines[PSK_DIAG_LINES];
     unsigned ds_n;
     unsigned ds_kind;
     struct ppc_evt_net_event ds_event; /* PSK_DIAG_FINDING: the event it shows (M12.1) */
     char ds_mac[PPC_MAC_TEXT];         /* PSK_DIAG_DEVICE: the device it shows (R4) */
+    struct psk_port_ref ds_port;       /* PSK_DIAG_PORT: what it shows (PORT) */
 
     /* R4: where Back from a way to packets returns */
     struct psk_origin origin;
@@ -533,6 +550,61 @@ struct psk_app {
     lv_obj_t *nv_ch_panel;
     lv_obj_t *nv_ch_text;
     bool nv_air;         /* the page is in its AIR shape */
+
+    /* PORT (protocol 11; docs/apps/packetshark/PORT.md §7, DS §59.14): the
+     * tab between LIVE and NETWORK. Its lists are asked for once a second
+     * while it or one of its sheets shows, never otherwise; the page waits
+     * on a screen of its own while it does not show (ui/psk_portview.c). */
+    bool port_due;
+    bool port_asked;
+    int64_t port_sent_ms;
+    lv_obj_t *pt_park;   /* a screen that is never loaded */
+    lv_obj_t *pt_empty;  /* PORT without a capture */
+    lv_obj_t *pt_cols;
+    lv_obj_t *pt_l;
+    lv_obj_t *pt_r;
+    lv_obj_t *pt_hero;   /* CONNECTED TO */
+    lv_obj_t *pt_port;   /* the port id, large */
+    lv_obj_t *pt_name;
+    lv_obj_t *pt_desc;
+    lv_obj_t *pt_from;   /* where it came from: a target to its packet */
+    lv_obj_t *pt_from_text;
+    lv_obj_t *pt_from_chev;
+    lv_obj_t *pt_note;
+    int pt_port_role;    /* the role the port id is set in now */
+    int32_t pt_line_h;   /* the value role's line when the page was last fitted (a text size changed) */
+    int64_t pt_paint_s;  /* the capture's second it was last painted for */
+    uint32_t pt_seq;     /* the packet `from` opens; 0 none */
+    lv_obj_t *pt_chips;
+    lv_obj_t *pt_chip[PSK_PORT_CHIPS];    /* each a target of POCKETUI_TOUCH_MIN around its chip */
+    lv_obj_t *pt_chip_word[PSK_PORT_CHIPS];
+    lv_obj_t *pt_tiles;
+    lv_obj_t *pt_tile[PSK_PORT_TILES];
+    lv_obj_t *pt_tile_title[PSK_PORT_TILES];
+    lv_obj_t *pt_tile_tag[PSK_PORT_TILES];
+    lv_obj_t *pt_tile_value[PSK_PORT_TILES];
+    lv_obj_t *pt_tile_sub[PSK_PORT_TILES];
+    int pt_tile_tone[PSK_PORT_TILES];
+    lv_obj_t *pt_finds_panel;
+    lv_obj_t *pt_find_none;
+    lv_obj_t *pt_find_more;
+    lv_obj_t *pt_find[PSK_PT_FINDS];
+    lv_obj_t *pt_find_text[PSK_PT_FINDS];
+    lv_obj_t *pt_find_sub[PSK_PT_FINDS];
+    lv_obj_t *pt_find_lim[PSK_PT_FINDS];
+    int pt_find_tone[PSK_PT_FINDS];
+    struct psk_port_find pt_finds[PSK_PT_FINDS];
+    unsigned pt_nfinds;
+    lv_obj_t *pt_nbr_panel;
+    lv_obj_t *pt_nbr[PSK_PT_NBRS];
+    lv_obj_t *pt_nbr_l1[PSK_PT_NBRS];
+    lv_obj_t *pt_nbr_l2[PSK_PT_NBRS];
+    lv_obj_t *pt_v6_panel;
+    lv_obj_t *pt_rtr[PSK_PT_RTRS];
+    lv_obj_t *pt_rtr_l1[PSK_PT_RTRS];
+    lv_obj_t *pt_rtr_l2[PSK_PT_RTRS];
+    lv_obj_t *pt_v6_text;
+    lv_obj_t *pt_limits;
 
     /* marks and their evidence (N1.0): MARK on LIVE, and LIVE's third face */
     lv_obj_t *mark_strip;
@@ -670,7 +742,14 @@ struct psk_app {
  * together), "evlist", "evlimits"; R1.1: "summary", "sum0".."sum6", the
  * texts of its lines in enum psk_sum_line's order), and the measured costs.
  * R4: "tab3" (NETWORK), "sumrow0".."sumrow6" (a summary line's row),
- * "netempty", "netfindlim0".."netfindlim7". */
+ * "netempty", "netfindlim0".."netfindlim7". PORT: "tab4" (PORT), "sum7"
+ * and "sumrow7" (the summary gained a line, PSK_SUM_PORT after SEEN),
+ * "portline" (LIVE's), "portpage", "portempty", "porthero", "portid",
+ * "portname", "portdesc", "portfrom", "portnote", "portchip0".."portchip3",
+ * "porttile0".."porttile5", "porttag0".."porttag5", "portvalue0"..
+ * "portvalue5", "portfinds", "portfind0".."portfind7", "portnbrs",
+ * "portnbr0".."portnbr7", "portv6", "portrtr0".."portrtr3", "portlimits",
+ * "dtag0".."dtag9" (a sheet line's kind). */
 lv_obj_t *psk_app_part(void *priv, const char *name);
 void psk_app_cost(void *priv, int64_t *worst_poll_us, int64_t *worst_frame_us, int reset);
 
@@ -709,6 +788,16 @@ void psk_finding_open(struct psk_app *a, const struct psk_find_entry *f);
 void psk_device_open(struct psk_app *a, const char *mac);
 /* The tab bar was tapped (R4): the page, and the way back forgotten. */
 void psk_tab_tapped(struct psk_app *a, enum psk_tab t);
+/* PORT (protocol 11): whether the tab is offered - not for AIR, the capture
+ * on the screen's or, on setup, the chosen adapter's; the tabs as the
+ * screen has them (n of them, at most PSK_TAB_COUNT), which the keys 1 to 4
+ * and Tab follow. */
+bool psk_port_offered(const struct psk_app *a);
+unsigned psk_screen_tabs(const struct psk_app *a, enum psk_tab *out);
+/* A PORT sheet (a tile, an event, a neighbour or a router), and a packet
+ * opened from PORT's headline: Back returns to PORT as it was (R4). */
+void psk_port_open(struct psk_app *a, const struct psk_port_ref *r);
+void psk_port_packet(struct psk_app *a, uint32_t seq);
 /* INSPECT is on screen: its tab, or beside the list in the wide shape. */
 bool psk_inspect_visible(const struct psk_app *a);
 /* The saved captures (M8). */
@@ -790,6 +879,15 @@ void psk_net_shape(struct psk_app *a);
 void psk_net_paint(struct psk_app *a);
 void psk_net_show(struct psk_app *a, bool on);
 bool psk_net_shown(const struct psk_app *a);
+/* ui/psk_portview.c: the PORT tab (protocol 11, DS §59.14). Built off the
+ * active screen; psk_port_place() puts it in the content row while it shows
+ * and takes it off the screen while it does not (psk_paint_tabs). */
+void psk_port_build(struct psk_app *a, lv_obj_t *page);
+void psk_port_shape(struct psk_app *a);
+void psk_port_place(struct psk_app *a);
+void psk_port_destroy(struct psk_app *a);
+void psk_port_paint(struct psk_app *a);
+bool psk_port_shown(const struct psk_app *a);
 /* ui/psk_evidence.c: a mark's evidence (N1.0), LIVE's third face. */
 void psk_evp_build(struct psk_app *a, lv_obj_t *page);
 void psk_evp_shape(struct psk_app *a);

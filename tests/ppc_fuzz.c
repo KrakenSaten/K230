@@ -25,8 +25,12 @@
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_format.h"
+#include "pocketpcap/ppc_l2ctl.h"
+#include "pocketpcap/ppc_nd6.h"
 #include "pocketpcap/ppc_pcapfile.h"
+#include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_source.h"
+#include "ppc_portframes.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -82,6 +86,137 @@ static void ds_item(void *ctx, const struct ppc_ds_item *it)
         !text_ok(it->filter, sizeof(it->filter))) {
         fprintf(stderr, "ppc_fuzz: a dissected field out of bounds or unclean\n");
         abort();
+    }
+}
+
+static void fuzz_fail(const char *what)
+{
+    fprintf(stderr, "ppc_fuzz: %s\n", what);
+    abort();
+}
+
+/* PORT (docs/apps/packetshark/PORT.md): the switch's protocols' and IPv6's
+ * parsers on the bytes whatever the decoder made of them, what HEADERS
+ * keeps of a control frame, and PORT's tables on the record, kept across
+ * inputs so entries are found, made and replaced. */
+static void port_one(const uint8_t *data, uint32_t n, const struct ppc_record *r, uint32_t pay, uint32_t keep, int full)
+{
+    static struct ppc_port *pt;
+    static uint32_t pseq;
+    uint32_t pdu = 0;
+    enum ppc_l2c_kind k = ppc_l2c_classify(data, n, &pdu);
+
+    if (k >= PPC_L2C_COUNT || pdu > n || (k == PPC_L2C_NONE && pdu != 0)) {
+        fuzz_fail("a control frame classified out of range");
+    }
+    if (k != PPC_L2C_NONE) {
+        struct ppc_lldp l;
+        struct ppc_cdp c;
+        struct ppc_stp s;
+        struct ppc_eapol e;
+        uint32_t kl = ppc_l2c_keep_len(k, data, n, pdu);
+
+        ppc_lldp_parse(data + pdu, n - pdu, &l);
+        ppc_cdp_parse(data + pdu, n - pdu, &c);
+        ppc_stp_parse(data + pdu, n - pdu, (int)(n & 1u), &s);
+        ppc_eapol_parse(data + pdu, n - pdu, &e);
+        if (!text_ok(l.chassis, sizeof(l.chassis)) || !text_ok(l.port, sizeof(l.port)) ||
+            !text_ok(l.port_desc, sizeof(l.port_desc)) || !text_ok(l.sys_name, sizeof(l.sys_name)) ||
+            !text_ok(l.sys_desc, sizeof(l.sys_desc)) || l.vlans_n > PPC_L2C_VLANS ||
+            !text_ok(l.vlan_name[0], sizeof(l.vlan_name[0])) || !text_ok(l.vlan_name[3], sizeof(l.vlan_name[3])) ||
+            !text_ok(c.device_id, sizeof(c.device_id)) || !text_ok(c.port, sizeof(c.port)) ||
+            !text_ok(c.platform, sizeof(c.platform)) || !text_ok(c.vtp_domain, sizeof(c.vtp_domain)) ||
+            !text_ok(s.mst_name, sizeof(s.mst_name))) {
+            fuzz_fail("a control frame's text unclean");
+        }
+        if (kl > n || kl < pdu || (k == PPC_L2C_EAPOL && kl > pdu + 9u)) {
+            fuzz_fail("a control frame's keep length out of bounds");
+        }
+        if (r->info == PPC_INFO_L2CTL && r->a != (uint32_t)k) {
+            fuzz_fail("the decoder and the classifier disagree");
+        }
+        /* HEADERS keeps exactly what the control frame's rule says. */
+        if (r->info == PPC_INFO_L2CTL && !full && keep != kl) {
+            fuzz_fail("HEADERS and ppc_l2c_keep_len disagree");
+        }
+    }
+    if (pay <= n) {
+        struct ppc_ra ra;
+        struct ppc_nsna ns;
+        struct ppc_dhcp6 d6;
+
+        ppc_ra_parse(data + pay, n - pay, &ra);
+        ppc_nsna_parse(data + pay, n - pay, &ns);
+        ppc_dhcp6_parse(data + pay, n - pay, &d6);
+        if (ra.prefixes_n > PPC_RA_PREFIXES || ra.dns_n > PPC_RA_DNS || d6.addrs_n > PPC_D6_ADDRS ||
+            d6.dns_n > PPC_D6_DNS) {
+            fuzz_fail("an IPv6 message's lists out of bounds");
+        }
+    }
+    if (!pt && !(pt = ppc_port_new())) {
+        abort();
+    }
+    ppc_port_frame(pt, r, data, n, pay, ++pseq);
+    if ((pseq & 255u) == 0) {
+        struct ppc_port_totals t;
+        struct ppc_evt_port_id id;
+        struct ppc_evt_port_nbr nb;
+        struct ppc_evt_port_stp st;
+        struct ppc_evt_port_rtr rt;
+        struct ppc_evt_port_pfx pf;
+        struct ppc_evt_port_d6 d6;
+        struct ppc_evt_port_event ev;
+        struct ppc_evt_port_dot1x x;
+        uint32_t i;
+
+        ppc_port_tick(pt, r->rel_ns + 200ull * 1000000000ull);
+        ppc_port_totals(pt, &t);
+        ppc_port_identity(pt, &id);
+        if (t.nbrs > PPC_PORT_NBRS || t.bridges > PPC_PORT_BRIDGES || t.vlans > PPC_PORT_VLANS ||
+            t.routers > PPC_PORT_ROUTERS || t.prefixes > PPC_PORT_PREFIXES || t.d6_servers > PPC_PORT_D6SRV ||
+            t.events_warn + t.events_note > PPC_PORT_EVENTS || id.src > PPC_PS_CDP || id.nbrs > PPC_PORT_NBRS ||
+            !text_ok(id.name, sizeof(id.name)) || !text_ok(id.port, sizeof(id.port)) ||
+            !text_ok(id.chassis, sizeof(id.chassis)) || !text_ok(id.port_desc, sizeof(id.port_desc))) {
+            fuzz_fail("PORT's tables out of range");
+        }
+        for (i = 0; ppc_port_nbr(pt, i, &nb) == 0; i++) {
+            if (i >= PPC_PORT_NBRS || !text_ok(nb.name, sizeof(nb.name)) || !text_ok(nb.sys_desc, sizeof(nb.sys_desc)) ||
+                !text_ok(nb.mgmt, sizeof(nb.mgmt)) || !text_ok(nb.mac, sizeof(nb.mac)) || nb.vlans_n > PPC_L2C_VLANS) {
+                fuzz_fail("a neighbour row out of range");
+            }
+        }
+        for (i = 0; ppc_port_stp(pt, i, &st) == 0; i++) {
+            if (i >= PPC_PORT_BRIDGES || !text_ok(st.bridge, sizeof(st.bridge)) || !text_ok(st.root, sizeof(st.root))) {
+                fuzz_fail("a bridge row out of range");
+            }
+        }
+        for (i = 0; ppc_port_rtr(pt, i, &rt) == 0; i++) {
+            if (i >= PPC_PORT_ROUTERS || !text_ok(rt.ip, sizeof(rt.ip)) || !text_ok(rt.dns, sizeof(rt.dns))) {
+                fuzz_fail("a router row out of range");
+            }
+        }
+        for (i = 0; ppc_port_pfx(pt, i, &pf) == 0; i++) {
+            if (i >= PPC_PORT_PREFIXES || pf.routers > PPC_PORT_ROUTERS || !text_ok(pf.prefix, sizeof(pf.prefix))) {
+                fuzz_fail("a prefix row out of range");
+            }
+        }
+        for (i = 0; ppc_port_d6(pt, i, &d6) == 0; i++) {
+            if (i >= PPC_PORT_D6SRV || !text_ok(d6.ip, sizeof(d6.ip))) {
+                fuzz_fail("a DHCPv6 server row out of range");
+            }
+        }
+        for (i = 0; ppc_port_event(pt, i, &ev) == 0; i++) {
+            if (i >= PPC_PORT_EVENTS || ev.kind == PPC_PK_NONE || ev.kind >= PPC_PK_COUNT || ev.sev > PPC_NS_WARN ||
+                !text_ok(ev.a, sizeof(ev.a)) || !text_ok(ev.b, sizeof(ev.b)) || !text_ok(ev.mac, sizeof(ev.mac))) {
+                fuzz_fail("a PORT event out of range");
+            }
+        }
+        if (ppc_port_dot1x(pt, &x) == 0 && (x.methods_n > PPC_PORT_EAP_METHODS || !text_ok(x.auth_mac, sizeof(x.auth_mac)))) {
+            fuzz_fail("the 802.1X summary out of range");
+        }
+        if ((pseq & 4095u) == 0) {
+            ppc_port_blind(pt);
+        }
     }
 }
 
@@ -180,6 +315,7 @@ static int one(const uint8_t *data, size_t size)
             }
         }
     }
+    port_one(data, f.cap_len, &r, pay, keep, (size & 2u) != 0);
     ppc_format_row(&r, data, keep, &t);
     ds_kept = keep;
     ppc_dissect(&r, data, keep, ds_item, NULL);
@@ -256,6 +392,53 @@ static void add_seed(const uint8_t *b, uint32_t n)
     }
     memcpy(corpus[corpus_n], b, n);
     corpus_len[corpus_n++] = n;
+}
+
+/* PORT's frames as seeds, whatever the fixture directories hold. */
+static void add_port_seeds(void)
+{
+    static struct fb pf;
+    struct pf_lldp l = { 1, 0, "Gi1/0/14", 120, "sw-access-12.example.net", "desk 3.14", 0x14, 0x04, 20, 30, 2, 0 };
+    struct pf_cdp c = { 1, "sw-access-12.example.net", "GigabitEthernet1/0/14", 0x28, 20, 30, 180, 2 };
+    struct pf_bpdu b = { 1, 3, 2, 0x3c, 0x8000, 0, 4, 0x8000, 1, 0x8001, 0, 2, "region-a" };
+    uint8_t a[16];
+    uint8_t t[16];
+
+    pf_lldp_frame(&pf, &l);
+    add_seed(pf.b, pf.n);
+    l.vid = 20;
+    l.ttl = 0;
+    pf_lldp_frame(&pf, &l);
+    add_seed(pf.b, pf.n);
+    pf_cdp_frame(&pf, &c);
+    add_seed(pf.b, pf.n);
+    pf_bpdu_frame(&pf, &b);
+    add_seed(pf.b, pf.n);
+    b.version = 2;
+    b.pvst_vlan = 20;
+    pf_bpdu_frame(&pf, &b);
+    add_seed(pf.b, pf.n);
+    b.version = 0;
+    b.type = 0x80;
+    b.pvst_vlan = 0;
+    pf_bpdu_frame(&pf, &b);
+    add_seed(pf.b, pf.n);
+    pf_eapol_frame(&pf, 1, 0, 1, 1, 1, NULL, 0, 0);
+    add_seed(pf.b, pf.n);
+    pf_eapol_frame(&pf, 2, 0, 2, 1, 1, "alice@example.net", 17, 30);
+    add_seed(pf.b, pf.n);
+    pf_ra_frame(&pf, 1, 0xc8, 1800, 1, 86400, 1500);
+    add_seed(pf.b, pf.n);
+    pf_gua6(a, 0, 0x10);
+    pf_gua6(t, 0, 0x20);
+    pf_nsna_frame(&pf, 135, 0x10, a, t, 0x10, 0, 255);
+    add_seed(pf.b, pf.n);
+    pf_nsna_frame(&pf, 136, 0x20, t, t, 0x20, 0xe0, 255);
+    add_seed(pf.b, pf.n);
+    pf_d6_frame(&pf, 1, 0x123456, 0x31, 0, 0, 0);
+    add_seed(pf.b, pf.n);
+    pf_d6_frame(&pf, 7, 0x123456, 0x31, 0x41, 0x100, 1);
+    add_seed(pf.b, pf.n);
 }
 
 static void load_dir(const char *dir)
@@ -366,12 +549,13 @@ int main(int argc, char **argv)
             load_dir(argv[i]);
         }
     }
-    /* The synthetic generator's frames too, and the empty input. */
+    /* The synthetic generator's frames too, PORT's, and the empty input. */
     for (i = 0; i < 64; i++) {
         uint8_t b[1600];
 
         add_seed(b, ppc_synth_frame((uint64_t)i, 11, b));
     }
+    add_port_seeds();
     add_seed((const uint8_t *)"", 0);
     for (i = 0; i < (int)corpus_n; i++) {
         one(corpus[i], corpus_len[i]);

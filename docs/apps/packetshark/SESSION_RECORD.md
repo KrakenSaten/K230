@@ -49,7 +49,9 @@ The folder is synced after a removal. The log says how many were removed and how
 
 **The system call filter is unchanged.** The record is written with the calls SAVE already makes through the folder's descriptor (`openat`, `write`, `fsync`, `close`, `renameat`/`renameat2`, `unlinkat`, `fstatat`); the folder's `fsync` is the same call. The sweep of abandoned parts runs at START before the filter is installed. Sorting uses a small Shell sort of its own, not `qsort()`, which in glibc may call `sysinfo()`.
 
-## 3. The schema (`doors.packetshark.session`, version 2)
+## 3. The schema (`doors.packetshark.session`, version 3)
+
+Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) adds `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 3.
 
 One JSON object, compact (no whitespace), integers only, keys in a fixed order, ending in a newline. A key is never omitted: what is not known or does not apply is `null` (or an empty list). The same tables give the same bytes. A consumer reads `schema` and `schema_version` first; a later version may add keys, and changes a key's meaning only with a new version number.
 
@@ -128,9 +130,22 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 - `windows`: two, `before` and `after`: `span_ms`, `watched_s`, `held_s`, `counted_only_s`, `losses_known`, `frames_lost`, `frames_lost_near_edge`, `losses_unknown_from_ms`, `flags` (`cut_start`, `cut_stop`, `open`, `history_gone`, `losses_record_incomplete`), `counts` (every kind of the medium, zeros included: Ethernet `dhcp_discover` … `dns_failure`; AIR `air_ap_new`, `air_station_new`, `air_join`, `air_leave`), `observations_not_listed`, `observations` (the rows the page shows, at most twelve: `kind`, `t_ms`, `evidence`, `flags` (`own`, `broadcast`, `reply_would_pass`, `routine`, `unpaired`, `ipv6`), `mac`, `ipv4`, `ipv4_2`, and by family `dhcp` `{xid, lease_s}`, `dns` `{id, rcode, answer_time_us}` or `air` `{freq_mhz, rssi_dbm, subtype, code}`);
 - `when` (Ethernet; `null` for AIR): two pairs, `after_vs_before` and `before_vs_reference`, each `final` and `comparisons`: first `{metric: "seeing", windows: [reference, compared]}` (what each window watched, lost, and saw of this device), then one per metric (`dns_time`, `dns_answered`, `dns_failed`, `dhcp_discover`, `arp_request`): `quality`, `reason`, `notes`, `n`, `k`, `stat`, `undecided` (reference first), `evidence`. **No verdict**: WHEN is observation-only (§4e), and the record keeps it so.
 
+### 3.10a `port` (version 3)
+
+`null` for AIR and when PORT could not start. Otherwise ([PORT.md](PORT.md) §6):
+
+- `memberships_tried`, `groups_joined` (`stp`, `pae`, `lldp`, `cdp`, `pvst`, `dhcpv6`): what the capture socket joined (rule 42);
+- `totals`: LLDP, CDP, BPDUs and those with a topology change, EAPOL, EAP requests and failures, unparsed, tagged and untagged frames, RS, RA, NS, NA, DAD probes, DHCPv6 messages and exchanges, events lost, entries replaced, times unjudged;
+- `neighbours` (at most 8): `protocol`, `primary`, `infrastructure`, `mac`, `capabilities`, `capabilities_enabled`, then **only for infrastructure, or when the capture kept FULL (rule 44)**: `system_name`, `chassis_id`, `port_id`, `port_description`, `system_description`, `platform`, `management_address`, `vlan_names`; otherwise `names: "withheld"`. Then `port_vlan`, `voice_vlan` `{vlan, priority, dscp}`, `power` `{advertised, pse, class, requested_dw, allocated_dw}` (what the switch advertises, never a measurement), `ttl_s`, `shutdown`, `expired`, `changed`, `frames`, `first_ms`, `last_ms`, `evidence`;
+- `bridges` (at most 4): `bridge`, `root`, `root_cost`, `port_id`, `version`, `pvst`, `pvst_vlan`, `bpdus`, `topology_changes`, `first_ms`, `last_ms`, `evidence`;
+- `dot1x` (`null` when no EAPOL was seen): counts by type and EAP code, `sent_by_this_device`, `methods_asked`, `authenticator`, `evidence`. Never an EAP identity;
+- `vlans_seen` (at most 16): `vlan`, `frames`, `priorities_mask`, `advertised_mask`, `evidence`;
+- `ipv6`: `routers` (address, MAC, `managed`, `other_config`, `router_lifetime_s`, `mtu`, `prefixes`, `dns`, `disagrees`, `advertisements`, `evidence`), `prefixes` (`prefix`, `length`, `on_link`, `autonomous`, `valid_s`, `preferred_s`, `routers`, `evidence`), `dhcpv6_servers` (`duid_type` and `duid_length` only, `address`, `mac`, `advertises`, `replies`, `dns`, `evidence`);
+- `events` (at most 12): `kind`, `severity`, `count`, `first_ms`, `last_ms`, `a`, `b`, `mac`, `mac2`, `v1`, `v2`, `evidence`, `evidence_earlier`.
+
 ### 3.11 `privacy`
 
-What the record leaves out, said in the record: `packet_text: "none"`, `host_names: "withheld"`, `network_names` (`"none"` for Ethernet, `"pseudonyms"` for AIR under HEADERS, `"names"` under FULL), `stations` (`"addresses"` or `"pseudonyms"`), `stations_withheld` (AIR entries that were not a pseudonym's form and were not written; 0 in every capture so far), `verdicts: "none"`.
+What the record leaves out, said in the record: `packet_text: "none"`, `host_names: "withheld"`, `network_names` (`"none"` for Ethernet, `"pseudonyms"` for AIR under HEADERS, `"names"` under FULL), `stations` (`"addresses"` or `"pseudonyms"`), `stations_withheld` (AIR entries that were not a pseudonym's form and were not written; 0 in every capture so far), since version 3 `neighbour_names` (`"infrastructure_only"`, or `"names"` under FULL) and `neighbour_names_withheld`, `verdicts: "none"`.
 
 ### 3.12 Evidence references
 

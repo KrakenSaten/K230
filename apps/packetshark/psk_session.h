@@ -123,6 +123,10 @@ int psk_session_marks(struct psk_session *s, struct psk_model *m, uint32_t bucke
 /* The network intelligence's lists as they stand (M12.1); the model takes
  * only the answer to the newest request. */
 int psk_session_net(struct psk_session *s, struct psk_model *m);
+/* PORT's lists as they stand (protocol 11): neighbours, bridges, 802.1X,
+ * VLANs, routers, prefixes, DHCPv6 servers and events; the model takes only
+ * the answer to the newest request, whole. */
+int psk_session_port(struct psk_session *s, struct psk_model *m);
 /* An AIR capture on an adapter (protocol 8), and AIR's lists. */
 int psk_session_capture_air(struct psk_session *s, const char *iface, enum ppc_keep keep, uint32_t limit_s,
                             const struct ppc_air_plan *plan);
