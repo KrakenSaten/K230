@@ -695,6 +695,12 @@ static void test_filter_words(void)
           n == 7 && strcmp(terms[0], "host 192.0.2.10") == 0 && strcmp(terms[1], "mac 02:00:5e:10:00:fe") == 0 &&
               strcmp(terms[2], "vlan 20") == 0 && strcmp(terms[3], "port 53") == 0 && strcmp(terms[4], "dns") == 0 &&
               strcmp(terms[5], "finding") == 0 && strcmp(terms[6], "flow 9") == 0);
+    M.pkt.nfields = 0;
+    M.pkt.head.signal = 0;
+    M.pkt.src.filter[0] = M.pkt.dst.filter[0] = '\0';
+    snprintf(M.pkt.head.word, sizeof(M.pkt.head.word), "NDP");
+    n = psk_xo_terms(&M, 0, terms, PSK_XO_TERMS);
+    check("an ICMPv6 message's word is icmp6", n == 1 && strcmp(terms[0], "icmp6") == 0);
     M.have_pkt = false;
     check("no packet, no flow: none", psk_xo_terms(&M, 0, terms, PSK_XO_TERMS) == 0);
     n = psk_xo_filters("EVERYTHING", false, false, "tcp", keys, vals, 3);

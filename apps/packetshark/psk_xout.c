@@ -1121,8 +1121,10 @@ unsigned psk_xo_terms(const struct psk_model *m, uint32_t flow, char out[][PSK_X
             w[k] = (char)(p->head.word[k] >= 'A' && p->head.word[k] <= 'Z' ? p->head.word[k] - 'A' + 'a' : p->head.word[k]);
         }
         w[k] = '\0';
-        if (strcmp(w, "icmpv6") == 0) {
-            snprintf(w, sizeof(w), "icmp6");
+        if (strcmp(w, "icmpv6") == 0 || strcmp(w, "ndp") == 0 || strcmp(w, "mld") == 0) {
+            snprintf(w, sizeof(w), "icmp6"); /* the list's words for ICMPv6's messages */
+        } else if (strcmp(w, "dhcpv6") == 0) {
+            snprintf(w, sizeof(w), "dhcp6");
         }
         for (k = 0; k < sizeof(words) / sizeof(words[0]); k++) {
             if (strcmp(w, words[k]) == 0) {
