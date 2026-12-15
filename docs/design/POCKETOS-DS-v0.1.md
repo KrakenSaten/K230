@@ -5983,10 +5983,12 @@ ADR-016 amendment 9, proposed). No mockup was drawn: the app test's
 screenshots (`PACKETSHARK_SHOTS`, part `evidence`: `evidence-captures`,
 `evidence-capture-sheet`, `evidence-export-file-sheet`, `evidence-export-all`,
 `evidence-export-full`, `evidence-export-shown`, `evidence-export-flow`,
-`evidence-export-device`, `evidence-export-csv`, `evidence-exporting`,
-`evidence-done`, `evidence-filter-good`, `evidence-filter-bad`,
+`evidence-export-device`, `evidence-export-csv`, `evidence-done`,
+`evidence-summary`, `evidence-filter-good`, `evidence-filter-bad`,
 `evidence-filter-filters`, `evidence-save`, `evidence-save-pcap` and their
-`-large` faces, both orientations) are the reference. Only existing parts,
+`-large` faces, both orientations) are the reference. None shows an export
+being written: on the synthetic source the helper finishes it before the
+test's poll sees it run. Only existing parts,
 roles and tokens; no new colour, font, size or role. It follows §59.14 and
 §59.15: words, not colours; every target a finger's; what is not shown is
 parked off the active screen.
