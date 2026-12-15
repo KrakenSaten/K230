@@ -1,9 +1,12 @@
 # PacketShark PORT: infrastructure intelligence
 
-Status: **in development** on branch `feature/packetshark-port` (protocol 11,
-session record schema 3). The rules it depends on are ADR-016 amendment 7
-(**proposed**, [../../decisions/ADR-016-amendment-7-port.md](../../decisions/ADR-016-amendment-7-port.md)).
-Nothing here is hardware-verified until the gate in
+Status: **implemented, host-tested, ready for owner review** (protocol 11,
+session record schema 3): pull request #229, stacked on #228. Development
+image `doors-0.6.0-tdisplay-k230-3af45385` (source tag
+`hw/packetshark-port-3af45385`), not flashed. The rules it depends on are
+ADR-016 amendment 7 (**proposed**,
+[../../decisions/ADR-016-amendment-7-port.md](../../decisions/ADR-016-amendment-7-port.md))
+and DS §59.14 (**proposed**). Nothing here is hardware-verified until the gate in
 [../../hardware/PACKETSHARK_PORT_GATE.md](../../hardware/PACKETSHARK_PORT_GATE.md) has run.
 
 PORT answers a technician's first questions at a wired jack, passively:
