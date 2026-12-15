@@ -478,15 +478,28 @@ void psk_flow_headline_parts(const struct psk_model *m, struct psk_flow_parts *l
     parts_add(line, "PEAK %s", psk_fmt_bits(t->peak_bps, a, sizeof(a)));
 }
 
+static bool capturing(const struct psk_model *m)
+{
+    return m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD;
+}
+
 void psk_flow_headline(const struct psk_model *m, char *active, size_t na, char *rate, size_t nr, char *line,
                        size_t nl)
 {
     struct psk_flow_parts ps;
 
     count(m->have_flow ? m->ft.active : 0, active, na);
-    psk_fmt_bits(m->have_flow ? m->ft.rate_bps : 0, rate, nr);
+    psk_fmt_bits(!m->have_flow ? 0 : capturing(m) ? m->ft.rate_bps : m->ft.peak_bps, rate, nr);
     psk_flow_headline_parts(m, &ps);
     psk_flow_join(&ps, line, nl);
+}
+
+void psk_flow_headline_captions(const struct psk_model *m, const char **active, const char **rate)
+{
+    bool now = capturing(m);
+
+    *active = now ? "ACTIVE FLOWS" : "ACTIVE AT THE END";
+    *rate = now ? "NOW" : "PEAK";
 }
 
 const char *psk_flow_live(const struct psk_model *m, char *buf, size_t buflen)

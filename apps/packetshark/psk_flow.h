@@ -127,6 +127,10 @@ uint64_t psk_flow_talk_max(const struct psk_model *m);
 void psk_flow_headline(const struct psk_model *m, char *active, size_t na, char *rate, size_t nr, char *line,
                        size_t nl);
 void psk_flow_headline_parts(const struct psk_model *m, struct psk_flow_parts *line);
+/* The captions under the two figures: "ACTIVE FLOWS" and "NOW" while the
+ * capture runs; once it has stopped, "ACTIVE AT THE END" and "PEAK" (the
+ * rate figure is then the busiest second's). */
+void psk_flow_headline_captions(const struct psk_model *m, const char **active, const char **rate);
 /* LIVE's FLOWS line: "42 ACTIVE · 1.2 MBIT/S"; "NO FLOW SEEN YET"; "" for
  * AIR (no FLOWS). From the totals alone: no request. */
 const char *psk_flow_live(const struct psk_model *m, char *buf, size_t buflen);

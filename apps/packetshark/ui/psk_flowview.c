@@ -313,12 +313,12 @@ static void build_hero(struct psk_app *a, lv_obj_t *parent)
     cell = column(head, 0);
     lv_obj_set_width(cell, LV_SIZE_CONTENT);
     f->active = pocketui_label(cell, "0", POS_STYLE_HERO_40);
-    pocketui_label(cell, "ACTIVE FLOWS", POS_STYLE_CAPTION);
+    f->active_cap = pocketui_label(cell, "", POS_STYLE_CAPTION);
     cell = column(head, 0);
     lv_obj_set_width(cell, LV_SIZE_CONTENT);
     lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     f->rate = pocketui_label(cell, "", POS_STYLE_TITLE);
-    pocketui_label(cell, "NOW", POS_STYLE_CAPTION);
+    f->rate_cap = pocketui_label(cell, "", POS_STYLE_CAPTION);
     f->line = wrapping(p, POS_STYLE_CAPTION);
     /* The map, and its nodes' targets and labels laid over it. */
     f->map = psk_flowmap_create(p);
@@ -635,13 +635,18 @@ static void paint_hero(struct psk_app *a)
 {
     struct psk_flowui *f = &a->fl;
     struct psk_flow_parts ps;
+    const char *cap_active;
+    const char *cap_rate;
     char active[32];
     char rate[32];
     char line[200];
 
     psk_flow_headline(a->model, active, sizeof(active), rate, sizeof(rate), line, sizeof(line));
+    psk_flow_headline_captions(a->model, &cap_active, &cap_rate);
     psk_text(f->active, active);
+    psk_text(f->active_cap, cap_active);
     psk_text(f->rate, rate);
+    psk_text(f->rate_cap, cap_rate);
     psk_flow_headline_parts(a->model, &ps);
     fit_parts(f->line, &ps);
 }

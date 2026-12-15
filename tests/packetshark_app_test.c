@@ -4064,7 +4064,19 @@ static void open_finding(const char *title, const struct ppc_evt_net_event *seen
     uint32_t i;
 
     if (r) {
+        lv_area_t ra;
+        int k;
+
+        lv_obj_get_coords(r, &ra);
+        for (k = 0; k < PSK_NV_FINDS; k++) {
+            if (app()->nv_find[k] == r) {
+                printf("     DEBUG open_finding '%s': row %d at %d,%d-%d,%d, its finding kind %u\n", title, k, (int)ra.x1,
+                       (int)ra.y1, (int)ra.x2, (int)ra.y2, (unsigned)app()->nv_finds[k].ev.kind);
+            }
+        }
         tap_obj(r);
+        printf("     DEBUG after the tap: sheet %d kind %u event %u\n", psk_dsheet_shown(app()), app()->ds_kind,
+               (unsigned)app()->ds_event.kind);
         return;
     }
     if (seen && seen->kind) {
@@ -7502,9 +7514,33 @@ static int flows_sizes(const char *what)
     return bad;
 }
 
+/* Shown labels cut to dots ("...") under obj: a line with no room left. */
+static int dotted(lv_obj_t *obj)
+{
+    int n = 0;
+    uint32_t i;
+
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        return 0;
+    }
+    if (lv_obj_check_type(obj, &lv_label_class)) {
+        const char *t = lv_label_get_text(obj);
+        size_t len = strlen(t);
+
+        if (len >= 3 && strcmp(t + len - 3, "...") == 0) {
+            printf("     '%s' is cut to dots\n", t);
+            n++;
+        }
+    }
+    for (i = 0; i < lv_obj_get_child_count(obj); i++) {
+        n += dotted(lv_obj_get_child(obj, (int32_t)i));
+    }
+    return n;
+}
+
 /* The wide top row holds its five tabs, the back slab, the state and the
  * capture's buttons at every text size: nothing past the row's end, no two
- * of them overlapping, every word whole. */
+ * of them overlapping, every word whole, nothing cut to dots. */
 static int top_row_fits(const char *what)
 {
     struct psk_app *a = app();
@@ -7542,7 +7578,7 @@ static int top_row_fits(const char *what)
             have_prev = true;
         }
         snprintf(where, sizeof(where), "the wide top row %s, %s", what, pos_text_size_name((enum pos_text_size)k));
-        bad += cut_labels(a->top, a->frame, where) + dots_wrapped(a->top);
+        bad += cut_labels(a->top, a->frame, where) + dots_wrapped(a->top) + dotted(a->top);
         for (i = 0; i < PSK_TAB_COUNT; i++) {
             if (!lv_obj_has_flag(a->tab[i], LV_OBJ_FLAG_HIDDEN) && !target_ok(a->tab[i], PSK_TAB_H, "a tab")) {
                 bad++;
@@ -7633,6 +7669,14 @@ static void flows_part(bool portrait)
         CHECK("wide, capturing: the top row fits five tabs, the back slab, the state, MARK and the buttons at every "
               "text size",
               top_row_fits("capturing") == 0);
+        psk_mark(a);
+        fpump(1500);
+        if (psk_evp_shown(a)) {
+            psk_evp_show(a, false);
+        }
+        fpump(100);
+        CHECK("wide, a mark set: and with the marks' count beside MARK (the state's line left out where it has no room)",
+              psk_mark_offered(a) && !lv_obj_has_flag(a->marks_btn, LV_OBJ_FLAG_HIDDEN) && top_row_fits("with a mark") == 0);
     }
     psk_flow_live(m, b, sizeof(b));
     CHECK("LIVE: a FLOWS line after PORT's, from the model's words",

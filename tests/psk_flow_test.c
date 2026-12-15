@@ -394,7 +394,18 @@ static void totals_words(void)
     check("the headline: active large, the rate, the totals' line",
           strcmp(a, "42") == 0 && strcmp(r, "1.2 MBIT/S") == 0 &&
               strcmp(sound(line), "118 FLOWS SEEN" DOT "14 HOSTS" DOT "3.1 MB" DOT "PEAK 4.2 MBIT/S") == 0);
-    M.state = PPC_STATE_STOPPED;
+    {
+        const char *c1;
+        const char *c2;
+
+        psk_flow_headline_captions(&M, &c1, &c2);
+        check("capturing: the active flows and the rate NOW", strcmp(c1, "ACTIVE FLOWS") == 0 && strcmp(c2, "NOW") == 0);
+        M.state = PPC_STATE_STOPPED;
+        psk_flow_headline_captions(&M, &c1, &c2);
+        psk_flow_headline(&M, a, sizeof(a), r, sizeof(r), line, sizeof(line));
+        check("stopped: the flows active at the end, and the peak in the rate's place",
+              strcmp(c1, "ACTIVE AT THE END") == 0 && strcmp(c2, "PEAK") == 0 && strcmp(r, "4.2 MBIT/S") == 0);
+    }
     check("LIVE's line once stopped: seen and the peak",
           strcmp(sound(psk_flow_live(&M, b, sizeof(b))), "118 FLOWS SEEN" DOT "PEAK 4.2 MBIT/S") == 0);
     check("the summary's line", strcmp(sound(psk_flow_summary(&M, b, sizeof(b))),

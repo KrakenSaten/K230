@@ -189,7 +189,9 @@ struct psk_flowui {
     /* TRAFFIC MAP: the headline figures, the map, its caption and legend */
     lv_obj_t *hero;
     lv_obj_t *active;
+    lv_obj_t *active_cap;
     lv_obj_t *rate;
+    lv_obj_t *rate_cap;
     lv_obj_t *line;
     lv_obj_t *map;       /* ui/psk_flowmap.c, a custom-draw object */
     lv_obj_t *node[PSK_MAP_NODES];      /* each a finger's target: FLOWS of that address */

@@ -2352,6 +2352,15 @@ static void paint_status(struct psk_app *a, enum psk_view v)
             int32_t room = lv_obj_get_width(a->status_text);
             uint64_t drops = m->c.kdrop + m->c.ifdrop;
 
+            if (room <= 0) {
+                /* Not laid out yet, or no room at all (five tabs, FLOW,
+                 * beside MARK and its count at Large): measured once laid
+                 * out, and an empty line rather than dots below. */
+                lv_obj_update_layout(a->top);
+                room = lv_obj_get_width(a->status_text);
+                room = room > 0 ? room : 1;
+            }
+
             bool ended = m->state == PPC_STATE_STOPPED || m->state == PPC_STATE_SAVING;
             char head[64];
 
