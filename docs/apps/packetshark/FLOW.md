@@ -4,7 +4,7 @@ Status: **implemented, host-tested, draft pull request #231** (protocol 12,
 session record schema 4); development image `doors-0.6.0-tdisplay-k230-6e539b5a`
 (tag `hw/packetshark-flow-6e539b5a`), not flashed; hardware validation **pending**. FLOW needs no change to ADR-016: it reads the frames a
 capture already has and keeps no more than the store does. Its visual design
-is DS §59.15 (**proposed**). SPAN, the mirror-port mode FLOW is built to grow
+is DS §59.15 (**accepted** 2026-12-15). SPAN, the mirror-port mode FLOW is built to grow
 into, is designed in [SPAN.md](SPAN.md) and is **not** offered.
 
 FLOW answers the questions a technician asks once the port is known:

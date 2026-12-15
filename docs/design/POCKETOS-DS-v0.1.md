@@ -5790,9 +5790,9 @@ wide top row's tighter padding for the fourth tab, and the state's line
 left out where nothing of it fits; (6) LIVE's PORT line above DNS and TCP in
 the wide shape too, which puts them under the fold.
 
-### 59.15 FLOWS [PROPOSED]
+### 59.15 FLOWS [ACCEPTED]
 
-**Proposed 2026-12-15** with PacketShark FLOW (protocol 12,
+**Accepted by the owner on 2026-12-15** (proposed the same day), with question 8 below, with PacketShark FLOW (protocol 12,
 [../apps/packetshark/FLOW.md](../apps/packetshark/FLOW.md) §5). No mockup
 was drawn: the app test's screenshots (`PACKETSHARK_SHOTS`, part `flows`:
 `flows-map`, `flows-conversations`, `flows-talkers`, `flows-services`,
@@ -5962,7 +5962,7 @@ after; PACKETS 3.5 to 4.5 before, 3.9 to 4.9 after; PORT 0.4 to 0.5 both).
 Not a K230 figure (FLOW.md §6: the C908's decode and store at about 5 to
 8 times the host's cost; a device figure waits for H-ETH).
 
-**For the owner.** Accept, change or reject: (1) FLOWS as the fourth of
+**Decided by the owner on 2026-12-15: (1) to (8) accepted as written,** question 8 included. The questions were: (1) FLOWS as the fourth of
 five tabs, none for AIR; (2) the tall tab row shared by the words' lengths
 when five tabs show; (3) the active flows as the one large thing, the map
 as the page's picture; (4) the map's encoding: circles by bytes, lines by

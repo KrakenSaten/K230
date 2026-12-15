@@ -1,7 +1,15 @@
-# ADR-016 amendment 8: MIRROR, the mirror-port mode (proposed)
+# ADR-016 amendment 8: MIRROR, the mirror-port mode
 
-Status: **Proposed**, 2026-12-15, for the product owner's decision. **Nothing
-in it is implemented on a unit.**
+Status: **Accepted as the architectural direction** for SPAN by the product
+owner on 2026-12-15 (proposed the same day). **MIRROR is designed, not
+implemented, not hardware-validated and not available for operational use.**
+
+- **Activation on physical hardware is not authorized.** Rule 3 as amended
+  takes effect only after H-PROMISC passes on the unit and the owner
+  authorizes it.
+- **The MIRROR memory budget in rule 8 is provisional** until H-ETH-1 measures
+  what justifies the final values.
+- **Nothing in it is implemented on a unit.**
 
 - It changes rule 3 (promiscuous mode) and rule 8 (the memory budget).
 - It adds rules 46 to 52.
@@ -102,3 +110,4 @@ already counts conversations between others; MIRROR is how they would arrive.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-15 | Proposed with FLOW (protocol 12), which counts conversations between others today; nothing of MIRROR implemented | AI engineering partner |
+| 2026-12-15 | **Accepted as the architectural direction for future SPAN development.** The MIRROR memory budget stays provisional until hardware measurements justify final values. Activation of MIRROR on physical hardware is not authorized; all hardware validation stays deferred | Product owner |
