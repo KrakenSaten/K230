@@ -14,8 +14,10 @@
  *
  *   - No text taken from a packet. Strings are this file's own words, the
  *     helper's version, the file's stem, a plain interface name, and
- *     addresses the writer formats itself (dotted IPv4, colon MAC). No DNS
- *     name, no DHCP host name, no payload byte.
+ *     addresses the writer formats itself (dotted IPv4, colon MAC) or FLOW
+ *     formatted from a header's bytes (IPv4, IPv6; written only when they
+ *     hold nothing but an address's characters). No DNS name, no DHCP host
+ *     name, no payload byte.
  *   - AIR: a station appears only by its pseudonym (rule 24): a station
  *     entry whose address is not a pseudonym's form is withheld and
  *     counted. A network's name is written as the capture file has it:
@@ -45,6 +47,7 @@
 
 #include "ppc_air.h"
 #include "ppc_evid.h"
+#include "ppc_flow.h"
 #include "ppc_intel.h"
 #include "ppc_net.h"
 #include "ppc_port.h"
@@ -61,22 +64,33 @@
  * (`loss_counted_at`) and where they cannot be (`losses_not_counted`), and
  * the limitations carry `losses_before_capture_not_counted`. No key of
  * version 1 changed its meaning. */
-#define PPC_REPORT_VERSION 3
+#define PPC_REPORT_VERSION 4
 /* Version 3 (PORT, ADR-016 amendment 7): a `port` object - the groups
  * joined, the switch's own protocols, VLANs and IPv6's infrastructure,
  * their events. Under rule 44 a neighbour's names are written only when
  * it advertises an infrastructure capability (or the capture kept FULL);
  * they are the one text from a packet a record holds. No key of version 2
  * changed its meaning. */
+/* Version 4 (FLOW, docs/apps/packetshark/FLOW.md §4): a `flows` object -
+ * the totals, the PPC_REPORT_FLOWS flows with the most bytes (their ends,
+ * ports, protocol, the service a port is taken for, marked inferred,
+ * bytes and packets each way, first and last ms, state and flags, who
+ * began it as seen or inferred, evidence references), the
+ * PPC_REPORT_TALKERS top talkers and the services. No name a DNS answer
+ * gave is written (privacy.flow_names "withheld"). Null for AIR and when
+ * FLOW did not run. No key of version 3 changed its meaning. */
 #define PPC_REPORT_MAX (192u * 1024u)
 /* Lists and how many of each are written, at most. */
 #define PPC_REPORT_DEVICES 64u
 #define PPC_REPORT_APS 64u
 #define PPC_REPORT_STATIONS 64u
 #define PPC_REPORT_SIGNAL_REFS 4u /* packets named for each finding counter */
+#define PPC_REPORT_FLOWS 32u
+#define PPC_REPORT_TALKERS 16u
 /* Distinct packets one record can name, at most: findings, signals,
- * servers, leases, the slowest answers, the marks' rows and comparisons. */
-#define PPC_REPORT_REFS 1024u
+ * servers, leases, the slowest answers, the marks' rows and comparisons,
+ * PORT's entries, and four for each flow listed (version 4). */
+#define PPC_REPORT_REFS (1024u + 4u * PPC_REPORT_FLOWS)
 
 /* Where a referenced packet is. */
 enum ppc_report_where {
@@ -129,6 +143,7 @@ struct ppc_report_in {
     const struct ppc_intel *intl;
     const struct ppc_air *airt;
     const struct ppc_port *port;   /* PORT (version 3); NULL: not running */
+    const struct ppc_flow *flow;   /* FLOW (version 4); NULL: not running */
     /* evidence references */
     ppc_report_locate_fn locate;
     void *ctx;

@@ -98,9 +98,37 @@ static int host_match(const struct ppc_filter *f, const struct ppc_record *r)
     }
 }
 
+/* The flow criterion (protocol 12, ppc_flow_filter()): the flow's IP
+ * protocol between its two addresses, either way, with the port that goes
+ * with each address; a flow without ports (ICMP, another protocol, the
+ * later fragments of a TCP or UDP pair) keeps the packets without ports, as
+ * the flow engine counted them. A later fragment carries no ports: it
+ * matches on its addresses alone. */
+static int flow_match(const struct ppc_filter *f, const struct ppc_record *r)
+{
+    unsigned alen = f->flow_alen;
+    int ab;
+    int ba;
+
+    if ((alen != 4 && alen != 16) || (r->flags & PPC_F_AIR) ||
+        r->l3 != (alen == 16 ? PPC_L3_IPV6 : PPC_L3_IPV4) || r->l4 != f->flow_l4) {
+        return 0;
+    }
+    ab = memcmp(r->src, f->flow_a, alen) == 0 && memcmp(r->dst, f->flow_b, alen) == 0;
+    ba = memcmp(r->src, f->flow_b, alen) == 0 && memcmp(r->dst, f->flow_a, alen) == 0;
+    if (r->flags & PPC_F_NONFIRST) {
+        return ab || ba;
+    }
+    return (ab && r->sport == f->flow_pa && r->dport == f->flow_pb) ||
+           (ba && r->sport == f->flow_pb && r->dport == f->flow_pa);
+}
+
 int ppc_filter_match(const struct ppc_filter *f, const struct ppc_record *r)
 {
     if (f->classes && f->classes != PPC_CLASSES_ALL && (r->cls >= PPC_CLASS_COUNT || !(f->classes & (1u << r->cls)))) {
+        return 0;
+    }
+    if (f->flow_alen && !flow_match(f, r)) {
         return 0;
     }
     if (f->diag && ppc_sig_diag(r->signal) != f->diag) {

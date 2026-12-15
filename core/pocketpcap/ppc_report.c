@@ -1794,6 +1794,259 @@ static void sec_port(struct jw *w, const struct ppc_report_in *in, unsigned *nam
     close_(w, '}');
 }
 
+/* ---- FLOW (schema version 4; docs/apps/packetshark/FLOW.md §4) ------------------------- */
+
+/* An address FLOW formatted from a header (IPv4 dotted, IPv6 with colons):
+ * written when it holds nothing but an address's characters, else null. */
+static void k_addr(struct jw *w, const char *k, const char *s)
+{
+    size_t n = strnlen(s, PPC_ADDR_TEXT);
+    size_t i;
+
+    if (n == 0 || n >= PPC_ADDR_TEXT) {
+        k_null(w, k);
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        char c = s[i];
+
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == '.' || c == ':')) {
+            k_null(w, k);
+            return;
+        }
+    }
+    k_str(w, k, s);
+}
+
+static const char *flow_l4_word(uint8_t l4)
+{
+    switch (l4) {
+    case 6:
+        return "tcp";
+    case 17:
+        return "udp";
+    case 1:
+        return "icmp";
+    case 58:
+        return "icmpv6";
+    default:
+        return "other";
+    }
+}
+
+/* The service a port is taken for: its number, its word, and that it is
+ * inferred - a port says what usually runs there, not what a flow carries. */
+static void k_service(struct jw *w, unsigned svc)
+{
+    k_obj(w, "service");
+    k_u64(w, "id", svc);
+    k_str(w, "word", ppc_flow_service_word(svc));
+    k_bool(w, "inferred", 1);
+    close_(w, '}');
+}
+
+static void flow_entry(struct jw *w, const struct ppc_report_in *in, const struct ppc_evt_flow_detail *d)
+{
+    static const char *const tcp_word[PPC_FT_COUNT] = { NULL,     "syn_sent", "syn_answered", "open",
+                                                        "closing", "closed",   "reset" };
+    const struct ppc_evt_flow_row *r = &d->row;
+    int ports = r->l4 == 6 || r->l4 == 17;
+    int ended = (r->flags & PPC_FF_ENDED) != 0;
+
+    open_(w, '{');
+    k_u64(w, "id", r->id);
+    k_u64(w, "ip_version", r->ipv6 ? 6 : 4);
+    k_u64(w, "l4", r->l4);
+    k_str(w, "protocol", flow_l4_word(r->l4));
+    k_service(w, r->service);
+    k_addr(w, "a", r->a);
+    key(w, "a_port");
+    if (ports) {
+        v_u64(w, r->a_port);
+    } else {
+        v_null(w);
+    }
+    k_addr(w, "b", r->b);
+    key(w, "b_port");
+    if (ports) {
+        v_u64(w, r->b_port);
+    } else {
+        v_null(w);
+    }
+    /* a began it: SEEN (its SYN, or the first packet of a request seen
+     * whole), INFERRED (the first packet seen, the ephemeral port), or not
+     * known */
+    k_str(w, "initiator_kind", (r->flags & PPC_FF_INIT_SEEN) ? "seen" : d->init_reason ? "inferred" : "unknown");
+    k_u64(w, "bytes_ab", r->bytes_ab);
+    k_u64(w, "bytes_ba", r->bytes_ba);
+    k_u64(w, "packets_ab", r->pkts_ab);
+    k_u64(w, "packets_ba", r->pkts_ba);
+    k_u64(w, "first_ms", ms_of_us(in, r->first_us));
+    k_u64(w, "last_ms", ms_of_us(in, r->last_us));
+    k_u64(w, "active_s", d->active_s);
+    k_str(w, "state", ended ? "ended" : "active");
+    /* ended SEEN: FIN both ways or a reset; INFERRED: silent past
+     * PPC_FLOW_IDLE_S */
+    k_str(w, "ended_kind", !ended ? NULL : (r->tcp == PPC_FT_CLOSED || r->tcp == PPC_FT_RESET) ? "seen" : "inferred");
+    k_str(w, "tcp_state", r->l4 == 6 && r->tcp < PPC_FT_COUNT ? tcp_word[r->tcp] : NULL);
+    k_arr(w, "flags");
+    if (r->flags & PPC_FF_OWN) {
+        v_str(w, "this_device");
+    }
+    if (r->flags & PPC_FF_GROUP) {
+        v_str(w, "group");
+    }
+    if (r->flags & PPC_FF_MIDSTREAM) {
+        v_str(w, "midstream");
+    }
+    if (r->flags & PPC_FF_PARTIAL) {
+        v_str(w, "partial");
+    }
+    if (r->flags & PPC_FF_RETRANS) {
+        v_str(w, "retransmissions");
+    }
+    if (r->flags & PPC_FF_RESET) {
+        v_str(w, "reset");
+    }
+    close_(w, ']');
+    k_u64(w, "retransmissions", r->retrans);
+    k_u64(w, "resets", r->resets);
+    key(w, "handshake_us");
+    if (d->handshake_us) {
+        v_u64(w, d->handshake_us);
+    } else {
+        v_null(w);
+    }
+    k_u64(w, "peak_bps", d->peak_bps);
+    k_obj(w, "evidence");
+    k_ref(w, in, "first", d->first_seq);
+    k_ref(w, in, "last", d->last_seq);
+    k_ref(w, in, "syn", d->syn_seq);
+    k_ref(w, in, "end", d->end_seq);
+    close_(w, '}');
+    close_(w, '}');
+}
+
+static void sec_flows(struct jw *w, const struct ppc_report_in *in)
+{
+    static struct ppc_evt_flow_row rows[PPC_REPORT_FLOWS];
+    static struct ppc_evt_flow_talker tk[PPC_REPORT_TALKERS];
+    static struct ppc_evt_flow_svc sv[PPC_SVC_COUNT];
+    struct ppc_flow_totals t;
+    struct ppc_flow_query q;
+    uint32_t total = 0;
+    uint32_t n = 0;
+    uint32_t i;
+
+    if (in->air || !in->flow) {
+        k_null(w, "flows");
+        return;
+    }
+    ppc_flow_totals(in->flow, &t);
+    k_obj(w, "flows");
+    /* What one interface sees (FLOW.md §1): this device's conversations and
+     * other stations' broadcast and multicast; other stations' unicast only
+     * through a mirror port. */
+    k_str(w, "seen_here", "this_device_and_broadcast_multicast");
+    k_str(w, "other_stations_unicast", "only_through_a_mirror_port");
+    k_str(w, "counts", "as_seen_never_complete");
+    k_obj(w, "totals");
+    k_u64(w, "flows", t.flows);
+    k_u64(w, "active", t.active);
+    k_u64(w, "ended", t.ended);
+    k_u64(w, "tcp", t.tcp);
+    k_u64(w, "udp", t.udp);
+    k_u64(w, "icmp", t.icmp);
+    k_u64(w, "other_ip", t.other);
+    k_u64(w, "this_device", t.own);
+    k_u64(w, "between_others", t.others);
+    k_u64(w, "group", t.group);
+    k_u64(w, "flows_replaced", t.replaced);
+    k_u64(w, "hosts", t.hosts);
+    k_u64(w, "hosts_replaced", t.hosts_replaced);
+    k_u64(w, "services", t.services);
+    k_u64(w, "bytes", t.bytes);
+    k_u64(w, "packets", t.packets);
+    k_u64(w, "peak_bps", t.peak_bps);
+    k_u64(w, "later_fragments", t.fragments);
+    k_u64(w, "frames_in_no_flow", t.non_ip);
+    k_u64(w, "addresses_named", t.names);
+    k_u64(w, "times_unseen", t.blinded);
+    close_(w, '}');
+    /* The flows with the most bytes, in pages as the protocol asks them. */
+    memset(&q, 0, sizeof(q));
+    q.sort = PPC_FS_BYTES;
+    while (n < PPC_REPORT_FLOWS) {
+        uint32_t want = PPC_REPORT_FLOWS - n < PPC_FLOW_WIRE_ROWS ? PPC_REPORT_FLOWS - n : PPC_FLOW_WIRE_ROWS;
+        uint32_t got;
+
+        q.offset = n;
+        q.count = want;
+        got = ppc_flow_list(in->flow, &q, rows + n, want, &total);
+        n += got < want ? got : want;
+        if (got < want) {
+            break;
+        }
+    }
+    k_obj(w, "top");
+    k_str(w, "by", "bytes");
+    k_u64(w, "total", total);
+    k_u64(w, "listed", n);
+    k_arr(w, "items");
+    for (i = 0; i < n; i++) {
+        struct ppc_evt_flow_detail d;
+
+        memset(&d, 0, sizeof(d));
+        if (ppc_flow_get(in->flow, rows[i].id, &d, NULL, NULL) != 0) {
+            d.row = rows[i]; /* its row alone, no evidence */
+        }
+        flow_entry(w, in, &d);
+    }
+    close_(w, ']');
+    close_(w, '}');
+    /* The top talkers, by bytes; no name (privacy.flow_names). */
+    total = 0;
+    n = ppc_flow_talkers(in->flow, PPC_FS_BYTES, tk, PPC_REPORT_TALKERS, &total);
+    k_obj(w, "talkers");
+    k_u64(w, "total", total);
+    k_u64(w, "listed", n);
+    k_arr(w, "items");
+    for (i = 0; i < n && i < PPC_REPORT_TALKERS; i++) {
+        open_(w, '{');
+        k_addr(w, "address", tk[i].ip);
+        k_bool(w, "this_device", (tk[i].flags & PPC_FTK_OWN) != 0);
+        k_bool(w, "group", (tk[i].flags & PPC_FTK_GROUP) != 0);
+        k_u64(w, "bytes_out", tk[i].bytes_out);
+        k_u64(w, "bytes_in", tk[i].bytes_in);
+        k_u64(w, "packets_out", tk[i].pkts_out);
+        k_u64(w, "packets_in", tk[i].pkts_in);
+        k_u64(w, "flows", tk[i].flows);
+        k_u64(w, "peers", tk[i].peers);
+        k_u64(w, "first_ms", ms_of_us(in, tk[i].first_us));
+        k_u64(w, "last_ms", ms_of_us(in, tk[i].last_us));
+        close_(w, '}');
+    }
+    close_(w, ']');
+    close_(w, '}');
+    /* Every service seen, by bytes; each inferred. */
+    total = 0;
+    n = ppc_flow_services(in->flow, sv, PPC_SVC_COUNT, &total);
+    k_arr(w, "services");
+    for (i = 0; i < n && i < PPC_SVC_COUNT; i++) {
+        open_(w, '{');
+        k_u64(w, "id", sv[i].service);
+        k_str(w, "word", ppc_flow_service_word(sv[i].service));
+        k_bool(w, "inferred", 1);
+        k_u64(w, "bytes", sv[i].bytes);
+        k_u64(w, "packets", sv[i].packets);
+        k_u64(w, "flows", sv[i].flows);
+        k_u64(w, "permille", sv[i].permille);
+        close_(w, '}');
+    }
+    close_(w, ']');
+    close_(w, '}');
+}
+
 int ppc_report_write(const struct ppc_report_in *in, char *buf, size_t cap)
 {
     static struct store_facts f;
@@ -1824,11 +2077,15 @@ int ppc_report_write(const struct ppc_report_in *in, char *buf, size_t cap)
     sec_ethernet(&w, in);
     sec_air(&w, in, &withheld);
     sec_port(&w, in, &names_withheld);
+    sec_flows(&w, in);
     sec_marks(&w, in);
     /* What the record leaves out, said in the record. */
     k_obj(&w, "privacy");
     k_str(&w, "packet_text", "none");
     k_str(&w, "host_names", "withheld");
+    /* FLOW (version 4): the names DNS answers gave its addresses stay in
+     * the session; the record has the addresses alone */
+    k_str(&w, "flow_names", "withheld");
     /* PORT (rule 44): the one text from a packet a record may hold */
     k_str(&w, "neighbour_names", in->keep == PPC_KEEP_FULL ? "names" : "infrastructure_only");
     k_u64(&w, "neighbour_names_withheld", names_withheld);

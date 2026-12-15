@@ -32,7 +32,7 @@
  *     hold <0|1>
  *     stop
  *     discard
- *     view <id> <time|newest|len> <classes> <host|-> <port> <pinned 0|1> [<signals> [<diag>]]
+ *     view <id> <time|newest|len> <classes> <host|-> <port> <pinned 0|1> [<signals> [<diag> [<flow>]]]
  *                                     the list's display filter and sort;
  *                                     classes is a hex mask of enum ppc_class,
  *                                     signals a hex mask of PPC_SIG_* (M7): only
@@ -66,6 +66,15 @@
  *                                     VLANs, routers, prefixes, DHCPv6
  *                                     servers and events as they stand
  *                                     (protocol 11, PORT)
+ *     flows <req> <sort> <l4> <scope> <state> <service> <host|-> <offset> <count>
+ *     flow <req> <id>
+ *     flowof <req> <seq>
+ *     talkers <req> <sort>
+ *     services <req>                  FLOW (protocol 12): a page of flows, one
+ *                                     flow, a packet's flow, the top talkers,
+ *                                     the services; the view's ninth word is a
+ *                                     flow's id. Field by field in ppc_proto.c,
+ *                                     section FLOW
  *     stats                           one snapshot now
  *     quit
  *
@@ -228,6 +237,28 @@
  *                                     ASCII cut to its field; a PORT line may
  *                                     carry words after its fields, which an
  *                                     older app ignores
+ *     flow <PPC_FLOW_FIELDS figures of struct ppc_flow_totals, in its order>
+ *                                     FLOW's totals (protocol 12), once a
+ *                                     second while capturing, on stop, and
+ *                                     before each answer below
+ *     flows.begin <req> <total> <offset> <now_us>
+ *     flows.row <the fields of struct ppc_evt_flow_row, in its order>
+ *     flows.end <req>                 the answer to `flows`, queued whole
+ *     flow.detail <a row's fields> <first_seq> <last_seq> <syn_seq> <synack_seq>
+ *                 <end_seq> <name_seq> <handshake_us> <peak_bps> <active_s>
+ *                 <init_reason>
+ *     flow.series <id> <dir> <n> <b1,b2,...|->
+ *     flow.end <req>                  the answer to `flow`: its detail and, when
+ *                                     tracked, a series each way; `error noflow`
+ *                                     when it is not in the table
+ *     flow.of <req> <seq> <id|0>
+ *     talk.begin <req> <total>, talk.row <ip> <flags> <name|-> <bytes_out>
+ *              <bytes_in> <pkts_out> <pkts_in> <flows> <peers> <rate_bps>
+ *              <first_us> <last_us>, talk.end <req>
+ *     svc.begin <req> <total>, svc.row <service> <bytes> <packets> <flows>
+ *              <permille>, svc.end <req>
+ *                                     every FLOW line has exactly its fields
+ *                                     (ppc_proto.c, section FLOW)
  *     saved <run|done|fail> <packets> <total> <bytes> <name|code>
  *                                     SAVE's progress and outcome (M8); name is
  *                                     the file's name, without its folder
