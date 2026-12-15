@@ -155,6 +155,14 @@ int psk_session_evid(struct psk_session *s, struct psk_model *m, uint32_t id);
 int psk_session_intel(struct psk_session *s, struct psk_model *m, uint32_t id, unsigned pair);
 /* Write the stopped capture to a file in the captures folder (M8). */
 int psk_session_save(struct psk_session *s);
+/* EVIDENCE OUT (protocol 13; docs/apps/packetshark/EVIDENCE.md): the view's
+ * expression ("" or "-" clears it), answered vexpr.ok or vexpr.bad for that
+ * view id; what an export would hold (`xcount`); an export (`export`). The
+ * model takes only the answer to the newest of each. The helper compiles
+ * the expression and makes the file: the shell sends text and a spec. */
+int psk_session_vexpr(struct psk_session *s, struct psk_model *m, uint32_t view_id, unsigned sort, const char *expr);
+int psk_session_xcount(struct psk_session *s, struct psk_model *m, const struct ppc_export_spec *xs);
+int psk_session_export(struct psk_session *s, struct psk_model *m, const struct ppc_export_spec *xs);
 int psk_session_pin(struct psk_session *s, uint32_t seq, bool on);
 
 /* For a destroyed app or a new capture: quit, SIGTERM, wait up to grace_ms,

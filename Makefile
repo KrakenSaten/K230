@@ -2568,6 +2568,15 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 # EVIDENCE OUT (protocol 13): the expressions, and the view's on the helper.
 PACKETSHARK_TEST_RUN += && ./tests/ppc_expr_test && \
     bash tests/pos_capture_vexpr_test.sh tools/capture/pos-capture tests/pos-capture-testhooks
+# EVIDENCE OUT's words (docs/apps/packetshark/EVIDENCE.md §4): the CAPTURES
+# workspace, the EXPORT sheet and the filter's words, on built model states
+# and a captures folder the test fills; no helper, no screen.
+PSK_OBJS += $(PSK_DIR)/psk_xout.o
+tests/psk_xout_test: tests/psk_xout_test.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_saves.o $(PSK_DIR)/psk_model.o \
+                     $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+PACKETSHARK_TESTS += tests/psk_xout_test
+PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
