@@ -550,6 +550,9 @@ static int in_scope(const struct ppc_export *x, const struct ppc_record *r)
     if (x->all) {
         return 1;
     }
+    if (x->none) {
+        return 0;
+    }
     if (x->nnamed) {
         return r->seq == x->named[0] || (x->nnamed > 1 && r->seq == x->named[1]);
     }
@@ -796,19 +799,46 @@ static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const 
         sp = strchr(x->canon, ' ');
         snprintf(x->words, sizeof(x->words), "DEVICE %.48s: its packets, sent or received", sp ? sp + 1 : x->canon);
         return PPC_XE_OK;
-    case PPC_XS_TIME:
+    case PPC_XS_TIME: {
+        /* from and to are on START's clock, the marks' (a mark's two
+         * minutes); `time` counts from the first packet, which came lead_ms
+         * after START (0 for a replay, the generator or a reopened file). */
+        uint64_t lead = v->lead_ms;
+        uint64_t lo = xs->from_ms > lead ? xs->from_ms - lead : 0;
+        uint64_t hi = xs->to_ms > lead ? xs->to_ms - lead : 0;
+
         if (xs->to_ms <= xs->from_ms || xs->to_ms / 1000u > 4294967295ull) {
             return PPC_XE_BADSCOPE;
         }
-        snprintf(text, sizeof(text), "time %llu.%03u-%llu.%03u", (unsigned long long)(xs->from_ms / 1000u),
-                 (unsigned)(xs->from_ms % 1000u), (unsigned long long)(xs->to_ms / 1000u), (unsigned)(xs->to_ms % 1000u));
+        if (hi == 0) {
+            /* it ends before the first packet: the scope holds none */
+            x->none = 1;
+            snprintf(x->words, sizeof(x->words),
+                     "TIME: from %llu.%03u s to %llu.%03u s after START, before the first packet (%u.%03u s)",
+                     (unsigned long long)(xs->from_ms / 1000u), (unsigned)(xs->from_ms % 1000u),
+                     (unsigned long long)(xs->to_ms / 1000u), (unsigned)(xs->to_ms % 1000u),
+                     (unsigned)(lead / 1000u), (unsigned)(lead % 1000u));
+            return PPC_XE_OK;
+        }
+        snprintf(text, sizeof(text), "time %llu.%03u-%llu.%03u", (unsigned long long)(lo / 1000u),
+                 (unsigned)(lo % 1000u), (unsigned long long)(hi / 1000u), (unsigned)(hi % 1000u));
         if (compile(x, text) != 0) {
             return PPC_XE_BADSCOPE;
         }
-        snprintf(x->words, sizeof(x->words), "TIME: from %llu.%03u s to %llu.%03u s after the first packet",
-                 (unsigned long long)(xs->from_ms / 1000u), (unsigned)(xs->from_ms % 1000u),
-                 (unsigned long long)(xs->to_ms / 1000u), (unsigned)(xs->to_ms % 1000u));
+        if (lead) {
+            snprintf(x->words, sizeof(x->words),
+                     "TIME: from %llu.%03u s to %llu.%03u s after START (the marks' clock; the first packet came "
+                     "%u.%03u s after START)",
+                     (unsigned long long)(xs->from_ms / 1000u), (unsigned)(xs->from_ms % 1000u),
+                     (unsigned long long)(xs->to_ms / 1000u), (unsigned)(xs->to_ms % 1000u),
+                     (unsigned)(lead / 1000u), (unsigned)(lead % 1000u));
+        } else {
+            snprintf(x->words, sizeof(x->words), "TIME: from %llu.%03u s to %llu.%03u s after the first packet",
+                     (unsigned long long)(lo / 1000u), (unsigned)(lo % 1000u), (unsigned long long)(hi / 1000u),
+                     (unsigned)(hi % 1000u));
+        }
         return PPC_XE_OK;
+    }
     case PPC_XS_PINNED:
         if (compile(x, "pinned") != 0) {
             return PPC_XE_BADSCOPE;
@@ -1983,54 +2013,13 @@ static int row_dev(struct ppc_export *x, uint32_t i, int write)
     return 1;
 }
 
-/* A PORT neighbour by its MAC: whether its names may be written (rule 44:
- * it advertises an infrastructure capability, or the capture kept FULL). */
-static int nbr_named(const struct ppc_export *x, const char *mac)
-{
-    struct ppc_evt_port_nbr nb;
-    uint32_t i;
-
-    if (x->v->keep == PPC_KEEP_FULL) {
-        return 1;
-    }
-    if (!mac || !mac[0] || !x->v->port) {
-        return 0;
-    }
-    for (i = 0; i < PPC_PORT_NBRS && ppc_port_nbr(x->v->port, i, &nb) == 0; i++) {
-        if (strcmp(nb.mac, mac) == 0) {
-            return (nb.caps & PPC_CAP_INFRA) != 0;
-        }
-    }
-    return 0;
-}
-
 /* A PORT event's a and b: addresses as they are; a neighbour's port id,
  * chassis or name (the neighbour events) only where rule 44 lets its names
- * be written, else "withheld". */
+ * be written, else "withheld" (ppc_port_event_names, as the session record
+ * writes them). */
 static void port_event_ab(const struct ppc_export *x, const struct ppc_evt_port_event *e, const char **a, const char **b)
 {
-    *a = e->a;
-    *b = e->b;
-    switch (e->kind) {
-    case PPC_PK_NBR_CHANGED:
-    case PPC_PK_NBR_LEFT:
-        if (!nbr_named(x, e->mac)) {
-            *a = e->a[0] ? "withheld" : "";
-            *b = e->b[0] ? "withheld" : "";
-        }
-        break;
-    case PPC_PK_NBR_MANY:
-    case PPC_PK_VLAN_MISMATCH:
-        if (!nbr_named(x, e->mac)) {
-            *a = e->a[0] ? "withheld" : "";
-        }
-        if (!nbr_named(x, e->mac2)) {
-            *b = e->b[0] ? "withheld" : "";
-        }
-        break;
-    default:
-        break;
-    }
+    (void)ppc_port_event_names(x->v->port, x->v->keep == PPC_KEEP_FULL, e, a, b);
 }
 
 static const char *port_event_detail(const struct ppc_evt_port_event *e, char *b, size_t n)

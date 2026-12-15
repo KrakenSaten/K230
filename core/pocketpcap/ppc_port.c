@@ -2215,3 +2215,69 @@ int ppc_port_event(const struct ppc_port *pt, uint32_t i, struct ppc_evt_port_ev
     out->v2 = e->v2;
     return 0;
 }
+
+/* Whether the neighbours heard from this MAC (as text) may be named under
+ * HEADERS: at least one, and every one advertises an infrastructure
+ * capability. A neighbour no longer in the table is not named. */
+static int mac_named(const struct ppc_port *pt, const char *mac)
+{
+    char t[PPC_MAC_TEXT];
+    unsigned i;
+    int seen = 0;
+
+    if (!pt || !mac || !mac[0]) {
+        return 0;
+    }
+    for (i = 0; i < PPC_PORT_NBRS; i++) {
+        const struct nbr *n = &pt->nbrs[i];
+
+        if (!n->used) {
+            continue;
+        }
+        mac_text(n->mac, t, sizeof(t));
+        if (strcmp(t, mac) != 0) {
+            continue;
+        }
+        if (!(nbr_caps(n) & PPC_CAP_INFRA)) {
+            return 0;
+        }
+        seen = 1;
+    }
+    return seen;
+}
+
+unsigned ppc_port_event_names(const struct ppc_port *pt, int full, const struct ppc_evt_port_event *e,
+                              const char **a, const char **b)
+{
+    int named_a;
+    int named_b;
+    unsigned n = 0;
+
+    *a = e->a;
+    *b = e->b;
+    if (full) {
+        return 0;
+    }
+    switch (e->kind) {
+    case PPC_PK_NBR_CHANGED:
+    case PPC_PK_NBR_LEFT:
+        named_a = named_b = mac_named(pt, e->mac);
+        break;
+    case PPC_PK_NBR_MANY:
+    case PPC_PK_VLAN_MISMATCH:
+        named_a = mac_named(pt, e->mac);
+        named_b = mac_named(pt, e->mac2);
+        break;
+    default:
+        return 0;
+    }
+    if (!named_a && e->a[0]) {
+        *a = "withheld";
+        n++;
+    }
+    if (!named_b && e->b[0]) {
+        *b = "withheld";
+        n++;
+    }
+    return n;
+}

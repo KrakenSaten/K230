@@ -1574,6 +1574,8 @@ static void sec_port(struct jw *w, const struct ppc_report_in *in, unsigned *nam
     struct ppc_evt_port_pfx pf;
     struct ppc_evt_port_d6 d6;
     struct ppc_evt_port_event ev;
+    const char *ea;
+    const char *eb;
     uint32_t i;
     unsigned j;
 
@@ -1784,8 +1786,11 @@ static void sec_port(struct jw *w, const struct ppc_report_in *in, unsigned *nam
         k_u64(w, "count", ev.count);
         k_u64(w, "first_ms", ms_of_us(in, ev.first_us));
         k_u64(w, "last_ms", ms_of_us(in, ev.last_us));
-        k_text(w, "a", ev.a);
-        k_text(w, "b", ev.b);
+        /* A neighbour event's port ids and names only where rule 44 names
+         * the neighbour, as the exports write them. */
+        (void)ppc_port_event_names(in->port, in->keep == PPC_KEEP_FULL, &ev, &ea, &eb);
+        k_text(w, "a", ea);
+        k_text(w, "b", eb);
         k_text(w, "mac", ev.mac);
         k_text(w, "mac2", ev.mac2);
         k_u64(w, "v1", ev.v1);

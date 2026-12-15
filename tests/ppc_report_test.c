@@ -1007,14 +1007,14 @@ static void port_feed(struct ppc_port *p, uint64_t ns)
     ppc_port_frame(p, &r, PF.b, PF.n, pay, ++PSEQ);
 }
 
-static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, uint64_t at)
+static void port_lldp_on(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, const char *port, uint64_t at)
 {
     struct pf_lldp x;
 
     memset(&x, 0, sizeof(x));
     x.src = src;
     x.chassis = src;
-    x.port = "Gi1/0/14";
+    x.port = port;
     x.ttl = 120;
     x.name = name;
     x.port_desc = "desk 3.14 east";
@@ -1025,6 +1025,11 @@ static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16
     x.mgmt4 = 2;
     pf_lldp_frame(&PF, &x);
     port_feed(p, at);
+}
+
+static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, uint64_t at)
+{
+    port_lldp_on(p, src, name, caps, "Gi1/0/14", at);
 }
 
 static void test_port(void)
@@ -1072,6 +1077,22 @@ static void test_port(void)
           n > 0 && strstr(buf2, "desk-laptop-77.example.net") && strstr(buf2, "\"neighbour_names\":\"names\"") &&
               !strstr(buf2, "someone"));
 
+    in.keep = PPC_KEEP_HEADERS;
+    /* Rule 44 for the neighbour events: the switch moves to another port
+     * and the station's agent names another; only the switch's port ids are
+     * written under HEADERS. */
+    port_lldp_on(p, 10, "sw-access-12.example.net", PPC_CAP_BRIDGE | PPC_CAP_ROUTER, "Gi1/0/15", 5000000000ull);
+    port_lldp_on(p, 60, "desk-laptop-77.example.net", PPC_CAP_STATION, "eth-desk-77", 6000000000ull);
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("port: an infrastructure neighbour's change is written with its port ids (rule 44)",
+          n > 0 && json_ok(buf) && strstr(buf, "\"kind\":\"neighbour_changed\"") &&
+              strstr(buf, "\"a\":\"Gi1/0/15\",\"b\":\"Gi1/0/14\""));
+    check("port: a station's change is written with its port ids withheld (rule 44)",
+          !strstr(buf, "eth-desk-77") && !strstr(buf, "desk-laptop-77") &&
+              strstr(buf, "\"a\":\"withheld\",\"b\":\"withheld\""));
+    in.keep = PPC_KEEP_FULL;
+    n = ppc_report_write(&in, buf2, sizeof(buf2));
+    check("port: under FULL the station's change names its ports", n > 0 && strstr(buf2, "\"a\":\"eth-desk-77\""));
     in.keep = PPC_KEEP_HEADERS;
     in.air = 1;
     n = ppc_report_write(&in, buf, sizeof(buf));

@@ -144,7 +144,7 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 - `dot1x` (`null` when no EAPOL was seen): counts by type and EAP code, `sent_by_this_device`, `methods_asked`, `authenticator`, `evidence`. Never an EAP identity;
 - `vlans_seen` (at most 16): `vlan`, `frames`, `priorities_mask`, `advertised_mask`, `evidence`;
 - `ipv6`: `routers` (address, MAC, `managed`, `other_config`, `router_lifetime_s`, `mtu`, `prefixes`, `dns`, `disagrees`, `advertisements`, `evidence`), `prefixes` (`prefix`, `length`, `on_link`, `autonomous`, `valid_s`, `preferred_s`, `routers`, `evidence`), `dhcpv6_servers` (`duid_type` and `duid_length` only, `address`, `mac`, `advertises`, `replies`, `dns`, `evidence`);
-- `events` (at most 12): `kind`, `severity`, `count`, `first_ms`, `last_ms`, `a`, `b`, `mac`, `mac2`, `v1`, `v2`, `evidence`, `evidence_earlier`.
+- `events` (at most 12): `kind`, `severity`, `count`, `first_ms`, `last_ms`, `a`, `b`, `mac`, `mac2`, `v1`, `v2`, `evidence`, `evidence_earlier`. The neighbour events (`neighbour_changed`, `neighbour_left`, `more_than_one_switch`, `vlan_advertisements_disagree`) carry a neighbour's port id, chassis or name in `a` and `b`: since EVIDENCE OUT these are written **only where rule 44 names that neighbour** (every neighbour heard from the event's MAC advertises an infrastructure capability, or the capture kept FULL), otherwise `"withheld"`, as the exports write them.
 
 ### 3.10b `flows` (version 4)
 

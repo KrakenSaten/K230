@@ -29,7 +29,9 @@ comments and no statistics, and no subset can be chosen.
 - **Amendment 5, rules 30 to 35; amendment 7, rule 44.** These are the
   record's privacy rules, and they hold for every export:
   - no DNS name, EAP identity or station identity text in CSV or report;
-  - infrastructure neighbours named only (FULL as the file);
+  - infrastructure neighbours named only (FULL as the file), in the
+    neighbour list and in the neighbour events (a changed port, a neighbour
+    that left, more than one bridge, a VLAN mismatch) alike;
   - AIR stations by pseudonym.
 
 ## The added rules
@@ -47,13 +49,18 @@ alone or another app.
 reads both. Captures saved before stay readable.
 
 **55. Packet comments are PacketShark's own words.** They are findings,
-diagnosis codes, marks, the evidence a page names, and gaps. Never text from
-a packet. No Name Resolution Block is written.
+marks, the evidence an export's scope names (a finding's packets; a flow's
+first packet, handshake, end and last packet, by role), and gaps. Never text
+from a packet. No Name Resolution Block is written. Diagnosis codes are not
+written as comments, by SAVE or by an export: they stay in the record.
 
 **56. Every export says what it leaves out.** That covers:
 - the scope and the filter it was made with;
-- the packets of the scope whose bytes left the buffer (summary only) or
-  that are gone, and how many;
+- the packets of the scope whose bytes left the buffer (summary only), and
+  how many;
+- the packets that are gone: counted where the scope names its packets (a
+  finding's); for any other scope the file says that packets older than the
+  oldest held were not checked, since what they were is no longer known;
 - where losses were not counted (R3).
 
 Nothing missing is reconstructed.
@@ -67,6 +74,10 @@ screens do not state.
 - Storage: exports take room on the card. The same free-space floor as SAVE
   applies (the size plus 4 MiB).
 - The record (schema 5) says the format of the capture it describes.
+- The session record writes a neighbour event's port ids and names only
+  where rule 44 names the neighbour, as exports do. Before this amendment it
+  wrote them as the event carried them. That is a fix to the record, made
+  with this amendment, not a change of policy.
 
 ## Decision record
 

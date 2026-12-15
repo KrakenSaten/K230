@@ -677,7 +677,7 @@ enum ppc_export_scope {
     PPC_XS_FLOW,        /* one flow's, both ways: xs.id */
     PPC_XS_DEVICE,      /* an address's or a MAC's: xs.arg */
     PPC_XS_FINDING,     /* the packets a finding rests on: xs.arg names it ("net:<kind>:<seq>", "port:<kind>:<seq>", "sig:<bit>") */
-    PPC_XS_TIME,        /* an interval in ms since the capture began: xs.from_ms, xs.to_ms */
+    PPC_XS_TIME,        /* an interval in ms on START's clock (the marks'): xs.from_ms, xs.to_ms */
     PPC_XS_PINNED,      /* the pinned packets */
     PPC_XS_COUNT
 };

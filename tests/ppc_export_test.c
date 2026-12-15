@@ -555,6 +555,19 @@ static void test_scopes(struct cap *c)
     printf("     time: %u held in it, counted %u, as \"%s\"\n", (unsigned)tm, (unsigned)n.packets, X.canon);
     check("TIME: from <= t < to since the first packet, as `time`",
           ok && n.packets == tm && tm > 0 && strncmp(X.canon, "time ", 5) == 0);
+    /* a mark's window is on START's clock: the first packet came lead_ms
+     * after START, so the same packets lie lead_ms later on it */
+    c->v.lead_ms = 1500;
+    xs.from_ms += 1500;
+    xs.to_ms += 1500;
+    ok = ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.packets == tm &&
+         strstr(X.words, "after START") != NULL;
+    xs.from_ms = 0;
+    xs.to_ms = 1500;
+    check("TIME: on START's clock, the first packet lead_ms after it; a window that ends before it holds none",
+          ok && ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.packets == 0 &&
+              strstr(X.words, "before the first packet") != NULL);
+    c->v.lead_ms = 0;
     xs.from_ms = xs.to_ms;
     check("TIME: an interval that ends where it starts is BADSCOPE", ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_BADSCOPE);
     ppc_store_pin(&c->store, c->store.last_seq - 3u);

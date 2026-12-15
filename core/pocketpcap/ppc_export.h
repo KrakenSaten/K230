@@ -171,6 +171,7 @@ struct ppc_export {
     const struct ppc_export_view *v;
     /* the scope, resolved */
     uint8_t all;                     /* every packet: no expression, no named set */
+    uint8_t none;                    /* no packet: a TIME that ends before the first packet */
     struct ppc_expr expr;
     struct ppc_expr_ctx ctx;
     uint32_t named[2];               /* FINDING of the network or PORT: its packets (0: none) */

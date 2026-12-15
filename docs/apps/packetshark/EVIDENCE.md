@@ -179,7 +179,7 @@ An export is made from a **stopped or reopened** capture (a reopened one once it
 | SHOWN | `xs.expr`, compiled here | no expression: every packet (`SHOWN: no display filter`); one that does not compile: badscope |
 | FLOW | `flow <id>` | a flow the table holds; none for AIR or without FLOW: badscope |
 | DEVICE | `host <arg>`, else `mac <arg>` | neither: badscope |
-| TIME | `time <from>-<to>`, from_ms .. to_ms since the first packet | to <= from: badscope |
+| TIME | `time <from>-<to>`: from_ms .. to_ms are on START's clock, the marks' (a mark's two minutes), and the helper takes the first packet's lead off them, since `time` counts from the first packet (the lead is 0 for a replay, the generator or a reopened file) | to <= from: badscope; a window that ends before the first packet holds none (empty) |
 | PINNED | `pinned` | the pins as they were when the export began |
 | FINDING `sig:<i>` | `finding <name>` | i the PPC_SIG_* bit index 0 to 5 (or the expression's name, `rst`); AIR: badscope |
 | FINDING `net:<kind>:<seq>` | the packet the event's evidence names | kind a number (enum ppc_net_kind); the NETWORK page's `EVIDENCE · PACKET #<seq>`; an event the ring does not hold: badscope |
