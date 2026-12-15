@@ -1135,7 +1135,7 @@ verified hardware operation and nothing in this amendment asks for it.
   device itself is never restarted for it. A change settles first (about a
   second), so a mode tapped twice, or a base board finding its contacts, costs
   nothing. No animation: reduced motion (§12) changes nothing.
-  (Recorded 2026-12-14, for the owner's acceptance: an app whose work is only
+  (Accepted by the owner on 2026-12-15: an app whose work is only
   in memory - a PacketShark capture - may hold a change off while that work
   lasts, and says so on its own screen. The change is settled as above and
   waits; when the app lets go or closes it is applied once, and Doors comes
