@@ -213,14 +213,23 @@ check "pcapng: the statistics: frames seen ($seen), packets in the file ($packet
 check "pcapng: packets say only PacketShark's own sentences: $(field pkt_findings "$T/w1") findings, $(field pkt_marks "$T/w1") mark" \
     "$([ "$(field pkt_comments_foreign "$T/w1")" = "0" ] && [ "$(field pkt_findings "$T/w1")" -gt 0 ] 2> /dev/null &&
        [ "$(field pkt_marks "$T/w1")" = "1" ] && [ "$(field all_comments_ascii_or_dot "$T/w1")" = "1" ] && echo 1 || echo 0)"
-check "pcapng: no direction is claimed where the record knows none" "$([ -z "$(field dirs "$T/w1")" ] && echo 1 || echo 0)"
+# The synthetic source knows the direction of its own frames only (outgoing),
+# so the decoder marks those PPC_F_DIRKNOWN and nothing else: the file says
+# outbound for them and claims no direction for the rest.
+check "pcapng: a direction only where the record knows one (the source's own frames: outbound)" \
+    "$([ "$(field dirs "$T/w1")" = "2" ] && echo 1 || echo 0)"
 check "pcapng: no name from a packet in any comment" \
     "$(grep -q '^pkt_comment=' "$T/w1" && ! grep '^\(shb_comment\|pkt_comment\)=' "$T/w1" | grep -qi 'example\.\|\.invalid' &&
        echo 1 || echo 0)"
 "$HELPER" decode "$SV/$n2" > "$T/ng.rows" 2>&1
 "$HELPER" decode "$SV/$n3" > "$T/pc.rows" 2>&1
-check "decode: the pcapng and the classic save of one capture give the same $packets rows" \
-    "$(cmp -s "$T/ng.rows" "$T/pc.rows" && [ "$(grep -vc '^#' "$T/ng.rows")" = "$packets" ] && echo 1 || echo 0)"
+# The pcapng keeps the direction the record knew (epb_flags); the classic
+# file has none, so decode shows its own frames as it shows any frame of
+# unknown direction. Every other column is the same.
+dir_differs=$(paste "$T/ng.rows" "$T/pc.rows" | awk -F'\t' '!/^#/ { n = NF / 2; for (i = 1; i <= n; i++) if (i != 3 && $i != $(i + n)) bad++; if ($3 != $(3 + n)) { if ($3 != "out") bad++; d++ } } END { print (bad ? "bad" : d + 0) }')
+check "decode: the pcapng and the classic save of one capture give the same $packets rows, but the $dir_differs own frames the pcapng knows as out" \
+    "$([ "$(grep -vc '^#' "$T/ng.rows")" = "$packets" ] && [ "$(grep -vc '^#' "$T/pc.rows")" = "$packets" ] &&
+       [ "$dir_differs" != "bad" ] && [ "$dir_differs" -gt 0 ] 2> /dev/null && echo 1 || echo 0)"
 s1=$(stat -c %s "$SV/$n2")
 s3=$(stat -c %s "$SV/$n3")
 echo "note pcapng $s1 B, pcap $s3 B for $packets packets: $(( (s1 - s3) / packets )) B a packet more (host, synthetic HEADERS traffic)"
