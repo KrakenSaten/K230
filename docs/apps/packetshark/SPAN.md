@@ -1,9 +1,12 @@
 # PacketShark SPAN: the mirror-port mode (architecture)
 
-Status: **architecture, not offered.** Nothing here runs on a unit. Promiscuous
+Status: **designed, not hardware-validated, not available for operational use.**
+ADR-016 amendment 8 is accepted as the architectural direction (2026-12-15).
+Its MIRROR memory budget is provisional, and activating MIRROR on physical
+hardware is not authorized. Nothing here runs on a unit. Promiscuous
 mode stays off and is not offered (ADR-016 rule 3). Offering it needs:
 
-- ADR-016 amendment 8 (**proposed**,
+- ADR-016 amendment 8 (**accepted as direction**,
   [../../decisions/ADR-016-amendment-8-span.md](../../decisions/ADR-016-amendment-8-span.md));
 - the gates in [../../hardware/PACKETSHARK_SPAN_GATE.md](../../hardware/PACKETSHARK_SPAN_GATE.md),
   which have **not been run**.
