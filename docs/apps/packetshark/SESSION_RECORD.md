@@ -51,7 +51,9 @@ The folder is synced after a removal. The log says how many were removed and how
 
 ## 3. The schema (`doors.packetshark.session`, version 4)
 
-Version 4 (FLOW, [FLOW.md](FLOW.md) §4) adds `flows` (§3.10b) after `port`, and `privacy.flow_names`; no key of version 3 changed its meaning. Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) added `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 4.
+Version 5 (EVIDENCE OUT, [EVIDENCE.md](EVIDENCE.md) §1; on its development branch, ADR-016 amendment 9 proposed): SAVE writes pcapng by default and classic pcap when asked. `capture` gains `format` (`"pcapng"` or `"pcap"`, its last key); `session.capture_file` names the file with its extension; `session.capture_format` is `"pcapng-ethernet"` or `"pcapng-radiotap"` for a pcapng, as before for a classic file; `frame` is the packet's place in either file. No key of version 4 changed its meaning. A reopen takes a version 5 record only when its `format` is the file name's.
+
+Version 4 (FLOW, [FLOW.md](FLOW.md) §4) adds `flows` (§3.10b) after `port`, and `privacy.flow_names`; no key of version 3 changed its meaning. Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) added `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 4 (1 to 5 on EVIDENCE OUT's branch).
 
 One JSON object, compact (no whitespace), integers only, keys in a fixed order, ending in a newline. A key is never omitted: what is not known or does not apply is `null` (or an empty list). The same tables give the same bytes. A consumer reads `schema` and `schema_version` first; a later version may add keys, and changes a key's meaning only with a new version number.
 
@@ -80,12 +82,12 @@ One JSON object, compact (no whitespace), integers only, keys in a fixed order, 
 | --- | --- |
 | `id` | The session's identifier: the files' common stem, `capture-YYYYMMDD-HHMMSS[-N]` (UTC) or `capture-NNNN` without a clock |
 | `capture_file`, `record_file` | The two names, without a folder |
-| `capture_packets`, `capture_bytes` | Frames in the `.pcap` and its size |
-| `capture_format` | `"pcap-ethernet"` (link type 1) or `"pcap-radiotap"` (link type 127) |
+| `capture_packets`, `capture_bytes` | Frames in the capture file and its size |
+| `capture_format` | `"pcap-ethernet"` (link type 1) or `"pcap-radiotap"` (link type 127); version 5, for a pcapng: `"pcapng-ethernet"` or `"pcapng-radiotap"` |
 
 ### 3.3 `capture`
 
-`medium` (`"ethernet"` or `"air"`), `source` (`"interface"`, or `"replay"` for a file or the synthetic source), `interface` (a plain name, else `null`), `link_mbit` (`null` when not known; always for Wi-Fi and AIR), `keep` (`"headers"` or `"full"`), `capture_filter` (`"all"`, `"ip"`, `"names"`, `"noself"`; a replay applies none: `"all"`), `promiscuous` (always `false` in this version), `limit_s` (`null`: no limit), `air_plan` (`{channels, width_mhz, dwell_ms}` or `null`), `clock_set`, `started_utc` and `stopped_utc` (ISO 8601 `Z`, `null` without a clock), `clock_steps`, `duration_ms`, `first_packet_ms` (the first packet, in ms since START: every `*_ms` in the record counts from START), `stopped_by` (`"user"`, `"limit"`, `"link"`, `"end"`, `"error"`).
+`medium` (`"ethernet"` or `"air"`), `source` (`"interface"`, or `"replay"` for a file or the synthetic source), `interface` (a plain name, else `null`), `link_mbit` (`null` when not known; always for Wi-Fi and AIR), `keep` (`"headers"` or `"full"`), `capture_filter` (`"all"`, `"ip"`, `"names"`, `"noself"`; a replay applies none: `"all"`), `promiscuous` (always `false` in this version), `limit_s` (`null`: no limit), `air_plan` (`{channels, width_mhz, dwell_ms}` or `null`), `clock_set`, `started_utc` and `stopped_utc` (ISO 8601 `Z`, `null` without a clock), `clock_steps`, `duration_ms`, `first_packet_ms` (the first packet, in ms since START: every `*_ms` in the record counts from START), `stopped_by` (`"user"`, `"limit"`, `"link"`, `"end"`, `"error"`), and since version 5 `format` (`"pcapng"` or `"pcap"`: the capture file's).
 
 ### 3.4 `packets`
 
@@ -189,7 +191,7 @@ A panel, SESSION SUMMARY, first in LIVE's left column while the capture is stopp
 | FINDINGS | `! 2 TO CHECK · 1 NOTE · 41 IN PACKETS · TWO MACS CLAIM ONE ADDRESS · …` (the first two named, as the network overview names them; asked of the helper once when the capture stops); AIR `NONE DRAWN IN AIR · 55 JOINS · 19 LEAVES` |
 | MARKS | `2 MARKS · THE NEWEST AT 03:10`, or `NONE` |
 | LIMITS | `SWITCH PORT VIEW · LOSS BEFORE CAPTURE NOT COUNTED · HEADERS ONLY · FILTER DNS AND DHCP · 1 204 LEFT THE BUFFER`; AIR `ONE CHANNEL AT A TIME · RADIO AND DRIVER LOSS NOT COUNTED · …`; a replay names no such place |
-| RECORD | before SAVE `ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)`; after `capture-20261201-101500.json · 17.2 KB`; `! NOT WRITTEN: NOT ENOUGH FREE STORAGE · THE CAPTURE IS SAVED` |
+| RECORD | before SAVE `ON SAVE: THE CAPTURE (PCAPNG) AND THIS SUMMARY (JSON)` (`(PCAP)` before EVIDENCE OUT); after `capture-20261201-101500.json · 17.2 KB`; `! NOT WRITTEN: NOT ENOUGH FREE STORAGE · THE CAPTURE IS SAVED` |
 
 The SAVE button, its sheet and its banner (`SAVED · n PACKETS · size · name`) are unchanged; the sheet adds one sentence about the record. No new screen, no new tab, no new button.
 
