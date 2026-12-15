@@ -1,13 +1,16 @@
 /*
- * pocketpcap replay source: a .pcap through the capture pipeline, for tests,
- * the simulator and (later) opening a saved capture. See ppc_source.h.
+ * pocketpcap replay source: a capture file through the capture pipeline, for
+ * tests, the simulator and reopening a saved capture (R5). See ppc_source.h.
+ * Either format SAVE writes: pcapng (EVIDENCE OUT) or classic pcap, told
+ * apart by the file's first four bytes (ppc_capfile, ppc_pcapfile.h).
  *
- * A pcap file of Ethernet frames carries no direction. A replay that needs
- * one (the evidence history's fixtures, N1.0) names this device's MAC in
- * POCKETOS_CAPTURE_SELF_MAC ("02:00:5e:00:00:10"): frames from it are then
- * handed over as sent by this device, frames to it as addressed to it, the
- * rest as a live interface would call them. Without it, or when it does not
- * parse, direction stays unknown as before.
+ * A classic pcap file of Ethernet frames carries no direction; a pcapng
+ * carries one for the packets whose epb_flags give it. A replay that needs
+ * one for the rest (the evidence history's fixtures, N1.0) names this
+ * device's MAC in POCKETOS_CAPTURE_SELF_MAC ("02:00:5e:00:00:10"): frames
+ * from it are then handed over as sent by this device, frames to it as
+ * addressed to it, the rest as a live interface would call them. Without
+ * it, or when it does not parse, direction stays what the file says.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -30,7 +33,7 @@
 #define TICK_NS 10000000L
 
 struct file_src {
-    struct ppc_pcap_reader rd;
+    struct ppc_capfile rd;
     int fd;
     uint32_t pps;       /* 0: as fast as the loop takes it */
     uint64_t start_ns;  /* monotonic, for the pace */
@@ -124,7 +127,7 @@ static int file_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *c
     }
     while ((uint64_t)n < allowed) {
         struct ppc_frame fr;
-        int r = ppc_pcap_next(&f->rd, &fr);
+        int r = ppc_capfile_next(&f->rd, &fr);
 
         if (r == 0) {
             f->ended = 1;
@@ -135,7 +138,7 @@ static int file_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *c
             f->ended = 1;
             return PPC_SRC_ERR;
         }
-        if (f->have_self) {
+        if (f->have_self && fr.pkttype == PPC_PKT_UNKNOWN) {
             fr.pkttype = direction(f, &fr);
         }
         fn(ctx, &fr);
@@ -158,7 +161,7 @@ static void file_close(struct ppc_source *s)
     struct file_src *f = s->impl;
 
     if (f) {
-        ppc_pcap_close(&f->rd);
+        ppc_capfile_close(&f->rd);
         if (f->fd >= 0) {
             close(f->fd);
         }
@@ -206,7 +209,7 @@ enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg)
         return PPC_OPEN_NOMEM;
     }
     f->fd = -1;
-    if (ppc_pcap_open(&f->rd, path) != 0) {
+    if (ppc_capfile_open(&f->rd, path) != 0) {
         snprintf(s->err, sizeof(s->err), "%s", f->rd.err);
         free(f);
         return PPC_OPEN_NODEV;
@@ -229,7 +232,7 @@ enum ppc_open_err ppc_source_open_fd(struct ppc_source *s, int fd)
         return PPC_OPEN_NOMEM;
     }
     f->fd = -1;
-    if (ppc_pcap_open_fd(&f->rd, fd) != 0) {
+    if (ppc_capfile_open_fd(&f->rd, fd) != 0) {
         snprintf(s->err, sizeof(s->err), "%s", f->rd.err);
         free(f);
         return PPC_OPEN_BADFILE;
@@ -258,7 +261,7 @@ static enum ppc_open_err finish_open(struct ppc_source *s, struct file_src *f, u
     }
     if (f->fd < 0) {
         snprintf(s->err, sizeof(s->err), "timer: %s", strerror(errno));
-        ppc_pcap_close(&f->rd);
+        ppc_capfile_close(&f->rd);
         free(f);
         return PPC_OPEN_OTHER;
     }

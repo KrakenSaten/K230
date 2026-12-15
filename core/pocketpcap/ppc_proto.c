@@ -411,7 +411,15 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
         c->pair = (uint8_t)pair;
         c->kind = PPC_CMD_INTEL;
     } else if (strcmp(f[0], "save") == 0) {
-        c->kind = n == 1 ? PPC_CMD_SAVE : PPC_CMD_BAD;
+        /* protocol 13: `save [pcapng|pcap]`; the bare word (every shell
+         * before it) writes pcapng */
+        c->save_format = PPC_XF_PCAPNG;
+        if (n == 2 && strcmp(f[1], "pcap") == 0) {
+            c->save_format = PPC_XF_PCAP;
+        } else if (n != 1 && !(n == 2 && strcmp(f[1], "pcapng") == 0)) {
+            return c->kind;
+        }
+        c->kind = PPC_CMD_SAVE;
     } else if (strcmp(f[0], "reopen") == 0) {
         /* R5: only a name the helper makes; never a path */
         if (n != 2 || copy(c->name, sizeof(c->name), f[1]) != 0 || !ppc_save_name_ok(c->name)) {
@@ -1438,6 +1446,16 @@ int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_
                (unsigned long long)bytes, nm);
 }
 
+/* `save pcapng` or `save pcap` (protocol 13); a helper reads a bare `save`
+ * as pcapng. Only the two packet formats: CSV and REPORT are exports'. */
+int ppc_cmd_format_save_format(char *buf, size_t n, unsigned format)
+{
+    if (format != PPC_XF_PCAPNG && format != PPC_XF_PCAP) {
+        return -1;
+    }
+    return fmt(buf, n, "save\t%s", format == PPC_XF_PCAP ? "pcap" : "pcapng");
+}
+
 int ppc_cmd_format_reopen(char *buf, size_t n, const char *name)
 {
     if (!ppc_save_name_ok(name)) {
@@ -1498,16 +1516,29 @@ const char *ppc_captures_dir(char *buf, size_t n)
     return buf;
 }
 
+/* The length of a saved capture's extension: 7 for ".pcapng" (SAVE's
+ * default since protocol 13), 5 for ".pcap", 0 for anything else. */
+static size_t save_ext_len(const char *name, size_t len)
+{
+    if (len > 7 && strcmp(name + len - 7, ".pcapng") == 0) {
+        return 7;
+    }
+    if (len > 5 && strcmp(name + len - 5, ".pcap") == 0) {
+        return 5;
+    }
+    return 0;
+}
+
 int ppc_save_name_ok(const char *name)
 {
     size_t len = name ? strlen(name) : 0;
+    size_t ext = name ? save_ext_len(name, len) : 0;
     size_t i;
 
-    if (len < 14 || len >= PPC_SAVE_NAME || strncmp(name, "capture-", 8) != 0 ||
-        strcmp(name + len - 5, ".pcap") != 0) {
+    if (ext == 0 || len - ext < 9 || len >= PPC_SAVE_NAME || strncmp(name, "capture-", 8) != 0) {
         return 0;
     }
-    for (i = 8; i < len - 5; i++) {
+    for (i = 8; i < len - ext; i++) {
         if (!((name[i] >= '0' && name[i] <= '9') || name[i] == '-')) {
             return 0;
         }
@@ -1518,6 +1549,7 @@ int ppc_save_name_ok(const char *name)
 int ppc_record_name_of(const char *pcap, char *out, size_t outlen)
 {
     size_t len;
+    size_t stem;
 
     if (!out || outlen == 0) {
         return -1;
@@ -1526,12 +1558,13 @@ int ppc_record_name_of(const char *pcap, char *out, size_t outlen)
     if (!ppc_save_name_ok(pcap)) {
         return -1;
     }
-    len = strlen(pcap); /* ".pcap" and ".json" are both five bytes */
-    if (len >= outlen) {
+    len = strlen(pcap);
+    stem = len - save_ext_len(pcap, len); /* ".pcap" or ".pcapng" off, ".json" on */
+    if (stem + 6 > outlen) {
         return -1;
     }
-    memcpy(out, pcap, len - 5);
-    memcpy(out + len - 5, ".json", 6);
+    memcpy(out, pcap, stem);
+    memcpy(out + stem, ".json", 6);
     return 0;
 }
 

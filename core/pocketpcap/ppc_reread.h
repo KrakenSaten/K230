@@ -12,8 +12,9 @@
  * an interface name that is a plain one and a UTC time of a fixed form.
  *
  * A record is taken only when every rule holds: it is JSON of the schema,
- * of a version this build knows (1 or 2; version 1 has no loss scope), and
- * it names the capture it is beside. Anything else is said for what it is
+ * of a version this build knows (1 to 5; version 1 has no loss scope, and
+ * version 5 names its capture's format, which must be the file name's:
+ * .pcapng or .pcap), and it names the capture it is beside. Anything else is said for what it is
  * and the capture opens without it. Whether it matches the file's packets
  * and size is the caller's to check (ppc_reread_matches).
  *
@@ -67,8 +68,8 @@ struct ppc_reread {
 };
 
 /* Read a record of len bytes (not NUL-terminated) that should be the one of
- * capture `pcap` ("capture-X.pcap"). Fills out (zeroed first) and returns
- * its status. */
+ * capture `pcap` ("capture-X.pcapng" or "capture-X.pcap"). Fills out
+ * (zeroed first) and returns its status. */
 enum ppc_rr ppc_reread_parse(const char *buf, size_t len, const char *pcap, struct ppc_reread *out);
 /* Whether the record's packets and size are the file's as read. Sets
  * PPC_RR_MISMATCH when not; 1 when they are. */

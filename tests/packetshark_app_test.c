@@ -85,10 +85,11 @@
 
 #define PANEL_W 568
 #define PANEL_H 1232
-/* The session record SAVE writes beside a capture: schema 4 with FLOW's
- * flows object (docs/apps/packetshark/FLOW.md §4), read back by R5. */
-#define RECORD_SCHEMA 4
-#define RECORD_SCHEMA_TEXT "4"
+/* The session record SAVE writes beside a capture: schema 5 (EVIDENCE OUT:
+ * the capture's format; schema 4 brought FLOW's flows object,
+ * docs/apps/packetshark/FLOW.md §4), read back by R5. */
+#define RECORD_SCHEMA 5
+#define RECORD_SCHEMA_TEXT "5"
 #define PANEL_CORNER 30
 #define STATUS_H                                                                                  \
     chrome_height(chrome_resolve(app_packetshark.chrome,                                          \
@@ -1285,7 +1286,7 @@ static void capture_journey(void)
         CHECK("R1.1: the summary's lines start in one column", same && x0 > 0);
     }
     CHECK("R1.1: and what SAVE writes: the capture and its record",
-          summary_says(PSK_SUM_RECORD, "ON SAVE: THE CAPTURE (PCAP) AND THIS SUMMARY (JSON)"));
+          summary_says(PSK_SUM_RECORD, "ON SAVE: THE CAPTURE (PCAPNG) AND THIS SUMMARY (JSON)"));
     shot("r1-summary");
     pump(300);
     CHECK("capture.status when stopped: by the user, and the screen's figures",
