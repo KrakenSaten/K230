@@ -49,6 +49,14 @@ struct ppc_filter {
     uint8_t pinned;    /* only pinned packets */
     uint8_t signals;   /* PPC_SIG_* bits; 0: any packet, else one with any of these findings (M7) */
     uint8_t diag;      /* enum ppc_diag_code; 0: any packet, else only packets with that diagnosis (M11.1) */
+    /* protocol 12 (FLOW): one flow's packets, both ways (ppc_flow_filter()).
+     * flow_alen 0: no flow criterion; else 4 (IPv4) or 16 (IPv6). */
+    uint8_t flow_alen;
+    uint8_t flow_l4;    /* the IP protocol number */
+    uint8_t flow_a[16];
+    uint8_t flow_b[16];
+    uint16_t flow_pa;   /* 0 without ports (ICMP, another protocol) */
+    uint16_t flow_pb;
 };
 
 enum ppc_sort {
