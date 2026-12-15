@@ -52,11 +52,51 @@ term  := [src|dst] host <ipv4|ipv6> | net <ipv4|ipv6>/<len> | [src|dst] mac <mac
        | flow <id> | len <op> <n> (op: < <= > >= =) | len <n>-<m>
        | time <from>-<to>  (seconds since the capture began, decimals allowed)
        | finding [<name>] | pinned
+name  := retrans rst dnsfail unreach synunanswered dnsnoreply   (the six PPC_SIG_* findings)
 ```
 
 Each term reads the packet's record only (no stored bytes), so a filter means the same for packets whose bytes left the buffer.
-The record gains the frame's MAC addresses, its outer VLAN id and an inbound flag (80 to 96 bytes) for `mac`, `vlan` and `in`.
-A filter over the whole store costs one pass of at most 65,536 records × 32 terms.
+
+| Term | What it reads in the record |
+| --- | --- |
+| `host` | An IPv4 address: an IPv4 packet's source or destination, or an ARP packet's sender or target address (the first 4 bytes of `src` and `dst`). An IPv6 address: an IPv6 packet's. `src` is the source (ARP: the sender), `dst` the destination. |
+| `net` | The same addresses inside a prefix. Bits past the prefix are cleared: `net 10.1.2.3/8` is `net 10.0.0.0/8`. |
+| `mac` | The frame's Ethernet source (`smac`) or destination (`dmac`). A runt has none. AIR: the transmitter and receiver as stored, so a station appears by its pseudonym (amendment 4, rule 24); `mac` without a side also matches the access point the frame names (its BSSID), as the view's MAC chip does. |
+| `port`, `portrange` | A TCP or UDP port (`sport`, `dport`); never a later fragment's. |
+| `vlan` | The outer 802.1Q or 802.1ad tag's VLAN id. An untagged frame has none, not even 0. |
+| `in`, `out` | `out`: sent by this device (`PPC_F_OUT`). `in`: the source knew the direction (`PPC_F_DIRKNOWN`, set by the decoder when the frame's direction is not `PPC_PKT_UNKNOWN`) and the frame was not sent by this device: to it, to a group, or to another host. A source that does not know gives packets that are neither: the synthetic source (it marks only this device's frames), a replay without `POCKETOS_CAPTURE_SELF_MAC`, and every AIR frame. |
+| `tcp`, `udp` | The IP protocol (6, 17), first fragments and later ones. |
+| `icmp`, `icmp6` | IPv4 and protocol 1; IPv6 and protocol 58. |
+| `arp`, `ip`, `ip6` | The network layer, behind any VLAN tags. |
+| `dns`, `dhcp`, `dhcp6`, `mdns`, `ntp` | The application the record took from the ports (`enum ppc_app`): `dns` is port 53 over UDP or TCP. |
+| `lldp`, `cdp`, `stp`, `eapol` | The switch's own protocols (`PPC_INFO_L2CTL`). |
+| `other` | A frame no other protocol word names: neither IPv4, IPv6 nor ARP, nor LLDP, CDP, STP or EAPOL (another ethertype, a runt). Every AIR frame is `other`. |
+| `flow` | The packet's flow as `flowof` finds it (`ppc_flow_of()`, one probe of the flow table, made once a record however many `flow` terms ask). It matches while that flow is in the table, and nothing in an AIR capture or one without FLOW. |
+| `len` | The length on the wire. |
+| `time` | Seconds since the capture began (`rel_ns`), `from <= t < to`, to the nanosecond. |
+| `finding` | A packet with a finding, any or the one named. A diagnosis alone is not a finding. |
+| `pinned` | A pinned packet: the store's pins. |
+
+**Errors** come back with the byte where the expression went wrong and an upper-case reason: `UNKNOWN WORD`, `EXPECTED A TERM`, `MISSING )`, `UNEXPECTED )`, `BAD CHARACTER` (a tab, a control byte, anything not ASCII, punctuation), `BAD ADDRESS`, `BAD MAC`, `PORT OUT OF RANGE`, `BAD RANGE`, `TOO DEEP`, `TOO MANY TERMS`, `TOO COMPLEX` (more than 64 operations), `TOO LONG` and the like. **Bounds:** 32 terms, 8 parentheses deep, 64 operations, and 255 bytes of text and of canonical text. **Canonical text** (`ppc_expr_text()`): lower-case keywords, single spaces, `and` written out, parentheses only where precedence needs them; it compiles to itself.
+
+**The record** grows from 80 to 96 bytes (`ppc_record.h`): the frame's `smac` and `dmac`, the outer tag's `vlan` (valid with `PPC_F_VLAN`), and two spare bytes. An AIR record's `smac` and `dmac` are its TA and RA, the same bytes as `src` and `dst` [0..5].
+
+**The view.** The view's filter keeps an optional compiled expression, ANDed with the class, host, port, pinned, findings and diagnosis chips and the flow criterion. `view` keeps it; `vexpr` sets it and keeps the chips; `vexpr <id> <sort> -` clears it. A refresh is one pass over the store: the chips, then the expression's operations, a look at the eight pins only when it says `pinned`, and one flow-table probe only when it says `flow`. A pin, or a finding added after a packet was stored, rebuilds a view whose expression reads them.
+
+**Cost** (`make packetshark-expr-bench`; the host, never a K230 figure; the C908 ran the decoder and the store at about 5 to 8 times the host's cost):
+
+| Expression | Terms | ns per record | 65,536 records | A view refresh |
+| --- | --- | --- | --- | --- |
+| 32 protocol and direction words | 32 | 118 | 7.7 ms | 8.2 ms |
+| 12 `flow` terms and 20 words | 32 | 158 | 10.4 ms | 10.4 ms |
+| A display filter of addresses, ports, length and time | 12 | 65 | 4.3 ms | 4.3 ms |
+| No expression (the chips only) | 0 | - | - | 0.3 ms |
+
+A 32-term expression fits the 255 bytes only with short terms, so the first two rows are the dearest an expression can be. On the unit the refresh is not measured.
+
+**Memory** (ADR-016 rule 8: 32 MiB for an ordinary capture). The helper's large allocations at START: 65,536 records × 96 bytes = 6.0 MiB (5.0 MiB before, +1 MiB), the byte ring 16.0 MiB, the view's three index arrays 0.75 MiB, FLOW's tables 0.89 MiB (`ppc_flow_bytes()` = 934,624 bytes): 23.6 MiB. With both rings full (the synthetic source at 60,000 pps, FULL) the helper's peak RSS on the build host is 27,684 kB (27.0 MiB), against 26,628 kB before the record grew. It is not measured on the unit, where an earlier build with 80-byte records measured a peak RSS of 23.2 MB (PACKETSHARK.md §9, P3).
+
+**On the wire** (protocol 13, `ppc_proto.h` and `ppc_proto.c`, section EVIDENCE OUT): `vexpr <view-id> <time|newest|len> <expr...|->`, answered `vexpr.ok <view-id> <canonical|->` or `vexpr.bad <view-id> <pos> <why>`. The expression is the rest of the line: spaces kept, never a tab or a control byte, at most 255 bytes. `xcount` and `export <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->` are parsed, and until exports are made the helper answers both with `export.fail <req> state`.
 
 ## 3. Exports (`core/pocketpcap/ppc_export.[ch]`)
 

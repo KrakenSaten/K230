@@ -71,8 +71,8 @@ check "PORT: the memberships are made in the source's open, on wired Ethernet on
                       END { exit n == 1 ? 0 : 1 }' &&
        code $P | grep -qE 'if \(!ps->air && pcap_datalink\(ps->p\) == DLT_EN10MB && !iface_wireless\(o->iface\)\)' &&
        [ -n "$open_at" ] && [ -n "$drop_at" ] && [ "$open_at" -lt "$drop_at" ] && echo 1 || echo 0)"
-check "protocol 12 (FLOW): flow, flows.*, flow.*, talk.*, svc.* and the view's flow (11 brought PORT)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 12 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 13 (EVIDENCE OUT): vexpr, xcount, export and save's format (12 brought FLOW)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 13 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -783,6 +783,21 @@ check "one method opens PacketShark, the start request, and only capture.status 
     "$(code $A/psk_app.c | grep -q 'psk_ipc_opens\[\] = { "capture.request_start", NULL };' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -c 'psk_ipc_opens')" = "2" ] &&
        code $A/psk_app.c | grep -q 'psk_ipc_status\[\] = { "capture.status", NULL };' && echo 1 || echo 0)"
+
+# ---- EVIDENCE OUT's filter expressions (protocol 13, EVIDENCE.md §2) --------------
+# The compiler and matcher allocate nothing, read no clock, open nothing and
+# loop only within the text and the program; the helper compiles, the shell
+# only sends the text (it links ppc_proto.c alone, checked above).
+X=$C/ppc_expr.c
+hits=$(code $X | grep -nE '\b(malloc|calloc|realloc|free|fopen|open|openat|socket|clock_gettime|gettimeofday|time)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(sys/socket|netinet|unistd|time|fcntl|stdlib)')
+check "the filter expressions allocate nothing, read no clock, open nothing, and have no unbounded loop or goto" \
+    "$([ -f $X ] && [ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(grep -lE 'ppc_expr_(compile|match)\(' $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
+check "expressions are compiled and matched in the helper alone: the app sends the text ($hits)" \
+    "$([ -z "$hits" ] && code $H | grep -q 'ppc_expr_compile(c->expr, &f.expr, &pos, why, sizeof(why))' && echo 1 || echo 0)"
+check "the record is 96 bytes: the filter's MACs, outer VLAN and direction (EVIDENCE OUT)" \
+    "$(grep -q 'sizeof(struct ppc_record) == 96' $C/ppc_record.h && echo 1 || echo 0)"
 
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \

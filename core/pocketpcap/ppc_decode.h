@@ -1,5 +1,5 @@
 /*
- * pocketpcap decoder: one frame in, one 80-byte record out.
+ * pocketpcap decoder: one frame in, one 96-byte record out.
  *
  * This is the hot path of the capture helper. It runs once per frame, on
  * bytes that came off the wire and must be treated as hostile:

@@ -849,7 +849,8 @@ static void on_late_signal(void *ctx, uint32_t seq, uint16_t bit)
     struct helper *h = ctx;
 
     count_signals(h, bit);
-    if (ppc_store_mark(&h->store, seq, bit) == 0 && h->view.f.signals) {
+    if (ppc_store_mark(&h->store, seq, bit) == 0 &&
+        (h->view.f.signals || (ppc_expr_needs(&h->view.f.expr) & PPC_EXPR_NEEDS_FINDING))) {
         h->view_stale = 1;
     }
 }
@@ -1027,6 +1028,7 @@ static void view_refresh(struct helper *h)
     if (!h->view_ready) {
         return;
     }
+    h->view.ctx.flow = h->flow; /* the expression's `flow <id>` (protocol 13): the table as it is now */
     if (h->view_stale) {
         struct ppc_filter f = h->view.f;
 
@@ -1968,13 +1970,64 @@ static void cmd_view(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "noflow", "a flow this capture does not hold");
         return;
     }
+    f.expr = h->pend_f.expr; /* protocol 13: `view` keeps the expression `vexpr` set */
     h->pend_f = f;
     h->pend_sort = (enum ppc_sort)c->sort;
     h->pend_id = c->view_id;
     if (h->view_ready) {
         h->view_stale = 0;
+        h->view.ctx.flow = h->flow;
         ppc_view_set(&h->view, &h->store, c->view_id, (enum ppc_sort)c->sort, &f);
     }
+}
+
+/* Protocol 13: the view's expression, compiled here (the shell only sends
+ * the text), ANDed with what `view` set. A good one becomes the view's at
+ * once and is answered with its canonical text; a bad one is answered with
+ * where and why, and the view stays as it was. "-" (none) clears it. */
+static void cmd_vexpr(struct helper *h, const struct ppc_cmd *c)
+{
+    char line[PPC_LINE_MAX];
+    char why[PPC_EXPR_LINE];
+    struct ppc_evt_vexpr ev;
+    struct ppc_filter f;
+    uint32_t pos = 0;
+
+    memset(&ev, 0, sizeof(ev));
+    ev.view_id = c->view_id;
+    f = h->pend_f;
+    if (ppc_expr_compile(c->expr, &f.expr, &pos, why, sizeof(why)) != 0) {
+        ev.pos = pos;
+        snprintf(ev.text, sizeof(ev.text), "%s", why);
+        out_line(h, line, ppc_evt_format_vexpr(line, sizeof(line), &ev), 0);
+        return;
+    }
+    h->pend_f = f;
+    h->pend_sort = (enum ppc_sort)c->sort;
+    h->pend_id = c->view_id;
+    if (h->view_ready) {
+        h->view_stale = 0;
+        h->view.ctx.flow = h->flow;
+        ppc_view_set(&h->view, &h->store, c->view_id, (enum ppc_sort)c->sort, &f);
+    }
+    ev.ok = 1;
+    ppc_expr_text(&f.expr, ev.text, sizeof(ev.text));
+    out_line(h, line, ppc_evt_format_vexpr(line, sizeof(line), &ev), 0);
+}
+
+/* Protocol 13's xcount and export: not made by this helper yet (a later
+ * EVIDENCE OUT workstream counts and writes them). Every one is refused
+ * with `export.fail <req> state`, so the app is never left waiting. */
+static void cmd_export_stub(struct helper *h, const struct ppc_cmd *c)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_export x;
+
+    memset(&x, 0, sizeof(x));
+    x.req = c->req;
+    x.phase = PPC_XP_FAIL;
+    snprintf(x.name, sizeof(x.name), "state");
+    out_line(h, line, ppc_evt_format_export(line, sizeof(line), &x), 0);
 }
 
 /* Where the view's findings are (M7): the view cut into `buckets` equal
@@ -2678,6 +2731,9 @@ static void cmd_pin(struct helper *h, const struct ppc_cmd *c)
     if (rc != 0) {
         say_error(h, "gone", c->on ? "the packet has left the buffer" : "the packet is not pinned");
         return;
+    }
+    if (ppc_expr_needs(&h->view.f.expr) & PPC_EXPR_NEEDS_PINNED) {
+        h->view_stale = 1; /* an expression's `pinned` (protocol 13) reads the pins */
     }
     for (i = 0; i < PPC_PINS; i++) {
         pins += h->store.pins[i].seq != 0;
@@ -4318,6 +4374,13 @@ static int command(struct helper *h, const char *line)
         return 0;
     case PPC_CMD_VIEW:
         cmd_view(h, &c);
+        return 0;
+    case PPC_CMD_VEXPR:
+        cmd_vexpr(h, &c);
+        return 0;
+    case PPC_CMD_XCOUNT:
+    case PPC_CMD_EXPORT:
+        cmd_export_stub(h, &c); /* EVIDENCE OUT stub: export.fail state */
         return 0;
     case PPC_CMD_INSPECT:
         cmd_inspect(h, &c);

@@ -2396,6 +2396,8 @@ PPC_CORE_OBJS := $(PPC_APP_OBJS) $(PPC_DIR)/ppc_format.o $(PPC_DIR)/ppc_decode.o
                  $(PPC_DIR)/ppc_store.o $(PPC_DIR)/ppc_stats.o $(PPC_DIR)/ppc_view.o $(PPC_DIR)/ppc_dissect.o \
                  $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o \
                  $(PPC_DIR)/ppc_l2ctl.o $(PPC_DIR)/ppc_nd6.o $(PPC_DIR)/ppc_port.o $(PPC_DIR)/ppc_flow.o
+# EVIDENCE OUT (protocol 13): the display and export filter's expressions.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_expr.o
 PPC_SRC_OBJS := $(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2452,6 +2454,13 @@ tests/ppc_evid_mkfixtures: tests/%: tests/%.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 
 tests/ppc_evid_test.o tests/ppc_evid_mkfixtures.o: tests/ppc_evid_fixtures.h
+
+# EVIDENCE OUT (protocol 13): the filter expressions' tests, and their cost
+# over a full store (packetshark-expr-bench).
+tests/ppc_expr_test tests/ppc_expr_bench: tests/%: tests/%.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+tests/ppc_expr_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
+PACKETSHARK_TESTS += tests/ppc_expr_test
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2556,6 +2565,9 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     bash tests/packetshark_lint.sh
+# EVIDENCE OUT (protocol 13): the expressions, and the view's on the helper.
+PACKETSHARK_TEST_RUN += && ./tests/ppc_expr_test && \
+    bash tests/pos_capture_vexpr_test.sh tools/capture/pos-capture tests/pos-capture-testhooks
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2642,6 +2654,10 @@ packetshark-san-test:
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_flow_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_expr_test tests/ppc_expr_test.c $(PPC_SAN_SRCS)
+	cd $(PSK_SAN_DIR) && ./tests/ppc_expr_test
+	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_vexpr_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 
 # FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the
 # helper's answers on the synthetic source and its MIRROR fixture, the record's
@@ -2657,6 +2673,13 @@ packetshark-flow-wire-test: tools/capture/pos-capture tests/pos-capture-testhook
 # full table, and its tables' bytes. Host figures, never a K230's.
 packetshark-flow-bench: tests/ppc_flow_bench
 	./tests/ppc_flow_bench
+
+# The filter expressions (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md
+# §2): a 32-term expression over 65,536 records, alone and as the view's
+# one-pass refresh of a full store. Host figures, never a K230's.
+packetshark-expr-bench: tests/ppc_expr_bench
+	./tests/ppc_expr_bench
+.PHONY: packetshark-expr-bench
 
 # The intelligence engine's first slice alone (N1.1): its six replay
 # fixtures against their expected ledgers, determinism, replay parity from
