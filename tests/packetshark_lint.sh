@@ -91,7 +91,7 @@ check "the capture path calls neither the view nor the dissector" "$([ -z "$hits
 
 # ---- layering --------------------------------------------------------------------
 hits=$(grep -lE 'lvgl|lv_obj|lv_label|lv_timer' $C/*.[ch] $H $A/psk_session.[ch] $A/psk_model.[ch] $A/psk_net.[ch] \
-       $A/psk_ev.[ch] $A/psk_port.[ch] 2>/dev/null)
+       $A/psk_ev.[ch] $A/psk_port.[ch] $A/psk_flow.[ch] 2>/dev/null)
 check "the library, the helper, the session, the model and its words are free of LVGL" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(code $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h | grep -nE '#include "(pocketpcap/)?(ppc_decode|ppc_store|ppc_stats|ppc_source|ppc_pcapfile|ppc_format)\.h"')
 check "the app includes nothing of the capture library but the protocol" "$([ -z "$hits" ] && echo 1 || echo 0)"
@@ -555,6 +555,36 @@ check "PORT's lists are asked for by the poll alone, while PORT or one of its sh
        sed -n -E '/^static void port_poll\(/,/^}/p' $A/psk_app.c |
            grep -q 'bool wanted = psk_port_shown(a) || (psk_dsheet_shown(a) && a->ds_kind == PSK_DIAG_PORT);' &&
        echo 1 || echo 0)"
+# FLOW (protocol 12; docs/apps/packetshark/FLOW.md §1, DS §59.15): what FLOWS
+# says is made in one file, and it calls nothing missing, failed or broken,
+# and scores nothing; the page adds headings; the page waits off the active
+# screen while hidden, as PORT's; its lists are asked for by the poll alone.
+hits=$(code $A/psk_flow.c | grep -oE '"[^"]*"' |
+       grep -niE '\b(missing|unanswered|not answered|no reply|no answer|fault|broken|failed|failure|score|confidence|health|likely|probably|diagnos|misconfig)|%%')
+check "FLOW's words name no fault, failure or missing thing, and no score or percentage" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $A/ui/psk_flowview.c $A/ui/psk_flowmap.c | grep -oE '"[^"]*"' | grep -iE '[a-z]{3,}' |
+       grep -vxE '"(psk_app\.h|psk_flow\.h|TRAFFIC MAP|ACTIVE FLOWS|NOW|CONVERSATIONS|TALKERS|SERVICES|SORT|SHOW|BYTES OUT AND IN|INFERRED FROM PORTS|WHAT THIS CAN AND CANNOT TELL|EACH WAY|THE LAST MINUTE|TCP TIMELINE|EVIDENCE|FIRST PACKET|LAST PACKET|ALL ITS PACKETS|SERVICE|NAME|RETRANSMISSIONS AND RESETS|CLOSE)"' |
+       grep -vxF '"No capture. Start one on LIVE: who talks to whom, how much and over what appear here."')
+check "the FLOWS page and its sheet add headings and no sentence of their own: their words are psk_flow.c's" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+check "the FLOWS page is put on and taken off the active screen in one function, and its own screen goes with the app" \
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE 'lv_obj_set_parent\(fpage, home\)|lv_obj_set_parent\(page, f->park\)')" = "2" ] &&
+       sed -n -E '/^void psk_flows_place\(/,/^}/p' $A/ui/psk_flowview.c | grep -q 'lv_obj_t \*home = shown ? a->content : a->fl.park;' &&
+       code $A/ui/psk_live.c | grep -q 'psk_flows_place(a);' &&
+       sed -n -E '/^static void psk_destroy\(/,/^}/p' $A/psk_app.c | grep -q 'psk_flows_destroy(a);' && echo 1 || echo 0)"
+check "FLOW's lists are asked for by the poll alone, while FLOWS or a flow's sheet shows" \
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_(flows|talkers|services)\(a->')" = "4" ] &&
+       [ "$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_flow\(a->')" = "1" ] &&
+       sed -n -E '/^static int flows_ask\(/,/^}/p' $A/psk_app.c | grep -q 'psk_session_flows(a->session, a->model, &q, false)' &&
+       sed -n -E '/^static void flow_poll\(/,/^}/p' $A/psk_app.c | grep -q 'bool wanted = psk_flows_shown(a) || sheet;' &&
+       sed -n -E '/^static void flow_poll\(/,/^}/p' $A/psk_app.c | grep -q 'psk_session_flow(a->session, a->model, a->fw_id)' &&
+       sed -n -E '/^static void flow_poll\(/,/^}/p' $A/psk_app.c | grep -q 'if (flows_ask(a) == 0) {' && echo 1 || echo 0)"
+check "LIVE's FLOWS line and the summary's ask the helper for nothing: from the totals alone" \
+    "$(! sed -n -E '/^static void paint_counters\(/,/^}/p' $A/ui/psk_live.c | grep -q 'psk_session_' &&
+       sed -n -E '/^static void paint_counters\(/,/^}/p' $A/ui/psk_live.c | grep -q 'psk_flow_live(m, t, sizeof(t))' &&
+       ! grep -q 'psk_session_' $A/psk_summary.c $A/psk_flow.c && echo 1 || echo 0)"
 # The one mention of /tmp is the refusal to save there (ppc_captures_dir).
 hits=$(code $H $C/*.c $A/*.c | grep -nE '"/tmp' | grep -vF 'strncmp(buf, "/tmp", 4) == 0')
 check "nothing goes to /tmp, and a captures folder there is refused" "$([ -z "$hits" ] && echo 1 || echo 0)"
