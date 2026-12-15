@@ -28,6 +28,7 @@ enum psk_sum_line {
     PSK_SUM_COVERAGE,     /* "NO LOSS COUNTED · 48 417 PACKETS" / "! 312 LOST (0.6%) · ..." */
     PSK_SUM_SEEN,         /* "14 DEVICES · 1 DHCP SERVER" / "6 NETWORKS · 12 DEVICES BY PSEUDONYM" */
     PSK_SUM_PORT,         /* PORT: "SW-ACCESS-12 · Gi1/0/14 · VLAN 20" / "NOTHING HEARD FROM A SWITCH IN 04:13 ..."; "" for AIR */
+    PSK_SUM_FLOWS,        /* FLOW: "118 FLOWS · 14 HOSTS · 3.1 MB · PEAK 4.2 MBIT/S" / "NONE SEEN"; "" for AIR */
     PSK_SUM_FINDINGS,     /* "2 TO CHECK · 3 NOTES · 41 IN PACKETS" and the first two named */
     PSK_SUM_MARKS,        /* "2 MARKS · THE NEWEST AT 03:10" / "NONE" */
     PSK_SUM_LIMITS,       /* "SWITCH PORT VIEW · LOSS BEFORE CAPTURE NOT COUNTED · HEADERS ONLY" */
