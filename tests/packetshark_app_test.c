@@ -5911,7 +5911,7 @@ static void r5(bool portrait)
     tap_obj(k >= 0 ? a->ss_open[k] : NULL);
     ok = wait_reopened(6000);
     CHECK("R5: OPEN reopens it: a stopped capture of the file's packets, its record read and its own",
-          ok && m->ro.rec == 1 && m->ro.version == 2 && strcmp(m->ro.name, pcap) == 0 && m->c.seen == packets &&
+          ok && m->ro.rec == 1 && m->ro.version == 3 && strcmp(m->ro.name, pcap) == 0 && m->c.seen == packets &&
               !psk_ssheet_shown(a));
     pump(400);
     CHECK("R5: the header says a saved capture is reopened", hint_is("REOPENED · SAVED CAPTURE"));
@@ -6470,11 +6470,15 @@ static void port_part(bool portrait)
     CHECK("its tap opens PORT, which asks the helper for its lists", psk_port_shown(a) && tab_lit(PSK_TAB_PORT) && w != 0);
     pump(1300);
     CHECK("and asks again each second while it shows", m->want_port != w);
-    /* listening (the synthetic source has no switch; said as the model has it) */
+    /* listening: nothing heard yet, said as the model has it then (the
+     * synthetic source has a switch, so its lists and totals are put back
+     * to nothing as well, and the page is read before the next answer) */
     m->have_port_id = false;
     memset(&m->pid, 0, sizeof(m->pid));
+    m->have_port_lists = false;
+    memset(&m->port, 0, sizeof(m->port));
+    memset(&m->pt, 0, sizeof(m->pt));
     psk_port_paint(a);
-    pump(60);
     CHECK("listening: LISTENING FOR THE SWITCH, the time listened, what to expect",
           strcmp(label_of("portname"), "LISTENING FOR THE SWITCH") == 0 && strstr(label_of("portdesc"), "LISTENED ") &&
               strstr(label_of("portdesc"), "SWITCHES USUALLY ANNOUNCE EVERY 30 S") && !part_shown("portid") &&
