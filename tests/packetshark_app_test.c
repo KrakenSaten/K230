@@ -8692,6 +8692,7 @@ static void evidence_part(bool portrait)
     struct psk_model *m;
     char b[400];
     char cap1[64];
+    const char *when0;
     int ok;
     int k;
     unsigned i;
@@ -8720,8 +8721,20 @@ static void evidence_part(bool portrait)
     CHECK("CAPTURES: the head, the free space, the switch where both kinds are there",
           x_says("caphead", "2 CAPTURES \xc2\xb7 3 EXPORTS") && x_says("capfree", "FREE ON THIS DEVICE") &&
               part_shown("capshows") && tab_lit(PSK_TAB_LIVE) && !part_shown("summary"));
+    {
+        /* the newest file was dated 600 s ago: YESTERDAY in the first ten
+         * minutes after local midnight, else TODAY */
+        time_t now = time(NULL);
+        time_t then = now - 600;
+        struct tm tn;
+        struct tm tt;
+
+        localtime_r(&now, &tn);
+        localtime_r(&then, &tt);
+        when0 = tn.tm_year == tt.tm_year && tn.tm_yday == tt.tm_yday ? "TODAY" : "YESTERDAY";
+    }
     CHECK("CAPTURES: a row says when and what",
-          containing_in(part("capwhen0"), "TODAY") && x_says("capwhat0", "EXPORT \xc2\xb7 SHOWN \xc2\xb7 PCAPNG") &&
+          containing_in(part("capwhen0"), when0) && x_says("capwhat0", "EXPORT \xc2\xb7 SHOWN \xc2\xb7 PCAPNG") &&
               x_says("capwhat3", "WITH ITS RECORD") && x_says("capwhat4", "NO RECORD BESIDE IT"));
     ok = 1;
     for (i = 0; i < 5; i++) {
