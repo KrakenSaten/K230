@@ -101,6 +101,11 @@ spanning tree and a network without IPv6 are ordinary.
   the session and, for infrastructure, in the record.
 - The capture-filter presets `IP AND ARP` and `DNS AND DHCP` keep every layer 2
   control protocol out. PORT says so by name; the presets do not change.
+- The r8152 filter is a 64-bit hash, so a joined group can let in other
+  multicast groups that share its hash bit (ASSUMED from the driver's code).
+  Those are multicast frames only, decoded and kept like any other frame the
+  capture receives. Other stations' unicast stays out, and the six groups are
+  far below the 32 at which the driver accepts all multicast.
 
 ## Evidence
 
@@ -112,11 +117,32 @@ spanning tree and a network without IPv6 are ordinary.
   feature: DOCUMENTED, pinned kernel source.
 - libpcap 1.10.5 puts a stripped tag back from the packet's auxiliary data:
   DOCUMENTED, `pcap-linux.c`.
-- On the unit: **not verified.** The gate is
-  [docs/hardware/PACKETSHARK_PORT_GATE.md](../hardware/PACKETSHARK_PORT_GATE.md).
+- Implementation: `core/pocketpcap/ppc_source_pcap.c` `port_join()`.
+  - The six groups are a fixed table. They are added on `pcap_fileno()` after
+    every way the open can fail, only when the source is live, not AIR,
+    `DLT_EN10MB` and not wireless.
+  - `ppc_source_joined()` reports them. `pos-capture` says them once as
+    `note port.joined <hex>`, before `drop_privileges()`, which installs the
+    seccomp filter that refuses `setsockopt`.
+  - `tests/packetshark_lint.sh` holds the rule: memberships only in the live
+    source, only `PACKET_MR_MULTICAST` and the six groups, never
+    `PACKET_MR_PROMISC` or `PACKET_MR_ALLMULTI`.
+- **VERIFIED on the build host** (WSL Ubuntu 22.04, kernel of the host, not the
+  unit's; `tests/ppc_source_join_test.sh` as root, a dummy interface in a
+  private network namespace, 2026-12-14):
+  - the six groups appear in `/proc/net/dev_mcast` while the source is open,
+    and under `pos-capture` confined as uid 65532 with `Seccomp: 2`;
+  - they are gone after close, STOP and `kill -9`;
+  - the interface flags never show promiscuous or all-multicast;
+  - the interface's transmit counter stays 0;
+  - a synthetic or file source joins nothing.
+- On the unit (r8152, kernel 6.6.36): **not verified.** The gate is
+  [docs/hardware/PACKETSHARK_PORT_GATE.md](../hardware/PACKETSHARK_PORT_GATE.md),
+  P1 to P3 first.
 
 ## Decision record
 
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-14 | Proposed with PORT's implementation (branch `feature/packetshark-port`) | AI engineering partner |
+| 2026-12-15 | Checked against the implementation (rules 42 to 45: memberships, HEADERS, the record, the words); host verification added. **Awaits the owner's decision**; PORT is not to be offered on a unit before it is accepted and H-PORT P1 to P3 pass | AI engineering partner |
