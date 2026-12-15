@@ -270,7 +270,7 @@ static void identity(void)
     e.u.port_id.last_us = 0;
     e.u.port_id.ttl_s = 120;
     snprintf(e.u.port_id.name, sizeof(e.u.port_id.name), "SW-ACCESS-12");
-    snprintf(e.u.port_id.chassis, sizeof(e.u.port_id.chassis), "00:1b:54:aa:bb:cc");
+    snprintf(e.u.port_id.chassis, sizeof(e.u.port_id.chassis), "00:00:5e:00:53:cc");
     snprintf(e.u.port_id.port, sizeof(e.u.port_id.port), "Gi1/0/14");
     snprintf(e.u.port_id.port_desc, sizeof(e.u.port_id.port_desc), "Floor 2 desk 14");
     e.u.port_id.vlan = 20;
@@ -326,11 +326,11 @@ static void answer(bool events, uint32_t nevents_cap)
     e.kind = PPC_EVT_PORT_NBR;
     e.u.port_nbr.proto = PPC_L2C_LLDP;
     e.u.port_nbr.nflags = PPC_PN_PRIMARY;
-    snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "00:1b:54:aa:bb:8e");
+    snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "00:00:5e:00:53:12");
     e.u.port_nbr.seq = 1204;
     e.u.port_nbr.count = 1;
     e.u.port_nbr.ttl_s = 120;
-    snprintf(e.u.port_nbr.chassis, sizeof(e.u.port_nbr.chassis), "00:1b:54:aa:bb:cc");
+    snprintf(e.u.port_nbr.chassis, sizeof(e.u.port_nbr.chassis), "00:00:5e:00:53:cc");
     snprintf(e.u.port_nbr.port, sizeof(e.u.port_nbr.port), "Gi1/0/14");
     snprintf(e.u.port_nbr.port_desc, sizeof(e.u.port_nbr.port_desc), "Floor 2 desk 14");
     snprintf(e.u.port_nbr.name, sizeof(e.u.port_nbr.name), "SW-ACCESS-12");
@@ -354,8 +354,8 @@ static void answer(bool events, uint32_t nevents_cap)
     e.u.port_nbr.max_frame = 1522;
     apply(&e);
     e.u.port_nbr.nflags = 0;
-    snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "00:04:f2:11:22:33");
-    snprintf(e.u.port_nbr.name, sizeof(e.u.port_nbr.name), "SEP0004F2112233");
+    snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "00:00:5e:00:53:33");
+    snprintf(e.u.port_nbr.name, sizeof(e.u.port_nbr.name), "SEP00005E005333");
     e.u.port_nbr.caps = PPC_CAP_PHONE;
     e.u.port_nbr.mau_type = 0;
     e.u.port_nbr.seq = 900;
@@ -363,9 +363,9 @@ static void answer(bool events, uint32_t nevents_cap)
 
     memset(&e, 0, sizeof(e));
     e.kind = PPC_EVT_PORT_STP;
-    snprintf(e.u.port_stp.bridge, sizeof(e.u.port_stp.bridge), "8000.00:1b:54:aa:bb:cc");
-    snprintf(e.u.port_stp.root, sizeof(e.u.port_stp.root), "1000.00:1b:54:00:00:01");
-    snprintf(e.u.port_stp.mac, sizeof(e.u.port_stp.mac), "00:1b:54:aa:bb:8e");
+    snprintf(e.u.port_stp.bridge, sizeof(e.u.port_stp.bridge), "8000.00:00:5e:00:53:cc");
+    snprintf(e.u.port_stp.root, sizeof(e.u.port_stp.root), "1000.00:00:5e:00:53:01");
+    snprintf(e.u.port_stp.mac, sizeof(e.u.port_stp.mac), "00:00:5e:00:53:12");
     e.u.port_stp.root_cost = 4;
     e.u.port_stp.port_id = 0x800e;
     e.u.port_stp.version = 2;
@@ -385,7 +385,7 @@ static void answer(bool events, uint32_t nevents_cap)
     e.u.port_dot1x.methods_n = 2;
     e.u.port_dot1x.method[0] = 25;
     e.u.port_dot1x.method[1] = 99;
-    snprintf(e.u.port_dot1x.auth_mac, sizeof(e.u.port_dot1x.auth_mac), "00:1b:54:aa:bb:8e");
+    snprintf(e.u.port_dot1x.auth_mac, sizeof(e.u.port_dot1x.auth_mac), "00:00:5e:00:53:12");
     e.u.port_dot1x.seq = 1400;
     apply(&e);
 
@@ -404,7 +404,7 @@ static void answer(bool events, uint32_t nevents_cap)
     memset(&e, 0, sizeof(e));
     e.kind = PPC_EVT_PORT_RTR;
     snprintf(e.u.port_rtr.ip, sizeof(e.u.port_rtr.ip), "fe80::1");
-    snprintf(e.u.port_rtr.mac, sizeof(e.u.port_rtr.mac), "00:1b:54:00:00:01");
+    snprintf(e.u.port_rtr.mac, sizeof(e.u.port_rtr.mac), "00:00:5e:00:53:01");
     e.u.port_rtr.raflags = PPC_RA_O;
     e.u.port_rtr.lifetime_s = 1800;
     e.u.port_rtr.mtu = 1500;
@@ -444,12 +444,12 @@ static void answer(bool events, uint32_t nevents_cap)
 
     for (k = 1; events && k < PPC_PK_COUNT && k <= nevents_cap; k++) {
         static const uint8_t warn[PPC_PK_COUNT] = { 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0 };
-        const char *a = k <= PPC_PK_ND_DAD ? "fe80::2" : k <= PPC_PK_STP_BRIDGES ? "8000.00:1b:54:aa:bb:cc" : "Gi1/0/15";
+        const char *a = k <= PPC_PK_ND_DAD ? "fe80::2" : k <= PPC_PK_STP_BRIDGES ? "8000.00:00:5e:00:53:cc" : "Gi1/0/15";
 
         memset(&e, 0, sizeof(e));
         e.kind = PPC_EVT_PORT_EVT;
         e.u.port_evt = event(k, warn[k] ? PPC_NS_WARN : PPC_NS_NOTE, 2000 + k,
-                             a, k <= PPC_PK_ND_DAD ? "fe80::1" : "1000.00:1b:54:00:00:01", "00:1b:54:aa:bb:8e");
+                             a, k <= PPC_PK_ND_DAD ? "fe80::1" : "1000.00:00:5e:00:53:01", "00:00:5e:00:53:12");
         apply(&e);
     }
     memset(&e, 0, sizeof(e));
@@ -574,7 +574,7 @@ static void heard(void)
     /* no name: the chassis */
     M.pid.name[0] = '\0';
     psk_port_hero(&M, PPC_CFILTER_ALL, &h);
-    check("no system name: the chassis id instead", strcmp(h.name, "CHASSIS 00:1b:54:aa:bb:cc") == 0);
+    check("no system name: the chassis id instead", strcmp(h.name, "CHASSIS 00:00:5e:00:53:cc") == 0);
     M.pid.src = PPC_PS_CDP;
     snprintf(M.pid.name, sizeof(M.pid.name), "sw-cdp.example");
     psk_port_hero(&M, PPC_CFILTER_ALL, &h);
@@ -674,20 +674,20 @@ static void lists(void)
             ok |= l[i].go == PSK_GO_HOST && strcmp(l[i].host, "fe80::9") == 0 && l[i].classes == PPC_CLASSES_ALL;
         }
         check("a router's event lists the router's packets by its IPv6 address", ok);
-        e = event(PPC_PK_NBR_CHANGED, PPC_NS_NOTE, 3000, "Gi1/0/15", "Gi1/0/14", "00:1b:54:aa:bb:8e");
+        e = event(PPC_PK_NBR_CHANGED, PPC_NS_NOTE, 3000, "Gi1/0/15", "Gi1/0/14", "00:00:5e:00:53:12");
         r.ev = e;
         n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &r, l, PSK_DIAG_LINES);
         ok = 0;
         for (i = 0; i < n; i++) {
-            ok |= l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:1b:54:aa:bb:8e") == 0;
+            ok |= l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:00:5e:00:53:12") == 0;
         }
         check("a neighbour's event lists the sender's packets by its MAC", ok);
-        e = event(PPC_PK_STP_ROOT, PPC_NS_WARN, 3000, "8000.00:1b:54:aa:bb:cc", "1000.00:1b:54:00:00:01", "");
+        e = event(PPC_PK_STP_ROOT, PPC_NS_WARN, 3000, "8000.00:00:5e:00:53:cc", "1000.00:00:5e:00:53:01", "");
         r.ev = e;
         n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &r, l, PSK_DIAG_LINES);
         ok = 0;
         for (i = 0; i < n; i++) {
-            ok |= l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:1b:54:aa:bb:8e") == 0;
+            ok |= l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:00:5e:00:53:12") == 0;
         }
         check("a bridge's event lists the frames of the port that sent its BPDUs", ok && l[0].sev == PSK_SEV_WARN);
         e = event(PPC_PK_VLAN_MISMATCH, PPC_NS_WARN, 3000, "", "", "");
@@ -700,7 +700,7 @@ static void lists(void)
         check("the VLAN mismatch has no single sender to list, and says both VLANs",
               ok && strstr(l[0].why, "VLAN 20 and CDP VLAN 21") != NULL);
         M.c.first_seq = 4000;
-        r.ev = event(PPC_PK_DOT1X_ASKED, PPC_NS_NOTE, 3000, "", "", "00:1b:54:aa:bb:8e");
+        r.ev = event(PPC_PK_DOT1X_ASKED, PPC_NS_NOTE, 3000, "", "", "00:00:5e:00:53:12");
         n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &r, l, PSK_DIAG_LINES);
         check("an event whose packet has left the buffer opens nothing, and says so",
               n >= 3 && l[2].go == PSK_GO_NONE && strstr(l[2].why, "Its packet has left the buffer."));
@@ -714,7 +714,7 @@ static void lists(void)
     psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_STP, &t);
     check("SPANNING TREE: RSTP, its root and topology changes (ADVERTISED), a warning when the root changed",
           strcmp(t.value, "RSTP") == 0 && t.tag == PSK_TAG_ADVERTISED &&
-              strcmp(t.sub, "ROOT 1000.00:1b:54:00:00:01 \xc2\xb7 1 TOPOLOGY CHANGE") == 0 && t.sev == PSK_SEV_WARN);
+              strcmp(t.sub, "ROOT 1000.00:00:5e:00:53:01 \xc2\xb7 1 TOPOLOGY CHANGE") == 0 && t.sev == PSK_SEV_WARN);
     psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_ACCESS, &t);
     check("ACCESS: the switch asks for 802.1X, this device does not answer it (SEEN)",
           strcmp(t.value, "802.1X ASKED") == 0 && t.tag == PSK_TAG_SEEN &&
@@ -733,7 +733,7 @@ static void lists(void)
     ok = 0;
     for (i = 0; i < n; i++) {
         ok |= strstr(l[i].text, "PEAP") && strstr(l[i].text, "TYPE 99");
-        ok |= (l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:1b:54:aa:bb:8e") == 0) << 1;
+        ok |= (l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:00:5e:00:53:12") == 0) << 1;
     }
     check("the methods asked, and the authenticator's frames listed", ok == 3);
     psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_VLAN, &t);
@@ -783,15 +783,15 @@ static void lists(void)
     check("NEIGHBOURS show with two", psk_port_nbrs_shown(&M));
     psk_port_nbr_lines(&M, 1, l1, sizeof(l1), l2, sizeof(l2));
     check("a phone is a station, by its capabilities",
-          strcmp(l1, "LLDP \xc2\xb7 SEP0004F2112233 \xc2\xb7 Gi1/0/14") == 0 && strstr(l2, "A STATION (PHONE)"));
+          strcmp(l1, "LLDP \xc2\xb7 SEP00005E005333 \xc2\xb7 Gi1/0/14") == 0 && strstr(l2, "A STATION (PHONE)"));
     memset(&r, 0, sizeof(r));
     r.what = PSK_PSH_NBR;
-    snprintf(r.key, sizeof(r.key), "00:04:f2:11:22:33");
+    snprintf(r.key, sizeof(r.key), "00:00:5e:00:53:33");
     n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &r, l, PSK_DIAG_LINES);
     ok = 0;
     for (i = 0; i < n; i++) {
         ok |= strcmp(l[i].text, "A STATION, NOT A SWITCH") == 0 && l[i].tag == PSK_TAG_INFERRED;
-        ok |= (l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:04:f2:11:22:33") == 0) << 1;
+        ok |= (l[i].go == PSK_GO_HOST && strcmp(l[i].host, "00:00:5e:00:53:33") == 0) << 1;
     }
     check("a station's sheet: inferred as one, and its frames listed by its MAC", ok == 3);
     psk_port_rtr_lines(&M, 1, l1, sizeof(l1), l2, sizeof(l2));

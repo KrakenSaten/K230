@@ -6113,7 +6113,7 @@ static void port_show(bool conflict)
     e.u.port_id.last_us = m->c.elapsed_ms * 1000u > 12000000u ? m->c.elapsed_ms * 1000u - 12000000u : 0;
     e.u.port_id.ttl_s = 120;
     snprintf(e.u.port_id.name, sizeof(e.u.port_id.name), "SW-ACCESS-12");
-    snprintf(e.u.port_id.chassis, sizeof(e.u.port_id.chassis), "00:1b:54:aa:bb:cc");
+    snprintf(e.u.port_id.chassis, sizeof(e.u.port_id.chassis), "00:00:5e:00:53:cc");
     snprintf(e.u.port_id.port, sizeof(e.u.port_id.port), "Gi1/0/14");
     snprintf(e.u.port_id.port_desc, sizeof(e.u.port_id.port_desc), "Floor 2 desk 14");
     e.u.port_id.vlan = 20;
@@ -6137,14 +6137,14 @@ static void port_show(bool conflict)
         e.kind = PPC_EVT_PORT_NBR;
         e.u.port_nbr.proto = PPC_L2C_LLDP;
         e.u.port_nbr.nflags = k ? 0 : PPC_PN_PRIMARY;
-        snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "%s", k ? "00:04:f2:11:22:33" : "00:1b:54:aa:bb:8e");
+        snprintf(e.u.port_nbr.mac, sizeof(e.u.port_nbr.mac), "%s", k ? "00:00:5e:00:53:33" : "00:00:5e:00:53:12");
         e.u.port_nbr.seq = s + 10 + k;
         e.u.port_nbr.count = 4;
         e.u.port_nbr.ttl_s = 120;
-        snprintf(e.u.port_nbr.chassis, sizeof(e.u.port_nbr.chassis), "00:1b:54:aa:bb:cc");
+        snprintf(e.u.port_nbr.chassis, sizeof(e.u.port_nbr.chassis), "00:00:5e:00:53:cc");
         snprintf(e.u.port_nbr.port, sizeof(e.u.port_nbr.port), "Gi1/0/14");
         snprintf(e.u.port_nbr.port_desc, sizeof(e.u.port_nbr.port_desc), "Floor 2 desk 14");
-        snprintf(e.u.port_nbr.name, sizeof(e.u.port_nbr.name), "%s", k ? "SEP0004F2112233" : "SW-ACCESS-12");
+        snprintf(e.u.port_nbr.name, sizeof(e.u.port_nbr.name), "%s", k ? "SEP00005E005333" : "SW-ACCESS-12");
         e.u.port_nbr.caps = k ? PPC_CAP_PHONE : PPC_CAP_BRIDGE | PPC_CAP_ROUTER;
         e.u.port_nbr.pvid = 20;
         e.u.port_nbr.voice_vlan = 30;
@@ -6159,9 +6159,9 @@ static void port_show(bool conflict)
     }
     memset(&e, 0, sizeof(e));
     e.kind = PPC_EVT_PORT_STP;
-    snprintf(e.u.port_stp.bridge, sizeof(e.u.port_stp.bridge), "8000.00:1b:54:aa:bb:cc");
-    snprintf(e.u.port_stp.root, sizeof(e.u.port_stp.root), "1000.00:1b:54:00:00:01");
-    snprintf(e.u.port_stp.mac, sizeof(e.u.port_stp.mac), "00:1b:54:aa:bb:8e");
+    snprintf(e.u.port_stp.bridge, sizeof(e.u.port_stp.bridge), "8000.00:00:5e:00:53:cc");
+    snprintf(e.u.port_stp.root, sizeof(e.u.port_stp.root), "1000.00:00:5e:00:53:01");
+    snprintf(e.u.port_stp.mac, sizeof(e.u.port_stp.mac), "00:00:5e:00:53:12");
     e.u.port_stp.root_cost = 4;
     e.u.port_stp.port_id = 0x800e;
     e.u.port_stp.version = 2;
@@ -6178,7 +6178,7 @@ static void port_show(bool conflict)
     e.u.port_dot1x.id_requests = 3;
     e.u.port_dot1x.methods_n = 1;
     e.u.port_dot1x.method[0] = 25;
-    snprintf(e.u.port_dot1x.auth_mac, sizeof(e.u.port_dot1x.auth_mac), "00:1b:54:aa:bb:8e");
+    snprintf(e.u.port_dot1x.auth_mac, sizeof(e.u.port_dot1x.auth_mac), "00:00:5e:00:53:12");
     e.u.port_dot1x.seq = s + 13;
     psk_model_apply(m, &e, mono_ms());
     memset(&e, 0, sizeof(e));
@@ -6192,7 +6192,7 @@ static void port_show(bool conflict)
         memset(&e, 0, sizeof(e));
         e.kind = PPC_EVT_PORT_RTR;
         snprintf(e.u.port_rtr.ip, sizeof(e.u.port_rtr.ip), "%s", k ? "fe80::2" : "fe80::1");
-        snprintf(e.u.port_rtr.mac, sizeof(e.u.port_rtr.mac), "%s", k ? "02:00:00:00:00:02" : "00:1b:54:00:00:01");
+        snprintf(e.u.port_rtr.mac, sizeof(e.u.port_rtr.mac), "%s", k ? "02:00:00:00:00:02" : "00:00:5e:00:53:01");
         e.u.port_rtr.raflags = k && conflict ? PPC_RA_M | PPC_RA_O : PPC_RA_O;
         e.u.port_rtr.rflags = k && conflict ? PPC_PR_CONFLICT : 0;
         e.u.port_rtr.lifetime_s = 1800;
@@ -6237,7 +6237,7 @@ static void port_show(bool conflict)
             e.u.port_evt.last_us = 3000000u;
             snprintf(e.u.port_evt.a, sizeof(e.u.port_evt.a), "%s", ev[k].a);
             snprintf(e.u.port_evt.b, sizeof(e.u.port_evt.b), "%s", ev[k].b);
-            snprintf(e.u.port_evt.mac, sizeof(e.u.port_evt.mac), "%s", k == 0 ? "02:00:00:00:00:02" : "00:1b:54:aa:bb:8e");
+            snprintf(e.u.port_evt.mac, sizeof(e.u.port_evt.mac), "%s", k == 0 ? "02:00:00:00:00:02" : "00:00:5e:00:53:12");
             e.u.port_evt.v1 = k == 0 ? 1 : 30;
             psk_model_apply(m, &e, mono_ms());
         }
@@ -6596,7 +6596,7 @@ static void port_part(bool portrait)
         pump(400);
     }
     CHECK("LIST: the switch's packets in PACKETS, FILTER BY its MAC",
-          k >= 0 && a->cur == PSK_TAB_PACKETS && strcmp(a->host, "00:1b:54:aa:bb:8e") == 0 && a->origin.set);
+          k >= 0 && a->cur == PSK_TAB_PACKETS && strcmp(a->host, "00:00:5e:00:53:12") == 0 && a->origin.set);
     shot("port-list");
     ok = app_packetshark.back(app_priv) == 1;
     pump(150);
