@@ -297,9 +297,12 @@ static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
             q.l4 = (uint8_t)(s == 1 ? 6 : s == 2 ? 17 : s == 3 ? 1 : s == 4 ? 255 : 0);
             q.scope = (uint8_t)(s % PPC_FSC_COUNT);
             q.state = (uint8_t)(s % PPC_FST_COUNT);
-            q.offset = (fseq >> 7) % 8u;
+            /* first pages, and deep ones from either end */
+            q.offset = (s & 1u) ? (fseq >> 7) % 8u : ((fseq * 2654435761u) >> 20) % (total + 8u);
             m = ppc_flow_list(fl, &q, rows, PPC_FLOW_WIRE_ROWS, &total);
-            if (m > PPC_FLOW_WIRE_ROWS || m > total || total > PPC_FLOW_MAX) {
+            if (m > PPC_FLOW_WIRE_ROWS || m > total || total > PPC_FLOW_MAX ||
+                m != (q.offset < total ? (total - q.offset < PPC_FLOW_WIRE_ROWS ? total - q.offset : PPC_FLOW_WIRE_ROWS)
+                                       : 0)) {
                 fuzz_fail("a flow list out of range");
             }
             for (i = 0; i < m; i++) {
