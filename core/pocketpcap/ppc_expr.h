@@ -62,7 +62,7 @@
  *             hash probe): it matches while that flow is in the table, and
  *             nothing without ctx->flow
  *   len       the length on the wire (wire_len)
- *   time      rel_ns, in seconds since the capture began, from <= t < to;
+ *   time      rel_ns, in seconds since the first packet, from <= t < to;
  *             decimals to the nanosecond ("time 1.5-3")
  *   finding   a packet with a finding (PPC_SIG_*): any, or the one named
  *   pinned    a pinned packet: the caller says (the store's pins)

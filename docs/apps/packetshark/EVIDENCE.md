@@ -13,8 +13,8 @@ have (SSH, the card).
 
 ## 1. PCAPNG (`core/pocketpcap/ppc_pcapng.[ch]`)
 
-**Implemented** for SAVE on branch `evidence/pcapng` (host-tested only; no
-unit has run it). Exports (§3) are not part of it.
+**Implemented** for SAVE (host-tested only; no unit has run it). Exports
+(§3) write pcapng with the same blocks.
 
 SAVE writes **pcapng** by default (`capture-<stamp>.pcapng`); classic pcap
 stays a choice (`capture-<stamp>.pcap`):
@@ -117,7 +117,7 @@ term  := [src|dst] host <ipv4|ipv6> | net <ipv4|ipv6>/<len> | [src|dst] mac <mac
        | [src|dst] port <n> | portrange <n>-<m> | vlan <n> | in | out
        | <proto>  (tcp udp icmp icmp6 arp ip ip6 dns dhcp dhcp6 mdns ntp lldp cdp stp eapol other)
        | flow <id> | len <op> <n> (op: < <= > >= =) | len <n>-<m>
-       | time <from>-<to>  (seconds since the capture began, decimals allowed)
+       | time <from>-<to>  (seconds since the first packet, decimals allowed)
        | finding [<name>] | pinned
 name  := retrans rst dnsfail unreach synunanswered dnsnoreply   (the six PPC_SIG_* findings)
 ```
@@ -140,7 +140,7 @@ Each term reads the packet's record only (no stored bytes), so a filter means th
 | `other` | A frame no other protocol word names: neither IPv4, IPv6 nor ARP, nor LLDP, CDP, STP or EAPOL (another ethertype, a runt). Every AIR frame is `other`. |
 | `flow` | The packet's flow as `flowof` finds it (`ppc_flow_of()`, one probe of the flow table, made once a record however many `flow` terms ask). It matches while that flow is in the table, and nothing in an AIR capture or one without FLOW. |
 | `len` | The length on the wire. |
-| `time` | Seconds since the capture began (`rel_ns`), `from <= t < to`, to the nanosecond. |
+| `time` | Seconds since the first packet (`rel_ns`; a live capture's first packet comes a moment after START, the marks' origin), `from <= t < to`, to the nanosecond. |
 | `finding` | A packet with a finding, any or the one named. A diagnosis alone is not a finding. |
 | `pinned` | A pinned packet: the store's pins. |
 
@@ -167,7 +167,7 @@ A 32-term expression fits the 255 bytes only with short terms, so the first two 
 
 ## 3. Exports (`core/pocketpcap/ppc_export.[ch]`)
 
-**Implemented** on branch `evidence/export` (host-tested only; no unit has run it). The engine is `core/pocketpcap/ppc_export.[ch]`; the helper's side is `cmd_xcount`, `cmd_export` and `export_step` in `tools/capture/pos_capture.c`.
+**Implemented** (host-tested only; no unit has run it). The engine is `core/pocketpcap/ppc_export.[ch]`; the helper's side is `cmd_xcount`, `cmd_export` and `export_step` in `tools/capture/pos_capture.c`.
 
 An export is made from a **stopped or reopened** capture (a reopened one once its replay has ended), only when the app asks, by the helper, into the captures folder, with SAVE's durability. Never while capturing, holding or saving; one at a time; no SAVE while one is written. Anything else is answered `export.fail <req> state`.
 
@@ -243,7 +243,7 @@ pcapng is quicker than classic pcap here for the reason SAVE's is (one write a b
 
 ## 4. CAPTURES, the EXPORT sheet and the ways to it
 
-As built on branch `evidence/ui` (UI design: DS §59.16, **proposed**). Every word is in `apps/packetshark/psk_xout.c` (tested by `tests/psk_xout_test.c`); the listing is `psk_saves.c`; the screens are `ui/psk_captures.c` and `ui/psk_xsheet.c`.
+As built (UI design: DS §59.16, **proposed**). Every word is in `apps/packetshark/psk_xout.c` (tested by `tests/psk_xout_test.c`); the listing is `psk_saves.c`; the screens are `ui/psk_captures.c` and `ui/psk_xsheet.c`.
 
 **CAPTURES** is the captures folder's name, and the page's. "Evidence" already means the packet a statement rests on, and a mark's page; the workspace is not called that.
 - **Where.** M8's saved-captures sheet grew into a face of LIVE, as a mark's evidence is: no new tab, the tabs, the state and the capture bar stay. It opens from setup's CAPTURES panel (`On this device`, the count and size of its files), from the summary after STOP (`CAPTURES ›` beside `EXPORT… ›`, and the RECORD line once saved), and from an export's outcome (`OPEN CAPTURES ›`). It is not offered while a capture runs; a capture that starts from under it, or a helper that ends, returns LIVE to LIVE. BACK, Back and the LIVE tab return to LIVE.
