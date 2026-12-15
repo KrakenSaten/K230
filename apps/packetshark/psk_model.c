@@ -78,6 +78,37 @@ void psk_model_clear_packets(struct psk_model *m)
     m->port_open = false;
     m->have_port_lists = false;
     memset(&m->port, 0, sizeof(m->port));
+    /* FLOW (protocol 12): its lists name packets and its totals a capture
+     * that is gone; all of it goes with the helper. */
+    psk_model_clear_flow(m);
+}
+
+void psk_model_clear_flow(struct psk_model *m)
+{
+    m->have_flow = false;
+    memset(&m->ft, 0, sizeof(m->ft));
+    m->want_flows = 0;
+    m->want_fmap = 0;
+    m->flows_open = 0;
+    m->have_flows = false;
+    m->have_fmap = false;
+    memset(&m->flows, 0, sizeof(m->flows));
+    memset(&m->fmap, 0, sizeof(m->fmap));
+    m->want_flow = 0;
+    m->flow_open = false;
+    m->have_flow_one = false;
+    memset(&m->flow1, 0, sizeof(m->flow1));
+    m->want_flowof = 0;
+    m->have_flowof = false;
+    memset(&m->flowof, 0, sizeof(m->flowof));
+    m->want_talk = 0;
+    m->talk_open = false;
+    m->have_talk = false;
+    memset(&m->talk, 0, sizeof(m->talk));
+    m->want_svc = 0;
+    m->svc_open = false;
+    m->have_svc = false;
+    memset(&m->svc, 0, sizeof(m->svc));
 }
 
 void psk_model_helper_stopped(struct psk_model *m, enum psk_exit why, int value, int64_t now_ms)
@@ -169,6 +200,8 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             memset(&m->port, 0, sizeof(m->port));
             m->have_port_lists = false;
             m->port_open = false;
+            /* FLOW (protocol 12): the last capture's flows */
+            psk_model_clear_flow(m);
         }
         if (e->u.state.state != PPC_STATE_IDLE) {
             m->had_capture = true;
@@ -403,6 +436,125 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             return PSK_CHANGED_PORTLIST;
         }
         m->port_open = false;
+        return 0;
+    /* FLOW (protocol 12): the totals any time; each answer whole, for the
+     * newest request of its kind only. A page is the list's or the map's
+     * by its request. */
+    case PPC_EVT_FLOW_TOTALS:
+        m->ft = e->u.flow_totals;
+        m->have_flow = true;
+        return PSK_CHANGED_FLOW;
+    case PPC_EVT_FLOWS_BEGIN:
+        if (m->want_flows && e->u.flows_head.req == m->want_flows) {
+            m->flows_open = 1;
+        } else if (m->want_fmap && e->u.flows_head.req == m->want_fmap) {
+            m->flows_open = 2;
+        } else {
+            m->flows_open = 0; /* stale: an answer to an older request */
+            return 0;
+        }
+        memset(&m->flows_next, 0, sizeof(m->flows_next));
+        m->flows_next.head = e->u.flows_head;
+        return 0;
+    case PPC_EVT_FLOWS_ROW:
+        if (m->flows_open && m->flows_next.nrows < PPC_FLOW_WIRE_ROWS) {
+            m->flows_next.row[m->flows_next.nrows++] = e->u.flow_row;
+        }
+        return 0;
+    case PPC_EVT_FLOWS_END:
+        if (m->flows_open == 1 && e->u.flows_head.req == m->want_flows) {
+            m->flows_open = 0;
+            m->flows = m->flows_next;
+            m->have_flows = true;
+            return PSK_CHANGED_FLOWS;
+        }
+        if (m->flows_open == 2 && e->u.flows_head.req == m->want_fmap) {
+            m->flows_open = 0;
+            m->fmap = m->flows_next;
+            m->have_fmap = true;
+            return PSK_CHANGED_FLOWS;
+        }
+        m->flows_open = 0;
+        return 0;
+    case PPC_EVT_FLOW_DETAIL:
+        /* flow.detail opens one flow's answer; it carries no request, so it
+         * is the newest request's when that asked for this flow. */
+        if (m->want_flow == 0) {
+            m->flow_open = false;
+            return 0;
+        }
+        memset(&m->flow1_next, 0, sizeof(m->flow1_next));
+        m->flow1_next.d = e->u.flow_detail;
+        m->flow_open = true;
+        return 0;
+    case PPC_EVT_FLOW_SERIES:
+        if (m->flow_open && e->u.flow_series.id == m->flow1_next.d.row.id && e->u.flow_series.dir < 2u &&
+            e->u.flow_series.n <= PPC_FLOW_SERIES_N) {
+            m->flow1_next.series[e->u.flow_series.dir] = e->u.flow_series;
+            m->flow1_next.have_series |= (uint8_t)(1u << e->u.flow_series.dir);
+        }
+        return 0;
+    case PPC_EVT_FLOW_END:
+        if (m->flow_open && e->u.flows_head.req == m->want_flow) {
+            m->flow_open = false;
+            m->flow1 = m->flow1_next;
+            m->have_flow_one = true;
+            return PSK_CHANGED_FLOWONE;
+        }
+        m->flow_open = false;
+        return 0;
+    case PPC_EVT_FLOW_OF:
+        if (m->want_flowof == 0 || e->u.flow_of.req != m->want_flowof) {
+            return 0;
+        }
+        m->flowof = e->u.flow_of;
+        m->have_flowof = true;
+        return PSK_CHANGED_FLOWOF;
+    case PPC_EVT_TALK_BEGIN:
+        if (e->u.flows_head.req != m->want_talk || m->want_talk == 0) {
+            m->talk_open = false;
+            return 0;
+        }
+        memset(&m->talk_next, 0, sizeof(m->talk_next));
+        m->talk_next.head = e->u.flows_head;
+        m->talk_open = true;
+        return 0;
+    case PPC_EVT_TALK_ROW:
+        if (m->talk_open && m->talk_next.n < PPC_FLOW_WIRE_TALKERS) {
+            m->talk_next.t[m->talk_next.n++] = e->u.flow_talker;
+        }
+        return 0;
+    case PPC_EVT_TALK_END:
+        if (m->talk_open && e->u.flows_head.req == m->want_talk) {
+            m->talk_open = false;
+            m->talk = m->talk_next;
+            m->have_talk = true;
+            return PSK_CHANGED_TALKERS;
+        }
+        m->talk_open = false;
+        return 0;
+    case PPC_EVT_SVC_BEGIN:
+        if (e->u.flows_head.req != m->want_svc || m->want_svc == 0) {
+            m->svc_open = false;
+            return 0;
+        }
+        memset(&m->svc_next, 0, sizeof(m->svc_next));
+        m->svc_next.head = e->u.flows_head;
+        m->svc_open = true;
+        return 0;
+    case PPC_EVT_SVC_ROW:
+        if (m->svc_open && m->svc_next.n < PPC_FLOW_WIRE_SVC && e->u.flow_svc.service < PPC_SVC_COUNT) {
+            m->svc_next.s[m->svc_next.n++] = e->u.flow_svc;
+        }
+        return 0;
+    case PPC_EVT_SVC_END:
+        if (m->svc_open && e->u.flows_head.req == m->want_svc) {
+            m->svc_open = false;
+            m->svc = m->svc_next;
+            m->have_svc = true;
+            return PSK_CHANGED_SERVICES;
+        }
+        m->svc_open = false;
         return 0;
     case PPC_EVT_MARK:
         m->last_mark = e->u.mark;

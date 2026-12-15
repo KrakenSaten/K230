@@ -127,6 +127,20 @@ int psk_session_net(struct psk_session *s, struct psk_model *m);
  * VLANs, routers, prefixes, DHCPv6 servers and events; the model takes only
  * the answer to the newest request, whole. */
 int psk_session_port(struct psk_session *s, struct psk_model *m);
+/* FLOW (protocol 12; docs/apps/packetshark/FLOW.md §3): a page of flows (the
+ * list's, or the map's when map is set: each kept by its own request), one
+ * flow's detail and series, the flow a stored packet belongs to, the top
+ * talkers and the services. The model takes only the newest request's
+ * answer of each, whole. */
+int psk_session_flows(struct psk_session *s, struct psk_model *m, const struct ppc_flow_query *q, bool map);
+int psk_session_flow(struct psk_session *s, struct psk_model *m, uint32_t id);
+int psk_session_flowof(struct psk_session *s, struct psk_model *m, uint32_t seq);
+int psk_session_talkers(struct psk_session *s, struct psk_model *m, unsigned sort);
+int psk_session_services(struct psk_session *s, struct psk_model *m);
+/* The view with one flow's packets, both ways (the view's ninth word); a
+ * flow_id of 0 is the view of psk_session_view_diag. */
+int psk_session_view_flow(struct psk_session *s, uint32_t id, unsigned sort, uint8_t classes, const char *host,
+                          uint16_t port, bool pinned, unsigned signals, unsigned diag, uint32_t flow_id);
 /* An AIR capture on an adapter (protocol 8), and AIR's lists. */
 int psk_session_capture_air(struct psk_session *s, const char *iface, enum ppc_keep keep, uint32_t limit_s,
                             const struct ppc_air_plan *plan);

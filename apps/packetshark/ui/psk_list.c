@@ -262,14 +262,21 @@ static void on_rail(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
     lv_event_code_t code = lv_event_get_code(e);
-    const struct psk_model *m = a->model;
-    uint32_t match = m->rows_match;
-    uint32_t last = match > (uint32_t)a->vis ? match - (uint32_t)a->vis : 0;
+    uint32_t match;
+    uint32_t last;
     lv_area_t r;
     int32_t h;
     int32_t y;
 
-    if (match == 0 || (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING && code != LV_EVENT_RELEASED)) {
+    /* Only a finger's events: the rail is told of every event, its own
+     * deletion too, when the app (a) is already gone - so the code is read
+     * before anything of the app is. */
+    if (code != LV_EVENT_PRESSED && code != LV_EVENT_PRESSING && code != LV_EVENT_RELEASED) {
+        return;
+    }
+    match = a->model->rows_match;
+    last = match > (uint32_t)a->vis ? match - (uint32_t)a->vis : 0;
+    if (match == 0) {
         return;
     }
     /* RAIL_SNAP px at each end reach the end itself. */
@@ -823,10 +830,16 @@ static void paint_tools(struct psk_app *a)
     char t[96];
     uint64_t held = m->c.last_seq >= m->c.first_seq && m->c.last_seq ? (uint64_t)m->c.last_seq - m->c.first_seq + 1u : 0;
     uint32_t match = m->rows_filter_id == a->view_id ? m->rows_match : m->c.match;
-    bool filtered = a->classes != PPC_CLASSES_ALL || a->host[0] || a->port || a->pinned_only || a->sigmask || a->diagf;
+    bool filtered = a->classes != PPC_CLASSES_ALL || a->host[0] || a->port || a->pinned_only || a->sigmask || a->diagf ||
+                    a->flowf;
 
-    psk_text(a->pk_sum1,
-             psk_filter_words(a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, words, sizeof(words)));
+    if (a->flowf) {
+        /* One flow's packets (protocol 12): the flow in words. */
+        psk_text(a->pk_sum1, a->flowf_words);
+    } else {
+        psk_text(a->pk_sum1, psk_filter_words(a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, words,
+                                              sizeof(words)));
+    }
     if (filtered) {
         char all[32];
 
