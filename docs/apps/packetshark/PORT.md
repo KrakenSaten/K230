@@ -6,8 +6,10 @@ image `doors-0.6.0-tdisplay-k230-3af45385` (source tag
 `hw/packetshark-port-3af45385`), not flashed. The rules it depends on are
 ADR-016 amendment 7 (**accepted** 2026-12-15,
 [../../decisions/ADR-016-amendment-7-port.md](../../decisions/ADR-016-amendment-7-port.md))
-and DS §59.14 (**proposed**). Nothing here is hardware-verified until the gate in
-[../../hardware/PACKETSHARK_PORT_GATE.md](../../hardware/PACKETSHARK_PORT_GATE.md) has run.
+and DS §59.14 (**proposed**). **Hardware validation: PENDING.** The gate
+[../../hardware/PACKETSHARK_PORT_GATE.md](../../hardware/PACKETSHARK_PORT_GATE.md)
+is deferred by the owner (2026-12-15) until asked for; nothing here is
+hardware-verified until it has run.
 
 PORT answers a technician's first questions at a wired jack, passively:
 

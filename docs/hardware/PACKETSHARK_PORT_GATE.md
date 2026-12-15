@@ -1,7 +1,12 @@
 # PacketShark PORT: the hardware gate (H-PORT)
 
-**Status: planned, not run.** Nothing about PORT on the unit is VERIFIED
-until this gate has run and its results are written here. Spec:
+**Status: PENDING - deferred by the product owner on 2026-12-15 until the
+owner explicitly asks for it.** Planned, not run: no unit was flashed,
+installed or changed for it, and none is to be until then. Nothing about PORT
+on the unit is VERIFIED until this gate has run and its results are written
+here. The development image for it is kept: `doors-0.6.0-tdisplay-k230-3af45385`
+(`.img.gz` sha256 `7f0858001661ffd06f2ae6d9fb9b95f0723cb4e86f6b37c6b48e856c8a1d82af`),
+rebuildable from tag `hw/packetshark-port-3af45385`. Spec:
 [../apps/packetshark/PORT.md](../apps/packetshark/PORT.md). Rules:
 [ADR-016 amendment 7](../decisions/ADR-016-amendment-7-port.md) (accepted 2026-12-15).
 
@@ -60,4 +65,4 @@ until this gate has run and its results are written here. Spec:
 
 ## Results
 
-Not run.
+Not run. Hardware validation is **pending** (deferred 2026-12-15).
