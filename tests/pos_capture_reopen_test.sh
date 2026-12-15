@@ -59,7 +59,7 @@ check "a capture and its record to reopen (${pcap:-none})" "$([ -n "$pcap" ] && 
 packets=$(grep -P '^saved\tdone\t' "$T/s1" | head -1 | cut -f3)
 sums > "$T/before"
 reopen "$T/r1" "$pcap" stats save mark
-check "reopen: the protocol is 11" "$(grep -qP '^hello\t11\t' "$T/r1" && echo 1 || echo 0)"
+check "reopen: the protocol is 12" "$(grep -qP '^hello\t12\t' "$T/r1" && echo 1 || echo 0)"
 check "reopen: it ends as a stopped capture whose file ended" "$([ "$(state_of "$T/r1")" = "$(printf 'stopped\tend')" ] && echo 1 || echo 0)"
 check "reopen: its record was read and is this file's (ok, schema 3, headers, Ethernet)" \
     "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "3" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&

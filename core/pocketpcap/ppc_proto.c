@@ -6,6 +6,7 @@
  */
 #include "ppc_proto.h"
 
+#include <arpa/inet.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -309,6 +310,10 @@ static int host_ok(const char *h)
 
 /* ---- commands ---------------------------------------------------------------------- */
 
+/* FLOW (protocol 12): its commands and its lines, at the end of this file. */
+static enum ppc_cmd_kind flow_cmd_parse(char **f, int n, struct ppc_cmd *c);
+static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e);
+
 enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
 {
     char buf[PPC_LINE_MAX];
@@ -437,7 +442,7 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
         unsigned long classes;
         char *end;
 
-        if ((n != 7 && n != 8 && n != 9) || u32(f[1], &c->view_id) != 0) {
+        if ((n != 7 && n != 8 && n != 9 && n != 10) || u32(f[1], &c->view_id) != 0) {
             return c->kind;
         }
         if (n >= 8) {
@@ -448,11 +453,14 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
             }
             c->signals = (uint8_t)sig;
         }
-        if (n == 9) {
+        if (n >= 9) {
             if (u32(f[8], &v) != 0 || v >= PPC_DIAG_COUNT) {
                 return c->kind;
             }
             c->diag = (uint8_t)v;
+        }
+        if (n == 10 && u32(f[9], &c->view_flow) != 0) {
+            return c->kind; /* protocol 12: a flow's id, 0 any packet */
         }
         sort = sort_parse(f[2]);
         classes = strtoul(f[3], &end, 16);
@@ -493,6 +501,9 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
         }
         c->on = (uint8_t)v;
         c->kind = PPC_CMD_PIN;
+    } else if (strcmp(f[0], "flows") == 0 || strcmp(f[0], "flow") == 0 || strcmp(f[0], "flowof") == 0 ||
+               strcmp(f[0], "talkers") == 0 || strcmp(f[0], "services") == 0) {
+        c->kind = flow_cmd_parse(f, n, c);
     } else {
         c->kind = PPC_CMD_NONE;
     }
@@ -2935,8 +2946,544 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
             memset(e, 0, sizeof(*e)); /* nothing half-filled is left behind */
         }
         e->kind = k;
+    } else if (strcmp(f[0], "flow") == 0 || strncmp(f[0], "flow.", 5) == 0 || strncmp(f[0], "flows.", 6) == 0 ||
+               strncmp(f[0], "talk.", 5) == 0 || strncmp(f[0], "svc.", 4) == 0) {
+        enum ppc_evt_kind k = flow_evt_parse(f, n, e);
+
+        if (k == PPC_EVT_BAD || k == PPC_EVT_NONE) {
+            memset(e, 0, sizeof(*e)); /* nothing half-filled is left behind */
+        }
+        e->kind = k;
     } else {
         e->kind = PPC_EVT_NONE;
     }
     return e->kind;
+}
+
+/* ---- FLOW (protocol 12; docs/apps/packetshark/FLOW.md) ----------------------------------- *
+ *
+ * Every figure in decimal; every line has exactly its fields, and a line
+ * with one more or one less is refused (the convention of the lines before
+ * PORT). Addresses are written as the engine writes them (dotted IPv4, IPv6
+ * as inet_ntop() makes it) and taken back only when they read as an address
+ * of the flow's family. A name is the one text from a packet FLOW sends:
+ * printable ASCII, cut to PPC_FLOW_NAME, "-" when there is none. Enums go
+ * as their numbers.
+ *
+ *   shell -> helper
+ *     flows <req> <sort> <l4> <scope> <state> <service> <host|-> <offset> <count>
+ *                                     count at most PPC_FLOW_WIRE_ROWS; host an
+ *                                     IPv4 or IPv6 address at either end
+ *     flow <req> <id>                 id 1 and up
+ *     flowof <req> <seq>              seq 1 and up
+ *     talkers <req> <sort>
+ *     services <req>
+ *     view <id> <sort> <classes> <host|-> <port> <pinned> <signals> <diag> <flow>
+ *                                     the view's ninth word: a flow's id, 0 any
+ *   helper -> shell
+ *     flow <PPC_FLOW_FIELDS figures of struct ppc_flow_totals, in its order>
+ *     flows.begin <req> <total> <offset> <now_us>
+ *     flows.row <id> <l4> <ipv6> <flags> <service> <tcp> <a> <b> <a_port> <b_port>
+ *               <name|-> <bytes_ab> <bytes_ba> <pkts_ab> <pkts_ba> <first_us>
+ *               <last_us> <rate_bps> <retrans> <resets>
+ *                                     struct ppc_evt_flow_row in its order
+ *     flows.end <req>
+ *     flow.detail <the twenty fields of flows.row> <first_seq> <last_seq> <syn_seq>
+ *                 <synack_seq> <end_seq> <name_seq> <handshake_us> <peak_bps>
+ *                 <active_s> <init_reason>
+ *     flow.series <id> <dir 0|1> <n> <b1,b2,...|->
+ *                                     n bytes a second, oldest first; "-" for none
+ *     flow.end <req>
+ *     flow.of <req> <seq> <id|0>
+ *     talk.begin <req> <total>
+ *     talk.row <ip> <flags> <name|-> <bytes_out> <bytes_in> <pkts_out> <pkts_in>
+ *              <flows> <peers> <rate_bps> <first_us> <last_us>
+ *     talk.end <req>
+ *     svc.begin <req> <total>
+ *     svc.row <service> <bytes> <packets> <flows> <permille>
+ *     svc.end <req>
+ */
+
+#define FLOW_LIST(X)                                                                                                   \
+    X(flows) X(active) X(ended) X(tcp) X(udp) X(icmp) X(other) X(own) X(others) X(group) X(replaced) X(hosts)          \
+    X(hosts_replaced) X(services) X(bytes) X(packets) X(rate_bps) X(rate_pps) X(peak_bps) X(fragments) X(non_ip)    \
+    X(names) X(blinded)
+#define FLOW_ONE(name) +1
+_Static_assert((0 FLOW_LIST(FLOW_ONE)) == PPC_FLOW_FIELDS, "the flow line names every figure of struct ppc_flow_totals");
+_Static_assert(sizeof(struct ppc_flow_totals) == PPC_FLOW_FIELDS * 8, "struct ppc_flow_totals: figures of 64 bits, no padding");
+#undef FLOW_ONE
+
+#define FF_ALL                                                                                                         \
+    (PPC_FF_OWN | PPC_FF_GROUP | PPC_FF_INIT_SEEN | PPC_FF_ENDED | PPC_FF_PARTIAL | PPC_FF_TRACKED | PPC_FF_NAMED |    \
+     PPC_FF_MIDSTREAM | PPC_FF_RETRANS | PPC_FF_RESET)
+#define FTK_ALL (PPC_FTK_OWN | PPC_FTK_GROUP | PPC_FTK_NAMED)
+#define FLOW_INIT_REASONS 3u /* 0 unknown .. 3 the ephemeral port */
+#define ROW_FIELDS 20
+
+/* An address as text: what inet_pton() reads, inside its field. v6 0
+ * IPv4, 1 IPv6, -1 either. Returns 4, 16, or 0 when it is not one. */
+static int flow_addr(const char *s, size_t max, int v6, uint8_t out[16])
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+
+    if (!s || !s[0] || strnlen(s, max) >= max || !host_ok(s)) {
+        return 0;
+    }
+    if (v6 <= 0 && inet_pton(AF_INET, s, &a4) == 1) {
+        memcpy(out, &a4, 4);
+        return 4;
+    }
+    if (v6 != 0 && inet_pton(AF_INET6, s, &a6) == 1) {
+        memcpy(out, &a6, 16);
+        return 16;
+    }
+    return 0;
+}
+
+static int row_ok(const struct ppc_evt_flow_row *r)
+{
+    uint8_t a[16];
+
+    return r->id != 0 && r->ipv6 <= 1u && !(r->flags & ~FF_ALL) && r->service < PPC_SVC_COUNT && r->tcp < PPC_FT_COUNT &&
+           flow_addr(r->a, sizeof(r->a), r->ipv6, a) && flow_addr(r->b, sizeof(r->b), r->ipv6, a);
+}
+
+/* The twenty fields of a row, without a word before them or a newline. */
+static int row_fields(char *buf, size_t n, const struct ppc_evt_flow_row *r)
+{
+    char name[PPC_FLOW_NAME];
+    int k;
+
+    if (!row_ok(r)) {
+        return -1;
+    }
+    port_text(name, sizeof(name), r->name, sizeof(r->name));
+    k = snprintf(buf, n, "%u\t%u\t%u\t%u\t%u\t%u\t%s\t%s\t%u\t%u\t%s\t%llu\t%llu\t%u\t%u\t%llu\t%llu\t%u\t%u\t%u",
+                 (unsigned)r->id, (unsigned)r->l4, (unsigned)r->ipv6, (unsigned)r->flags, (unsigned)r->service,
+                 (unsigned)r->tcp, r->a, r->b, (unsigned)r->a_port, (unsigned)r->b_port, name,
+                 (unsigned long long)r->bytes_ab, (unsigned long long)r->bytes_ba, (unsigned)r->pkts_ab,
+                 (unsigned)r->pkts_ba, (unsigned long long)r->first_us, (unsigned long long)r->last_us,
+                 (unsigned)r->rate_bps, (unsigned)r->retrans, (unsigned)r->resets);
+    return k < 0 || (size_t)k >= n ? -1 : k;
+}
+
+/* The same fields from a line, f[0] the id. */
+static int row_in(char **f, struct ppc_evt_flow_row *r)
+{
+    uint8_t a[16];
+    uint32_t v;
+
+    if (u32(f[0], &r->id) != 0 || !r->id || u8in(f[1], &r->l4, 255u) != 0 || u8in(f[2], &r->ipv6, 1u) != 0 ||
+        u32(f[3], &v) != 0 || (v & ~FF_ALL) || u8in(f[4], &r->service, PPC_SVC_COUNT - 1u) != 0 ||
+        u8in(f[5], &r->tcp, PPC_FT_COUNT - 1u) != 0 || !flow_addr(f[6], sizeof(r->a), r->ipv6, a) ||
+        !flow_addr(f[7], sizeof(r->b), r->ipv6, a) || u16in(f[8], &r->a_port) != 0 || u16in(f[9], &r->b_port) != 0 ||
+        port_text_in(r->name, sizeof(r->name), f[10]) != 0 || u64(f[11], &r->bytes_ab) != 0 ||
+        u64(f[12], &r->bytes_ba) != 0 || u32(f[13], &r->pkts_ab) != 0 || u32(f[14], &r->pkts_ba) != 0 ||
+        u64(f[15], &r->first_us) != 0 || u64(f[16], &r->last_us) != 0 || u32(f[17], &r->rate_bps) != 0 ||
+        u32(f[18], &r->retrans) != 0 || u32(f[19], &r->resets) != 0) {
+        return -1;
+    }
+    r->flags = (uint16_t)v;
+    copy(r->a, sizeof(r->a), f[6]);
+    copy(r->b, sizeof(r->b), f[7]);
+    return 0;
+}
+
+/* A list's host as the line names it: "-" for none. */
+static int flowq_host_text(const struct ppc_flow_query *q, char *buf, size_t n)
+{
+    if (q->host_len == 0) {
+        snprintf(buf, n, "-");
+        return 0;
+    }
+    if ((q->host_len == 4 && inet_ntop(AF_INET, q->host, buf, (socklen_t)n)) ||
+        (q->host_len == 16 && inet_ntop(AF_INET6, q->host, buf, (socklen_t)n))) {
+        return 0;
+    }
+    return -1;
+}
+
+int ppc_cmd_format_flows(char *buf, size_t n, uint32_t req, const struct ppc_flow_query *q)
+{
+    char host[PPC_ADDR_TEXT];
+
+    if (!q || q->sort >= PPC_FS_COUNT || q->scope >= PPC_FSC_COUNT || q->state >= PPC_FST_COUNT ||
+        q->service >= PPC_SVC_COUNT || q->count > PPC_FLOW_WIRE_ROWS || flowq_host_text(q, host, sizeof(host)) != 0) {
+        return -1;
+    }
+    return fmt(buf, n, "flows\t%u\t%u\t%u\t%u\t%u\t%u\t%s\t%u\t%u", (unsigned)req, (unsigned)q->sort, (unsigned)q->l4,
+               (unsigned)q->scope, (unsigned)q->state, (unsigned)q->service, host, (unsigned)q->offset,
+               (unsigned)q->count);
+}
+
+int ppc_cmd_format_flow(char *buf, size_t n, uint32_t req, uint32_t id)
+{
+    if (id == 0) {
+        return -1;
+    }
+    return fmt(buf, n, "flow\t%u\t%u", (unsigned)req, (unsigned)id);
+}
+
+int ppc_cmd_format_flowof(char *buf, size_t n, uint32_t req, uint32_t seq)
+{
+    if (seq == 0) {
+        return -1;
+    }
+    return fmt(buf, n, "flowof\t%u\t%u", (unsigned)req, (unsigned)seq);
+}
+
+int ppc_cmd_format_talkers(char *buf, size_t n, uint32_t req, unsigned sort)
+{
+    if (sort >= PPC_FS_COUNT) {
+        return -1;
+    }
+    return fmt(buf, n, "talkers\t%u\t%u", (unsigned)req, sort);
+}
+
+int ppc_cmd_format_services(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "services\t%u", (unsigned)req);
+}
+
+int ppc_cmd_format_view_flow(char *buf, size_t n, uint32_t id, unsigned sort, uint8_t classes, const char *host,
+                             uint16_t port, int pinned, uint8_t signals, uint8_t diag, uint32_t flow_id)
+{
+    if (flow_id == 0) {
+        /* no flow: the line a protocol-11 helper read */
+        return ppc_cmd_format_view_diag(buf, n, id, sort, classes, host, port, pinned, signals, diag);
+    }
+    if (sort >= sizeof(sort_words) / sizeof(sort_words[0]) || (host && *host && !host_ok(host)) ||
+        signals > PPC_SIG_FINDINGS_ALL || diag >= PPC_DIAG_COUNT) {
+        return -1;
+    }
+    return fmt(buf, n, "view\t%u\t%s\t%x\t%s\t%u\t%d\t%x\t%u\t%u", (unsigned)id, sort_words[sort], (unsigned)classes,
+               host && *host ? host : "-", (unsigned)port, pinned ? 1 : 0, (unsigned)signals, (unsigned)diag,
+               (unsigned)flow_id);
+}
+
+static enum ppc_cmd_kind flow_cmd_parse(char **f, int n, struct ppc_cmd *c)
+{
+    struct ppc_flow_query *q = &c->flowq;
+
+    if (strcmp(f[0], "flows") == 0) {
+        if (n != 10 || u32(f[1], &c->req) != 0 || u8in(f[2], &q->sort, PPC_FS_COUNT - 1u) != 0 ||
+            u8in(f[3], &q->l4, 255u) != 0 || u8in(f[4], &q->scope, PPC_FSC_COUNT - 1u) != 0 ||
+            u8in(f[5], &q->state, PPC_FST_COUNT - 1u) != 0 || u8in(f[6], &q->service, PPC_SVC_COUNT - 1u) != 0 ||
+            u32(f[8], &q->offset) != 0 || u32(f[9], &q->count) != 0 || q->count > PPC_FLOW_WIRE_ROWS) {
+            return PPC_CMD_BAD;
+        }
+        if (strcmp(f[7], "-") != 0) {
+            int len = flow_addr(f[7], PPC_ADDR_TEXT, -1, q->host);
+
+            if (!len) {
+                return PPC_CMD_BAD;
+            }
+            q->host_len = (uint8_t)len;
+        }
+        return PPC_CMD_FLOWS;
+    }
+    if (strcmp(f[0], "flow") == 0) {
+        if (n != 3 || u32(f[1], &c->req) != 0 || u32(f[2], &c->flow_id) != 0 || c->flow_id == 0) {
+            return PPC_CMD_BAD;
+        }
+        return PPC_CMD_FLOW;
+    }
+    if (strcmp(f[0], "flowof") == 0) {
+        if (n != 3 || u32(f[1], &c->req) != 0 || u32(f[2], &c->seq) != 0 || c->seq == 0) {
+            return PPC_CMD_BAD;
+        }
+        return PPC_CMD_FLOWOF;
+    }
+    if (strcmp(f[0], "talkers") == 0) {
+        if (n != 3 || u32(f[1], &c->req) != 0 || u8in(f[2], &q->sort, PPC_FS_COUNT - 1u) != 0) {
+            return PPC_CMD_BAD;
+        }
+        return PPC_CMD_TALKERS;
+    }
+    if (n != 2 || u32(f[1], &c->req) != 0) { /* services */
+        return PPC_CMD_BAD;
+    }
+    return PPC_CMD_SERVICES;
+}
+
+int ppc_evt_format_flow_totals(char *buf, size_t n, const struct ppc_flow_totals *t)
+{
+    size_t o;
+    int k;
+
+    if (!buf || n < 8) {
+        return -1;
+    }
+    memcpy(buf, "flow", 4);
+    o = 4;
+#define FLOW_OUT(name)                                                                                                 \
+    k = snprintf(buf + o, n - o, "\t%llu", (unsigned long long)t->name);                                              \
+    if (k < 0 || (size_t)k >= n - o) {                                                                                 \
+        buf[0] = '\0';                                                                                                 \
+        return -1;                                                                                                     \
+    }                                                                                                                  \
+    o += (size_t)k;
+    FLOW_LIST(FLOW_OUT)
+#undef FLOW_OUT
+    if (o + 2 > n || o + 1 >= PPC_LINE_MAX) {
+        buf[0] = '\0';
+        return -1;
+    }
+    buf[o++] = '\n';
+    buf[o] = '\0';
+    return (int)o;
+}
+
+int ppc_evt_format_flows_begin(char *buf, size_t n, const struct ppc_evt_flows_head *h)
+{
+    return fmt(buf, n, "flows.begin\t%u\t%u\t%u\t%llu\n", (unsigned)h->req, (unsigned)h->total, (unsigned)h->offset,
+               (unsigned long long)h->now_us);
+}
+
+int ppc_evt_format_flows_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "flows.end\t%u\n", (unsigned)req);
+}
+
+int ppc_evt_format_flows_row(char *buf, size_t n, const struct ppc_evt_flow_row *r)
+{
+    char f[PPC_LINE_MAX];
+
+    if (row_fields(f, sizeof(f), r) < 0) {
+        return -1;
+    }
+    return fmt(buf, n, "flows.row\t%s\n", f);
+}
+
+int ppc_evt_format_flow_detail(char *buf, size_t n, const struct ppc_evt_flow_detail *d)
+{
+    char f[PPC_LINE_MAX];
+
+    if (d->init_reason > FLOW_INIT_REASONS || row_fields(f, sizeof(f), &d->row) < 0) {
+        return -1;
+    }
+    return fmt(buf, n, "flow.detail\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n", f, (unsigned)d->first_seq,
+               (unsigned)d->last_seq, (unsigned)d->syn_seq, (unsigned)d->synack_seq, (unsigned)d->end_seq,
+               (unsigned)d->name_seq, (unsigned)d->handshake_us, (unsigned)d->peak_bps, (unsigned)d->active_s,
+               (unsigned)d->init_reason);
+}
+
+int ppc_evt_format_flow_series(char *buf, size_t n, const struct ppc_evt_flow_series *x)
+{
+    char v[PPC_FLOW_SERIES_N * 11u + 2u];
+    size_t o = 0;
+    unsigned i;
+
+    if (!x->id || x->dir > 1u || x->n > PPC_FLOW_SERIES_N) {
+        return -1;
+    }
+    if (x->n == 0) {
+        snprintf(v, sizeof(v), "-");
+    }
+    for (i = 0; i < x->n; i++) {
+        int k = snprintf(v + o, sizeof(v) - o, "%s%u", i ? "," : "", (unsigned)x->bytes[i]);
+
+        if (k < 0 || (size_t)k >= sizeof(v) - o) {
+            return -1;
+        }
+        o += (size_t)k;
+    }
+    return fmt(buf, n, "flow.series\t%u\t%u\t%u\t%s\n", (unsigned)x->id, (unsigned)x->dir, (unsigned)x->n, v);
+}
+
+int ppc_evt_format_flow_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "flow.end\t%u\n", (unsigned)req);
+}
+
+int ppc_evt_format_flow_of(char *buf, size_t n, const struct ppc_evt_flow_of *o)
+{
+    if (!o->seq) {
+        return -1;
+    }
+    return fmt(buf, n, "flow.of\t%u\t%u\t%u\n", (unsigned)o->req, (unsigned)o->seq, (unsigned)o->id);
+}
+
+int ppc_evt_format_talk_begin(char *buf, size_t n, const struct ppc_evt_flows_head *h)
+{
+    return fmt(buf, n, "talk.begin\t%u\t%u\n", (unsigned)h->req, (unsigned)h->total);
+}
+
+int ppc_evt_format_talk_row(char *buf, size_t n, const struct ppc_evt_flow_talker *t)
+{
+    char name[PPC_FLOW_NAME];
+    uint8_t a[16];
+
+    if (!flow_addr(t->ip, sizeof(t->ip), -1, a) || (t->flags & ~FTK_ALL)) {
+        return -1;
+    }
+    port_text(name, sizeof(name), t->name, sizeof(t->name));
+    return fmt(buf, n, "talk.row\t%s\t%u\t%s\t%llu\t%llu\t%u\t%u\t%u\t%u\t%u\t%llu\t%llu\n", t->ip, (unsigned)t->flags,
+               name, (unsigned long long)t->bytes_out, (unsigned long long)t->bytes_in, (unsigned)t->pkts_out,
+               (unsigned)t->pkts_in, (unsigned)t->flows, (unsigned)t->peers, (unsigned)t->rate_bps,
+               (unsigned long long)t->first_us, (unsigned long long)t->last_us);
+}
+
+int ppc_evt_format_talk_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "talk.end\t%u\n", (unsigned)req);
+}
+
+int ppc_evt_format_svc_begin(char *buf, size_t n, const struct ppc_evt_flows_head *h)
+{
+    return fmt(buf, n, "svc.begin\t%u\t%u\n", (unsigned)h->req, (unsigned)h->total);
+}
+
+int ppc_evt_format_svc_row(char *buf, size_t n, const struct ppc_evt_flow_svc *s)
+{
+    if (s->service >= PPC_SVC_COUNT || s->permille > 1000u) {
+        return -1;
+    }
+    return fmt(buf, n, "svc.row\t%u\t%llu\t%u\t%u\t%u\n", (unsigned)s->service, (unsigned long long)s->bytes,
+               (unsigned)s->packets, (unsigned)s->flows, (unsigned)s->permille);
+}
+
+int ppc_evt_format_svc_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "svc.end\t%u\n", (unsigned)req);
+}
+
+/* A series' figures: n numbers joined by commas, or "-" for none. */
+static int series_in(char *s, struct ppc_evt_flow_series *x)
+{
+    unsigned i = 0;
+
+    if (strcmp(s, "-") == 0) {
+        return x->n == 0 ? 0 : -1;
+    }
+    for (;;) {
+        char *comma = strchr(s, ',');
+
+        if (comma) {
+            *comma = '\0';
+        }
+        if (i >= x->n || u32(s, &x->bytes[i]) != 0) {
+            return -1;
+        }
+        i++;
+        if (!comma) {
+            break;
+        }
+        s = comma + 1;
+    }
+    return i == x->n ? 0 : -1;
+}
+
+/* The FLOW lines, from f[0] "flow", "flow.*", "flows.*", "talk.*" or
+ * "svc.*". Each has exactly its fields. An unknown word of these families
+ * is not an event (NONE). */
+static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e)
+{
+    if (strcmp(f[0], "flow") == 0) {
+        struct ppc_flow_totals *t = &e->u.flow_totals;
+        int k = 1;
+
+        if (n != 1 + PPC_FLOW_FIELDS) {
+            return PPC_EVT_BAD;
+        }
+#define FLOW_IN(name)                                                                                                  \
+    if (u64(f[k++], &t->name) != 0) {                                                                                  \
+        return PPC_EVT_BAD;                                                                                            \
+    }
+        FLOW_LIST(FLOW_IN)
+#undef FLOW_IN
+        return PPC_EVT_FLOW_TOTALS;
+    }
+    if (strcmp(f[0], "flows.begin") == 0) {
+        struct ppc_evt_flows_head *h = &e->u.flows_head;
+
+        if (n != 5 || u32(f[1], &h->req) != 0 || u32(f[2], &h->total) != 0 || u32(f[3], &h->offset) != 0 ||
+            u64(f[4], &h->now_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_FLOWS_BEGIN;
+    }
+    if (strcmp(f[0], "talk.begin") == 0 || strcmp(f[0], "svc.begin") == 0) {
+        struct ppc_evt_flows_head *h = &e->u.flows_head;
+
+        if (n != 3 || u32(f[1], &h->req) != 0 || u32(f[2], &h->total) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return f[0][0] == 't' ? PPC_EVT_TALK_BEGIN : PPC_EVT_SVC_BEGIN;
+    }
+    if (strcmp(f[0], "flows.end") == 0 || strcmp(f[0], "flow.end") == 0 || strcmp(f[0], "talk.end") == 0 ||
+        strcmp(f[0], "svc.end") == 0) {
+        if (n != 2 || u32(f[1], &e->u.flows_head.req) != 0) {
+            return PPC_EVT_BAD;
+        }
+        if (f[0][0] == 't') {
+            return PPC_EVT_TALK_END;
+        }
+        if (f[0][0] == 's') {
+            return PPC_EVT_SVC_END;
+        }
+        return f[0][4] == 's' ? PPC_EVT_FLOWS_END : PPC_EVT_FLOW_END;
+    }
+    if (strcmp(f[0], "flows.row") == 0) {
+        if (n != 1 + ROW_FIELDS || row_in(f + 1, &e->u.flow_row) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_FLOWS_ROW;
+    }
+    if (strcmp(f[0], "flow.detail") == 0) {
+        struct ppc_evt_flow_detail *d = &e->u.flow_detail;
+        char **x = f + 1 + ROW_FIELDS;
+
+        if (n != 1 + ROW_FIELDS + 10 || row_in(f + 1, &d->row) != 0 || u32(x[0], &d->first_seq) != 0 ||
+            u32(x[1], &d->last_seq) != 0 || u32(x[2], &d->syn_seq) != 0 || u32(x[3], &d->synack_seq) != 0 ||
+            u32(x[4], &d->end_seq) != 0 || u32(x[5], &d->name_seq) != 0 || u32(x[6], &d->handshake_us) != 0 ||
+            u32(x[7], &d->peak_bps) != 0 || u32(x[8], &d->active_s) != 0 ||
+            u8in(x[9], &d->init_reason, FLOW_INIT_REASONS) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_FLOW_DETAIL;
+    }
+    if (strcmp(f[0], "flow.series") == 0) {
+        struct ppc_evt_flow_series *x = &e->u.flow_series;
+
+        if (n != 5 || u32(f[1], &x->id) != 0 || !x->id || u8in(f[2], &x->dir, 1u) != 0 ||
+            u8in(f[3], &x->n, PPC_FLOW_SERIES_N) != 0 || series_in(f[4], x) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_FLOW_SERIES;
+    }
+    if (strcmp(f[0], "flow.of") == 0) {
+        struct ppc_evt_flow_of *o = &e->u.flow_of;
+
+        if (n != 4 || u32(f[1], &o->req) != 0 || u32(f[2], &o->seq) != 0 || !o->seq || u32(f[3], &o->id) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_FLOW_OF;
+    }
+    if (strcmp(f[0], "talk.row") == 0) {
+        struct ppc_evt_flow_talker *t = &e->u.flow_talker;
+        uint8_t a[16];
+
+        if (n != 13 || !flow_addr(f[1], sizeof(t->ip), -1, a) || u8in(f[2], &t->flags, FTK_ALL) != 0 ||
+            (t->flags & ~FTK_ALL) || port_text_in(t->name, sizeof(t->name), f[3]) != 0 ||
+            u64(f[4], &t->bytes_out) != 0 || u64(f[5], &t->bytes_in) != 0 || u32(f[6], &t->pkts_out) != 0 ||
+            u32(f[7], &t->pkts_in) != 0 || u32(f[8], &t->flows) != 0 || u32(f[9], &t->peers) != 0 ||
+            u32(f[10], &t->rate_bps) != 0 || u64(f[11], &t->first_us) != 0 || u64(f[12], &t->last_us) != 0) {
+            return PPC_EVT_BAD;
+        }
+        copy(t->ip, sizeof(t->ip), f[1]);
+        return PPC_EVT_TALK_ROW;
+    }
+    if (strcmp(f[0], "svc.row") == 0) {
+        struct ppc_evt_flow_svc *s = &e->u.flow_svc;
+
+        if (n != 6 || u8in(f[1], &s->service, PPC_SVC_COUNT - 1u) != 0 || u64(f[2], &s->bytes) != 0 ||
+            u32(f[3], &s->packets) != 0 || u32(f[4], &s->flows) != 0 || u16in(f[5], &s->permille) != 0 ||
+            s->permille > 1000u) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_SVC_ROW;
+    }
+    return PPC_EVT_NONE;
 }

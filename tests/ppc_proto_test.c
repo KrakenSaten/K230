@@ -11,7 +11,10 @@
  * PORT (protocol 11): every port line round-trips field for field, at its
  * widest within PPC_LINE_MAX; addresses, bridge ids, lists and ranges are
  * refused when damaged, at both ends; words after a port line's fields are
- * ignored.
+ * ignored. FLOW (protocol 12): every flow line and command round-trips field
+ * for field, at its widest within PPC_LINE_MAX; a line or command with one
+ * field more or less, an address of another family, a count its figures do
+ * not match or a number out of range is refused, at both ends.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -248,7 +251,7 @@ static void test_list_and_inspector(void)
           ppc_cmd_format_view_signals(line, sizeof(line), 1, 0, 0xff, NULL, 0, 0, 0x40) < 0 &&
               ppc_cmd_parse("view 1 time ff - 0 0 40", &c) == PPC_CMD_BAD &&
               ppc_cmd_parse("view 1 time ff - 0 0 zz", &c) == PPC_CMD_BAD &&
-              ppc_cmd_parse("view 1 time ff - 0 0 1 1 1", &c) == PPC_CMD_BAD);
+              ppc_cmd_parse("view 1 time ff - 0 0 1 1 1 1", &c) == PPC_CMD_BAD);
     /* Protocol 4 (M11.1). */
     check("the sixth finding (no DNS reply) is a finding a view can ask for",
           ppc_cmd_parse("view 1 time ff - 0 0 20", &c) == PPC_CMD_VIEW && c.signals == 0x20 && c.diag == 0);
@@ -550,8 +553,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 11 (PORT adds port and port.*; R5 brought reopen, R1.0 the record line, AIR 8)",
-          PPC_PROTO_VERSION == 11);
+    check("protocol 12 (FLOW adds flow, flows.*, flow.*, talk.*, svc.* and the view's flow; PORT brought 11)",
+          PPC_PROTO_VERSION == 12);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
@@ -1649,6 +1652,546 @@ static void test_port(void)
     check("a whole port answer at its widest stays under 16 KiB", answer < 16u * 1024u);
 }
 
+/* ---- FLOW (protocol 12) --------------------------------------------------------------- */
+
+/* The line with one more field: refused like one less (FLOW's lines have
+ * exactly their fields). */
+static const char *long_line(const char *line)
+{
+    static char out[PPC_LINE_MAX + 16];
+    size_t len = strlen(line);
+
+    if (len && line[len - 1] == '\n') {
+        len--;
+    }
+    snprintf(out, sizeof(out), "%.*s\t7\n", (int)len, line);
+    return out;
+}
+
+/* A line that parses back to e's kind, and whose one-short and one-long
+ * forms are refused. */
+static int exact(const char *line, enum ppc_evt_kind kind)
+{
+    struct ppc_evt e;
+
+    return ppc_evt_parse(line, &e) == kind && ppc_evt_parse(short_line(line), &e) == PPC_EVT_BAD &&
+           ppc_evt_parse(long_line(line), &e) == PPC_EVT_BAD;
+}
+
+#define WIDE6 "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255" /* the longest text inet_pton() reads */
+
+static void flow_row_widest(struct ppc_evt_flow_row *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->id = 4294967295u;
+    r->l4 = 255;
+    r->ipv6 = 1;
+    r->flags = PPC_FF_OWN | PPC_FF_GROUP | PPC_FF_INIT_SEEN | PPC_FF_ENDED | PPC_FF_PARTIAL | PPC_FF_TRACKED |
+               PPC_FF_NAMED | PPC_FF_MIDSTREAM | PPC_FF_RETRANS | PPC_FF_RESET;
+    r->service = PPC_SVC_COUNT - 1;
+    r->tcp = PPC_FT_COUNT - 1;
+    snprintf(r->a, sizeof(r->a), WIDE6);
+    snprintf(r->b, sizeof(r->b), WIDE6);
+    r->a_port = 65535;
+    r->b_port = 65535;
+    fill(r->name, sizeof(r->name), 'n');
+    r->bytes_ab = 18446744073709551615ull;
+    r->bytes_ba = 18446744073709551615ull;
+    r->pkts_ab = 4294967295u;
+    r->pkts_ba = 4294967295u;
+    r->first_us = 18446744073709551615ull;
+    r->last_us = 18446744073709551615ull;
+    r->rate_bps = 4294967295u;
+    r->retrans = 4294967295u;
+    r->resets = 4294967295u;
+}
+
+static void flow_row_sample(struct ppc_evt_flow_row *r)
+{
+    memset(r, 0, sizeof(*r));
+    r->id = 12;
+    r->l4 = 6;
+    r->flags = PPC_FF_OWN | PPC_FF_INIT_SEEN | PPC_FF_TRACKED;
+    r->service = PPC_SVC_HTTPS;
+    r->tcp = PPC_FT_OPEN;
+    snprintf(r->a, sizeof(r->a), "192.0.2.10");
+    snprintf(r->b, sizeof(r->b), "198.51.100.80");
+    r->a_port = 50443;
+    r->b_port = 443;
+    r->bytes_ab = 30120;
+    r->bytes_ba = 4380000;
+    r->pkts_ab = 501;
+    r->pkts_ba = 3000;
+    r->first_us = 1200;
+    r->last_us = 9800000;
+    r->rate_bps = 1600000;
+}
+
+static void test_flow(void)
+{
+    char line[PPC_LINE_MAX];
+    char good[PPC_LINE_MAX];
+    struct ppc_cmd c;
+    struct ppc_evt e;
+    struct ppc_flow_query q;
+    size_t w_row;
+    size_t w_detail;
+    size_t w_series;
+    size_t w_talk;
+    size_t w_svc;
+    size_t w_begin;
+    int k;
+    int ok;
+    unsigned i;
+
+    /* ---- commands ---- */
+    memset(&q, 0, sizeof(q));
+    q.sort = PPC_FS_DURATION;
+    q.l4 = 17;
+    q.scope = PPC_FSC_OTHERS;
+    q.state = PPC_FST_ENDED;
+    q.service = PPC_SVC_DNS;
+    q.host_len = 16;
+    q.host[0] = 0x20;
+    q.host[1] = 0x01;
+    q.host[2] = 0x0d;
+    q.host[3] = 0xb8;
+    q.host[5] = 0x01;
+    q.host[15] = 0x10;
+    q.offset = 48;
+    q.count = PPC_FLOW_WIRE_ROWS;
+    check("flows: a page's question formats and parses back, its IPv6 host as an address",
+          ppc_cmd_format_flows(line, sizeof(line), 7, &q) > 0 &&
+              strcmp(line, "flows\t7\t4\t17\t2\t2\t9\t2001:db8:1::10\t48\t24") == 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_FLOWS && c.req == 7 && memcmp(&c.flowq, &q, sizeof(q)) == 0);
+    memset(&q, 0, sizeof(q));
+    q.host_len = 4;
+    q.host[0] = 192;
+    q.host[2] = 2;
+    q.host[3] = 1;
+    q.count = 1;
+    ok = ppc_cmd_format_flows(line, sizeof(line), 8, &q) > 0 && ppc_cmd_parse(line, &c) == PPC_CMD_FLOWS &&
+         memcmp(&c.flowq, &q, sizeof(q)) == 0;
+    q.host_len = 0;
+    memset(q.host, 0, sizeof(q.host));
+    check("an IPv4 host and no host (a dash), and typed by hand with spaces",
+          ok && ppc_cmd_format_flows(line, sizeof(line), 9, &q) > 0 &&
+              strcmp(line, "flows\t9\t0\t0\t0\t0\t0\t-\t0\t1") == 0 && ppc_cmd_parse(line, &c) == PPC_CMD_FLOWS &&
+              memcmp(&c.flowq, &q, sizeof(q)) == 0 &&
+              ppc_cmd_parse("  flows 3 1 6 1 1 7 192.0.2.10 0 24 \n", &c) == PPC_CMD_FLOWS && c.flowq.sort == 1 &&
+              c.flowq.l4 == 6 && c.flowq.host_len == 4 && c.flowq.count == 24);
+    ok = 1;
+    q.count = PPC_FLOW_WIRE_ROWS + 1;
+    ok = ok && ppc_cmd_format_flows(line, sizeof(line), 1, &q) < 0;
+    q.count = 1;
+    q.sort = PPC_FS_COUNT;
+    ok = ok && ppc_cmd_format_flows(line, sizeof(line), 1, &q) < 0;
+    q.sort = 0;
+    q.scope = PPC_FSC_COUNT;
+    ok = ok && ppc_cmd_format_flows(line, sizeof(line), 1, &q) < 0;
+    q.scope = 0;
+    q.state = PPC_FST_COUNT;
+    ok = ok && ppc_cmd_format_flows(line, sizeof(line), 1, &q) < 0;
+    q.state = 0;
+    q.service = PPC_SVC_COUNT;
+    ok = ok && ppc_cmd_format_flows(line, sizeof(line), 1, &q) < 0;
+    q.service = 0;
+    q.host_len = 6;
+    ok = ok && ppc_cmd_format_flows(line, sizeof(line), 1, &q) < 0;
+    check("flows: a page too long, an order, scope, state or service out of range, or a MAC as host is not sent", ok);
+    {
+        static const char *const bad[] = {
+            "flows 1 0 0 0 0 0 - 0 25",          /* more than a page */
+            "flows 1 6 0 0 0 0 - 0 1",           /* no such order */
+            "flows 1 0 256 0 0 0 - 0 1",         /* not an IP protocol */
+            "flows 1 0 0 4 0 0 - 0 1",           /* no such scope */
+            "flows 1 0 0 0 3 0 - 0 1",           /* no such state */
+            "flows 1 0 0 0 0 37 - 0 1",          /* no such service */
+            "flows 1 0 0 0 0 0 example.net 0 1", /* a name is not an address */
+            "flows 1 0 0 0 0 0 02:00:5e:10:00:01 0 1", /* a MAC is not one either */
+            "flows 1 0 0 0 0 0 192.0.2.300 0 1",
+            "flows 1 0 0 0 0 0 - 0",             /* a field short */
+            "flows 1 0 0 0 0 0 - 0 1 1",         /* a field more */
+            "flows 1 0 0 0 0 0 - -1 1",
+            "flow 1 0",                          /* no flow 0 */
+            "flow 1",
+            "flow 1 2 3",
+            "flow 1 x",
+            "flowof 1 0",                        /* no packet 0 */
+            "flowof 1 2 3",
+            "flowof 1",
+            "talkers 1 6",
+            "talkers 1",
+            "talkers 1 0 0",
+            "services",
+            "services 1 2",
+            "view 1 time ff - 0 0 0 0 x",        /* a flow that is not a number */
+            "view 1 time ff - 0 0 0 0 4294967296",
+        };
+        ok = 1;
+        for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            if (ppc_cmd_parse(bad[i], &c) != PPC_CMD_BAD) {
+                ok = 0;
+                printf("     accepted: %s\n", bad[i]);
+            }
+        }
+        check("damaged FLOW commands are refused: exact fields, ranges, addresses", ok);
+    }
+    check("flow, flowof, talkers, services format and parse back",
+          ppc_cmd_format_flow(line, sizeof(line), 3, 4294967295u) > 0 && strcmp(line, "flow\t3\t4294967295") == 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_FLOW && c.req == 3 && c.flow_id == 4294967295u &&
+              ppc_cmd_format_flowof(line, sizeof(line), 4, 77) > 0 && ppc_cmd_parse(line, &c) == PPC_CMD_FLOWOF &&
+              c.req == 4 && c.seq == 77 && ppc_cmd_format_talkers(line, sizeof(line), 5, PPC_FS_RECENT) > 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_TALKERS && c.req == 5 && c.flowq.sort == PPC_FS_RECENT &&
+              ppc_cmd_format_services(line, sizeof(line), 6) > 0 && strcmp(line, "services\t6") == 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_SERVICES && c.req == 6);
+    check("no flow 0, no packet 0 and no order past the last is sent",
+          ppc_cmd_format_flow(line, sizeof(line), 1, 0) < 0 && ppc_cmd_format_flowof(line, sizeof(line), 1, 0) < 0 &&
+              ppc_cmd_format_talkers(line, sizeof(line), 1, PPC_FS_COUNT) < 0);
+    check("view: a flow's id is the ninth word and parses back with the rest",
+          ppc_cmd_format_view_flow(line, sizeof(line), 11, 1, 0xff, "192.0.2.10", 443, 0, PPC_SIG_RST,
+                                   PPC_DIAG_TCP_ABORTED, 77) > 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_VIEW && c.view_id == 11 && c.sort == 1 && c.classes == 0xff &&
+              strcmp(c.host, "192.0.2.10") == 0 && c.port == 443 && c.signals == PPC_SIG_RST &&
+              c.diag == PPC_DIAG_TCP_ABORTED && c.view_flow == 77 &&
+              ppc_cmd_format_view_flow(line, sizeof(line), 12, 0, 0xff, NULL, 0, 0, 0, 0, 5) > 0 &&
+              strcmp(line, "view\t12\ttime\tff\t-\t0\t0\t0\t0\t5") == 0 && ppc_cmd_parse(line, &c) == PPC_CMD_VIEW &&
+              c.view_flow == 5);
+    check("without a flow it is the line a protocol-11 helper read, and no view of another kind carries one",
+          ppc_cmd_format_view_flow(line, sizeof(line), 12, 0, 0xff, NULL, 0, 0, 0, 0, 0) > 0 &&
+              strcmp(line, "view\t12\ttime\tff\t-\t0\t0") == 0 && ppc_cmd_parse(line, &c) == PPC_CMD_VIEW &&
+              c.view_flow == 0 && ppc_cmd_parse("view 1 time ff - 0 0 1 1", &c) == PPC_CMD_VIEW && c.view_flow == 0 &&
+              ppc_cmd_format_view_flow(line, sizeof(line), 12, 9, 0xff, NULL, 0, 0, 0, 0, 5) < 0 &&
+              ppc_cmd_format_view_flow(line, sizeof(line), 12, 0, 0xff, NULL, 0, 0, 0, PPC_DIAG_COUNT, 5) < 0);
+
+    /* ---- the totals ---- */
+    {
+        struct ppc_flow_totals t;
+        uint64_t *v = (uint64_t *)(void *)&t;
+
+        for (i = 0; i < PPC_FLOW_FIELDS; i++) {
+            v[i] = 18446744073709551615ull - i;
+        }
+        k = ppc_evt_format_flow_totals(line, sizeof(line), &t);
+        check("flow: the largest totals line fits and parses back figure for figure, in struct order",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_FLOW_TOTALS &&
+                  memcmp(&e.u.flow_totals, &t, sizeof(t)) == 0);
+        for (i = 0; i < PPC_FLOW_FIELDS; i++) {
+            v[i] = i + 1;
+        }
+        k = ppc_evt_format_flow_totals(good, sizeof(good), &t);
+        check("its fields in order (flows first, blinded last), exactly 23 of them",
+              k > 0 && strncmp(good, "flow\t1\t2\t3\t", 11) == 0 && strstr(good, "\t22\t23\n") &&
+                  ppc_evt_parse(good, &e) == PPC_EVT_FLOW_TOTALS && e.u.flow_totals.flows == 1 &&
+                  e.u.flow_totals.blinded == 23 && e.u.flow_totals.bytes == 15 && exact(good, PPC_EVT_FLOW_TOTALS));
+        {
+            struct damage d[] = { { 1, "-1" }, { 23, "x" }, { 15, "1.5" }, { 5, "" } };
+
+            check("flow: a figure that is not one is refused", refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+        check("a totals line too short for its buffer is refused, not overrun",
+              ppc_evt_format_flow_totals(line, 40, &t) == -1 && line[0] == '\0');
+    }
+
+    /* ---- heads and ends ---- */
+    {
+        struct ppc_evt_flows_head h;
+
+        memset(&h, 0, sizeof(h));
+        h.req = 4294967295u;
+        h.total = 4096;
+        h.offset = 24;
+        h.now_us = 18446744073709551615ull;
+        k = ppc_evt_format_flows_begin(line, sizeof(line), &h);
+        w_begin = (size_t)k;
+        ok = k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_FLOWS_BEGIN && memcmp(&e.u.flows_head, &h, sizeof(h)) == 0 &&
+             exact(line, PPC_EVT_FLOWS_BEGIN);
+        h.offset = 0;
+        h.now_us = 0;
+        ok = ok && ppc_evt_format_talk_begin(line, sizeof(line), &h) > 0 &&
+             strcmp(line, "talk.begin\t4294967295\t4096\n") == 0 && ppc_evt_parse(line, &e) == PPC_EVT_TALK_BEGIN &&
+             memcmp(&e.u.flows_head, &h, sizeof(h)) == 0 && exact(line, PPC_EVT_TALK_BEGIN);
+        ok = ok && ppc_evt_format_svc_begin(line, sizeof(line), &h) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_SVC_BEGIN &&
+             e.u.flows_head.total == 4096 && exact(line, PPC_EVT_SVC_BEGIN);
+        check("flows.begin carries the total, the offset and the clock; talk.begin and svc.begin the total", ok);
+        ok = ppc_evt_format_flows_end(line, sizeof(line), 9) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_FLOWS_END &&
+             e.u.flows_head.req == 9 && exact(line, PPC_EVT_FLOWS_END);
+        ok = ok && ppc_evt_format_flow_end(line, sizeof(line), 10) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_FLOW_END &&
+             e.u.flows_head.req == 10 && exact(line, PPC_EVT_FLOW_END);
+        ok = ok && ppc_evt_format_talk_end(line, sizeof(line), 11) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_TALK_END &&
+             e.u.flows_head.req == 11 && exact(line, PPC_EVT_TALK_END);
+        ok = ok && ppc_evt_format_svc_end(line, sizeof(line), 12) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_SVC_END &&
+             e.u.flows_head.req == 12 && exact(line, PPC_EVT_SVC_END);
+        check("flows.end, flow.end, talk.end, svc.end: their request, nothing more or less", ok);
+    }
+
+    /* ---- a row ---- */
+    {
+        struct ppc_evt_flow_row r;
+        struct ppc_evt_flow_row x;
+
+        flow_row_widest(&r);
+        k = ppc_evt_format_flows_row(line, sizeof(line), &r);
+        w_row = (size_t)k;
+        check("flows.row: the widest row fits and parses back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_FLOWS_ROW &&
+                  memcmp(&e.u.flow_row, &r, sizeof(r)) == 0 && exact(line, PPC_EVT_FLOWS_ROW));
+        flow_row_sample(&x);
+        k = ppc_evt_format_flows_row(good, sizeof(good), &x);
+        check("flows.row: a row in the struct's order, no name a dash",
+              k > 0 && strcmp(good, "flows.row\t12\t6\t0\t37\t7\t3\t192.0.2.10\t198.51.100.80\t50443\t443\t-\t30120\t"
+                                    "4380000\t501\t3000\t1200\t9800000\t1600000\t0\t0\n") == 0 &&
+                  ppc_evt_parse(good, &e) == PPC_EVT_FLOWS_ROW && memcmp(&e.u.flow_row, &x, sizeof(x)) == 0);
+        snprintf(x.name, sizeof(x.name), "cdn\t1.example.net\n");
+        ok = ppc_evt_format_flows_row(line, sizeof(line), &x) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_FLOWS_ROW &&
+             strcmp(e.u.flow_row.name, "cdn.1.example.net.") == 0;
+        x.name[0] = '\0';
+        x.id = 0;
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        x.id = 12;
+        x.flags = 0x400;
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        x.flags = 0;
+        x.service = PPC_SVC_COUNT;
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        x.service = 0;
+        x.tcp = PPC_FT_COUNT;
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        x.tcp = 0;
+        x.ipv6 = 1; /* IPv4 addresses in an IPv6 row */
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        x.ipv6 = 2;
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        x.ipv6 = 0;
+        x.b[0] = '\0';
+        ok = ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0;
+        snprintf(x.b, sizeof(x.b), "server.example.net");
+        check("flows.row: a name is made printable; no id, a flag, service or state past the last, an address of "
+              "another family, none or a name for one is not put on a line",
+              ok && ppc_evt_format_flows_row(line, sizeof(line), &x) < 0);
+        {
+            char longname[PPC_FLOW_NAME + 1];
+            struct damage d[] = {
+                { 1, "0" },          { 2, "256" },        { 3, "2" },           { 4, "1024" },
+                { 5, "37" },         { 6, "7" },          { 7, "2001:db8::1" }, { 8, "198.51.100" },
+                { 8, "-" },          { 9, "65536" },      { 11, NULL },         { 12, "x" },
+                { 14, "4294967296" }, { 20, "-1" },       { -1, NULL },
+            };
+
+            fill(longname, sizeof(longname), 'n');
+            d[10].value = longname;
+            check("flows.row: damaged rows are refused (id, protocol, family, flags, service, state, addresses, "
+                  "ports, a name longer than its field, figures, a field short)",
+                  refused(good, d, sizeof(d) / sizeof(d[0])));
+        }
+    }
+
+    /* ---- one flow ---- */
+    {
+        struct ppc_evt_flow_detail d;
+        struct ppc_evt_flow_series s;
+
+        memset(&d, 0, sizeof(d));
+        flow_row_widest(&d.row);
+        d.first_seq = 4294967295u;
+        d.last_seq = 4294967295u;
+        d.syn_seq = 4294967295u;
+        d.synack_seq = 4294967295u;
+        d.end_seq = 4294967295u;
+        d.name_seq = 4294967295u;
+        d.handshake_us = 4294967295u;
+        d.peak_bps = 4294967295u;
+        d.active_s = 4294967295u;
+        d.init_reason = 3;
+        k = ppc_evt_format_flow_detail(line, sizeof(line), &d);
+        w_detail = (size_t)k;
+        check("flow.detail: the widest fits and parses back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_FLOW_DETAIL &&
+                  memcmp(&e.u.flow_detail, &d, sizeof(d)) == 0 && exact(line, PPC_EVT_FLOW_DETAIL));
+        memset(&d, 0, sizeof(d));
+        flow_row_sample(&d.row);
+        d.first_seq = 100;
+        d.last_seq = 3600;
+        d.syn_seq = 100;
+        d.synack_seq = 101;
+        d.end_seq = 0;
+        d.handshake_us = 1840;
+        d.peak_bps = 2400000;
+        d.active_s = 9;
+        d.init_reason = 1;
+        k = ppc_evt_format_flow_detail(good, sizeof(good), &d);
+        ok = k > 0 && strcmp(good, "flow.detail\t12\t6\t0\t37\t7\t3\t192.0.2.10\t198.51.100.80\t50443\t443\t-\t30120\t"
+                                   "4380000\t501\t3000\t1200\t9800000\t1600000\t0\t0\t100\t3600\t100\t101\t0\t0\t"
+                                   "1840\t2400000\t9\t1\n") == 0 &&
+             ppc_evt_parse(good, &e) == PPC_EVT_FLOW_DETAIL && memcmp(&e.u.flow_detail, &d, sizeof(d)) == 0;
+        d.init_reason = 4;
+        check("flow.detail: the row, then its evidence and figures; no fifth reason for who began it",
+              ok && ppc_evt_format_flow_detail(line, sizeof(line), &d) < 0);
+        {
+            struct damage dm[] = { { 1, "0" }, { 21, "x" }, { 30, "4" }, { 26, "-1" }, { -1, NULL } };
+
+            check("flow.detail: damaged lines are refused", refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+
+        memset(&s, 0, sizeof(s));
+        s.id = 4294967295u;
+        s.dir = 1;
+        s.n = PPC_FLOW_SERIES_N;
+        for (i = 0; i < PPC_FLOW_SERIES_N; i++) {
+            s.bytes[i] = 4294967295u;
+        }
+        k = ppc_evt_format_flow_series(line, sizeof(line), &s);
+        w_series = (size_t)k;
+        check("flow.series: a minute of the largest seconds fits and parses back",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_FLOW_SERIES &&
+                  memcmp(&e.u.flow_series, &s, sizeof(s)) == 0 && exact(line, PPC_EVT_FLOW_SERIES));
+        memset(&s, 0, sizeof(s));
+        s.id = 12;
+        s.n = 3;
+        s.bytes[0] = 0;
+        s.bytes[1] = 1460;
+        s.bytes[2] = 4380;
+        ok = ppc_evt_format_flow_series(good, sizeof(good), &s) > 0 && strcmp(good, "flow.series\t12\t0\t3\t0,1460,4380\n") == 0 &&
+             ppc_evt_parse(good, &e) == PPC_EVT_FLOW_SERIES && memcmp(&e.u.flow_series, &s, sizeof(s)) == 0;
+        s.n = 0;
+        memset(s.bytes, 0, sizeof(s.bytes));
+        ok = ok && ppc_evt_format_flow_series(line, sizeof(line), &s) > 0 && strcmp(line, "flow.series\t12\t0\t0\t-\n") == 0 &&
+             ppc_evt_parse(line, &e) == PPC_EVT_FLOW_SERIES && memcmp(&e.u.flow_series, &s, sizeof(s)) == 0;
+        s.n = PPC_FLOW_SERIES_N + 1;
+        ok = ok && ppc_evt_format_flow_series(line, sizeof(line), &s) < 0;
+        s.n = 1;
+        s.dir = 2;
+        ok = ok && ppc_evt_format_flow_series(line, sizeof(line), &s) < 0;
+        s.dir = 0;
+        s.id = 0;
+        check("flow.series: the figures joined by commas, none a dash; too many, a third way or no flow is not sent",
+              ok && ppc_evt_format_flow_series(line, sizeof(line), &s) < 0);
+        {
+            struct damage dm[] = { { 1, "0" }, { 2, "2" },        { 3, "2" },       { 3, "4" },
+                                   { 3, "61" }, { 4, "0,1460" },  { 4, "0,,4380" }, { 4, "0,1460,4380," },
+                                   { 4, "-" },  { 4, "0,x,4380" }, { -1, NULL } };
+
+            check("flow.series: damaged lines are refused (no flow, a third way, a count the figures do not match, "
+                  "an empty or a bad figure)",
+                  refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+    }
+
+    /* ---- flow.of ---- */
+    {
+        struct ppc_evt_flow_of o;
+
+        memset(&o, 0, sizeof(o));
+        o.req = 5;
+        o.seq = 4294967295u;
+        o.id = 4294967295u;
+        ok = ppc_evt_format_flow_of(line, sizeof(line), &o) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_FLOW_OF &&
+             memcmp(&e.u.flow_of, &o, sizeof(o)) == 0 && exact(line, PPC_EVT_FLOW_OF);
+        o.id = 0;
+        ok = ok && ppc_evt_format_flow_of(line, sizeof(line), &o) > 0 && strcmp(line, "flow.of\t5\t4294967295\t0\n") == 0 &&
+             ppc_evt_parse(line, &e) == PPC_EVT_FLOW_OF && e.u.flow_of.id == 0;
+        o.seq = 0;
+        check("flow.of: a packet and its flow, 0 for none; no packet 0 at either end",
+              ok && ppc_evt_format_flow_of(line, sizeof(line), &o) < 0 &&
+                  ppc_evt_parse("flow.of\t5\t0\t3\n", &e) == PPC_EVT_BAD);
+    }
+
+    /* ---- talkers and services ---- */
+    {
+        struct ppc_evt_flow_talker t;
+        struct ppc_evt_flow_svc s;
+
+        memset(&t, 0, sizeof(t));
+        snprintf(t.ip, sizeof(t.ip), WIDE6);
+        t.flags = PPC_FTK_OWN | PPC_FTK_GROUP | PPC_FTK_NAMED;
+        fill(t.name, sizeof(t.name), 'n');
+        t.bytes_out = 18446744073709551615ull;
+        t.bytes_in = 18446744073709551615ull;
+        t.pkts_out = 4294967295u;
+        t.pkts_in = 4294967295u;
+        t.flows = 4294967295u;
+        t.peers = 4294967295u;
+        t.rate_bps = 4294967295u;
+        t.first_us = 18446744073709551615ull;
+        t.last_us = 18446744073709551615ull;
+        k = ppc_evt_format_talk_row(line, sizeof(line), &t);
+        w_talk = (size_t)k;
+        check("talk.row: the widest fits and parses back field for field",
+              k > 0 && strlen(line) < PPC_LINE_MAX && ppc_evt_parse(line, &e) == PPC_EVT_TALK_ROW &&
+                  memcmp(&e.u.flow_talker, &t, sizeof(t)) == 0 && exact(line, PPC_EVT_TALK_ROW));
+        memset(&t, 0, sizeof(t));
+        snprintf(t.ip, sizeof(t.ip), "192.0.2.10");
+        t.flags = PPC_FTK_OWN;
+        t.bytes_out = 30120;
+        t.bytes_in = 4380000;
+        t.pkts_out = 501;
+        t.pkts_in = 3000;
+        t.flows = 7;
+        t.peers = 5;
+        t.rate_bps = 99;
+        t.first_us = 1;
+        t.last_us = 2;
+        ok = ppc_evt_format_talk_row(good, sizeof(good), &t) > 0 &&
+             strcmp(good, "talk.row\t192.0.2.10\t1\t-\t30120\t4380000\t501\t3000\t7\t5\t99\t1\t2\n") == 0 &&
+             ppc_evt_parse(good, &e) == PPC_EVT_TALK_ROW && memcmp(&e.u.flow_talker, &t, sizeof(t)) == 0;
+        t.flags = 8;
+        ok = ok && ppc_evt_format_talk_row(line, sizeof(line), &t) < 0;
+        t.flags = 0;
+        snprintf(t.ip, sizeof(t.ip), "02:00:5e:10:00:01");
+        check("talk.row: an address, its flags and figures; a flag past the last or a MAC is not sent",
+              ok && ppc_evt_format_talk_row(line, sizeof(line), &t) < 0);
+        {
+            struct damage dm[] = { { 1, "-" }, { 1, "example.net" }, { 2, "8" }, { 4, "x" }, { 12, "-1" }, { -1, NULL } };
+
+            check("talk.row: damaged lines are refused", refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+
+        memset(&s, 0, sizeof(s));
+        s.service = PPC_SVC_COUNT - 1;
+        s.bytes = 18446744073709551615ull;
+        s.packets = 4294967295u;
+        s.flows = 4294967295u;
+        s.permille = 1000;
+        k = ppc_evt_format_svc_row(line, sizeof(line), &s);
+        w_svc = (size_t)k;
+        ok = k > 0 && ppc_evt_parse(line, &e) == PPC_EVT_SVC_ROW && memcmp(&e.u.flow_svc, &s, sizeof(s)) == 0 &&
+             exact(line, PPC_EVT_SVC_ROW);
+        snprintf(good, sizeof(good), "%s", line);
+        s.permille = 1001;
+        ok = ok && ppc_evt_format_svc_row(line, sizeof(line), &s) < 0;
+        s.permille = 0;
+        s.service = PPC_SVC_COUNT;
+        check("svc.row: a service's share parses back; a share past the whole or a service past the last is not sent",
+              ok && ppc_evt_format_svc_row(line, sizeof(line), &s) < 0);
+        {
+            struct damage dm[] = { { 1, "37" }, { 2, "x" }, { 5, "1001" }, { 5, "65536" }, { -1, NULL } };
+
+            check("svc.row: damaged lines are refused", refused(good, dm, sizeof(dm) / sizeof(dm[0])));
+        }
+    }
+
+    check("an unknown FLOW word is ignored, as any unknown word",
+          ppc_evt_parse("flow.later\t1\t2", &e) == PPC_EVT_NONE && ppc_evt_parse("flows.later\t1", &e) == PPC_EVT_NONE &&
+              ppc_evt_parse("talk.later\t1", &e) == PPC_EVT_NONE && ppc_evt_parse("svc.later\t1", &e) == PPC_EVT_NONE &&
+              ppc_evt_parse("flowx\t1", &e) == PPC_EVT_NONE);
+    {
+        size_t flows_answer = w_begin + PPC_FLOW_WIRE_ROWS * w_row + 20;
+        size_t flow_answer = w_detail + 2 * w_series + 20;
+        size_t talk_answer = 40 + PPC_FLOW_WIRE_TALKERS * w_talk + 20;
+        size_t svc_answer = 40 + PPC_FLOW_WIRE_SVC * w_svc + 20;
+
+        printf("     widest lines: flows.row %zu, flow.detail %zu, flow.series %zu, talk.row %zu, svc.row %zu\n", w_row,
+               w_detail, w_series, w_talk, w_svc);
+        printf("     whole answers at their widest: flows %zu, flow %zu, talkers %zu, services %zu bytes\n", flows_answer,
+               flow_answer, talk_answer, svc_answer);
+        check("every FLOW line at its widest stays under PPC_LINE_MAX",
+              w_row < PPC_LINE_MAX && w_detail < PPC_LINE_MAX && w_series < PPC_LINE_MAX && w_talk < PPC_LINE_MAX &&
+                  w_svc < PPC_LINE_MAX && w_begin < PPC_LINE_MAX);
+        check("and each whole answer stays under 12 KiB", flows_answer < 12u * 1024u && flow_answer < 12u * 1024u &&
+                                                              talk_answer < 12u * 1024u && svc_answer < 12u * 1024u);
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -1659,6 +2202,7 @@ int main(void)
     test_evidence();
     test_intel();
     test_port();
+    test_flow();
     printf("ppc_proto_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
