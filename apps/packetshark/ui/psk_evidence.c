@@ -115,6 +115,11 @@ static void on_close(lv_event_t *e)
     psk_evp_show(lv_event_get_user_data(e), false);
 }
 
+static void on_export(lv_event_t *e)
+{
+    psk_export_mark(lv_event_get_user_data(e));
+}
+
 /* The mark before or after the one shown. */
 static void on_step(lv_event_t *e)
 {
@@ -334,6 +339,12 @@ void psk_evp_build(struct psk_app *a, lv_obj_t *page)
     lv_obj_set_height(b, PSK_TAB_H);
     lv_obj_set_style_margin_top(b, 6, 0);
     a->ev_list = b;
+    /* EVIDENCE OUT: the two minutes around the mark as a file, once the
+     * capture has stopped */
+    b = psk_button(p, psk_xo_entry_button(PSK_XO_MARK), false, on_export, a);
+    lv_obj_set_height(b, POCKETUI_TOUCH_MIN);
+    lv_obj_add_flag(b, LV_OBJ_FLAG_HIDDEN);
+    a->ev_export = b;
 
     /* What this can and cannot tell: last on the tall page, under the
      * counts on the wide one (psk_evp_shape). */
@@ -624,6 +635,7 @@ void psk_evp_paint(struct psk_app *a)
     /* The list of every DHCP, ARP and DNS packet, where the evidence
      * begins: offered while there is anything to list. */
     psk_set_hidden(a->ev_list, n == 0);
+    psk_set_hidden(a->ev_export, !psk_export_offered(a));
 
     psk_text(a->ev_limits, psk_ev_limits(ev, b, sizeof(b)));
 }

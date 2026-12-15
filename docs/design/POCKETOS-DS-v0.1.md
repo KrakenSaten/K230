@@ -5975,6 +5975,198 @@ the state's line losing how long after STOP beside the marks' count (N1's
 "room back" now means where and why), and the row closing up so the chip
 stays whole on Unit A's panel at Large.
 
+### 59.16 EVIDENCE OUT [PROPOSED]
+
+**Proposed 2026-12-15** with PacketShark EVIDENCE OUT (protocol 13,
+[../apps/packetshark/EVIDENCE.md](../apps/packetshark/EVIDENCE.md) §4;
+ADR-016 amendment 9, proposed). No mockup was drawn: the app test's
+screenshots (`PACKETSHARK_SHOTS`, part `evidence`: `evidence-captures`,
+`evidence-capture-sheet`, `evidence-export-file-sheet`, `evidence-export-all`,
+`evidence-export-full`, `evidence-export-shown`, `evidence-export-flow`,
+`evidence-export-device`, `evidence-export-csv`, `evidence-exporting`,
+`evidence-done`, `evidence-filter-good`, `evidence-filter-bad`,
+`evidence-filter-filters`, `evidence-save`, `evidence-save-pcap` and their
+`-large` faces, both orientations) are the reference. Only existing parts,
+roles and tokens; no new colour, font, size or role. It follows §59.14 and
+§59.15: words, not colours; every target a finger's; what is not shown is
+parked off the active screen.
+
+**Who it is for.** The technician who has found something and must take it
+away: a file Wireshark opens, the part that matters and no more, a report
+for someone who was not there, and the truth about what the file leaves
+out. And whoever tidies the card afterwards.
+
+**Navigation.** No tab: five tabs stay five.
+- *CAPTURES* is the captures folder's name and the page's (not EVIDENCE,
+  which already means the packet a statement rests on, and a mark's page).
+  It is a face of LIVE, as a mark's evidence is (§59.11): the tabs, the
+  state and the capture bar stay, LIVE's tab is lit, BACK, Back and the LIVE
+  tab return to LIVE. It opens from setup's CAPTURES panel (M8's SAVED
+  CAPTURES renamed, its row the count and size of the folder's files), from
+  the summary after STOP (`CAPTURES ›`, and the RECORD line once saved) and
+  from an export's outcome (`OPEN CAPTURES ›`). It is not offered while a
+  capture runs, and a capture started from under it returns LIVE to LIVE.
+- *The EXPORT sheet* is a sheet over the app, as the diagnosis sheet
+  (§59.11): it holds a choice and an action, and closes to the page it was
+  opened from.
+- *Availability.* Only a stopped or reopened capture (once read) exports
+  (amendment 9, rule 53). While a capture runs no way to the sheet is
+  offered, as SAVE is not: the ways appear when it stops. Chosen over a
+  dimmed `EXPORT… · STOP FIRST` because a disabled control on every page
+  while capturing is noise where the person's attention is on the capture,
+  and STOP is one tap away; the summary after STOP, which every capture
+  reaches, carries `EXPORT… ›` first.
+
+**The ways in**, one control each where the page already has its actions,
+each opening the sheet with its scope set:
+
+| Page | Control | Scope |
+| --- | --- | --- |
+| LIVE, the summary after STOP | `EXPORT… ›` beside `CAPTURES ›`, two secondary slabs under its lines (64 px) | the whole capture |
+| PACKETS of a stopped capture | the capture bar's first button, the tab's own (`EXPORT…`; FILTER stays in the list's row; FILTER BY keeps its place when a field is selected) | the packets shown: the display filter's expression with the chips an expression can say; PINNED beside it when pins exist |
+| A flow's sheet | a slab under EVIDENCE, after ALL ITS PACKETS | the flow, both ways |
+| A NETWORK device's sheet | its last line, `EXPORT` in the accent | the device, by its address (its MAC without one) |
+| A finding's sheet; a TO CHECK item's (PORT) | its last line | the finding (`net:<kind>:<seq>`, `port:<kind>:<seq>`) |
+| PORT | the page's last slab, after its limits | a REPORT of the whole capture (CSV: PORT's table) |
+| A mark's page | a button under the observations' `DHCP, ARP AND DNS IN PACKETS` | the two minutes around the mark |
+| CAPTURES, a capture's sheet | EXPORT… beside OPEN | the whole of it, once reopened |
+
+**Layout, CAPTURES (tall, 528 px).** The title `Captures` and BACK (56 px,
+as a mark's page); the folder in `VALUE` (`2 CAPTURES · 3 EXPORTS · 41.2
+MB`) and the free space in `CAPTION`; the switch, §9's 36 px chips in 64 px
+holders, `CHIP_ACTIVE` the chosen one, only where both kinds are there; who
+can read the folder in `TEXT_SECONDARY`; a slab per file, 64 px at least,
+the newest first, at most 16: when in `ROW_TITLE` (`TODAY · 15:30`), what in
+`CAPTION` (`CAPTURE · PCAPNG · 1.2 MB · WITH ITS RECORD`, `EXPORT · FLOW ·
+CSV · 12 KB`), a chevron. *Wide:* what the folder holds at LIVE's 528 px
+beside its files. *A file's sheet:* the file's kind as its title, its name
+in `ROW_TITLE` (a proportional face, so a long name stays on its line at
+Large), when, what, where it opens and how it leaves in `TEXT_SECONDARY`;
+a capture's OPEN (the one primary), EXPORT…, DELETE, CLOSE, two by two; an
+export's DELETE and CLOSE (the primary, the safe one). Why a row says when
+and not the name: the name is the helper's stamp in UTC, and the person
+asks "the one from this morning"; the name is on the sheet, for SSH.
+
+**Layout, the EXPORT sheet.** Its title, then four headings in `CAPTION`
+with their lines:
+- *WHAT* the scope's head in `VALUE` (`PACKETS SHOWN`, `FLOW 9`, `DEVICE
+  192.0.2.7`, `2 MINUTES AROUND MARK 2`, `THE WHOLE CAPTURE`), its detail in
+  `TEXT_SECONDARY` (`tcp and host 192.0.2.7`, `192.0.2.7:51514 ⇄
+  198.51.100.4:443 · TCP`), what the scope cannot carry in `CAPTION`
+  `status_warn` with `!` (`! NOT IN THE EXPORT · TCP (A PROTOCOL CHOICE) ·
+  NO EXPRESSION WORD SAYS IT, SO THE FILE HOLDS WHAT THE REST MATCHES`), and
+  the switch's chips (the entry's scope, PINNED, WHOLE CAPTURE);
+- *AS* PCAPNG, PCAP, CSV, REPORT as chips, what the chosen one is and where
+  it opens in `CAPTION`; for a CSV, *TABLE* and the tables the scope makes
+  sense for, with what a row is;
+- *WHAT IT HOLDS* the helper's count in `TEXT_SECONDARY`, a line each: in
+  scope; keeping their bytes and in the file; summary only, not in the
+  file; expired, gone; an estimated size. A line in `status_warn` with `!`
+  only where something is left out;
+- *PRIVACY* and *WHERE* in `TEXT_SECONDARY`; FULL's line in `status_warn`
+  with `!`.
+Then the export's outcome (its file's name in `ROW_TITLE`, its figures in
+`CAPTION`, a slab `OPEN CAPTURES ›`), scrolled into view when it changes,
+and CLOSE beside EXPORT, the sheet's one primary (`EXPORTING` while the
+helper writes). *Wide:* the sheet spans the body, as the diagnosis sheet.
+
+**Hierarchy.** One thing is said first and largest: WHAT the file will
+hold. Then the format, then the facts the person must know before the
+file exists: how much of the scope is really in it. The size is last of
+those, an estimate and said to be (`ABOUT`).
+
+**Words, not colours, and nothing claimed.**
+- *Summary only* (its bytes left the buffer: counted, not in a packet file)
+  and *expired* (gone from the store) are said by name with their counts,
+  in `status_warn` with `!` when not zero; nothing missing is reconstructed
+  (amendment 9, rule 56).
+- *CSV and REPORT are session summaries.* The sheet asks for the whole
+  capture whatever was chosen, says `THE WHOLE CAPTURE · A SESSION SUMMARY`,
+  and from a narrower entry `A CSV TABLE DESCRIBES THE WHOLE CAPTURE, NOT
+  ONLY FLOW 9`. Their privacy line is the record's (amendment 5): no DNS
+  name, no identity; neighbours named only for infrastructure unless FULL.
+- *SHOWN means shown.* The expression is ANDed with the chips that have a
+  word in it (host, port, PINNED, findings, flow). A chip with none (a
+  protocol choice but ARP and ICMP, whose classes differ from the protocol
+  words; a diagnosis; a MAC host) is named in the warning line, never
+  silently dropped or approximated.
+- *Refusals* are export.fail's codes in words (no space, the card, nothing
+  in scope, too large, not now, a scope the helper does not take).
+- Every sentence is `psk_xout.c`'s and is tested there; no verdict word.
+
+**The display filter in words.** The filter sheet gains, under its title,
+the EXPRESSION: pocketui's single-line text field (§17.1) that the system
+touch keyboard types into in the tall shape (the keyboard base in the wide
+one, as RIFT's search), APPLY and CLEAR (64 px). The helper compiles; the
+shell sends `vexpr`. A bad expression is the text field's own error (§17.1:
+its error border and the caption under it, `UNKNOWN WORD AT CHARACTER 9 ·
+hots`), and the caret is put at that character; this is the one place
+PacketShark shows `status_error` outside the error panel, and it is the
+field primitive's, not a panel's. A good one puts its canonical text in the
+field and after the chips' words in PACKETS' filter bar. Quick terms from
+the context (INSPECT's packet, the flow) are chips that append `and
+<term>`; a help line names the words. A block (a slab, its title in
+`CAPTION`, three keyed lines) tells the three filters apart: CAPTURE
+FILTER (the preset in force, chosen at START), DISPLAY FILTER (what PACKETS
+shows), `EXPORT · PACKETS SHOWN` (uses the display filter). SHOW applies the
+chips and closes when the helper takes the expression. A way to packets
+lets the expression go and Back puts it back (R4's way back).
+
+**SAVE's format.** SAVE's sheet holds two chips, PCAPNG (the default) and
+PCAP, and a line of what each keeps (`PACKETSHARK'S FINDINGS AND MARKS AS
+PACKET COMMENTS`; `CLASSIC, FOR OLD TOOLS · NO COMMENTS, NO STATISTICS`);
+its sentence names the format (`written as one PCAPNG file`).
+
+**Lines that wrap.** This LVGL breaks lines at a dot, a colon and a dash,
+so an address, a time or a file's name could be cut. Every line of these
+screens that may wrap is fitted between its words (`psk_fit_words`): a
+line breaks only at a space, never inside a count's groups (`48 417`), and
+a break at ` · ` leaves the dot out, as §59.15's parts do. Chips never
+wrap their word.
+
+**Targets.** Every tappable part at least `POCKETUI_TOUCH_MIN` (64 px) each
+way, inside the body and clear of the corners: CAPTURES' rows, its switch's
+holders, a file sheet's buttons, the summary's two slabs, the sheet's chips
+in their holders, `OPEN CAPTURES ›`, CLOSE and EXPORT, the ways in (PORT's
+slab, a flow's slab, the sheets' lines, the mark's button), the field's
+APPLY and CLEAR and its quick terms, SAVE's two chips; BACK 56 px as a mark
+page's; the bar's button as the bar's. The app test checks each.
+
+**Cost.** CAPTURES (about 110 objects), a file's sheet (about 20), the
+EXPORT sheet (about 75) and now the filter sheet (about 90 with its
+EXPRESSION) wait on screens that are never loaded while they do not show,
+as a mark's evidence and PORT do, so a capture that never opens them pays
+no layout for them. Nothing is asked of the helper but on a person's tap:
+one `xcount` when the sheet opens and one each time a choice changes the
+question. The folder is read when CAPTURES opens and after a save, a delete
+or an export, never on a timer. Not measured on the host or a unit.
+
+**Validation.** Host only: `tests/psk_xout_test.c` and the app test's part
+`evidence`, both shapes, Small to Large, nothing cut or dotted; the helper
+does not make exports yet, so after its `export.fail state` the part puts a
+count and an export's answers into the model as such a helper would word
+them (a marked fake). No unit.
+
+**For the owner.** Accept, change or reject:
+1. CAPTURES as the page's name, and as a face of LIVE rather than a tab or
+   a sheet (five tabs stay five);
+2. no EXPORT… while a capture runs (absent, as SAVE), rather than a dimmed
+   `STOP FIRST` on every page;
+3. PACKETS' EXPORT… in the capture bar's first slot on a stopped capture
+   (FILTER stays in the list's own row), and the other ways in as listed;
+4. CSV and REPORT always asked for the whole capture and said to be, with
+   the tables offered by the entry's scope;
+5. SHOWN translating only the chips an expression says exactly, and naming
+   the rest in the warning tone rather than approximating a protocol choice;
+6. the expression's error as the text field's own (§17.1), the one
+   `status_error` outside PacketShark's error panel, with the caret at the
+   character;
+7. CAPTURES' rows saying when (local date and time) and what, the file's
+   name only on its sheet;
+8. a way to packets letting the display filter's expression go, and Back
+   putting it back;
+9. SAVE's PCAPNG and PCAP as two chips on its sheet, PCAPNG first.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

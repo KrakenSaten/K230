@@ -11,7 +11,9 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 #define CLOCK_SET_FROM 1735689600 /* 2025-01-01: the clock counts as set from here */
@@ -117,6 +119,179 @@ int psk_saves_delete(const char *name)
     if (rc == 0 && ppc_record_name_of(name, rec, sizeof(rec)) == 0 && ppc_record_name_ok(rec)) {
         remove_named(d, rec);
     }
+    closedir(d);
+    return rc;
+}
+
+/* ---- CAPTURES: captures and exports (EVIDENCE OUT) ------------------------------------------ */
+
+static const struct {
+    const char *ext;
+    uint8_t format;
+} file_exts[] = {
+    { ".pcapng", PPC_XF_PCAPNG },
+    { ".pcap", PPC_XF_PCAP },
+    { ".csv", PPC_XF_CSV },
+    { ".html", PPC_XF_REPORT },
+};
+
+static int ext_format(const char *name)
+{
+    const char *dot = name ? strrchr(name, '.') : NULL;
+    size_t i;
+
+    for (i = 0; dot && i < sizeof(file_exts) / sizeof(file_exts[0]); i++) {
+        if (strcmp(dot, file_exts[i].ext) == 0) {
+            return file_exts[i].format;
+        }
+    }
+    return -1;
+}
+
+int psk_file_of(const char *name, struct psk_file *out)
+{
+    struct psk_file f;
+    int fmt = ext_format(name);
+
+    memset(&f, 0, sizeof(f));
+    if (fmt < 0) {
+        return -1;
+    }
+    if (ppc_save_name_ok(name)) {
+        /* a capture: pcapng or pcap (SAVE writes no table or report) */
+        if (fmt != PPC_XF_PCAPNG && fmt != PPC_XF_PCAP) {
+            return -1;
+        }
+        f.kind = PSK_FILE_CAPTURE;
+        f.scope = PPC_XS_ALL;
+    } else if (ppc_export_name_ok(name)) {
+        /* an export: its scope is the word between its stamp and its extension */
+        const char *dot = strrchr(name, '.');
+        const char *dash = dot;
+        unsigned s;
+
+        while (dash > name && *dash != '-') {
+            dash--;
+        }
+        f.kind = PSK_FILE_EXPORT;
+        f.scope = PPC_XS_ALL;
+        for (s = 0; s < PPC_XS_COUNT; s++) {
+            const char *w = ppc_export_scope_word(s);
+            size_t n = strlen(w);
+
+            if ((size_t)(dot - dash - 1) == n && strncasecmp(dash + 1, w, n) == 0) {
+                f.scope = (uint8_t)s;
+            }
+        }
+    } else {
+        return -1;
+    }
+    snprintf(f.name, sizeof(f.name), "%s", name);
+    f.format = (uint8_t)fmt;
+    if (out) {
+        *out = f;
+    }
+    return 0;
+}
+
+/* Whether a capture's session record lies beside it: a regular file, never
+ * followed through a link. */
+static bool record_beside(DIR *d, const char *name)
+{
+    char rec[PPC_SAVE_NAME];
+    struct stat sb;
+
+    return ppc_record_name_of(name, rec, sizeof(rec)) == 0 && ppc_record_name_ok(rec) &&
+           fstatat(dirfd(d), rec, &sb, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(sb.st_mode);
+}
+
+int psk_files_list(struct psk_file *out, int max, unsigned show, struct psk_files_totals *t)
+{
+    DIR *d = open_folder();
+    struct dirent *e;
+    struct psk_files_totals tot;
+    int n = 0;
+    int scanned = 0;
+
+    memset(&tot, 0, sizeof(tot));
+    if (t) {
+        *t = tot;
+    }
+    if (!d) {
+        return 0;
+    }
+    {
+        struct statvfs vs;
+
+        if (fstatvfs(dirfd(d), &vs) == 0) {
+            tot.free_known = true;
+            tot.free_bytes = (uint64_t)vs.f_bavail * (uint64_t)vs.f_frsize;
+        }
+    }
+    while ((e = readdir(d)) != NULL && scanned < PSK_SAVES_SCAN) {
+        struct stat sb;
+        struct psk_file f;
+        int i;
+
+        scanned++;
+        /* The helper's own files alone, as the saved captures' (a regular
+         * file of one name, never a link). */
+        if (psk_file_of(e->d_name, &f) != 0 || fstatat(dirfd(d), e->d_name, &sb, AT_SYMLINK_NOFOLLOW) != 0 ||
+            !S_ISREG(sb.st_mode) || sb.st_nlink != 1) {
+            continue;
+        }
+        if (f.kind == PSK_FILE_CAPTURE) {
+            tot.captures++;
+        } else {
+            tot.exports++;
+        }
+        tot.bytes += (uint64_t)sb.st_size;
+        if ((show == PSK_FILES_CAPTURES && f.kind != PSK_FILE_CAPTURE) ||
+            (show == PSK_FILES_EXPORTS && f.kind != PSK_FILE_EXPORT)) {
+            continue;
+        }
+        f.bytes = (uint64_t)sb.st_size;
+        f.mtime = (int64_t)sb.st_mtime;
+        f.record = f.kind == PSK_FILE_CAPTURE && record_beside(d, f.name);
+        /* the newest first, then by name, so the order is the same every time */
+        for (i = 0; i < n; i++) {
+            if (f.mtime > out[i].mtime || (f.mtime == out[i].mtime && strcmp(f.name, out[i].name) > 0)) {
+                break;
+            }
+        }
+        if (i >= max) {
+            continue;
+        }
+        if (n < max) {
+            n++;
+        }
+        memmove(&out[i + 1], &out[i], (size_t)(n - 1 - i) * sizeof(out[0]));
+        out[i] = f;
+    }
+    closedir(d);
+    if (t) {
+        *t = tot;
+    }
+    return n;
+}
+
+int psk_files_delete(const char *name)
+{
+    struct psk_file f;
+    DIR *d;
+    int rc;
+
+    if (!name || psk_file_of(name, &f) != 0) {
+        return -1;
+    }
+    if (f.kind == PSK_FILE_CAPTURE) {
+        return psk_saves_delete(name); /* with its session record */
+    }
+    d = open_folder();
+    if (!d) {
+        return -1;
+    }
+    rc = remove_named(d, name); /* an export has no record */
     closedir(d);
     return rc;
 }

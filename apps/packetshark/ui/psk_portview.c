@@ -168,6 +168,12 @@ static void on_from(lv_event_t *e)
     }
 }
 
+/* EVIDENCE OUT: the EXPORT sheet, a report of the whole capture first. */
+static void on_export(lv_event_t *e)
+{
+    psk_export_open(lv_event_get_user_data(e), PSK_XO_PORT, NULL);
+}
+
 static void on_find(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
@@ -396,6 +402,17 @@ void psk_port_build(struct psk_app *a, lv_obj_t *page)
     p = panel(a->pt_r, "WHAT THIS CAN AND CANNOT TELL");
     lv_obj_set_style_pad_top(p, 18, 0);
     a->pt_limits = wrapping(p, POS_STYLE_TEXT_SECONDARY);
+    {
+        /* EVIDENCE OUT: EXPORT… PORT as a report or its table, once the
+         * capture has stopped; last on the page, as the page's one action */
+        lv_obj_t *left = slab_row(a->pt_r, &a->pt_export, on_export, a, 0);
+
+        a->pt_export_title = wrapping(left, POS_STYLE_ROW_TITLE);
+        psk_text(a->pt_export_title, psk_xo_entry_title());
+        a->pt_export_text = wrapping(left, POS_STYLE_CAPTION);
+        psk_text(a->pt_export_text, psk_xo_entry_sub(PSK_XO_PORT));
+        lv_obj_add_flag(a->pt_export, LV_OBJ_FLAG_HIDDEN);
+    }
 
     lv_obj_add_flag(page, LV_OBJ_FLAG_HIDDEN);
     /* Off the active screen until it shows. */
@@ -648,4 +665,5 @@ void psk_port_paint(struct psk_app *a)
     paint_tiles(a, cfilter);
     paint_finds(a, cfilter);
     paint_lists(a, cfilter);
+    psk_set_hidden(a->pt_export, !psk_export_offered(a));
 }

@@ -11,7 +11,11 @@
 # evidence alone, in both shapes, and nothing of the rest;
 # PACKETSHARK_ONLY=back the wide back slab's reach alone (H6);
 # PACKETSHARK_ONLY=port the PORT tab alone (protocol 11);
-# PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12).
+# PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12);
+# PACKETSHARK_ONLY=evidence EVIDENCE OUT alone (protocol 13: CAPTURES, the
+# EXPORT sheet and its ways in, the filter's EXPRESSION, SAVE's format).
+# PACKETSHARK_SHAPE=portrait or landscape runs one shape of n1, port, flows
+# or evidence.
 #
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0
@@ -35,7 +39,9 @@ if [ -x tests/ppc_evid_mkfixtures ]; then
 fi
 BIN=${PACKETSHARK_APP_TEST:-$(dirname "$SHELL_BIN")/packetshark_app_test}
 if [ -x "$BIN" ]; then
-    log=$(PACKETSHARK_HELPER="$HELPER" PACKETSHARK_FIXTURES="$FIX" SDL_VIDEODRIVER=dummy timeout 900 "$BIN" 2>&1); rc=$?
+    # the whole run takes about 15 minutes on the build host since EVIDENCE
+    # OUT's part (875 s alone, 2026-12-15); 900 s cut a run short on a busy host
+    log=$(PACKETSHARK_HELPER="$HELPER" PACKETSHARK_FIXTURES="$FIX" SDL_VIDEODRIVER=dummy timeout 1500 "$BIN" 2>&1); rc=$?
     printf '%s\n' "$log" | grep -E '^FAIL|packetshark_app_test|^note|^     '
     check "PacketShark end to end, tapped, in portrait and landscape, and every fault" \
         "$([ "$rc" = "0" ] && echo 1 || echo 0)"
