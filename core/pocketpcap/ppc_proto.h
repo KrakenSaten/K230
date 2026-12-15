@@ -696,6 +696,7 @@ enum ppc_export_table {
     PPC_XT_DEVICES,
     PPC_XT_FINDINGS,
     PPC_XT_PORT,        /* PORT's neighbours, bridges, routers and events */
+    PPC_XT_SERVICES,    /* the service distribution (FLOW): bytes, packets, flows by the service a port is taken for */
     PPC_XT_COUNT
 };
 
@@ -1978,7 +1979,7 @@ int ppc_evt_format_export(char *buf, size_t n, const struct ppc_evt_export *x);
 int ppc_export_name_ok(const char *name);
 /* Short words for the screens and the files: "ALL", "SHOWN", ... and
  * "PCAPNG", "PCAP", "CSV", "REPORT"; "FLOWS", "TALKERS", "DEVICES",
- * "FINDINGS", "PORT". */
+ * "FINDINGS", "PORT", "SERVICES". */
 const char *ppc_export_scope_word(unsigned scope);
 const char *ppc_export_format_word(unsigned format);
 const char *ppc_export_table_word(unsigned table);
