@@ -6142,10 +6142,12 @@ question. The folder is read when CAPTURES opens and after a save, a delete
 or an export, never on a timer. Not measured on the host or a unit.
 
 **Validation.** Host only: `tests/psk_xout_test.c` and the app test's part
-`evidence`, both shapes, Small to Large, nothing cut or dotted; the helper
-does not make exports yet, so after its `export.fail state` the part puts a
-count and an export's answers into the model as such a helper would word
-them (a marked fake). No unit.
+`evidence`, both shapes, Small to Large, nothing cut or dotted, against the
+real helper: its counts on the sheet, a real export (`export.done`, 1,540
+packets), the file listed in CAPTURES, and its `badscope` and `empty`
+refusals in their words. The progress line is checked only when the poll
+sees an export run; on the synthetic source the export finishes first, so
+it was never seen. No unit.
 
 **For the owner.** Accept, change or reject:
 1. CAPTURES as the page's name, and as a face of LIVE rather than a tab or
