@@ -186,6 +186,42 @@ int main(void)
     check("every error has words", strlen(web_url_err_text(WEB_URL_SPACE)) > 10 &&
                                        strlen(web_url_err_text(WEB_URL_IDN)) > 10);
 
+    /* ---- search -------------------------------------------------------------- */
+    check("words are a search", web_input_is_search("k230 risc-v") && web_input_is_search("  what is a door  "));
+    check("one word that is no host is a search", web_input_is_search("k230") && web_input_is_search("caf\xc3\xa9"));
+    check("a host is an address", !web_input_is_search("example.com") && !web_input_is_search("192.168.1.1") &&
+                                      !web_input_is_search("localhost") && !web_input_is_search("[::1]"));
+    check("a port or a path makes one word an address",
+          !web_input_is_search("router/") && !web_input_is_search("nas:8080") && !web_input_is_search("box/admin"));
+    check("something written as an address is never a search",
+          !web_input_is_search("http://intranet") && !web_input_is_search("https://x") &&
+              !web_input_is_search("file:///etc/passwd") && !web_input_is_search("javascript:alert(1)") &&
+              !web_input_is_search("about:home") && !web_input_is_search("ftp://a b"));
+    check("nothing typed is neither", !web_input_is_search("") && !web_input_is_search("   ") &&
+                                          !web_input_is_search(NULL));
+    check("a search goes to DuckDuckGo's HTML interface over https, the query encoded",
+          web_search_url("  k230  risc-v & caf\xc3\xa9? ", out, sizeof(out)) > 0 &&
+              strcmp(out, "https://html.duckduckgo.com/html/?q=k230+risc-v+%26+caf%C3%A9%3F") == 0);
+    check("and that address is one Browser opens", web_url_parse(out, &u) == WEB_URL_OK &&
+                                                       u.scheme == WEB_SCHEME_HTTPS &&
+                                                       strcmp(u.host, "html.duckduckgo.com") == 0);
+    check("the query comes back out of it for the field",
+          web_search_query(out, buf, sizeof(buf)) && strcmp(buf, "k230 risc-v & caf\xc3\xa9?") == 0);
+    check("an empty query is no search", web_search_url("   ", out, sizeof(out)) < 0);
+    check("no other address is a search",
+          !web_search_query("https://html.duckduckgo.com/", buf, sizeof(buf)) &&
+              !web_search_query("http://html.duckduckgo.com/html/?q=x", buf, sizeof(buf)) &&
+              !web_search_query("https://example.com/html/?q=x", buf, sizeof(buf)) &&
+              !web_search_query("https://duckduckgo.com/?q=x", buf, sizeof(buf)));
+    {
+        char longq[WEB_SEARCH_QUERY_MAX * 2];
+
+        memset(longq, 'a', sizeof(longq) - 1);
+        longq[sizeof(longq) - 1] = '\0';
+        check("a long query is cut, not refused",
+              web_search_url(longq, out, sizeof(out)) == (int)(strlen(WEB_SEARCH_URL) + WEB_SEARCH_QUERY_MAX));
+    }
+
     printf("web_url_test: %d check(s), %d failure(s)\n", checks, failed);
     return failed ? 1 : 0;
 }

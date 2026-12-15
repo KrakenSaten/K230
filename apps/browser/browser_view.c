@@ -67,6 +67,11 @@ static void set_field(struct browser_view *v, const char *url)
         library_field(v, url);
         return;
     }
+    /* A page of search results shows what was searched for, as the words
+     * were typed: editing them searches again. */
+    if (web_search_query(url, v->field, sizeof(v->field))) {
+        return;
+    }
     web_copy(v->field, sizeof(v->field), strcmp(url, HOME_URL) == 0 ? "" : url);
 }
 
@@ -213,6 +218,22 @@ void browser_view_init(struct browser_view *v, const char *store_path, char *why
     v->max_width = 528;
     v->images_wanted = true;
     v->next_seq = 1;
+    v->ntabs = 1;
+    v->active = 0;
+    v->tab_id = 1;
+    v->next_tab_id = 2;
+    v->scroll_block = -1;
+    v->restore_scroll = -1;
+    /* Beside the store, wherever that is: a test's store keeps a test's
+     * history. */
+    if (store_path) {
+        snprintf(v->visits_path, sizeof(v->visits_path), "%.480s.history", store_path);
+        snprintf(v->prefs_path, sizeof(v->prefs_path), "%.480s.prefs", store_path);
+    }
+    web_visits_init(&v->visits);
+    web_visits_load(&v->visits, v->visits_path[0] ? v->visits_path : NULL);
+    web_prefs_load(&v->prefs, v->prefs_path[0] ? v->prefs_path : NULL);
+    v->images_wanted = v->prefs.images;
     web_history_push(&v->hist, HOME_URL, "Start");
     v->state = BROWSER_START;
     set_field(v, HOME_URL);
@@ -231,16 +252,45 @@ void browser_view_set_library(struct browser_view *v)
 
 void browser_view_free(struct browser_view *v)
 {
+    int i;
+
     drop_page(v);
     web_history_free(&v->hist);
+    for (i = 0; i < BROWSER_TABS_MAX; i++) {
+        struct browser_tab *t = v->tab[i];
+        size_t k;
+
+        if (!t) {
+            continue;
+        }
+        web_doc_free(&t->doc);
+        for (k = 0; k < WEB_DOC_IMAGE_MAX; k++) {
+            free(t->img[k].px);
+        }
+        web_history_free(&t->hist);
+        free(t);
+        v->tab[i] = NULL;
+    }
+    web_visits_free(&v->visits);
 }
 
 int browser_view_save(struct browser_view *v)
 {
     const char *path = v->store_path[0] ? v->store_path : NULL;
+    int rc = 0;
 
+    if (v->visits.dirty && web_visits_save(&v->visits, v->visits_path[0] ? v->visits_path : NULL) != 0) {
+        rc = -1;
+    }
+    if (v->prefs_dirty) {
+        if (web_prefs_save(&v->prefs, v->prefs_path[0] ? v->prefs_path : NULL) != 0) {
+            rc = -1;
+        } else {
+            v->prefs_dirty = false;
+        }
+    }
     if (!v->store_dirty || v->store_unreadable) {
-        return 0;
+        return rc;
     }
     if (v->store_aside) {
         if (web_store_set_aside(path) != 0) {
@@ -252,7 +302,7 @@ int browser_view_save(struct browser_view *v)
         return -1;
     }
     v->store_dirty = false;
-    return 0;
+    return rc;
 }
 
 /* ---- going somewhere -------------------------------------------------------------------- */
@@ -273,6 +323,15 @@ static unsigned start_load(struct browser_view *v, const char *url, enum browser
 
     memset(cmd, 0, sizeof(*cmd));
     note(v, NULL);
+    /* Going anywhere wakes a tab that was asleep, and forgets where a load
+     * that never came was to scroll to. */
+    v->resume[0] = '\0';
+    v->frag[0] = '\0';
+    v->restore_scroll = -1;
+    if (v->forget_due) {
+        cmd->forget = v->helper_proto >= 2;
+        v->forget_due = false;
+    }
     if (strncmp(url, "about:", 6) == 0) {
         /* The Browser's own pages never reach the helper. about:blank is the
          * start page too: there is nothing else to show for it. */
@@ -305,7 +364,10 @@ static unsigned start_load(struct browser_view *v, const char *url, enum browser
     cmd->kind = BROWSER_CMD_OPEN;
     cmd->seq = v->seq;
     cmd->max_width = v->max_width;
+    v->images_wanted = v->prefs.images || v->images_once;
+    v->images_once = false;
     cmd->images = v->images_wanted;
+    cmd->private_tab = v->private_tab && v->helper_proto != 1;
     web_copy(cmd->url, sizeof(cmd->url), url);
     changed |= BROWSER_CHANGED_FIELD | refresh_status(v);
     return changed;
@@ -375,6 +437,18 @@ unsigned browser_view_go(struct browser_view *v, const char *typed, int64_t now,
     if (v->library) {
         return library_go(v, typed, now, cmd);
     }
+    /* Nothing typed asks for nothing: Enter on an empty field is not an
+     * error to be told about. */
+    if (typed[strspn(typed, " \t\r\n")] == 0) {
+        return 0;
+    }
+    /* Words, or one word that is no host: a search, at the one provider. */
+    if (web_input_is_search(typed)) {
+        if (web_search_url(typed, url, sizeof(url)) < 0) {
+            return 0;
+        }
+        return start_load(v, url, BROWSER_NAV_NEW, -1, false, now, cmd);
+    }
     e = web_url_from_input(typed, &u);
     if (e != WEB_URL_OK || web_url_format(&u, url, sizeof(url)) < 0) {
         if (v->loading) {
@@ -428,7 +502,52 @@ unsigned browser_view_follow(struct browser_view *v, int link, int64_t now, stru
         note(v, words);
         return refresh_status(v);
     }
-    return browser_view_open(v, url, now, cmd);
+    {
+        /* "#name": a place in a page. On this page it is a scroll and no
+         * load at all; on another it is where to go once that page is here. */
+        char *hash = strchr(url, '#');
+        char frag[BROWSER_FRAG_MAX] = "";
+        unsigned changed;
+
+        if (hash) {
+            web_copy(frag, sizeof(frag), hash + 1);
+            *hash = '\0';
+            if (frag[0] && strcmp(url, v->doc_url) == 0) {
+                int block = browser_view_anchor_block(&v->doc, frag);
+
+                if (block >= 0) {
+                    v->scroll_block = block;
+                    note(v, NULL);
+                    return BROWSER_CHANGED_SCROLL | refresh_status(v);
+                }
+            }
+        }
+        changed = browser_view_open(v, url, now, cmd);
+        if (cmd->kind == BROWSER_CMD_OPEN) {
+            web_copy(v->frag, sizeof(v->frag), frag);
+        }
+        return changed;
+    }
+}
+
+int browser_view_anchor_block(const struct web_doc *d, const char *frag)
+{
+    char name[WEB_ANCHOR_MAX];
+    size_t o = 0;
+    const char *p;
+
+    /* A link keeps its fragment percent-encoded; an anchor is named as the
+     * page wrote it. */
+    for (p = frag; *p && o + 1 < sizeof(name); p++) {
+        if (*p == '%' && hex_digit(p[1]) >= 0 && hex_digit(p[2]) >= 0) {
+            name[o++] = (char)(hex_digit(p[1]) * 16 + hex_digit(p[2]));
+            p += 2;
+        } else {
+            name[o++] = *p;
+        }
+    }
+    name[o] = '\0';
+    return *p ? -1 : web_doc_find_anchor(d, name);
 }
 
 /* The index BACK and FORWARD start from: where a BACK or FORWARD in flight
@@ -461,6 +580,7 @@ unsigned browser_view_back(struct browser_view *v, int64_t now, struct browser_c
     if (t < 0 || t >= v->hist.count) {
         return 0;
     }
+    /* Any saved reading position was for the page being left. */
     return start_load(v, v->hist.e[t].url, BROWSER_NAV_BACK, t, false, now, cmd);
 }
 
@@ -623,6 +743,11 @@ static void error_words(struct browser_error *e, const char *host)
         [WEB_FAIL_INTERNAL] = { "Something went wrong", "Browser could not load this page." },
         [WEB_FAIL_NOT_FOUND] = { "Not found", "There is nothing at this address." },
         [WEB_FAIL_ARCHIVE] = { "Something went wrong", "Browser could not load this page." },
+        [WEB_FAIL_SEARCH_BLOCKED] = { "DuckDuckGo asked for a check",
+                                      "DuckDuckGo answered this search with a puzzle that checks a person is "
+                                      "asking. Browser cannot show or answer it, and does not try to get round "
+                                      "it. It usually passes by itself: try the search again in a while, or open "
+                                      "a site by its address." },
     };
     int f = e->fail >= 0 && e->fail < WEB_FAIL_COUNT ? e->fail : WEB_FAIL_INTERNAL;
 
@@ -701,6 +826,7 @@ static unsigned show_error(struct browser_view *v, enum web_fail f, const char *
 
 static unsigned page_arrived(struct browser_view *v, const struct web_rx_msg *m, struct web_rx *rx)
 {
+    unsigned changed = 0;
     size_t i;
 
     drop_page(v);
@@ -714,15 +840,29 @@ static unsigned page_arrived(struct browser_view *v, const struct web_rx_msg *m,
         v->img[i].state = v->images_loading ? BROWSER_IMAGE_WAIT : BROWSER_IMAGE_NONE;
     }
     commit(v, v->doc_url, v->doc.title[0] ? v->doc.title : v->doc_url);
-    if (m->http < 400) {
+    /* A private tab's pages are remembered nowhere. */
+    if (m->http < 400 && !v->private_tab) {
         web_store_visit(&v->store, v->doc_url, v->doc.title);
         v->store_dirty = true;
+        if (!v->library) {
+            web_visits_add(&v->visits, v->doc_url, v->doc.title, v->wall);
+        }
     }
     v->state = BROWSER_PAGE;
     set_field(v, v->doc_url);
     note(v, NULL);
-    return BROWSER_CHANGED_STATE | BROWSER_CHANGED_DOC | BROWSER_CHANGED_FIELD | BROWSER_CHANGED_START |
-           refresh_status(v);
+    v->scroll = 0;
+    if (v->frag[0]) {
+        int block = browser_view_anchor_block(&v->doc, v->frag);
+
+        v->frag[0] = '\0';
+        if (block > 0) {
+            v->scroll_block = block;
+            changed |= BROWSER_CHANGED_SCROLL;
+        }
+    }
+    return changed | BROWSER_CHANGED_STATE | BROWSER_CHANGED_DOC | BROWSER_CHANGED_FIELD | BROWSER_CHANGED_START |
+           BROWSER_CHANGED_TABS | refresh_status(v);
 }
 
 unsigned browser_view_apply(struct browser_view *v, const struct web_rx_msg *m, struct web_rx *rx, uint16_t *px,
@@ -735,6 +875,7 @@ unsigned browser_view_apply(struct browser_view *v, const struct web_rx_msg *m, 
     case WEB_RX_HELLO:
         web_copy(v->features, sizeof(v->features), m->features);
         v->helper_up = true;
+        v->helper_proto = m->proto;
         break;
     case WEB_RX_PROGRESS:
         if (v->loading && m->seq == v->seq && strcmp(m->stage, "images") != 0) {
@@ -856,6 +997,8 @@ unsigned browser_view_helper_stopped(struct browser_view *v, enum browser_exit w
     unsigned changed = 0;
 
     v->helper_up = false;
+    /* Its private session went with it. */
+    v->forget_due = false;
     if (why != BROWSER_EXIT_NORMAL) {
         if (now - v->crash_window >= CRASH_WINDOW_MS) {
             v->crash_window = now;
@@ -902,4 +1045,38 @@ unsigned browser_view_helper_stopped(struct browser_view *v, enum browser_exit w
         changed |= BROWSER_CHANGED_IMAGES;
     }
     return changed | refresh_status(v);
+}
+
+/* ---- for browser_tabs.c ------------------------------------------------------------------ */
+
+unsigned browser_view_priv_start(struct browser_view *v, const char *url, bool reload, int64_t now,
+                                 struct browser_cmd *cmd)
+{
+    return start_load(v, url, reload ? BROWSER_NAV_RELOAD : BROWSER_NAV_NEW, reload ? v->hist.index : -1, false, now,
+                      cmd);
+}
+
+unsigned browser_view_priv_show_start(struct browser_view *v)
+{
+    return show_start(v);
+}
+
+void browser_view_priv_drop_page(struct browser_view *v)
+{
+    drop_page(v);
+}
+
+unsigned browser_view_priv_status(struct browser_view *v)
+{
+    return refresh_status(v);
+}
+
+void browser_view_priv_note(struct browser_view *v, const char *text)
+{
+    note(v, text);
+}
+
+void browser_view_priv_field(struct browser_view *v)
+{
+    set_field(v, v->loading ? v->loading_url : v->state == BROWSER_START ? HOME_URL : browser_view_current_url(v));
 }

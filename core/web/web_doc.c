@@ -20,6 +20,8 @@ void web_doc_free(struct web_doc *d)
     free(d->blocks);
     free(d->runs);
     free(d->links);
+    free(d->forms);
+    free(d->anchors);
     web_doc_init(d);
 }
 
@@ -134,7 +136,7 @@ size_t web_utf8_sanitize(const char *s, size_t n, char *out, bool keep_newlines)
 
 static bool text_block(uint8_t type)
 {
-    return type != WEB_BLOCK_RULE && type != WEB_BLOCK_IMAGE;
+    return type != WEB_BLOCK_RULE && type != WEB_BLOCK_IMAGE && type != WEB_BLOCK_FORM;
 }
 
 void web_doc_end_block(struct web_doc *d)
@@ -253,7 +255,9 @@ int web_doc_add_text(struct web_doc *d, const char *s, size_t n, unsigned flags,
         return d->truncated ? -1 : 0;
     }
     last = b->run_count ? &d->runs[d->nruns - 1] : NULL;
-    if (last && last->flags == flags && last->link == link &&
+    /* A cell's first run never joins what is before it: it is where the
+     * cell starts. */
+    if (last && !(flags & WEB_RUN_CELL) && last->flags == flags && last->link == link &&
         last->off + last->len == d->text_len) {
         last->len += (uint32_t)w;
     } else {
@@ -351,6 +355,97 @@ int web_doc_add_image(struct web_doc *d, const char *src, const char *alt, int l
     return (int)d->nimages++;
 }
 
+bool web_form_encoded_ok(const char *s)
+{
+    for (; *s; s++) {
+        unsigned char c = (unsigned char)*s;
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '%' ||
+              c == '.' || c == '_' || c == '~' || c == '-' || c == '+' || c == '=' || c == '&' || c == '*')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+int web_doc_add_form(struct web_doc *d, const struct web_form *f)
+{
+    struct web_form *n;
+    int b;
+
+    if (d->truncated || d->nforms >= WEB_DOC_FORM_MAX || f->action < 0 || (size_t)f->action >= d->nlinks ||
+        !d->links[f->action].supported || !web_form_encoded_ok(f->name) || !web_form_encoded_ok(f->hidden) ||
+        strchr(f->name, '&') || strchr(f->name, '=') || (f->has_field && !f->name[0]) ||
+        !memchr(f->name, 0, sizeof(f->name)) || !memchr(f->value, 0, sizeof(f->value)) ||
+        !memchr(f->label, 0, sizeof(f->label)) || !memchr(f->hidden, 0, sizeof(f->hidden))) {
+        return -1;
+    }
+    if (!d->forms) {
+        d->forms = calloc(WEB_DOC_FORM_MAX, sizeof(*d->forms));
+        if (!d->forms) {
+            return -1;
+        }
+    }
+    b = web_doc_begin_block(d, WEB_BLOCK_FORM, 0);
+    if (b < 0) {
+        return -1;
+    }
+    n = &d->forms[d->nforms];
+    *n = *f;
+    n->value[web_utf8_sanitize(f->value, strlen(f->value), n->value, false)] = '\0';
+    n->label[web_utf8_sanitize(f->label, strlen(f->label), n->label, false)] = '\0';
+    d->blocks[b].image = (int16_t)d->nforms;
+    return (int)d->nforms++;
+}
+
+int web_doc_add_anchor(struct web_doc *d, const char *name)
+{
+    void *p = d->anchors;
+    struct web_anchor *a;
+    size_t n = strlen(name);
+    bool ok;
+
+    if (d->truncated || n == 0 || n >= WEB_ANCHOR_MAX || web_doc_find_anchor(d, name) >= 0) {
+        return -1;
+    }
+    ok = grow(&p, &d->anchors_cap, d->nanchors + 1, sizeof(struct web_anchor), WEB_DOC_ANCHOR_MAX, 16);
+    d->anchors = p;
+    if (!ok) {
+        return -1;
+    }
+    a = &d->anchors[d->nanchors];
+    /* An open block is the one the name is in; otherwise the next one. */
+    a->block = (uint32_t)(d->open_block && d->nblocks > 0 ? d->nblocks - 1 : d->nblocks);
+    if (store(d, name, &a->off, &a->len) < 0) {
+        return -1;
+    }
+    return (int)d->nanchors++;
+}
+
+void web_doc_close_anchors(struct web_doc *d)
+{
+    size_t i;
+
+    for (i = 0; i < d->nanchors; i++) {
+        if (d->anchors[i].block >= d->nblocks) {
+            d->anchors[i].block = d->nblocks ? (uint32_t)d->nblocks - 1 : 0;
+        }
+    }
+}
+
+int web_doc_find_anchor(const struct web_doc *d, const char *name)
+{
+    size_t n = strlen(name);
+    size_t i;
+
+    for (i = 0; i < d->nanchors; i++) {
+        if (d->anchors[i].len == n && memcmp(d->text + d->anchors[i].off, name, n) == 0) {
+            return (int)d->anchors[i].block;
+        }
+    }
+    return -1;
+}
+
 void web_doc_set_title(struct web_doc *d, const char *s, size_t n)
 {
     char tmp[WEB_TITLE_MAX];
@@ -415,5 +510,7 @@ const char *web_doc_link_url(const struct web_doc *d, int link, size_t *len)
 size_t web_doc_heap_bytes(const struct web_doc *d)
 {
     return d->text_cap + d->blocks_cap * sizeof(struct web_block) +
-           d->runs_cap * sizeof(struct web_run) + d->links_cap * sizeof(struct web_link);
+           d->runs_cap * sizeof(struct web_run) + d->links_cap * sizeof(struct web_link) +
+           (d->forms ? WEB_DOC_FORM_MAX * sizeof(struct web_form) : 0) +
+           d->anchors_cap * sizeof(struct web_anchor);
 }

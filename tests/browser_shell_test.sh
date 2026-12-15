@@ -62,8 +62,8 @@ stop_shell
 for o in portrait landscape; do
     start_shell "page-$o" $o "https://doors.test/"
     "$POS" app start browser >/dev/null 2>&1; sleep 1.5
-    check "$o: the demo page is made: 14 blocks, 5 links, 1 picture" \
-        "$(logs "page-$o" | grep -q 'browser: page made: 14 blocks, 5 links, 1 pictures' && echo 1 || echo 0)"
+    check "$o: the demo page is made: 14 blocks, 6 links, 1 picture" \
+        "$(logs "page-$o" | grep -q 'browser: page made: 14 blocks, 6 links, 1 pictures' && echo 1 || echo 0)"
     check "$o: one helper, on the fake network" \
         "$([ "$(helpers)" = 1 ] && grep -q 'session start, fake' "$T/page-$o/log/pos-browser.log" 2>/dev/null &&
            echo 1 || echo 0)"

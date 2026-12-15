@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdbool.h>
 #include <string.h>
 
 #ifdef BROWSER_HAVE_JPEG
@@ -21,6 +22,11 @@
 #endif
 #ifdef BROWSER_HAVE_PNG
 #include <png.h>
+#endif
+
+#ifdef BROWSER_HAVE_WEBP
+#include <webp/decode.h>
+#include <webp/encode.h>
 #endif
 
 static int checks;
@@ -37,7 +43,7 @@ static void check(const char *name, int ok)
     }
 }
 
-#if defined(BROWSER_HAVE_JPEG) || defined(BROWSER_HAVE_PNG)
+#if defined(BROWSER_HAVE_JPEG) || defined(BROWSER_HAVE_PNG) || defined(BROWSER_HAVE_WEBP)
 static uint32_t rng = 99;
 
 static uint32_t rnd(void)
@@ -115,7 +121,27 @@ static unsigned char *make_jpeg(int w, int h, size_t *len)
 }
 #endif
 
-#if defined(BROWSER_HAVE_JPEG) || defined(BROWSER_HAVE_PNG)
+#ifdef BROWSER_HAVE_WEBP
+/* A WebP of w x h, lossy or lossless, its left half transparent when asked. */
+static unsigned char *make_webp(int w, int h, bool lossless, bool alpha, size_t *len)
+{
+    unsigned char *rgba = malloc((size_t)w * (size_t)h * 4);
+    uint8_t *out = NULL;
+    int i;
+
+    for (i = 0; i < w * h; i++) {
+        rgba[i * 4] = 255;
+        rgba[i * 4 + 1] = (unsigned char)((i / w) & 0x3f);
+        rgba[i * 4 + 2] = 0;
+        rgba[i * 4 + 3] = alpha && (i % w) < w / 2 ? 0 : 255;
+    }
+    *len = lossless ? WebPEncodeLosslessRGBA(rgba, w, h, w * 4, &out) : WebPEncodeRGBA(rgba, w, h, w * 4, 60.0f, &out);
+    free(rgba);
+    return out;
+}
+#endif
+
+#if defined(BROWSER_HAVE_JPEG) || defined(BROWSER_HAVE_PNG) || defined(BROWSER_HAVE_WEBP)
 static int mutate_rounds(const unsigned char *src, size_t len, int rounds)
 {
     unsigned char *buf = malloc(len);
@@ -177,8 +203,13 @@ int main(void)
     check("a fake picture too large is refused", e == WEB_IMAGE_BROKEN && !px.px);
     e = web_image_decode((const unsigned char *)"GIF89a\x01\x00\x01\x00\x00\x00\x00", 13, 0, 528, 1200, 1000, &px);
     check("GIF is a format Browser does not read", e == WEB_IMAGE_FORMAT);
+#ifndef BROWSER_HAVE_WEBP
     e = web_image_decode((const unsigned char *)"RIFF\x10\x00\x00\x00WEBPVP8 ", 16, 0, 528, 1200, 1000, &px);
     check("WebP too", e == WEB_IMAGE_FORMAT);
+#else
+    e = web_image_decode((const unsigned char *)"RIFF\x10\x00\x00\x00WEBPVP8 ", 16, 0, 528, 1200, 1000, &px);
+    check("a WebP header with nothing behind it is broken, not shown", e == WEB_IMAGE_BROKEN && !px.px);
+#endif
     e = web_image_decode((const unsigned char *)"<svg xmlns=", 11, 0, 528, 1200, 1000, &px);
     check("SVG too", e == WEB_IMAGE_FORMAT);
     e = web_image_decode((const unsigned char *)"x", 1, 0, 528, 1200, 1000, &px);
@@ -237,6 +268,66 @@ int main(void)
     }
 #else
     printf("SKIP JPEG: this build has no decoders (BROWSER_IMAGES=1)\n");
+#endif
+#ifdef BROWSER_HAVE_WEBP
+    {
+        size_t n;
+        unsigned char *webp = make_webp(1600, 1200, false, false, &n);
+        /* A VP8X header saying "animated", 100 x 100: enough for the decoder
+         * to know what it is. */
+        static const unsigned char anim[] = { 'R', 'I', 'F', 'F', 22, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'X',
+                                              10, 0, 0, 0, 0x02, 0, 0, 0, 99, 0, 0, 99, 0, 0 };
+        /* A lossless header (VP8L) claiming 16384 x 16384. */
+        static const unsigned char huge[] = { 'R', 'I', 'F', 'F', 18, 0, 0, 0, 'W', 'E', 'B', 'P', 'V', 'P', '8', 'L',
+                                              5, 0, 0, 0, 0x2f, 0xff, 0xff, 0xff, 0x0f, 0, 0 };
+
+        check("a lossy WebP is made for the test", webp != NULL && n > 100);
+        e = web_image_decode(webp, n, 0, 528, 1200, 560 * 1024, &px);
+        check("WebP 1600x1200 at 528 wide: 528x396", e == WEB_IMAGE_OK && px.w == 528 && px.h == 396);
+        check("its colour comes through (red)", px.px && (px.px[1000] >> 11) > 26);
+        free(px.px);
+        e = web_image_decode(webp, n, 100, 528, 1200, 560 * 1024, &px);
+        check("the page's 100 wide is kept", e == WEB_IMAGE_OK && px.w == 100 && px.h == 75);
+        free(px.px);
+        e = web_image_decode(webp, n, 0, 1600, 1600, 100 * 100, &px);
+        check("and the pixel budget", e == WEB_IMAGE_OK && px.w * px.h <= 100 * 100);
+        free(px.px);
+        e = web_image_decode(webp, n / 2, 0, 528, 1200, 560 * 1024, &px);
+        check("a truncated WebP is refused", e == WEB_IMAGE_BROKEN && !px.px);
+        e = web_image_decode(webp, 40, 0, 528, 1200, 560 * 1024, &px);
+        check("one cut inside its header too", e != WEB_IMAGE_OK && !px.px);
+        check("3000 mutated lossy WebPs: none faults, every result in bounds", mutate_rounds(webp, n, 3000) == 0);
+        WebPFree(webp);
+
+        webp = make_webp(400, 300, true, true, &n);
+        e = web_image_decode(webp, n, 0, 528, 1200, 560 * 1024, &px);
+        check("a lossless WebP with transparency: 400x300", e == WEB_IMAGE_OK && px.w == 400 && px.h == 300);
+        check("its transparent half is laid over white", px.px && px.px[10] == 0xffff);
+        check("its opaque half keeps its colour", px.px && px.px[390] != 0xffff);
+        free(px.px);
+        check("3000 mutated lossless WebPs: none faults, every result in bounds", mutate_rounds(webp, n, 3000) == 0);
+        WebPFree(webp);
+
+        webp = make_webp(2100, 2100, true, false, &n);
+        e = web_image_decode(webp, n, 0, 528, 1200, 560 * 1024, &px);
+        check("a lossless WebP past 4 megapixels is refused before it is decoded", e == WEB_IMAGE_TOO_LARGE && !px.px);
+        WebPFree(webp);
+        webp = make_webp(2100, 2100, false, true, &n);
+        e = web_image_decode(webp, n, 0, 528, 1200, 560 * 1024, &px);
+        check("so is a lossy one with a transparency plane", e == WEB_IMAGE_TOO_LARGE && !px.px);
+        WebPFree(webp);
+        webp = make_webp(2100, 2100, false, false, &n);
+        e = web_image_decode(webp, n, 0, 528, 1200, 560 * 1024, &px);
+        check("a plain lossy one of that size is shown, scaled", e == WEB_IMAGE_OK && px.w == 528 && px.h == 528);
+        free(px.px);
+        WebPFree(webp);
+        e = web_image_decode(huge, sizeof(huge), 0, 528, 1200, 560 * 1024, &px);
+        check("a WebP claiming 16384 x 16384 is refused", e != WEB_IMAGE_OK && !px.px);
+        e = web_image_decode(anim, sizeof(anim), 0, 528, 1200, 560 * 1024, &px);
+        check("an animated WebP is a format Browser does not read", e == WEB_IMAGE_FORMAT && !px.px);
+    }
+#else
+    printf("SKIP WebP: this build has no WebP decoder (BROWSER_WEBP=1)\n");
 #endif
     printf("formats: \"%s\"\n", web_image_formats());
     printf("web_image_test: %d check(s), %d failure(s)\n", checks, failed);

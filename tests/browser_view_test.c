@@ -155,9 +155,11 @@ int main(void)
                                                                   v->state == BROWSER_ERROR &&
                                                                   v->err.fail == WEB_FAIL_URL &&
                                                                   (ch & BROWSER_CHANGED_STATE));
-    browser_view_go(v, "two words", 0, &cmd);
-    check("words are not an address, and say there is no search",
-          cmd.kind == BROWSER_CMD_NONE && strstr(v->err.text, "no built-in search") != NULL);
+    /* Words are a search now (tests/browser_tabs_test.c); what is written as
+     * an address Browser does not open is still refused as one. */
+    browser_view_go(v, "file:///etc/passwd", 0, &cmd);
+    check("an address of a scheme Browser never opens is refused, not searched for",
+          cmd.kind == BROWSER_CMD_NONE && v->state == BROWSER_ERROR && v->err.fail == WEB_FAIL_URL);
     browser_view_reload(v, 0, &cmd);
     check("reload on a malformed address does nothing", cmd.kind == BROWSER_CMD_NONE);
 

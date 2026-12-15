@@ -51,7 +51,7 @@ struct web_html_info {
     enum web_charset charset;
     char charset_name[32];      /* as declared, lower case; "" when none was */
     bool has_refresh;           /* a <meta http-equiv=refresh> became a link */
-    unsigned forms;             /* forms replaced by a note */
+    unsigned forms;             /* forms Browser cannot send (one note says so) */
     unsigned scripts;           /* scripts skipped */
 };
 
@@ -63,6 +63,13 @@ void web_html_parse(const char *body, size_t len, const struct web_url *page,
 
 /* A text/plain body: preformatted blocks, split at blank lines. */
 void web_text_parse(const char *body, size_t len, const char *header_charset, struct web_doc *out);
+
+/* The picture formats the caller can decode besides JPEG and PNG (a GIF or a
+ * WebP is otherwise shown as its words and never fetched). Process-wide; the
+ * helper sets it once from what its decoders are. */
+#define WEB_HTML_IMAGE_GIF 0x1
+#define WEB_HTML_IMAGE_WEBP 0x2
+void web_html_accept_images(unsigned formats);
 
 /* Which charset a name means; exposed for the tests. */
 enum web_charset web_charset_from_name(const char *name, size_t n);

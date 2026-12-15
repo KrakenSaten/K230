@@ -35,7 +35,7 @@ authoritative.
 | [006](ADR-006-camera-ownership.md) | Who owns the camera | Accepted, 2026-09-25 |
 | [007](ADR-007-zabbix-viewer.md) | A Zabbix monitoring viewer | Accepted, 2026-09-26 (decisions 1-3) |
 | [008](ADR-008-fleet-multiplayer.md) | Two-player Fleet over the mesh | Accepted, 2026-11-20 |
-| [009](ADR-009-browser-engine.md) | A browser without a browser engine | Accepted, 2026-09-27; Amendment 2 (ATLAS map packs) accepted 2026-12-06 |
+| [009](ADR-009-browser-engine.md) | A browser without a browser engine | Accepted, 2026-09-27; Amendment 2 (ATLAS map packs) accepted 2026-12-06; Amendment 3 (Browser 2.0: DuckDuckGo search, private tabs, WebP, the engine looked at again) accepted 2026-12-08, hardware acceptance pending |
 | [010](ADR-010-recorder-audio.md) | Audio hardware for the Recorder | Accepted, 2026-09-27 |
 | [011](ADR-011-kernel-patches.md) | Doors-owned kernel patches | Accepted, 2026-09-27 |
 | [012](ADR-012-video-playback.md) | Video decoder and sound card for Video | Proposed |

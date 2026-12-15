@@ -13,7 +13,7 @@
 static const char *const fail_names[WEB_FAIL_COUNT] = {
     "url",     "offline",  "dns",      "connect", "timeout",  "tls",    "clock",    "redirects",
     "insecure-redirect", "bad-redirect", "type", "response", "stopped", "no-network-build",
-    "internal", "notfound", "archive",
+    "internal", "notfound", "archive", "searchblocked",
 };
 
 const char *web_fail_name(enum web_fail f)
@@ -167,6 +167,21 @@ int web_proto_send_doc(web_emit_fn emit, void *ctx, int seq, unsigned flags, int
             goto out;
         }
     }
+    for (i = 0; i < d->nforms; i++) {
+        const struct web_form *f = &d->forms[i];
+
+        line_start(l, "form");
+        line_int(l, (long)i);
+        line_int(l, f->action);
+        line_int(l, f->has_field ? 1 : 0);
+        line_text(l, f->name, strlen(f->name));
+        line_text(l, f->value, strlen(f->value));
+        line_text(l, f->label, strlen(f->label));
+        line_text(l, f->hidden, strlen(f->hidden));
+        if (line_send(l, emit, ctx) < 0) {
+            goto out;
+        }
+    }
     for (i = 0; i < d->nblocks; i++) {
         const struct web_block *b = &d->blocks[i];
         size_t r;
@@ -182,6 +197,8 @@ int web_proto_send_doc(web_emit_fn emit, void *ctx, int seq, unsigned flags, int
             size_t n;
             const char *t = web_doc_run_text(d, r, &n);
 
+            unsigned rf = d->runs[r].flags;
+
             /* In pieces, each cut at a character boundary. */
             while (n > 0) {
                 size_t take = n > WEB_RUN_PIECE ? WEB_RUN_PIECE : n;
@@ -190,15 +207,24 @@ int web_proto_send_doc(web_emit_fn emit, void *ctx, int seq, unsigned flags, int
                     take--;
                 }
                 line_start(l, "run");
-                line_int(l, d->runs[r].flags);
+                line_int(l, (long)rf);
                 line_int(l, d->runs[r].link);
                 line_text(l, t, take);
                 if (line_send(l, emit, ctx) < 0) {
                     goto out;
                 }
+                rf &= ~(unsigned)WEB_RUN_CELL; /* a cell starts once */
                 t += take;
                 n -= take;
             }
+        }
+    }
+    for (i = 0; i < d->nanchors; i++) {
+        line_start(l, "anchor");
+        line_int(l, (long)d->anchors[i].block);
+        line_text(l, d->text + d->anchors[i].off, d->anchors[i].len);
+        if (line_send(l, emit, ctx) < 0) {
+            goto out;
         }
     }
     line_start(l, "end");
@@ -327,7 +353,7 @@ bool web_rx_file_name_ok(const char *name)
 static enum web_rx_kind page_line(struct web_rx *rx, const char *verb, char *rest)
 {
     struct web_doc *d = &rx->doc;
-    char *f[5];
+    char *f[7];
     long a;
     long b;
     long c;
@@ -335,6 +361,46 @@ static enum web_rx_kind page_line(struct web_rx *rx, const char *verb, char *res
 
     if (!rx->open) {
         return bad(rx);
+    }
+    if (strcmp(verb, "form") == 0) {
+        struct web_form fm;
+
+        /* Before any block: a form's block names it. */
+        if (!split(rest, f, 7) || !num(f[0], 0, WEB_DOC_FORM_MAX - 1, &a) || a != rx->nforms ||
+            d->nblocks != 0 || !num(f[1], 0, (long)d->nlinks - 1, &b) || !num(f[2], 0, 1, &c) ||
+            strlen(f[3]) >= sizeof(fm.name) || strlen(f[4]) >= sizeof(fm.value) ||
+            strlen(f[5]) >= sizeof(fm.label) || strlen(f[6]) >= sizeof(fm.hidden) ||
+            !d->links[b].supported || !web_form_encoded_ok(f[3]) || !web_form_encoded_ok(f[6]) ||
+            strchr(f[3], '&') || strchr(f[3], '=') || (c && !f[3][0])) {
+            return bad(rx);
+        }
+        memset(&fm, 0, sizeof(fm));
+        fm.action = (int16_t)b;
+        fm.has_field = c != 0;
+        copy(fm.name, sizeof(fm.name), f[3]);
+        copy(fm.value, sizeof(fm.value), f[4]);
+        copy(fm.label, sizeof(fm.label), f[5]);
+        copy(fm.hidden, sizeof(fm.hidden), f[6]);
+        rx->form[rx->nforms++] = fm;
+        return WEB_RX_NONE;
+    }
+    if (strcmp(verb, "anchor") == 0) {
+        size_t k;
+
+        if (!split(rest, f, 2) || !num(f[0], 0, d->nblocks ? (long)d->nblocks - 1 : 0, &a) || !f[1][0] ||
+            strlen(f[1]) >= WEB_ANCHOR_MAX) {
+            return bad(rx);
+        }
+        for (k = 0; f[1][k]; k++) {
+            if ((unsigned char)f[1][k] <= 0x20 || f[1][k] == 0x7f) {
+                return bad(rx);
+            }
+        }
+        web_doc_end_block(d);
+        if (web_doc_add_anchor(d, f[1]) >= 0) {
+            d->anchors[d->nanchors - 1].block = (uint32_t)a;
+        }
+        return WEB_RX_NONE;
     }
     if (strcmp(verb, "link") == 0) {
         struct web_url u;
@@ -373,9 +439,21 @@ static enum web_rx_kind page_line(struct web_rx *rx, const char *verb, char *res
         int idx;
 
         if (!split(rest, f, 3) || !num(f[0], 0, WEB_BLOCK_TYPE_COUNT - 1, &a) ||
-            !num(f[1], 0, a == WEB_BLOCK_HEADING ? 6 : WEB_INDENT_MAX, &b) ||
-            !num(f[2], -1, (long)d->nimages - 1, &c) || ((a == WEB_BLOCK_IMAGE) != (c >= 0))) {
+            !num(f[1], 0, a == WEB_BLOCK_HEADING ? 6 : a == WEB_BLOCK_ROW ? (WEB_ROW_FIRST | WEB_TABLE_COLS_MAX)
+                                                                           : WEB_INDENT_MAX, &b) ||
+            !num(f[2], -1, a == WEB_BLOCK_FORM ? (long)rx->nforms - 1 : (long)d->nimages - 1, &c) ||
+            ((a == WEB_BLOCK_IMAGE || a == WEB_BLOCK_FORM) != (c >= 0))) {
             return bad(rx);
+        }
+        if (a == WEB_BLOCK_ROW && (WEB_ROW_COLS(b) < 1 || WEB_ROW_COLS(b) > WEB_TABLE_COLS_MAX)) {
+            return bad(rx);
+        }
+        if (a == WEB_BLOCK_FORM) {
+            /* Each form once, in order: its block is where it is drawn. */
+            if (c != (long)d->nforms || web_doc_add_form(d, &rx->form[c]) != c) {
+                return bad(rx);
+            }
+            return WEB_RX_NONE;
         }
         idx = web_doc_begin_block(d, (enum web_block_type)a, (int)b);
         if (idx < 0) {
@@ -385,7 +463,7 @@ static enum web_rx_kind page_line(struct web_rx *rx, const char *verb, char *res
         return WEB_RX_NONE;
     }
     if (strcmp(verb, "run") == 0) {
-        if (!split(rest, f, 3) || !num(f[0], 0, WEB_RUN_CODE | WEB_RUN_STRONG | WEB_RUN_EM, &a) ||
+        if (!split(rest, f, 3) || !num(f[0], 0, WEB_RUN_FLAGS, &a) ||
             !num(f[1], -1, (long)d->nlinks - 1, &b) || !d->open_block ||
             strlen(f[2]) > WEB_RUN_PIECE) {
             return bad(rx);
@@ -412,7 +490,7 @@ enum web_rx_kind web_rx_line(struct web_rx *rx, char *line, struct web_rx_msg *m
         *tab = '\0';
     }
     if (strcmp(line, "link") == 0 || strcmp(line, "image") == 0 || strcmp(line, "block") == 0 ||
-        strcmp(line, "run") == 0) {
+        strcmp(line, "run") == 0 || strcmp(line, "form") == 0 || strcmp(line, "anchor") == 0) {
         return page_line(rx, line, rest);
     }
     if (strcmp(line, "hello") == 0) {
@@ -435,13 +513,14 @@ enum web_rx_kind web_rx_line(struct web_rx *rx, char *line, struct web_rx_msg *m
     if (strcmp(line, "page") == 0) {
         struct web_url u;
 
-        if (!split(rest, f, 5) || !num(f[0], 0, 0x7fffffff, &a) || !num(f[1], 0, 7, &b) ||
+        if (!split(rest, f, 5) || !num(f[0], 0, 0x7fffffff, &a) || !num(f[1], 0, WEB_PAGE_FLAGS, &b) ||
             !num(f[2], 0, 999, &c) || strlen(f[3]) >= WEB_URL_MAX ||
             web_url_parse(f[3], &u) != WEB_URL_OK) {
             return bad(rx);
         }
         web_doc_free(&rx->doc);
         rx->open = true;
+        rx->nforms = 0;
         rx->seq = (int)a;
         rx->flags = (unsigned)b;
         rx->http = (int)c;
@@ -454,6 +533,12 @@ enum web_rx_kind web_rx_line(struct web_rx *rx, char *line, struct web_rx_msg *m
             return bad(rx);
         }
         web_doc_end_block(&rx->doc);
+        /* A form that no block drew, or an anchor past the end, is a page
+         * that lies about itself. */
+        if (rx->doc.nforms != (size_t)rx->nforms) {
+            return bad(rx);
+        }
+        web_doc_close_anchors(&rx->doc);
         if (rx->flags & WEB_PAGE_TRUNCATED) {
             rx->doc.truncated = true; /* only now: a cut document takes no more text */
         }

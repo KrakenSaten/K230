@@ -43,7 +43,9 @@ check() { if [ "$2" = "1" ]; then echo "ok   $1"; else echo "FAIL $1"; failed=$(
 # app not named here is standard in both. `fullscreen` is an app that asks
 # for the whole body itself when it is created (ui/cards, Rotor Terror).
 IMMERSIVE="radar fleet mp3 2048 deskbuddy"
-INTEGRATED="clock browser zabbix library"
+# Immersive in portrait too (DS §70.1): the page is the screen either way.
+IMMERSIVE_BOTH="browser library"
+INTEGRATED="clock zabbix"
 OWN_ROW="rift video packetshark"
 FULLSCREEN="solitaire blackjack rotorterror"
 PORTRAIT_ONLY="timber poker"
@@ -55,6 +57,7 @@ MOVED="radar fleet mp3 2048 deskbuddy clock browser zabbix library video"
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 expect() { # <app> <orientation>
     if has "$FULLSCREEN" "$1"; then echo fullscreen; return; fi
+    if has "$IMMERSIVE_BOTH" "$1"; then echo immersive; return; fi
     if [ "$2" = portrait ]; then echo standard; return; fi
     if has "$IMMERSIVE" "$1"; then echo immersive
     elif has "$INTEGRATED" "$1"; then echo integrated
