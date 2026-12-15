@@ -827,8 +827,16 @@ hits=$(code $XE | grep -nE '(->|\.)name\b|qname|ppc_dns_name|ppc_dissect|ppc_for
 check "exports: no DNS name, no DHCP host name, no packet text but a neighbour's names where rule 44 lets them" \
     "$([ -z "$hits" ] && sed -n -E '/^static int row_port\(/,/^}/p' $XE |
          grep -q 'named = (nb.caps & PPC_CAP_INFRA) != 0 || x->v->keep == PPC_KEEP_FULL;' &&
-       sed -n -E '/^static int nbr_named\(/,/^}/p' $XE | grep -q 'return (nb.caps & PPC_CAP_INFRA) != 0;' && echo 1 || echo 0)"
+       sed -n -E '/^static void port_event_ab\(/,/^}/p' $XE |
+         grep -qF 'ppc_port_event_names(x->v->port, x->v->keep == PPC_KEEP_FULL, e, a, b);' &&
+       sed -n -E '/^static int mac_named\(/,/^}/p' $C/ppc_port.c | grep -qF 'if (!(nbr_caps(n) & PPC_CAP_INFRA)) {' &&
+       echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
+# The session record writes a PORT neighbour event's a and b as the exports
+# do: through ppc_port_event_names (rule 44), never as the event holds them.
+check "the record: a neighbour event's port ids and names only where rule 44 lets them" \
+    "$(code $C/ppc_report.c | grep -qF '(void)ppc_port_event_names(in->port, in->keep == PPC_KEEP_FULL, &ev, &ea, &eb);' &&
+       ! code $C/ppc_report.c | grep -qE 'k_text\(w, "(a|b)", ev\.(a|b)\)' && echo 1 || echo 0)"
 hits=$(code $XE | grep -nE -- '->ssid\b' | grep -vF 'ppc_air_ssid_pseudonym(x->v->airt->key, (const uint8_t *)b->ssid, b->ssid_len, (uint8_t *)name);' |
        grep -vF 'snprintf(name, sizeof(name), "%s", b->ssid);')
 check "exports: a network name read only for its pseudonym, or written as a FULL file has it (amendment 5, rule 33)" \
