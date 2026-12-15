@@ -253,8 +253,23 @@ orphan=0
 for j in $(find "$SV" -maxdepth 1 -name 'capture-*.json' 2> /dev/null); do
     [ -f "${j%.json}.pcap" ] || orphan=1
 done
-check "killed mid-save: no record without its capture, nothing under a final name half-written" \
-    "$([ "$orphan" = "0" ] && [ -z "$(find "$SV" -maxdepth 1 -name 'capture-*.pcap' 2> /dev/null | head -1)" ] && echo 1 || echo 0)"
+# The kill may land before the save publishes anything, between its
+# renames, or after it is done: R3's guarantee is that a crash leaves parts
+# only, the capture with its record's part, or the whole pair - never a
+# record without its capture, never a capture under its final name that is
+# not whole. Check that, not the timing (on a fast host the save of these
+# 50,000 packets can be done before the kill lands).
+whole=1
+for p in $(find "$SV" -maxdepth 1 -name 'capture-*.pcap' 2> /dev/null); do
+    want=$(grep -P '^saved\tdone\t' "$T/e5" | tail -1 | cut -f3)
+    got=$("$HELPER" decode "$p" --keep full 2> /dev/null | tail -1)
+    case "$got" in
+    "# frames="*) [ -z "$want" ] || echo "$got" | grep -q "^# frames=$want " || whole=0 ;;
+    *) whole=0 ;;
+    esac
+done
+check "killed mid-save: no record without its capture, and a capture under its final name is whole" \
+    "$([ "$orphan" = "0" ] && [ "$whole" = "1" ] && echo 1 || echo 0)"
 rm -rf "$SV"
 
 # ---- a record that cannot be written costs the capture nothing --------------------------------
