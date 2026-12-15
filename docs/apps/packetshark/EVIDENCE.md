@@ -57,13 +57,17 @@ stays a choice (`capture-<stamp>.pcap`):
 - a mark, on the first written packet at or after it: `PacketShark: MARK 2 · 04:13 into the capture` (the time since START, `h:mm:ss` from an hour);
 - the findings, by the inspector's names: `PacketShark: RETRANSMISSION`, `CONNECTION RESET`, `DNS FAILURE`, `DESTINATION UNREACHABLE`, `SYN NOT ANSWERED`, `DNS QUERY NOT ANSWERED`. AIR names none (amendment 4, rule 29).
 
+**Direction** is written where the source knew it: the decoder sets
+`PPC_F_DIRKNOWN` from the packet socket's type (§2), so a live capture's
+packets carry inbound or outbound, the synthetic source's own frames
+outbound, and a packet whose direction was not known carries none.
+Evidence a page names (`PacketShark: evidence · ...`) is written by
+exports (§3), not by SAVE.
+
 **Not done:** the diagnosis code as a comment (no core word list for it
-yet); evidence a page names (`PacketShark: evidence · ...`), which belongs
-to exports (§3); a direction, until the decoder sets `PPC_F_DIRKNOWN`
-(the writer honours it, tested with the flag set by hand). `if_filter` is
-not written for NOT MY SSH: its expression named the interface's address
-at START, which the helper does not keep, so only the section comment
-names the preset.
+yet; it stays in the record). `if_filter` is not written for NOT MY SSH:
+its expression named the interface's address at START, which the helper
+does not keep, so only the section comment names the preset.
 
 Never a DNS name, an EAP identity, a station's name or any text taken from a packet.
 No Name Resolution Block is written: names stay what the packets themselves carry.
