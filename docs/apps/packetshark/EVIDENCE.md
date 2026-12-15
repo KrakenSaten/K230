@@ -13,25 +13,92 @@ have (SSH, the card).
 
 ## 1. PCAPNG (`core/pocketpcap/ppc_pcapng.[ch]`)
 
+**Implemented** for SAVE on branch `evidence/pcapng` (host-tested only; no
+unit has run it). Exports (§3) are not part of it.
+
 SAVE writes **pcapng** by default (`capture-<stamp>.pcapng`); classic pcap
-stays a choice (`capture-<stamp>.pcap`). Reopen (R5) reads both. Every
-existing classic capture stays readable and listed.
+stays a choice (`capture-<stamp>.pcap`):
+- `save` and `save pcapng` write pcapng; `save pcap` writes classic pcap;
+  another word is refused (`error badarg`). The app sends the bare `save`
+  it always has, so the app saves pcapng.
+- One stem holds one capture: a name is taken only when the stem's
+  `.pcapng`, `.pcap` and `.json` are all free, with the same `-N` / `-NNNN`
+  suffixes as before. The record stays `capture-<stamp>.json`.
+- Durability is SAVE's: a part file, synced, renamed without replacing,
+  the folder synced; 1,024 packets a turn of the helper's loop. The
+  free-space floor counts pcapng's overhead (48 bytes a packet, 48 for each
+  finding comment, 192 after a gap, 8 KiB for the file's own blocks) plus
+  the record at its largest and 4 MiB.
+- Reopen (R5), `pos-capture decode` and the replay source read both
+  formats: the first four bytes decide, else classic pcap. Every existing
+  classic capture stays readable, reopenable and listed. The largest file
+  a reopen reads grew to 50 MiB (pcapng's overhead on every summary the
+  store keeps).
 
 | Block | What PacketShark writes |
 | --- | --- |
-| Section Header (SHB) | `shb_os` "Doors <version>", `shb_userappl` "PacketShark <version> (protocol 13)"; comments: the capture's mode (HEADERS: headers and network plumbing only, no payload; or FULL), the interface and medium, where losses are counted and where not (R3), frames counted but not stored, HOLD, packets that left the buffer before the file was written and are not in it, the capture filter |
-| Interface (IDB) | link type (1 Ethernet, 127 radiotap), snaplen 65535, `if_name`, `if_description` ("HEADERS" or "FULL"), `if_tsresol` 9 (nanoseconds), `if_filter` (the capture filter's expression, type 0) |
-| Enhanced Packet (EPB) | timestamp in ns; captured length (what was stored: under HEADERS less than the original) and original length; `epb_flags` direction (inbound or outbound when the record knows it, else not given); comments (below) |
-| Interface Statistics (ISB) | at the end: `isb_starttime`, `isb_endtime`, `isb_ifrecv` (frames seen), `isb_ifdrop` (drops the kernel and interface reported), `isb_osdrop` (socket-ring drops), `isb_usrdeliv` (packets in this file) |
+| Section Header (SHB) | `shb_os` "Doors <version>", `shb_userappl` "PacketShark <version> (protocol 13)", and comments, one short line each (below) |
+| Interface (IDB) | link type (1 Ethernet, 127 radiotap for AIR), snaplen 65535, `if_name` (a live interface only; a replay has none), `if_description` ("HEADERS" or "FULL"), `if_tsresol` 9 (nanoseconds), `if_filter` (type 0, the expression) for IP AND ARP and DNS AND DHCP |
+| Enhanced Packet (EPB) | timestamp in ns; captured length (what was stored: under HEADERS less than the original) and original length; `epb_flags` direction, only when the record knows it (`PPC_F_DIRKNOWN`: outbound for `PPC_F_OUT`, else inbound); comments (below) |
+| Interface Statistics (ISB) | at the end: `isb_starttime` and `isb_endtime` (when the clock was set), `isb_ifrecv` (frames seen), `isb_ifdrop` (the interface's drops) and `isb_osdrop` (the kernel's socket-ring drops) for a live capture whose last counter reading succeeded, `isb_usrdeliv` (packets in this file); what is not known is left out |
+
+**Section comments**, in this order:
+- the mode: `PacketShark: HEADERS: headers and network plumbing only, no payload` or `PacketShark: FULL: every byte captured of each frame, payload included`; AIR HEADERS adds `PacketShark: AIR: each network name is replaced by the session's pseudonym of it`;
+- the source: `PacketShark: interface eth0, Ethernet` (`Wi-Fi in managed mode`, `AIR: 802.11 monitor with radiotap`), or `PacketShark: a replayed or generated source, not an interface; Ethernet`;
+- losses (R3, as the record says them): `PacketShark: losses are counted at the capture socket only` and `PacketShark: losses before the socket are not counted: radio, mirror source, NIC, driver, bus` (radio for Wi-Fi and AIR, mirror source when promiscuous), plus `... the last reading of the loss counters failed: losses are not known` when it did; a replay: `PacketShark: a replay: no loss is counted`;
+- `PacketShark: <n> frames were counted but not stored: the capture fell behind` (always, 0 included);
+- `PacketShark: HOLD: <n> frames were counted, not stored` (when HOLD held any);
+- `PacketShark: <n> packets of this capture left the buffer before this file was written: not in it` (always), and `<n> packets had no bytes stored: not in this file` when there were such;
+- `PacketShark: capture filter: EVERYTHING` (`IP AND ARP`, `DNS AND DHCP`, `NOT MY SSH (SSH to and from this device left out)`);
+- a mark no packet of the file comes at or after: `PacketShark: MARK 3 · 05:10 into the capture: after the last packet in this file`.
 
 **Packet comments** (`opt_comment`), PacketShark's own words only:
-- the findings and the diagnosis code (`PacketShark: RETRANSMISSION`, `DNS FAILURE`, `NO DNS REPLY`);
-- a mark (`PacketShark: MARK 2 · 04:13 into the capture`) on the first packet at or after it;
-- evidence a page names (`PacketShark: evidence · PORT IPv6 routers disagree`, `PacketShark: evidence · FLOW 9 first packet`);
-- a gap (`PacketShark: 312 packets before this one are not in this file: they left the buffer`).
+- a gap, on the first written packet after packets that are not in the file (the first packet counts the ones that expired before SAVE too): `PacketShark: 312 packets before this one are not in this file: they left the buffer` (and `... no bytes of them were stored` for packets that never had stored bytes);
+- a mark, on the first written packet at or after it: `PacketShark: MARK 2 · 04:13 into the capture` (the time since START, `h:mm:ss` from an hour);
+- the findings, by the inspector's names: `PacketShark: RETRANSMISSION`, `CONNECTION RESET`, `DNS FAILURE`, `DESTINATION UNREACHABLE`, `SYN NOT ANSWERED`, `DNS QUERY NOT ANSWERED`. AIR names none (amendment 4, rule 29).
+
+**Not done:** the diagnosis code as a comment (no core word list for it
+yet); evidence a page names (`PacketShark: evidence · ...`), which belongs
+to exports (§3); a direction, until the decoder sets `PPC_F_DIRKNOWN`
+(the writer honours it, tested with the flag set by hand). `if_filter` is
+not written for NOT MY SSH: its expression named the interface's address
+at START, which the helper does not keep, so only the section comment
+names the preset.
 
 Never a DNS name, an EAP identity, a station's name or any text taken from a packet.
 No Name Resolution Block is written: names stay what the packets themselves carry.
+
+**The reader** (`ppc_pcapng_open`, `ppc_pcapng_next`; and `ppc_capfile`
+in `ppc_pcapfile.h` for either format) reads one little-endian section
+with one interface of link type 1 or 127: Enhanced Packet Blocks, Simple
+Packet Blocks (no time of their own: the time of the packet before) and
+the obsolete Packet Block, of interface 0. Every other block is skipped.
+`if_tsresol` may be absent (microseconds), any power of 10 up to 10^-19
+or of 2 up to 2^-63, with `if_tsoffset`; times are converted to ns without
+overflow, and a time before 1970 or past 2554 is refused. `epb_flags`
+gives the direction: inbound is `PPC_PKT_HOST`, outbound
+`PPC_PKT_OUTGOING`, else unknown. It refuses, with a reason: a big-endian
+section, a second section, a second interface, another link type, a packet
+before its interface or of another interface, another version than 1.x, a
+block longer than `PPC_PCAPNG_BLOCK_MAX` (68 KiB) or whose two lengths
+differ, a length that is not a multiple of 4 or runs past the file, an
+option that runs past its block, data that runs past its block.
+
+**Size and time (host figures: the build host, x86-64 WSL, the synthetic
+source; not a K230).** pcapng costs about 18 bytes a packet more than
+classic pcap (an EPB's 32 bytes of fields against a record header's 16,
+its padding, and the comments on the 1 to 2 per cent of packets that
+carry one):
+
+| One stopped capture, saved both ways | pcapng | classic pcap |
+| --- | --- | --- |
+| HEADERS, 65,536 packets | 6,004,580 B, SAVE 51 to 54 ms | 4,810,595 B, 65 to 69 ms |
+| FULL, 36,209 packets | 17,548,864 B, 49 to 81 ms | 16,914,939 B, 55 to 91 ms |
+
+(four saves each, alternating; timed from the `save` line to `saved
+done`, the record included). pcapng is not slower here: it writes a
+block in one call where classic pcap writes a record header and its
+bytes in two. The K230's figures are not measured.
 
 ## 2. Filters
 
@@ -141,8 +208,9 @@ The saved-captures sheet grows into an **EVIDENCE** page on LIVE's setup face an
 ## 5. Validation
 
 - **Host:**
-  - `ppc_pcapng_test` (write, read back, every block and option, damaged files);
-  - interoperability: the host's tcpdump 4.99.1 / libpcap 1.10.1 reads every file and counts the same packets;
+  - `ppc_pcapng_test` (write, read back, every block and option, damaged files; done for §1);
+  - interoperability (`tests/pos_capture_pcapng_test.sh`, done for SAVE): the host's tcpdump 4.99.1 / libpcap 1.10.1 reads every pcapng SAVE writes without a complaint, counts the same packets, prints the pcapng and the classic save of one capture identically to the nanosecond, and agrees with `pos-capture decode`'s times; it reads a pcapng built by hand in microseconds as the .pcap it was made from. tcpdump 4.99 writes no pcapng, so a file libpcap itself wrote is not read;
+  - the pcapng reader in the fuzz target (`tests/ppc_fuzz.c`), on whole files;
   - `ppc_expr_test`;
   - `ppc_export_test`;
   - the app test's part `evidence`.

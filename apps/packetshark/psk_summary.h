@@ -32,7 +32,7 @@ enum psk_sum_line {
     PSK_SUM_FINDINGS,     /* "2 TO CHECK · 3 NOTES · 41 IN PACKETS" and the first two named */
     PSK_SUM_MARKS,        /* "2 MARKS · THE NEWEST AT 03:10" / "NONE" */
     PSK_SUM_LIMITS,       /* "SWITCH PORT VIEW · LOSS BEFORE CAPTURE NOT COUNTED · HEADERS ONLY" */
-    PSK_SUM_RECORD,       /* "SAVE WRITES THE .PCAP AND ITS SESSION RECORD (.JSON)" / "capture-...json · 17 KB" */
+    PSK_SUM_RECORD,       /* "ON SAVE: THE CAPTURE (PCAPNG) AND THIS SUMMARY (JSON)" / "capture-...json · 17 KB" */
     PSK_SUM_LINES
 };
 

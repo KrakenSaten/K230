@@ -318,6 +318,31 @@ static void test_findings_and_save(void)
         check("R1.0: and its session record with it", rec[0] && access(rpath, F_OK) != 0);
     }
     {
+        /* EVIDENCE OUT: the app's bare `save` is pcapng; a classic capture
+         * saved before is listed beside it and deleted with its record */
+        const char *ext = strrchr(m.save_name, '.');
+        char rpath[600];
+
+        check("EVIDENCE OUT: the app's save wrote pcapng", ext && strcmp(ext, ".pcapng") == 0);
+        snprintf(path, sizeof(path), "%s/capture-20201201-101500.pcap", caps);
+        f = fopen(path, "w");
+        if (f) {
+            fputs("an old classic capture", f);
+            fclose(f);
+        }
+        snprintf(rpath, sizeof(rpath), "%s/capture-20201201-101500.json", caps);
+        f = fopen(rpath, "w");
+        if (f) {
+            fputs("{}", f);
+            fclose(f);
+        }
+        n = psk_saves_list(list, 4, &count, NULL);
+        check("EVIDENCE OUT: a classic .pcap saved before is listed", n == 1 && count == 1 &&
+                                                                         strcmp(list[0].name, "capture-20201201-101500.pcap") == 0);
+        check("EVIDENCE OUT: and deleted with its record", psk_saves_delete(list[0].name) == 0 &&
+                                                               access(path, F_OK) != 0 && access(rpath, F_OK) != 0);
+    }
+    {
         char b[24];
 
         check("ages", strcmp(psk_saves_age(1800000000, 1800000030, b, sizeof(b)), "JUST NOW") == 0 &&

@@ -322,6 +322,44 @@ static void test_list_and_inspector(void)
               !ppc_save_name_ok("../capture-0001.pcap") && !ppc_save_name_ok("capture-0001.pcap.part") &&
               !ppc_save_name_ok("capture-00/01.pcap") && !ppc_save_name_ok("capture-0001.PCAP") &&
               !ppc_save_name_ok(".capture-0001.pcap") && !ppc_save_name_ok("") && !ppc_save_name_ok(NULL));
+    /* EVIDENCE OUT (protocol 13): SAVE writes pcapng by default, classic pcap when asked */
+    check("save [pcapng|pcap]: the bare word and pcapng write pcapng, pcap classic, another word is refused",
+          ppc_cmd_parse("save", &c) == PPC_CMD_SAVE && c.save_format == PPC_XF_PCAPNG &&
+              ppc_cmd_parse("save pcapng", &c) == PPC_CMD_SAVE && c.save_format == PPC_XF_PCAPNG &&
+              ppc_cmd_parse("save\tpcap", &c) == PPC_CMD_SAVE && c.save_format == PPC_XF_PCAP &&
+              ppc_cmd_parse("save csv", &c) == PPC_CMD_BAD && ppc_cmd_parse("save PCAPNG", &c) == PPC_CMD_BAD &&
+              ppc_cmd_parse("save pcap pcap", &c) == PPC_CMD_BAD && ppc_cmd_parse("save pcapng x", &c) == PPC_CMD_BAD);
+    check("save's format line: pcapng and pcap, nothing else, and it parses back",
+          ppc_cmd_format_save_format(line, sizeof(line), PPC_XF_PCAPNG) > 0 && strcmp(line, "save\tpcapng") == 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_SAVE && c.save_format == PPC_XF_PCAPNG &&
+              ppc_cmd_format_save_format(line, sizeof(line), PPC_XF_PCAP) > 0 && strcmp(line, "save\tpcap") == 0 &&
+              ppc_cmd_parse(line, &c) == PPC_CMD_SAVE && c.save_format == PPC_XF_PCAP &&
+              ppc_cmd_format_save_format(line, sizeof(line), PPC_XF_CSV) < 0 &&
+              ppc_cmd_format_save_format(line, sizeof(line), PPC_XF_REPORT) < 0 &&
+              ppc_cmd_format_save_format(line, sizeof(line), 99) < 0);
+    check("a saved capture's name may end .pcapng or .pcap, and nothing like them",
+          ppc_save_name_ok("capture-20261215-153000.pcapng") && ppc_save_name_ok("capture-20261215-153000-2.pcapng") &&
+              ppc_save_name_ok("capture-0001.pcapng") && !ppc_save_name_ok("capture-.pcapng") &&
+              !ppc_save_name_ok("capture-0001.pcapng.part") && !ppc_save_name_ok("capture-0001.PCAPNG") &&
+              !ppc_save_name_ok("capture-0001.pcapn") && !ppc_save_name_ok("capture-0001.pcapngx") &&
+              !ppc_save_name_ok("capture-0001.ng") && !ppc_save_name_ok("capture-0001pcapng") &&
+              !ppc_save_name_ok("../capture-0001.pcapng") && !ppc_save_name_ok("capture-0001.json") &&
+              ppc_cmd_parse("reopen capture-20261215-153000.pcapng", &c) == PPC_CMD_REOPEN &&
+              strcmp(c.name, "capture-20261215-153000.pcapng") == 0);
+    {
+        char rn[PPC_SAVE_NAME];
+        char tiny[12];
+
+        check("a capture's record: .json for .pcapng or .pcap, the same stem; refused for another name or no room",
+              ppc_record_name_of("capture-20261215-153000.pcapng", rn, sizeof(rn)) == 0 &&
+                  strcmp(rn, "capture-20261215-153000.json") == 0 &&
+                  ppc_record_name_of("capture-20261215-153000-2.pcap", rn, sizeof(rn)) == 0 &&
+                  strcmp(rn, "capture-20261215-153000-2.json") == 0 && ppc_record_name_ok(rn) &&
+                  ppc_record_name_of("capture-0001.pcapng", rn, sizeof(rn)) == 0 && strcmp(rn, "capture-0001.json") == 0 &&
+                  ppc_record_name_of("capture-0001.json", rn, sizeof(rn)) == -1 && rn[0] == '\0' &&
+                  ppc_record_name_of("capture-0001.pcapng", tiny, sizeof(tiny)) == -1 &&
+                  ppc_record_name_of("capture-0001.pcapng", rn, 0) == -1);
+    }
     /* protocol 9 (R1.0): the session record's outcome */
     check("the record line: written, with its size and name; or not, with why",
           ppc_evt_format_record(line, sizeof(line), 1, 17163, "capture-20261116-101500.json") > 0 &&

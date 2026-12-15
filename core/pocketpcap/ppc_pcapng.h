@@ -72,6 +72,10 @@ int ppc_pcapng_iface(uint8_t *buf, size_t cap, const struct ppc_pcapng_iface *i)
 int ppc_pcapng_packet(uint8_t *buf, size_t cap, uint64_t ts_ns, const uint8_t *data, uint32_t caplen,
                       uint32_t origlen, unsigned dir, const char *const *comments, uint32_t ncomments);
 int ppc_pcapng_stats(uint8_t *buf, size_t cap, uint64_t ts_ns, const struct ppc_pcapng_stats *st);
+/* A record's direction as epb_flags give it (PPC_PCAPNG_DIR_*), from its
+ * flags (struct ppc_record's): when the source knew it (PPC_F_DIRKNOWN),
+ * outbound for PPC_F_OUT, else inbound; unknown otherwise. */
+unsigned ppc_pcapng_dir_of(uint16_t record_flags);
 
 /* The reader. ppc_pcapng_open() reads the first Section Header and the
  * first Interface Description from fd (positioned at the file's start):
@@ -79,14 +83,27 @@ int ppc_pcapng_stats(uint8_t *buf, size_t cap, uint64_t ts_ns, const struct ppc_
  * one interface, a block too large or cut). ppc_pcapng_next() returns 1
  * with the next packet in f (data valid until the next call), 0 at the end,
  * -1 on a damaged block. Blocks it does not use (statistics, name
- * resolution, custom, comments) are skipped; a second section is refused. */
+ * resolution, custom, comments) are skipped; a second section is refused.
+ *
+ * Packets are Enhanced Packet Blocks, Simple Packet Blocks (no time of
+ * their own: the time of the packet before them) and the obsolete Packet
+ * Block, all of interface 0. Their time is converted to ns from the
+ * interface's if_tsresol (default microseconds; any power of 10 up to
+ * 10^19 or of 2 up to 2^63) and if_tsoffset; a time past the year 2554 is
+ * refused. epb_flags' direction gives pkttype: inbound PPC_PKT_HOST,
+ * outbound PPC_PKT_OUTGOING, else PPC_PKT_UNKNOWN. The fields below are
+ * the reader's own. */
 struct ppc_pcapng_reader {
-    int fd;
+    int fd;                       /* not owned: the caller closes it */
     uint16_t linktype;
     uint32_t snaplen;
-    uint8_t tsresol_ns;           /* the interface's units per ns factor: 1 for ns, else converted */
+    uint8_t tsresol;              /* if_tsresol as the file gave it (6 when not given) */
     uint64_t ts_div;              /* units per second */
-    uint64_t ts_mul;
+    int64_t ts_off_s;             /* if_tsoffset, seconds */
+    uint64_t last_ns;             /* the time of the last packet: a Simple Packet Block's */
+    uint64_t blocks;              /* blocks read */
+    uint64_t packets;             /* packets returned */
+    int8_t state;                 /* 0 reading, 1 ended, -1 damaged */
     uint8_t buf[PPC_PCAPNG_BLOCK_MAX];
     char why[96];
 };

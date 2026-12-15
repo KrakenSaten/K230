@@ -426,15 +426,18 @@ static void sec_session(struct jw *w, const struct ppc_report_in *in)
 {
     char name[PPC_SAVE_NAME + 8];
 
+    int ng = in->format != PPC_XF_PCAP;
+
     k_obj(w, "session");
     k_str(w, "id", in->stem);
-    snprintf(name, sizeof(name), "%s.pcap", in->stem);
+    snprintf(name, sizeof(name), "%s.%s", in->stem, ng ? "pcapng" : "pcap");
     k_str(w, "capture_file", name);
     snprintf(name, sizeof(name), "%s.json", in->stem);
     k_str(w, "record_file", name);
     k_u64(w, "capture_packets", in->in_file);
     k_u64(w, "capture_bytes", in->pcap_bytes);
-    k_str(w, "capture_format", in->air ? "pcap-radiotap" : "pcap-ethernet");
+    k_str(w, "capture_format", ng ? (in->air ? "pcapng-radiotap" : "pcapng-ethernet")
+                                  : (in->air ? "pcap-radiotap" : "pcap-ethernet"));
     close_(w, '}');
     k_obj(w, "producer");
     k_str(w, "program", "pos-capture");
@@ -487,6 +490,7 @@ static void sec_capture(struct jw *w, const struct ppc_report_in *in)
     k_u64(w, "duration_ms", in->duration_ms);
     k_u64(w, "first_packet_ms", in->lead_ms);
     k_str(w, "stopped_by", ppc_reason_name((enum ppc_reason)in->reason));
+    k_str(w, "format", in->format == PPC_XF_PCAP ? "pcap" : "pcapng"); /* version 5: the capture file's */
     close_(w, '}');
 }
 

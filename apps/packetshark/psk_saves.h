@@ -1,7 +1,8 @@
 /*
  * PacketShark's saved captures, as the app lists and deletes them (M8;
- * ADR-016 rules 9 and 10): the .pcap files the capture helper wrote to the
- * captures folder (/root/Captures on the unit, ppc_captures_dir()).
+ * ADR-016 rules 9 and 10): the capture files the capture helper wrote to
+ * the captures folder (/root/Captures on the unit, ppc_captures_dir()):
+ * .pcapng since EVIDENCE OUT, .pcap from a classic save or one made before.
  *
  * The shell never opens a capture: it reads the folder's names, sizes and
  * dates, and removes one file when the owner confirms. Since R5 a capture

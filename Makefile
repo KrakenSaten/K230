@@ -2398,6 +2398,9 @@ PPC_CORE_OBJS := $(PPC_APP_OBJS) $(PPC_DIR)/ppc_format.o $(PPC_DIR)/ppc_decode.o
                  $(PPC_DIR)/ppc_l2ctl.o $(PPC_DIR)/ppc_nd6.o $(PPC_DIR)/ppc_port.o $(PPC_DIR)/ppc_flow.o
 # EVIDENCE OUT (protocol 13): the display and export filter's expressions.
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_expr.o
+# EVIDENCE OUT (docs/apps/packetshark/EVIDENCE.md §1): pcapng, which SAVE
+# writes by default and every reader of a capture file reads.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
 PPC_SRC_OBJS := $(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2433,6 +2436,7 @@ PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_sto
                      tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
                      tests/psk_remote_test tests/ppc_intel_test tests/ppc_report_test tests/ppc_reread_test tests/psk_summary_test \
                      tests/psk_port_test tests/psk_flow_test tests/capture_priv_test tests/capture_tune_test
+PACKETSHARK_TESTS += tests/ppc_pcapng_test
 
 tools/capture/pos-capture: $(POS_CAPTURE_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
@@ -2461,6 +2465,8 @@ tests/ppc_expr_test tests/ppc_expr_bench: tests/%: tests/%.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 tests/ppc_expr_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
 PACKETSHARK_TESTS += tests/ppc_expr_test
+tests/ppc_pcapng_test: tests/ppc_pcapng_test.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2546,6 +2552,7 @@ tests/psk_session_test: tests/psk_session_test.o $(PSK_OBJS) $(PPC_APP_OBJS)
 # under the sanitizers.
 PACKETSHARK_FUZZ_S ?= 5
 PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
+    ./tests/ppc_pcapng_test && \
     ./tests/ppc_store_test && ./tests/ppc_stats_test && ./tests/ppc_proto_test && \
     ./tests/ppc_view_test && ./tests/ppc_dissect_test && ./tests/ppc_signals_test && ./tests/ppc_net_test && \
     ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && ./tests/ppc_port_test && ./tests/ppc_flow_test && \
@@ -2561,6 +2568,7 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     bash tests/pos_capture_evid_test.sh tools/capture/pos-capture tests/ppc_evid_mkfixtures tests/pos-capture-testhooks && \
     bash tests/pos_capture_record_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
     bash tests/pos_capture_reopen_test.sh tools/capture/pos-capture tests/ppc_mkfixtures tests/pos-capture-testhooks && \
+    bash tests/pos_capture_pcapng_test.sh tools/capture/pos-capture tests/ppc_mkfixtures && \
     bash tests/pos_capture_flow_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
     ./tests/capture_priv_test && ./tests/capture_tune_test && \
     bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
@@ -2607,6 +2615,7 @@ packetshark-san-test:
 	rm -rf $(PSK_SAN_DIR) && mkdir -p $(PSK_SAN_DIR)/tests/data $(PSK_SAN_DIR)/tools/capture
 	cp -r tests/data/packetshark $(PSK_SAN_DIR)/tests/data/
 	set -e; for t in ppc_decode_test ppc_pcapfile_test ppc_store_test ppc_stats_test ppc_proto_test ppc_fuzz ppc_mkfixtures \
+	    ppc_pcapng_test \
 	    ppc_view_test ppc_dissect_test ppc_signals_test ppc_net_test ppc_l2ctl_test ppc_nd6_test ppc_port_test \
 	    ppc_flow_test ppc_air_test ppc_evid_test ppc_evid_mkfixtures; do \
 	    $(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/$$t tests/$$t.c $(PPC_SAN_SRCS); done
@@ -2643,6 +2652,7 @@ packetshark-san-test:
 	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
+	    ./tests/ppc_pcapng_test && \
 	    ASAN_OPTIONS=allocator_may_return_null=1 ./tests/ppc_store_test && \
 	    ./tests/ppc_stats_test && ./tests/ppc_proto_test && ./tests/ppc_view_test && ./tests/ppc_dissect_test && \
 	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && \
@@ -2661,6 +2671,8 @@ packetshark-san-test:
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_reopen_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_pcapng_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/ppc_mkfixtures
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_flow_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_expr_test tests/ppc_expr_test.c $(PPC_SAN_SRCS)

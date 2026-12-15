@@ -918,7 +918,7 @@ enum ppc_evt_kind {
  * unknown otherwise). Sent once the file has been read to its end. */
 #define PPC_REOPEN_KEEP_UNKNOWN 0xffu
 struct ppc_evt_reopened {
-    char name[PPC_SAVE_NAME];   /* "capture-X.pcap" */
+    char name[PPC_SAVE_NAME];   /* "capture-X.pcapng" or "capture-X.pcap" */
     uint8_t rec;                /* enum ppc_rr (ppc_reread.h) */
     uint8_t version;            /* the record's schema_version, 0 when none */
     uint8_t keep;               /* enum ppc_keep, or PPC_REOPEN_KEEP_UNKNOWN */
@@ -1885,11 +1885,14 @@ int ppc_evt_format_record(char *buf, size_t n, int written, uint64_t bytes, cons
 int ppc_cmd_format_reopen(char *buf, size_t n, const char *name);
 int ppc_evt_format_reopened(char *buf, size_t n, const struct ppc_evt_reopened *r);
 /* A saved capture's name as the helper makes it: "capture-" then digits
- * and dashes, ".pcap"; nothing else is ever shown or deleted. */
+ * and dashes, ".pcapng" (SAVE's default since protocol 13) or ".pcap" (a
+ * classic save, and every save before); nothing else is ever shown or
+ * deleted. */
 int ppc_save_name_ok(const char *name);
 /* A capture's session record (R1.0, ppc_report.h) has the capture's name
- * with ".json" for ".pcap": "capture-X.pcap" gives "capture-X.json". 0, or
- * -1 when pcap is not a name the helper makes or out is too small. */
+ * with ".json" for ".pcapng" or ".pcap": "capture-X.pcapng" and
+ * "capture-X.pcap" both give "capture-X.json" (SAVE never makes both). 0,
+ * or -1 when pcap is not a name the helper makes or out is too small. */
 int ppc_record_name_of(const char *pcap, char *out, size_t outlen);
 /* A record's name as the helper makes it: "capture-" then digits and
  * dashes, ".json". */

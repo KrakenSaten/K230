@@ -5,8 +5,10 @@
 #
 #   tests/pos_capture_record_test.sh <pos-capture> <ppc_mkfixtures> <pos-capture-testhooks>
 #
-# What is checked: SAVE writes the .pcap and a .json of the same name, both
-# 0600, the record announced before the capture's `saved done`; the record
+# What is checked: SAVE writes the capture (.pcapng by default, .pcap when
+# `save pcap` asks; EVIDENCE OUT) and a .json of the same name, both
+# 0600, the record announced before the capture's `saved done`, schema 5
+# naming the capture's format; the record
 # is JSON of the schema, names its capture, its packet count and size; every
 # evidence reference is consistent with the file (a packet in the file has a
 # frame number inside it and, when nothing expired, exactly its place; a
@@ -61,17 +63,32 @@ import json, struct, sys
 rec, pcap, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 r = json.load(open(rec))
 data = open(pcap, 'rb').read()
-# the classic pcap's records
-frames, off = 0, 24
-while off + 16 <= len(data):
-    caplen = struct.unpack('<I', data[off + 8:off + 12])[0]
-    off += 16 + caplen
-    frames += 1
+frames = 0
+if data[:4] == b'\x0a\x0d\x0d\x0a':
+    # pcapng (EVIDENCE OUT): its Enhanced Packet Blocks, each a frame
+    off = 0
+    while off + 12 <= len(data):
+        btype, blen = struct.unpack('<II', data[off:off + 8])
+        if blen < 12 or off + blen > len(data):
+            frames = -1
+            break
+        if btype == 6:
+            frames += 1
+        off += blen
+else:
+    # the classic pcap's records
+    off = 24
+    while off + 16 <= len(data):
+        caplen = struct.unpack('<I', data[off + 8:off + 12])[0]
+        off += 16 + caplen
+        frames += 1
 out = []
 def say(k, v): out.append('%s=%s' % (k, v))
 say('schema', '%s/%d' % (r['schema'], r['schema_version']))
 say('capture_file', r['session']['capture_file'])
 say('record_file', r['session']['record_file'])
+say('format', r['capture'].get('format'))
+say('capture_format', r['session']['capture_format'])
 say('packets_ok', int(r['session']['capture_packets'] == frames))
 say('bytes_ok', int(r['session']['capture_bytes'] == len(data)))
 say('medium', r['capture']['medium'])
@@ -157,13 +174,14 @@ real_sta() { grep -cE '(00|9a):1b:5e:70:00:1[0-9a-f]' "$1"; }
     printf 'mark\n'; sleep 0.6
     printf 'stop\n'; sleep 0.3
     printf 'save\n'; sleep 1.5
-    printf 'save\n'; sleep 1.5
+    printf 'save pcap\n'; sleep 1.5
     printf 'quit\n'
 } | POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:2000:1 > "$T/e1" 2>&1
 pcap=$(grep -P '^saved\tdone\t' "$T/e1" | head -1 | cut -f6)
 rec=$(grep -P '^record\tdone\t' "$T/e1" | head -1 | cut -f4)
 check "SAVE: the record is announced, named after the capture (${rec:-none} beside ${pcap:-none})" \
-    "$([ -n "$pcap" ] && [ "$rec" = "${pcap%.pcap}.json" ] && echo 1 || echo 0)"
+    "$([ -n "$pcap" ] && [ "$rec" = "${pcap%.pcapng}.json" ] && echo 1 || echo 0)"
+check "SAVE: a bare save writes pcapng (EVIDENCE OUT)" "$(echo "$pcap" | grep -qE '^capture-[0-9-]+\.pcapng$' && echo 1 || echo 0)"
 check "SAVE: the record line comes just before saved done" \
     "$(grep -P '^(record|saved\tdone)\t' "$T/e1" | head -2 | cut -f1 | tr '\n' ' ' | grep -qx 'record saved ' && echo 1 || echo 0)"
 check "SAVE: both files are there, 0600, and no part file" \
@@ -173,7 +191,9 @@ check "SAVE: the record's size is what the line says" \
     "$([ "$(grep -P '^record\tdone\t' "$T/e1" | head -1 | cut -f3)" = "$(stat -c %s "$SV/$rec" 2> /dev/null)" ] && echo 1 || echo 0)"
 python3 -I "$T/read.py" "$SV/$rec" "$SV/$pcap" eth > "$T/r1" 2>&1
 check "ethernet: the record is JSON of the schema" \
-    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/4" ] && echo 1 || echo 0)"
+    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/5" ] && echo 1 || echo 0)"
+check "ethernet: schema 5 names the capture's format: pcapng" \
+    "$([ "$(field format "$T/r1")" = "pcapng" ] && [ "$(field capture_format "$T/r1")" = "pcapng-ethernet" ] && echo 1 || echo 0)"
 check "ethernet: FLOW's object: the top flows, each service inferred, talkers, services ($(field flows "$T/r1") flows)" \
     "$([ "$(field flows_listed "$T/r1")" = "32" ] && [ "$(field flows_inferred "$T/r1")" = "1" ] &&
        [ "$(field talkers "$T/r1")" = "16" ] && [ "$(field services "$T/r1")" -ge 5 ] 2> /dev/null && echo 1 || echo 0)"
@@ -199,6 +219,14 @@ check "ethernet: the folder is 0700 (R3: privacy)" "$([ "$(stat -c %a "$SV")" = 
 pcaps=$(grep -cP '^saved\tdone\t' "$T/e1")
 recs=$(find "$SV" -maxdepth 1 -name 'capture-*.json' | wc -l)
 check "two saves, two pairs" "$([ "$pcaps" = "2" ] && [ "$recs" = "2" ] && echo 1 || echo 0)"
+pcap2=$(grep -P '^saved\tdone\t' "$T/e1" | sed -n 2p | cut -f6)
+rec2=$(grep -P '^record\tdone\t' "$T/e1" | sed -n 2p | cut -f4)
+python3 -I "$T/read.py" "$SV/$rec2" "$SV/$pcap2" eth > "$T/r1b" 2>&1
+check "save pcap: a classic capture under its own stem ($pcap2), and its record says pcap" \
+    "$(echo "$pcap2" | grep -qE '^capture-[0-9-]+\.pcap$' && [ "${pcap2%.pcap}" != "${pcap%.pcapng}" ] &&
+       [ "$rec2" = "${pcap2%.pcap}.json" ] && [ "$(field format "$T/r1b")" = "pcap" ] &&
+       [ "$(field capture_format "$T/r1b")" = "pcap-ethernet" ] && [ "$(field packets_ok "$T/r1b")" = "1" ] &&
+       [ "$(field bytes_ok "$T/r1b")" = "1" ] && [ "$(field refs_bad "$T/r1b")" = "0" ] && echo 1 || echo 0)"
 check "the log names neither file and says a record was written" \
     "$(grep -q 'capture: session record of [0-9]* B' "$T/log/pos-capture.log" &&
        ! grep -q 'capture-[0-9]' "$T/log/pos-capture.log" && echo 1 || echo 0)"
@@ -289,7 +317,7 @@ wait "$hp" 2> /dev/null
 exec 7>&-
 orphan=0
 for j in $(find "$SV" -maxdepth 1 -name 'capture-*.json' 2> /dev/null); do
-    [ -f "${j%.json}.pcap" ] || orphan=1
+    [ -f "${j%.json}.pcapng" ] || [ -f "${j%.json}.pcap" ] || orphan=1
 done
 # The kill may land before the save publishes anything, between its
 # renames, or after it is done: R3's guarantee is that a crash leaves parts
@@ -298,7 +326,7 @@ done
 # not whole. Check that, not the timing (on a fast host the save of these
 # 50,000 packets can be done before the kill lands).
 whole=1
-for p in $(find "$SV" -maxdepth 1 -name 'capture-*.pcap' 2> /dev/null); do
+for p in $(find "$SV" -maxdepth 1 -name 'capture-*.pcap*' 2> /dev/null); do
     want=$(grep -P '^saved\tdone\t' "$T/e5" | tail -1 | cut -f3)
     got=$("$HELPER" decode "$p" --keep full 2> /dev/null | tail -1)
     case "$got" in
@@ -357,8 +385,8 @@ rm -rf "$SV"
 save_run "$T/s-ok"
 pcap=$(grep -P '^saved\tdone\t' "$T/s-ok" | head -1 | cut -f6)
 check "with every sync succeeding the pair is saved, 0600, the folder 0700" \
-    "$([ -n "$pcap" ] && [ -f "$SV/${pcap%.pcap}.json" ] && [ "$(stat -c %a "$SV/$pcap")" = "600" ] &&
-       [ "$(stat -c %a "$SV/${pcap%.pcap}.json")" = "600" ] && [ "$(stat -c %a "$SV")" = "700" ] && echo 1 || echo 0)"
+    "$([ -n "$pcap" ] && [ -f "$SV/${pcap%.pcapng}.json" ] && [ "$(stat -c %a "$SV/$pcap")" = "600" ] &&
+       [ "$(stat -c %a "$SV/${pcap%.pcapng}.json")" = "600" ] && [ "$(stat -c %a "$SV")" = "700" ] && echo 1 || echo 0)"
 rm -rf "$SV"
 
 # ---- R3: abandoned part files are removed at START, and nothing else ---------------------------
@@ -371,6 +399,7 @@ old() { touch -h -d '-2 hours' "$@"; }
 printf 'x' > "$SV/.capture-20260101-000000.pcap.part"; old "$SV/.capture-20260101-000000.pcap.part"
 printf 'x' > "$SV/.capture-20260101-000000.json.part"; old "$SV/.capture-20260101-000000.json.part"
 printf 'x' > "$SV/.capture-0003.pcap.part"; old "$SV/.capture-0003.pcap.part"
+printf 'x' > "$SV/.capture-20260101-000008.pcapng.part"; old "$SV/.capture-20260101-000008.pcapng.part"
 printf 'x' > "$SV/.capture-20260101-000001.pcap.part" # written just now: a save may still be writing it
 printf 'x' > "$T/elsewhere"
 ln -s "$T/elsewhere" "$SV/.capture-20260101-000002.pcap.part"; old "$SV/.capture-20260101-000002.pcap.part"
@@ -387,9 +416,9 @@ printf 'x' > "$SV/.capture-20260101-000006.pcap.part"; touch -d '+1 day' "$SV/.c
 start_run "$T/p1"
 gone() { [ ! -e "$SV/$1" ] && [ ! -L "$SV/$1" ]; }
 there() { [ -e "$SV/$1" ] || [ -L "$SV/$1" ]; }
-check "START removes the abandoned parts of a capture and of a record, both name forms" \
+check "START removes the abandoned parts of a capture (pcapng or pcap) and of a record, both name forms" \
     "$(gone .capture-20260101-000000.pcap.part && gone .capture-20260101-000000.json.part && gone .capture-0003.pcap.part &&
-       echo 1 || echo 0)"
+       gone .capture-20260101-000008.pcapng.part && echo 1 || echo 0)"
 check "START keeps a part written just now (a save may be writing it)" \
     "$(there .capture-20260101-000001.pcap.part && echo 1 || echo 0)"
 check "START keeps a link, a file with a second name and a folder, and the file a link points to" \
@@ -401,7 +430,7 @@ check "START keeps names the helper does not make, and every capture and record"
 check "START keeps a part dated in the future (a clock set back)" \
     "$(there .capture-20260101-000006.pcap.part && echo 1 || echo 0)"
 check "the log counts what was removed and names no file" \
-    "$(grep -q 'capture: removed 3 abandoned part file(s)' "$T/log/pos-capture.log" &&
+    "$(grep -q 'capture: removed 4 abandoned part file(s)' "$T/log/pos-capture.log" &&
        ! grep -q 'capture-[0-9]\|\.part' "$T/log/pos-capture.log" && echo 1 || echo 0)"
 check "the capture still starts and stops after the sweep" \
     "$(grep -qP '^state\tcapturing' "$T/p1" && grep -qP '^state\tstopped' "$T/p1" && echo 1 || echo 0)"
@@ -428,7 +457,7 @@ find "$SV" -maxdepth 1 -name '.*.part' -exec touch -d '-11 minutes' {} +
 start_run "$T/k3"
 check "killed mid-save: once abandoned, the next START removes it, and no visible file was half-written" \
     "$([ -z "$(find "$SV" -maxdepth 1 -name '.*.part' | head -1)" ] &&
-       [ -z "$(find "$SV" -maxdepth 1 -name 'capture-*.pcap' | head -1)" ] && echo 1 || echo 0)"
+       [ -z "$(find "$SV" -maxdepth 1 -name 'capture-*.pcap*' | head -1)" ] && echo 1 || echo 0)"
 rm -rf "$SV"
 # A crash after the capture took its name but before the record did: the
 # capture stays, the record's part goes once abandoned.
