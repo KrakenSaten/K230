@@ -14,7 +14,7 @@ the equipment is set up once. The tests themselves are defined in:
   H-ETH-2, H-SPAN).
 
 What each result decides: [../apps/packetshark/SPAN.md](../apps/packetshark/SPAN.md)
-§9 and ADR-016 amendment 8 (proposed).
+§9 and ADR-016 amendment 8 (accepted as direction 2026-12-15; activation on hardware not authorized).
 
 ## Equipment (the owner's, authorized)
 
