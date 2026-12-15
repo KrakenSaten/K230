@@ -17,7 +17,12 @@
  * counted at the capture socket, names what is not counted (the radio for
  * Wi-Fi and AIR, a mirror port's source when promiscuous, the interface,
  * its driver and its bus) and has the limitation for it; a replay names
- * none; no record claims every frame was seen.
+ * none; no record claims every frame was seen. FLOW (schema version 4): a
+ * flows object from a real engine fed frames - totals, the top flows with
+ * their service marked inferred, who began them, their evidence as
+ * references the file resolves, talkers and services - and no name a DNS
+ * answer gave; null for AIR and without FLOW; with FLOW full the record
+ * still fits.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -42,6 +47,7 @@
 #include "ppc_portframes.h"
 
 static int failed;
+static struct ppc_flow *flow_saturated(void);
 
 static void check(const char *what, int ok)
 {
@@ -280,7 +286,7 @@ static void test_empty(void)
     check("empty: a record is written", n > 0 && (size_t)n == strlen(buf));
     check("empty: it is JSON", json_ok(buf));
     check("empty: schema and version first",
-          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":3,", 57) == 0);
+          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":4,", 57) == 0);
     check("empty: the session's id and both file names",
           strstr(buf, "\"id\":\"capture-20261201-101500\"") &&
               strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
@@ -771,6 +777,8 @@ static void test_bounds(void)
     unsigned i;
     int n;
     int fits;
+    int flowless;
+    int ok;
 
     ppc_stats_init(&st);
     memset(&st, 0xff, sizeof(st));
@@ -837,12 +845,40 @@ static void test_bounds(void)
     in.intl = &intl;
     in.locate = locate;
     in.ctx = &l;
+    in.flow = NULL;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    flowless = n;
+    in.flow = flow_saturated();
     n = ppc_report_write(&in, buf, sizeof(buf));
     fits = n > 0;
     check("bounds: Ethernet with every table full fits PPC_REPORT_MAX", fits && json_ok(buf));
-    printf("     %d of %u bytes\n", n, PPC_REPORT_MAX);
+    printf("     %d of %u bytes (FLOW's object %d of them)\n", n, PPC_REPORT_MAX, n - flowless);
     check("bounds: 64 devices of 256 listed, no host name", strstr(buf, "\"devices\":{\"total\":256,\"listed\":64") &&
                                                               !strstr(buf, "secret-"));
+    {
+        char want[64];
+
+        const char *top = strstr(buf, "\"top\":");
+        const char *tk = strstr(buf, "\"talkers\":");
+        unsigned total = 0;
+        unsigned listed = 0;
+
+        snprintf(want, sizeof(want), "\"top\":{\"by\":\"bytes\",\"total\":%%u,\"listed\":%%u,");
+        ok = in.flow && top && sscanf(top, want, &total, &listed) == 2 && total + 8u >= PPC_FLOW_MAX && listed == 32 &&
+             strstr(buf, "\"talkers\":{\"total\":512,\"listed\":16") != NULL;
+        if (!ok) {
+            printf("     %.60s | %.50s\n", top ? top : "-", tk ? tk : "-");
+        }
+        check("bounds: FLOW full: 32 flows of a full table listed, 16 talkers of a full table", ok);
+    }
+    /* A full PORT is not built here; its object at its widest (PORT.md §6:
+     * 8 neighbours, 4 bridges, 16 VLANs, 8 routers, 16 prefixes, 4 DHCPv6
+     * servers, 12 events) is under 40 KB: the record keeps room for it. */
+    check("bounds: with FLOW full the record leaves 40 KB for a full PORT", fits && n + 40 * 1024 < (int)PPC_REPORT_MAX);
+    if (in.flow) {
+        ppc_flow_free((struct ppc_flow *)in.flow);
+        in.flow = NULL;
+    }
     /* AIR, every table full */
     for (i = 0; i < PPC_AIR_BSS; i++) {
         struct ppc_air_bss *b = &a.bss[i];
@@ -1000,7 +1036,7 @@ static void test_port(void)
     base_in(&in, &st);
     in.port = p;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("port: a record, JSON, schema 3", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":3,") != NULL);
+    check("port: a record, JSON, schema 4", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":4,") != NULL);
     check("port: the object and its groups", strstr(buf, "\"port\":{\"memberships_tried\":false,\"groups_joined\":[]") != NULL);
     check("port: an infrastructure neighbour is named (rule 44)",
           strstr(buf, "\"system_name\":\"sw-access-12.example.net\"") && strstr(buf, "\"port_id\":\"Gi1/0/14\"") &&
@@ -1032,6 +1068,308 @@ static void test_port(void)
     ppc_port_free(p);
 }
 
+/* ---- FLOW (schema version 4; docs/apps/packetshark/FLOW.md §4) ------------------------- */
+
+static const uint8_t fl_self[6] = { 0x02, 0x00, 0x5e, 0x10, 0x00, 0x01 };
+static const uint8_t fl_router[6] = { 0x02, 0x00, 0x5e, 0x10, 0x00, 0x02 };
+
+/* A capture in miniature: the store and FLOW, fed frame by frame. */
+struct fl_cap {
+    struct ppc_store store;
+    struct ppc_flow *fl;
+    uint64_t ns;
+};
+
+static void be16(uint8_t *p, unsigned v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+static void be32(uint8_t *p, uint32_t v)
+{
+    be16(p, v >> 16);
+    be16(p + 2, v & 0xffffu);
+}
+
+/* Ethernet and IPv4 (v6: IPv6) around l4 bytes; out: from this device. */
+static uint32_t fl_ip(uint8_t *b, int out, int v6, uint8_t proto, const uint8_t *s, const uint8_t *d, const uint8_t *l4,
+                      uint32_t n)
+{
+    uint32_t h = v6 ? 40u : 20u;
+
+    memcpy(b, out ? fl_router : fl_self, 6);
+    memcpy(b + 6, out ? fl_self : fl_router, 6);
+    be16(b + 12, v6 ? 0x86dd : 0x0800);
+    memset(b + 14, 0, h);
+    if (v6) {
+        b[14] = 0x60;
+        be16(b + 18, n);
+        b[20] = proto;
+        b[21] = 64;
+        memcpy(b + 22, s, 16);
+        memcpy(b + 38, d, 16);
+    } else {
+        b[14] = 0x45;
+        be16(b + 16, 20 + n);
+        b[22] = 64;
+        b[23] = proto;
+        memcpy(b + 26, s, 4);
+        memcpy(b + 30, d, 4);
+    }
+    memcpy(b + 14 + h, l4, n);
+    return 14 + h + n;
+}
+
+static uint32_t fl_tcp(uint8_t *p, uint16_t sp, uint16_t dp, uint32_t seq, uint32_t ack, uint8_t flags, uint32_t pay)
+{
+    memset(p, 0, 20 + pay);
+    be16(p, sp);
+    be16(p + 2, dp);
+    be32(p + 4, seq);
+    be32(p + 8, ack);
+    p[12] = 0x50;
+    p[13] = flags;
+    be16(p + 14, 65535);
+    memset(p + 20, 'x', pay);
+    return 20 + pay;
+}
+
+static uint32_t fl_feed(struct fl_cap *c, const uint8_t *b, uint32_t n, int out, uint32_t wire)
+{
+    struct ppc_frame f = { b, n, wire ? wire : n, 0, out ? PPC_PKT_OUTGOING : PPC_PKT_HOST };
+    struct ppc_record r;
+    uint32_t pay = ppc_decode(&f, &r);
+
+    c->ns += 10000000u; /* 10 ms apart */
+    r.rel_ns = c->ns;
+    ppc_flow_frame(c->fl, &r, b, n, pay, c->store.last_seq + 1u);
+    return ppc_store_add(&c->store, &r, b, ppc_store_len(&r, pay, n, PPC_KEEP_HEADERS));
+}
+
+static const uint8_t fl_me[4] = { 192, 0, 2, 10 };
+static const uint8_t fl_dns[4] = { 192, 0, 2, 53 };
+static const uint8_t fl_srv[4] = { 198, 51, 100, 80 };
+
+/* A DNS answer that names 198.51.100.80: the one name of this capture. */
+static uint32_t fl_dns_frame(uint8_t *b, int answer)
+{
+    static const char qname[] = "\13secret-name\7example\3net";
+    uint8_t m[128];
+    uint32_t o = 12;
+    uint32_t l;
+
+    memset(m, 0, sizeof(m));
+    be16(m, 0x1234);
+    be16(m + 2, answer ? 0x8180 : 0x0100);
+    be16(m + 4, 1);
+    be16(m + 6, answer ? 1 : 0);
+    memcpy(m + o, qname, sizeof(qname));
+    o += sizeof(qname);
+    be16(m + o, 1);
+    be16(m + o + 2, 1);
+    o += 4;
+    if (answer) {
+        be16(m + o, 0xc00c);
+        be16(m + o + 2, 1);
+        be16(m + o + 4, 1);
+        be32(m + o + 6, 300);
+        be16(m + o + 10, 4);
+        memcpy(m + o + 12, fl_srv, 4);
+        o += 16;
+    }
+    {
+        uint8_t u[160];
+
+        be16(u, answer ? 53 : 40000);
+        be16(u + 2, answer ? 40000 : 53);
+        be16(u + 4, 8 + o);
+        be16(u + 6, 0);
+        memcpy(u + 8, m, o);
+        l = fl_ip(b, !answer, 0, 17, answer ? fl_dns : fl_me, answer ? fl_me : fl_dns, u, 8 + o);
+    }
+    return l;
+}
+
+static void test_flow(void)
+{
+    static struct fl_cap c;
+    static uint8_t b[2048];
+    uint8_t t[1600];
+    struct ppc_stats st;
+    struct ppc_report_in in;
+    struct locator l;
+    struct ppc_evt_flow_row rows[8];
+    struct ppc_flow_query q;
+    uint32_t total = 0;
+    uint32_t syn = 0;
+    uint32_t i;
+    uint32_t isn = 1000;
+    uint32_t sisn = 9000;
+    char want[64];
+    int named = 0;
+    int n;
+    int n2;
+
+    memset(&c, 0, sizeof(c));
+    c.fl = ppc_flow_new();
+    check("flows: the tables", c.fl != NULL && ppc_store_init(&c.store, 4096, 1u << 20) == 0);
+    if (!c.fl) {
+        return;
+    }
+    ppc_flow_set_self(c.fl, fl_self);
+    ppc_stats_init(&st);
+    /* a lookup that names the server, then a connection to it, whole */
+    fl_feed(&c, b, fl_dns_frame(b, 0), 1, 0);
+    fl_feed(&c, b, fl_dns_frame(b, 1), 0, 0);
+    syn = fl_feed(&c, b, fl_ip(b, 1, 0, 6, fl_me, fl_srv, t, fl_tcp(t, 50000, 443, isn, 0, PPC_TCP_SYN, 0)), 1, 0);
+    fl_feed(&c, b, fl_ip(b, 0, 0, 6, fl_srv, fl_me, t, fl_tcp(t, 443, 50000, sisn, isn + 1, PPC_TCP_SYN | PPC_TCP_ACK, 0)), 0, 0);
+    fl_feed(&c, b, fl_ip(b, 1, 0, 6, fl_me, fl_srv, t, fl_tcp(t, 50000, 443, isn + 1, sisn + 1, PPC_TCP_ACK, 0)), 1, 0);
+    fl_feed(&c, b, fl_ip(b, 1, 0, 6, fl_me, fl_srv, t, fl_tcp(t, 50000, 443, isn + 1, sisn + 1, PPC_TCP_PSH | PPC_TCP_ACK, 300)), 1, 0);
+    for (i = 0; i < 3; i++) {
+        fl_feed(&c, b, fl_ip(b, 0, 0, 6, fl_srv, fl_me, t, fl_tcp(t, 443, 50000, sisn + 1 + i * 1460, isn + 301, PPC_TCP_ACK, 1460)), 0, 0);
+    }
+    fl_feed(&c, b, fl_ip(b, 1, 0, 6, fl_me, fl_srv, t, fl_tcp(t, 50000, 443, isn + 301, sisn + 4381, PPC_TCP_FIN | PPC_TCP_ACK, 0)), 1, 0);
+    fl_feed(&c, b, fl_ip(b, 0, 0, 6, fl_srv, fl_me, t, fl_tcp(t, 443, 50000, sisn + 4381, isn + 302, PPC_TCP_FIN | PPC_TCP_ACK, 0)), 0, 0);
+    fl_feed(&c, b, fl_ip(b, 1, 0, 6, fl_me, fl_srv, t, fl_tcp(t, 50000, 443, isn + 302, sisn + 4382, PPC_TCP_ACK, 0)), 1, 0);
+    /* QUIC over IPv6, and a ping */
+    {
+        uint8_t a6[16] = { 0x20, 0x01, 0x0d, 0xb8, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10 };
+        uint8_t s6[16] = { 0x20, 0x01, 0x0d, 0xb8, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x20 };
+        uint8_t u[1300];
+        static const uint8_t ping_to[4] = { 203, 0, 113, 1 };
+
+        memset(u, 'q', sizeof(u));
+        be16(u, 54443);
+        be16(u + 2, 443);
+        be16(u + 4, 8 + 1200);
+        be16(u + 6, 0);
+        fl_feed(&c, b, fl_ip(b, 1, 1, 17, a6, s6, u, 8 + 1200), 1, 0);
+        be16(u, 443);
+        be16(u + 2, 54443);
+        fl_feed(&c, b, fl_ip(b, 0, 1, 17, s6, a6, u, 8 + 1200), 0, 0);
+        memset(u, 0, 64);
+        u[0] = 8;
+        be16(u + 4, 0x7e00);
+        fl_feed(&c, b, fl_ip(b, 1, 0, 1, fl_me, ping_to, u, 64), 1, 0);
+        u[0] = 0;
+        fl_feed(&c, b, fl_ip(b, 0, 0, 1, ping_to, fl_me, u, 64), 0, 0);
+    }
+    ppc_flow_tick(c.fl, c.ns + 1000000000u);
+    /* the engine did learn the name: what the record leaves out is there */
+    memset(&q, 0, sizeof(q));
+    q.count = 8;
+    n = (int)ppc_flow_list(c.fl, &q, rows, 8, &total);
+    for (i = 0; i < (uint32_t)n; i++) {
+        named += strstr(rows[i].name, "secret-name") != NULL;
+    }
+    check("flows: the engine holds the flows, and a name a DNS answer gave", total >= 4 && named == 1);
+
+    base_in(&in, &st);
+    in.store = &c.store;
+    in.flow = c.fl;
+    l.store = &c.store;
+    l.calls = 0;
+    in.locate = locate;
+    in.ctx = &l;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("flows: a record, JSON, schema 4", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":4,") != NULL);
+    printf("     %d bytes\n", n);
+    n2 = ppc_report_write(&in, buf2, sizeof(buf2));
+    check("flows: the same tables give the same bytes", n == n2 && memcmp(buf, buf2, (size_t)n) == 0);
+    check("flows: the object says what one interface sees, and never that its counts are whole",
+          strstr(buf, "\"flows\":{\"seen_here\":\"this_device_and_broadcast_multicast\","
+                      "\"other_stations_unicast\":\"only_through_a_mirror_port\",\"counts\":\"as_seen_never_complete\"") != NULL);
+    check("flows: its totals", strstr(buf, "\"totals\":{\"flows\":") && strstr(buf, "\"this_device\":") &&
+                                   strstr(buf, "\"times_unseen\":0"));
+    check("flows: the top flows by bytes, the connection with its service as inferred",
+          strstr(buf, "\"top\":{\"by\":\"bytes\",\"total\":") &&
+              strstr(buf, "\"protocol\":\"tcp\",\"service\":{\"id\":7,\"word\":\"HTTPS\",\"inferred\":true},"
+                          "\"a\":\"192.0.2.10\",\"a_port\":50000,\"b\":\"198.51.100.80\",\"b_port\":443"));
+    check("flows: who began it seen (its SYN), its bytes each way, ended as seen, closed",
+          strstr(buf, "\"initiator_kind\":\"seen\",\"bytes_ab\":") &&
+              strstr(buf, "\"state\":\"ended\",\"ended_kind\":\"seen\",\"tcp_state\":\"closed\"") &&
+              strstr(buf, "\"flags\":[\"this_device\""));
+    snprintf(want, sizeof(want), "\"syn\":{\"packet\":%u,\"state\":\"in_file\",\"frame\":", (unsigned)syn);
+    check("flows: its evidence (first, last, SYN, end) as references the file resolves",
+          strstr(buf, "\"evidence\":{\"first\":{\"packet\":") && strstr(buf, want) && strstr(buf, "\"end\":{\"packet\":"));
+    check("flows: QUIC over IPv6 and the ping, without ports",
+          strstr(buf, "\"ip_version\":6,\"l4\":17,\"protocol\":\"udp\",\"service\":{\"id\":8,\"word\":\"QUIC\"") &&
+              strstr(buf, "\"protocol\":\"icmp\",\"service\":{\"id\":3,\"word\":\"ICMP\",\"inferred\":true},"
+                          "\"a\":\"192.0.2.10\",\"a_port\":null"));
+    check("flows: the talkers and the services", strstr(buf, "\"talkers\":{\"total\":") &&
+                                                     strstr(buf, "\"address\":\"198.51.100.80\",\"this_device\":false") &&
+                                                     strstr(buf, "\"services\":[{\"id\":") &&
+                                                     strstr(buf, "\"word\":\"DNS\",\"inferred\":true"));
+    check("flows: no name a DNS answer gave anywhere, and the record says it withheld them",
+          !strstr(buf, "secret") && strstr(buf, "\"flow_names\":\"withheld\""));
+    in.air = 1;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("flows: AIR has none", n > 0 && strstr(buf, "\"flows\":null") != NULL);
+    in.air = 0;
+    in.flow = NULL;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("flows: not running is null", n > 0 && strstr(buf, "\"flows\":null") != NULL);
+    ppc_flow_free(c.fl);
+    ppc_store_free(&c.store);
+}
+
+/* FLOW's tables full: more flows than the table holds, IPv6 addresses of
+ * the longest text, every service; with the rest of a full record (bounds). */
+static struct ppc_flow *flow_saturated(void)
+{
+    static struct fl_cap c;
+    static uint8_t b[2048];
+    struct ppc_flow *fl = ppc_flow_new();
+    uint8_t t[64];
+    uint8_t s6[16];
+    uint8_t d6[16];
+    uint32_t i;
+
+    if (!fl) {
+        return NULL;
+    }
+    memset(&c, 0, sizeof(c));
+    c.fl = fl;
+    c.ns = 1ull << 50;
+    if (ppc_store_init(&c.store, 1024, 1u << 18) != 0) {
+        ppc_flow_free(fl);
+        return NULL;
+    }
+    ppc_flow_set_self(fl, fl_self);
+    for (i = 0; i < PPC_FLOW_MAX + 1024u; i++) {
+        uint16_t sp = (uint16_t)(1024u + i);
+        uint16_t dp = (uint16_t)(i < 64u ? (i % 2u ? 443u : 53u) : 50000u + i % 1000u);
+        unsigned k;
+
+        memset(s6, 0xee, 16);
+        memset(d6, 0xdd, 16);
+        s6[14] = (uint8_t)(i >> 8);
+        s6[15] = (uint8_t)i;
+        d6[15] = (uint8_t)(i % 509u);
+        for (k = 0; k < 3; k++) {
+            uint8_t proto = i % 3u == 0 ? 6 : 17;
+            uint32_t n4;
+
+            if (proto == 6) {
+                n4 = fl_tcp(t, sp, dp, 1000u + k * 1460u, 1, PPC_TCP_ACK, 0);
+            } else {
+                memset(t, 0, 8);
+                be16(t, sp);
+                be16(t + 2, dp);
+                be16(t + 4, 8);
+                n4 = 8;
+            }
+            fl_feed(&c, b, fl_ip(b, k != 1, 1, proto, k != 1 ? s6 : d6, k != 1 ? d6 : s6, t, n4), k != 1, 65535);
+        }
+        if (i % 512u == 511u) {
+            ppc_flow_tick(fl, c.ns);
+        }
+    }
+    ppc_store_free(&c.store);
+    return fl;
+}
+
 int main(void)
 {
     test_empty();
@@ -1042,6 +1380,7 @@ int main(void)
     test_bounds();
     test_names();
     test_port();
+    test_flow();
     printf("ppc_report_test: %d failure(s)\n", failed);
     return failed > 0;
 }
