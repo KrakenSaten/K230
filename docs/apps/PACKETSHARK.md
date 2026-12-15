@@ -448,7 +448,7 @@ Commands: `start <iface> <headers|full> <promisc> <all|ip|names|noself> <limit_s
 
 ## 7. The screens
 
-Portrait: three tabs, LIVE, NETWORK and PACKETS (R4; INSPECT is PACKETS' second page: a row opens it, Back returns to the list), and a capture bar at the foot. Landscape has a shape of its own (§7a). The header's hint always states the capture: `NOT CAPTURING` (`SIMULATED` in the simulator), `CAPTURING · ETH0`, `HOLD · ETH0`, `STOPPED · ETH0`, `CAPTURE ENDED`.
+Portrait: four tabs, LIVE, PORT, NETWORK and PACKETS (R4; PORT since the PORT phase, §4g, absent for AIR; INSPECT is PACKETS' second page: a row opens it, Back returns to the list), and a capture bar at the foot. Landscape has a shape of its own (§7a). The header's hint always states the capture: `NOT CAPTURING` (`SIMULATED` in the simulator), `CAPTURING · ETH0`, `HOLD · ETH0`, `STOPPED · ETH0`, `CAPTURE ENDED`.
 
 | View | What it shows | Bar |
 | --- | --- | --- |
@@ -476,7 +476,7 @@ Screenshots of every state, both orientations: `PACKETSHARK_SHOTS=<dir>` on `pac
 | Key | Does |
 | --- | --- |
 | Esc | one level back (the Back action) |
-| 1, 2, 3; Tab | LIVE, NETWORK, PACKETS, as the tabs are on the screen (R4; before R4: LIVE, PACKETS, INSPECT); the next tab, and INSPECT after PACKETS once a packet is open in the tall shape |
+| 1, 2, 3, 4; Tab | LIVE, PORT, NETWORK, PACKETS, as the tabs are on the screen (PORT; for AIR, which has no PORT tab, 1, 2, 3 as before; before R4: LIVE, PACKETS, INSPECT); the next tab, and INSPECT after PACKETS once a packet is open in the tall shape |
 | Space; S | HOLD or RESUME; STOP |
 | F | the filter sheet |
 | Up, Down | PACKETS: the previous or next packet of the list (the list follows it); INSPECT: the previous or next field |
