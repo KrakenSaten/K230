@@ -90,6 +90,7 @@ enum ppc_info {
 #define PPC_F_MALFORMED 0x0100u  /* a header ran past the captured bytes or lied */
 #define PPC_F_NONFIRST 0x0200u   /* a non-first fragment: no transport header */
 #define PPC_F_AIR 0x0400u        /* an 802.11 frame with radiotap (AIR, ppc_air.h): its fields mean what ppc_air.h says */
+#define PPC_F_DIRKNOWN 0x0800u   /* the source knew the direction (PPC_PKT_* not UNKNOWN): PPC_F_OUT clear then means inbound (EVIDENCE OUT, protocol 13) */
 
 /* Signals (findings, M7): set by ppc_signals.h as a packet is stored, or
  * added later by ppc_store_mark() (an unanswered SYN or DNS query). The
