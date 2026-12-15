@@ -61,8 +61,8 @@ sums > "$T/before"
 reopen "$T/r1" "$pcap" stats save mark
 check "reopen: the protocol is 11" "$(grep -qP '^hello\t11\t' "$T/r1" && echo 1 || echo 0)"
 check "reopen: it ends as a stopped capture whose file ended" "$([ "$(state_of "$T/r1")" = "$(printf 'stopped\tend')" ] && echo 1 || echo 0)"
-check "reopen: its record was read and is this file's (ok, schema 2, headers, Ethernet)" \
-    "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "2" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&
+check "reopen: its record was read and is this file's (ok, schema 3, headers, Ethernet)" \
+    "$([ "$(field "$T/r1" 3)" = "ok" ] && [ "$(field "$T/r1" 4)" = "3" ] && [ "$(field "$T/r1" 5)" = "headers" ] &&
        [ "$(field "$T/r1" 6)" = "ethernet" ] && [ "$(field "$T/r1" 2)" = "$pcap" ] && echo 1 || echo 0)"
 seen=$(grep -P '^stats\t' "$T/r1" | tail -1 | cut -f3)
 check "reopen: every packet of the file, and no more ($seen of $packets)" "$([ -n "$seen" ] && [ "$seen" = "$packets" ] && echo 1 || echo 0)"
