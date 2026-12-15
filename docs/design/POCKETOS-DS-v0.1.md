@@ -5954,10 +5954,13 @@ the map's page (only when the list asks another question), the talkers
 and, on SERVICES, the services are asked for once a second; a label is
 written only when its text changes; the map redraws only when what it
 shows changed. Host, the app's poll at 8,000 pps with FLOWS showing and
-the helper's engine answering: worst 2.0 to 2.4 ms (a flow's sheet 2.0 to
-2.6 ms), against 4 ms; not a K230 figure (FLOW.md §6, the C908 measured at
-about 5 to 8 times the host's cost elsewhere: a device figure waits for
-H-ETH).
+the helper's engine answering: worst 1.0 to 3.5 ms over the app test's
+runs (a flow's sheet 1.1 to 2.6 ms), against 4 ms; LIVE, PACKETS and PORT
+within the host's noise of the build before FLOW's UI (five runs of
+`PACKETSHARK_ONLY=cost` each: LIVE 1.0 to 1.8 ms before, 1.2 to 1.5
+after; PACKETS 3.5 to 4.5 before, 3.9 to 4.9 after; PORT 0.4 to 0.5 both).
+Not a K230 figure (FLOW.md §6: the C908's decode and store at about 5 to
+8 times the host's cost; a device figure waits for H-ETH).
 
 **For the owner.** Accept, change or reject: (1) FLOWS as the fourth of
 five tabs, none for AIR; (2) the tall tab row shared by the words' lengths
