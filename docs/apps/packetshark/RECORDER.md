@@ -63,11 +63,16 @@ Nothing of the capture waits for it.
   and the queue is asked whether it takes the packet; only then is a file
   begun. So a file always begins with its first packet, and no file is begun
   for a packet that cannot go into it.
+- **A file's record.** The recorder hands the writer a file's last blocks and
+  its close right behind them. The writer takes one thing after the other and
+  writes the close only once the file has its name (§2), so a helper that is
+  killed the moment after leaves no whole file the journal does not know.
 - **The end.** The recording ends where its capture does, and says why. Its
-  last file is closed, synced and named, then the journal's last record is
-  written (`ending`, then `done`, or `failed`). Meanwhile the stopped capture
-  answers as always: SAVE and EXPORT of the buffer work. A helper that is told
-  to leave gives this 200 ms; the writer does the rest by itself.
+  last blocks, its close and the end go to the writer the same way, and the
+  writer leaves when they are on the card (`ending`, then `done`, or `failed`).
+  Meanwhile the stopped capture answers as always: SAVE and EXPORT of the
+  buffer work. A helper that is told to leave gives its queue 200 ms to go;
+  the writer does the rest by itself.
 - **A finding that comes later.** SAVE writes a finding on its packet. The
   recorder writes a packet when it comes, so one that is decided seconds later
   (a SYN or a DNS query nobody answered) is in the history's counts and not on
@@ -119,6 +124,7 @@ is found by its name.
 | The card is slow | packets wait in the queue, then are not written: counted, named as a gap on the next packet that is, noted at most every ten seconds, the capture untouched |
 | The card fails, or the writer is gone | the recording ends (CARD); what was synced stands, and opening it closes it |
 | The clock is set | a file ends there: its packets' times are of one clock. Opening a stretch tells them all by the clock as it was at the end, as SAVE does |
+| Somebody removed files of it | opening it finds them missing: their time is SUMMARY ONLY, they are counted, and nothing of a recording that has its end is changed by that |
 | A storm of events | at most 32 event records and 32 notes a minute; an event over that waits for the next minute. So the journal stays inside its 16 MiB whatever the network does |
 
 Only names the recorder makes, only in its own folder. It never touches a saved
@@ -273,6 +279,35 @@ Design: DS §59.17 (**proposed**).
 
 *(Measured on the build host when the parts are in; no figure is the K230's.)*
 
+### Capture and analysis
+
+What a recording adds to the helper's memory, all of it allocated at START:
+the recorder 216 KiB, the history 1.70 MiB, the queue 2 MiB; FLOW's tables
+grow by 96 KiB for a minute's busiest flows, recording or not. The queue's
+pages are used only as far as it fills. Figures of the code.
+
+Host figures (the build machine under WSL, `make packetshark-rec-helper-bench`
+with 8 s a run, 2026-12-16), never the K230's: synthetic HEADERS traffic, the
+lowest processor time of three runs, the host doing other work too.
+
+| Packets a second | Recording | Helper, s of processor | Helper, peak MiB | Writer, s | Writer, peak MiB | Queue at most |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | no | 0.038 | 4.1 | | | |
+| 100 | yes | 0.051 | 4.5 | 0.004 | 2.1 | 3 KiB |
+| 1,000 | no | 0.057 | 6.1 | | | |
+| 1,000 | yes | 0.065 | 7.3 | 0.005 | 2.1 | 25 KiB |
+| 8,000 | no | 0.077 | 15.4 | | | |
+| 8,000 | yes | 0.091 | 17.6 | 0.013 | 2.1 | 40 KiB |
+| 20,000 | no | 0.111 | 21.8 | | | |
+| 20,000 | yes | 0.167 | 24.1 | 0.034 | 2.1 | 46 KiB |
+
+In none of them was a packet only counted or not written. The recorder alone
+takes 0.12 µs a packet there; the rest of the difference is the queue, the
+pipe and cold memory. The generator has no kernel ring, so these runs say
+nothing of drops on a live interface.
+
+A journal of four synthetic hours at 20 packets a second was 268 KB.
+
 ### The history
 
 `ppc_hist_bytes()` is 1,783,872 bytes (1.70 MiB), allocated once, whatever the
@@ -294,6 +329,19 @@ never the K230's; the host was doing other work too:
 ## 8. Validation
 
 *(Host only. What is not tested is listed here.)*
+
+**The recorder and the helper** (`tests/ppc_rec_test`,
+`tests/pos_capture_rec_test.sh`): segments, WHEN FULL, protection, buckets,
+events and the sums with a card in memory, 400 random recordings each run; then
+end to end through the helper's pipe, the files read by a reader that shares no
+code with PacketShark and by the host's tcpdump. Four hours pass in seconds on
+the synthetic source's own clock (a test build's switch). The writer is stopped
+with SIGSTOP to be a card that stands still, and killed to be one that fails;
+the helper is told to leave, loses its shell, gets SIGTERM and is killed. As
+root (`wsl -u root`) the same test also holds the writer's identity, its
+network and its descriptors. Not tested: a live interface, with or without
+drops; a card that is really full (the recorder's rule for it is, with the card
+in memory); hours of wall clock; anything on a unit.
 
 **The history** (`tests/ppc_hist_test`, `tests/ppc_export_test`,
 `tests/ppc_fuzz`): recordings are made second by second, and the history, which

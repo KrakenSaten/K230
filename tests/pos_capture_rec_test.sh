@@ -30,6 +30,9 @@
 #     counted and said;
 #   - the end in every way: `quit`, the shell gone, SIGTERM, the helper
 #     killed, both killed, after which `hopen` closes it, once;
+#   - files somebody removed, from a recording that has its end and from one
+#     that was interrupted: their time is SUMMARY ONLY, they are counted, and
+#     nothing of a finished recording is changed by opening it;
 #   - as root (`wsl -u root`, the unit's case) also whose the files are, and
 #     what the writer is and holds;
 #   - `hwindow`: the buffer holds the files' packets of the stretch and no
@@ -70,6 +73,7 @@ rname() { grep -P '^rec\t' "$1" | head -1 | cut -f3; }       # a run's recording
 phases() { grep -P '^rec\t' "$1" | cut -f2 | uniq | tr '\n' ' '; }
 lastrec() { grep -P '^rec\t' "$1" | tail -1 | cut -f"$2"; }
 state_of() { grep -P '^state\t' "$1" | tail -1 | cut -f2-3 | tr '\t' ' '; }
+states() { grep -P "^hist\.col\t$2\t" "$1" | cut -f21 | sort -u | tr '\n' ' '; } # of an answer to hist: 1 SUMMARY ONLY, 2 PARTLY, 3 KEPT
 stat_of() { grep -P '^stats\t' "$1" | tail -1 | cut -f"$2"; } # 3 seen 4 stored 5 held 8 shed
 read_rec() { python3 -I "$READ" check "$SV/$1" > "$2" 2>&1; }
 sound() { [ "$(field bad "$1")" = "none" ] && [ "$(field torn "$1")" = "0" ] && [ -z "$(field others "$1")" ]; }
@@ -317,6 +321,12 @@ check "what was not written is counted ($(field unwritten "$T/c5")), said on the
     "$(sound "$T/c5" && [ "$(field unwritten "$T/c5")" -gt 1000 ] && [ "$(field gaps_said "$T/c5")" = "$(field unwritten "$T/c5")" ] &&
        [ "$(field noted_unwritten "$T/c5")" = "$(field unwritten "$T/c5")" ] && [ "$(field unwritten_buckets "$T/c5")" -ge 1 ] && echo 1 || echo 0)"
 
+POS_CAPTURE_TEST_REC_BEHIND=60000,120000 own "$T/r8" '180 rec 64 roll' synth:100:1:own 20 'hist 1 0 60000 6' 'hist 2 70000 110000 4' 'hist 3 130000 180000 5'
+read_rec "$(rname "$T/r8")" "$T/c8"
+check "a minute the card took nothing of: $(field unwritten "$T/c8") packets, that minute SUMMARY ONLY, the ones beside it KEPT ($(field bad "$T/c8"))" \
+    "$(sound "$T/c8" && [ "$(field unwritten "$T/c8")" -ge 5990 ] && [ "$(field unwritten "$T/c8")" -le 6010 ] && [ "$(field gaps_said "$T/c8")" = "$(field unwritten "$T/c8")" ] &&
+       [ "$(states "$T/r8" 1)" = "3 " ] && [ "$(states "$T/r8" 2)" = "1 " ] && [ "$(states "$T/r8" 3)" = "3 " ] && echo 1 || echo 0)"
+
 # ---- ended in every way ----------------------------------------------------------------------------------------------
 ending() { # <out> <how> [helper]: a recording that runs for 1.5 s, then <how>
     local out=$1 how=$2
@@ -435,6 +445,39 @@ check "a clock that stepped an hour: its files are of one clock each, and the st
     'hopen recording-20250101-000000'; do printf '%s\n' "$c"; sleep 0.4; done; printf 'quit\n'; } | "$HELPER" session > "$T/x6" 2>&1
 check "one that is not there, a path, a stretch of nothing, a folder that is not a recording: refused with the reason" \
     "$([ "$(grep -P '^error\t' "$T/x6" | cut -f2 | tr '\n' ' ')" = "nofile badarg nofile badarg badfile " ] && echo 1 || echo 0)"
+
+# ---- files that somebody removed ---------------------------------------------------------------------------------------------
+all_of() { (cd "$SV/$1" && sha256sum -- * .[!.]* 2> /dev/null; stat -c '%n %Y %a' * .); }
+missing() { grep -P '^rec\.info\t' "$1" | tail -1 | cut -f19; }
+G=recording-20250202-020202
+cp -a "$SV/$N2" "$SV/$G"
+rm -f "$SV/$G/seg-000004.pcapng" # 30:00 to 40:00
+all_of "$G" > "$T/g1"
+hread "$T/hg" "hopen $G" 'hist 1 1800000 2400000 60' 'hist 2 0 1800000 60' 'hist 3 2400000 14400000 60'
+check "a file removed from a finished recording: counted ($(missing "$T/hg")), its ten minutes SUMMARY ONLY, all else KEPT" \
+    "$([ "$(missing "$T/hg")" = "1" ] && [ "$(lastrec "$T/hg" 12)" = "23" ] && [ "$(states "$T/hg" 1)" = "1 " ] && [ "$(states "$T/hg" 2)" = "3 " ] &&
+       [ "$(states "$T/hg" 3)" = "3 " ] && [ "$(missing "$T/h2")" = "0" ] && echo 1 || echo 0)"
+stretch "$G" 1900000 2300000 0
+check "hwindow inside it: nothing read, and said ($(win 4) packets, state $(win 8))" \
+    "$([ "$(win 4)" = "0" ] && [ "$(win 5)" = "0" ] && [ "$(win 8)" = "1" ] && [ "$(win 7)" = "0" ] && [ "$(state_of "$T/w")" = "stopped end" ] &&
+       echo 1 || echo 0)"
+stretch "$G" 1700000 2500000 0
+check "hwindow across it: the packets on either side, and that it is not all ($(win 4) packets of $(win 5) files, state $(win 8))" \
+    "$([ "$(win 4)" = "4000" ] && [ "$(win 5)" = "2" ] && [ "$(win 8)" = "2" ] && [ "$(field same "$T/cw")" = "1" ] && [ "$(field got "$T/cw")" = "4000" ] &&
+       echo 1 || echo 0)"
+all_of "$G" > "$T/g2"
+check "and no byte of the recording was changed by any of it" "$(cmp -s "$T/g1" "$T/g2" && echo 1 || echo 0)"
+POS_CAPTURE_TEST_REC_SEG=500,65536,600000 ending "$T/e" both "$HOOKS"
+G=$(rname "$T/e")
+rm -f "$SV/$G/seg-000002.pcapng"
+hread "$T/hg" "hopen $G"
+all_of "$G" > "$T/g1"
+hread "$T/hg2" "hopen $G"
+all_of "$G" > "$T/g2"
+check "a file removed from an interrupted one: closed, the file counted once ($(missing "$T/hg"), then $(missing "$T/hg2")), the second time nothing changed" \
+    "$([ "$(lastrec "$T/hg" 5)" = "interrupted" ] && [ "$(missing "$T/hg")" = "1" ] && [ "$(missing "$T/hg2")" = "1" ] &&
+       [ "$(lastrec "$T/hg" 12)" = "$(ls "$SV/$G" | grep -c '^seg-')" ] && [ "$(lastrec "$T/hg2" 12)" = "$(lastrec "$T/hg" 12)" ] &&
+       cmp -s "$T/g1" "$T/g2" && echo 1 || echo 0)"
 
 # ---- a replayed file ----------------------------------------------------------------------------------------------------------
 { printf 'start file0 headers 0 all 600 rec 64 roll\n'; sleep 2; printf 'quit\n'; } |

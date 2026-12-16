@@ -373,6 +373,7 @@ struct helper {
     uint8_t hread;            /* enum hread */
     int hr_dirfd;             /* its folder; -1: none */
     uint32_t hr_journal;      /* its journal's bytes */
+    uint32_t hr_missing;      /* files the journal says are kept that are not there */
     struct ppc_seg_feed hr_feed; /* what the source reads */
     int lock_fd;
     int shed;
@@ -3779,6 +3780,35 @@ static void hread_steps(const uint8_t *j, size_t n, struct ppc_feed_seg *seg, ui
     }
 }
 
+/* The files the journal says are kept that are not in the folder: somebody
+ * removed them, over SSH say, and nothing on the card tells. The history is
+ * told that they are gone, so their time is SUMMARY ONLY. In memory alone:
+ * opening a recording that has its end changes no byte of it. */
+static void hread_missing(struct helper *h)
+{
+    uint32_t n = ppc_hist_segs(h->hist, 0, UINT32_MAX, hr_segs, PPC_HIST_SEGS);
+    uint32_t i;
+
+    h->hr_missing = 0;
+    for (i = 0; i < n && i < PPC_HIST_SEGS; i++) {
+        int fd = hread_file(h, hr_segs[i].n);
+        struct ppc_rj_rec r;
+
+        if (fd >= 0) {
+            close(fd);
+            continue;
+        }
+        memset(&r, 0, sizeof(r));
+        r.type = PPC_RJ_SEG_GONE;
+        r.u.seg = hr_segs[i];
+        ppc_hist_feed(h->hist, &r);
+        h->hr_missing++;
+    }
+    if (h->hr_missing) {
+        LOG_WARN("capture: %u file(s) of the recording are not there", (unsigned)h->hr_missing);
+    }
+}
+
 /* After the drop: the journal into the history, and for a stretch which
  * files it is in. 0, or -1 (said why). */
 static int hread_load(struct helper *h)
@@ -3806,6 +3836,7 @@ static int hread_load(struct helper *h)
         return -1;
     }
     h->hr_journal = (uint32_t)good;
+    hread_missing(h);
     if (info.s.cfilter < PPC_CFILTER_COUNT) {
         h->cfilter = (enum ppc_cfilter)info.s.cfilter; /* what an export says of it */
     }
@@ -3867,6 +3898,7 @@ static void say_rec_info(struct helper *h)
     struct ppc_evt_rec_info r;
 
     if (ppc_hist_rec_info(h->hist, &r) == 0) {
+        r.missing += h->hr_missing; /* beside those recovery found */
         out_line(h, line, ppc_evt_format_rec_info(line, sizeof(line), &r), 0);
     }
 }
@@ -3930,7 +3962,7 @@ static void say_rec_window(struct helper *h)
     w.seq = d->found;
     memset(&col, 0, sizeof(col));
     ppc_hist_cols(h->hist, &from, &to, 1, &col);
-    w.state = d->missing && col.state == PPC_HS_KEPT ? PPC_HS_PARTLY : col.state;
+    w.state = d->missing && col.state == PPC_HS_KEPT ? PPC_HS_PARTLY : col.state; /* (gone since hread_missing() looked) */
     LOG_INFO("capture: a stretch read, packets %u files %u%s", (unsigned)w.packets, (unsigned)w.files, w.cut ? ", cut" : "");
     out_line(h, line, ppc_evt_format_rec_window(line, sizeof(line), &w), 0);
 }
