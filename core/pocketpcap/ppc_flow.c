@@ -56,6 +56,13 @@
  * the reverse order, so K is at most half the matches plus a page and the
  * last page costs what the first does. Ties go to the lower id.
  *
+ * A recording's minute (ppc_flow_minute) is what each flow's counts have
+ * grown by since the last call: a flow keeps where they stood (snap). One
+ * let go meanwhile is weighed as it goes into the PPC_RJ_FLOWS kept of
+ * those (gone), so the busiest are the busiest of all. The flows with a
+ * packet in a period (ppc_flow_period) are counted as their first packet in
+ * it comes, by a number each flow carries.
+ *
  * The totals' flows, tcp, udp, icmp, other, own, others, group, bytes,
  * packets, fragments, non_ip, replaced and blinded count since START;
  * active and ended are the table's flows now (active + ended = entries in
@@ -136,6 +143,9 @@ struct flow {
     uint32_t active_s;
     uint64_t syn_ns;
     uint32_t win[WIN_S];  /* bytes of each of the last WIN_S seconds */
+    uint32_t period;      /* the period its last packet was counted in (ppc_flow_period) */
+    uint32_t snap_pkts;   /* the counts at the last ppc_flow_minute(), both ways together */
+    uint64_t snap[2];     /* ... and the bytes each way */
 };
 
 struct talker {
@@ -194,6 +204,11 @@ struct ppc_flow {
     uint32_t names_now;
     uint64_t cur_bytes;   /* since the last tick */
     uint64_t cur_pkts;
+    uint32_t period;      /* this period's number, and the flows with a packet in it */
+    uint32_t period_flows;
+    struct ppc_rj_flow gone[PPC_RJ_FLOWS]; /* the busiest of the flows let go since the last ppc_flow_minute() */
+    uint32_t ngone;
+    uint32_t gone_active; /* how many let go had a packet since then */
     uint8_t self[6];
     uint8_t have_self;
 };
@@ -727,11 +742,71 @@ static void mark_ended(struct ppc_flow *fl, struct flow *f, uint32_t seq, int id
     f->idle_end = (uint8_t)(idle != 0);
 }
 
+/* What a flow has counted since the last ppc_flow_minute(). */
+static uint64_t minute_bytes(const struct flow *f)
+{
+    return f->bytes[0] + f->bytes[1] - f->snap[0] - f->snap[1];
+}
+
+static uint32_t minute_pkts(const struct flow *f)
+{
+    return f->pkts[0] + f->pkts[1] - f->snap_pkts;
+}
+
+static void minute_row(const struct flow *f, struct ppc_rj_flow *o)
+{
+    memset(o, 0, sizeof(*o));
+    o->id = f->id;
+    o->l4 = f->l4;
+    o->alen = f->v6 ? 16u : 4u;
+    memcpy(o->a, end_addr(f, 0), o->alen);
+    memcpy(o->b, end_addr(f, 1), o->alen);
+    o->a_port = end_port(f, 0);
+    o->b_port = end_port(f, 1);
+    o->bytes_ab = sat32(f->bytes[0] - f->snap[0]);
+    o->bytes_ba = sat32(f->bytes[1] - f->snap[1]);
+    o->packets = minute_pkts(f);
+}
+
+/* Put a row in its place among the n best (the most bytes first, then the
+ * lower id), at most max. Returns how many there are then. */
+static uint32_t minute_place(struct ppc_rj_flow *v, uint32_t n, uint32_t max, const struct ppc_rj_flow *x)
+{
+    uint64_t bytes = (uint64_t)x->bytes_ab + x->bytes_ba;
+    uint32_t at = n;
+    uint32_t i;
+
+    while (at > 0) {
+        uint64_t other = (uint64_t)v[at - 1u].bytes_ab + v[at - 1u].bytes_ba;
+
+        if (other > bytes || (other == bytes && v[at - 1u].id < x->id)) {
+            break;
+        }
+        at--;
+    }
+    if (at >= max) {
+        return n;
+    }
+    n = n < max ? n + 1u : max;
+    for (i = n - 1u; i > at; i--) {
+        v[i] = v[i - 1u];
+    }
+    v[at] = *x;
+    return n;
+}
+
 /* A flow leaves the table (room, or a new connection on its ports). */
 static void let_go(struct ppc_flow *fl, struct flow *f)
 {
     if (!f->used) {
         return;
+    }
+    if (minute_pkts(f) > 0) {
+        struct ppc_rj_flow row;
+
+        minute_row(f, &row);
+        fl->ngone = minute_place(fl->gone, fl->ngone, PPC_RJ_FLOWS, &row);
+        fl->gone_active++;
     }
     untrack(fl, f);
     if (f->flags & PPC_FF_ENDED) {
@@ -881,6 +956,7 @@ struct ppc_flow *ppc_flow_new(void)
     if (fl) {
         fl->next_id = 1;
         fl->tick = 1;
+        fl->period = 1;
     }
     return fl;
 }
@@ -996,6 +1072,10 @@ void ppc_flow_frame(struct ppc_flow *fl, const struct ppc_record *r, const uint8
         f->cur[0] = f->cur[1] = 0;
     }
     add32(&f->cur[dir], len);
+    if (f->period != fl->period) {
+        f->period = fl->period;
+        fl->period_flows++;
+    }
     if (now > f->last_ns) {
         f->last_ns = now;
     }
@@ -1624,6 +1704,84 @@ int ppc_flow_filter(const struct ppc_flow *fl, uint32_t id, struct ppc_filter *f
     f->flow_pa = end_port(x, 0);
     f->flow_pb = end_port(x, 1);
     return 0;
+}
+
+/* A minute's order: the most bytes since the last one, then the lower id. */
+static int minute_before(const struct ppc_flow *fl, unsigned sort, uint16_t x, uint16_t y)
+{
+    const struct flow *a = &fl->flows[x];
+    const struct flow *b = &fl->flows[y];
+    uint64_t ka = minute_bytes(a);
+    uint64_t kb = minute_bytes(b);
+
+    (void)sort;
+    return ka != kb ? ka > kb : a->id < b->id;
+}
+
+uint32_t ppc_flow_minute(struct ppc_flow *fl, struct ppc_rj_flow *out, uint32_t max, uint32_t *active)
+{
+    uint16_t top[PPC_RJ_FLOWS];
+    struct ppc_rj_flow row;
+    struct sel s;
+    uint32_t n = 0;
+    uint32_t i;
+
+    if (active) {
+        *active = 0;
+    }
+    if (!fl) {
+        return 0;
+    }
+    max = !out ? 0 : max < PPC_RJ_FLOWS ? max : PPC_RJ_FLOWS;
+    memset(&s, 0, sizeof(s));
+    s.h = top;
+    s.k = max;
+    s.before = minute_before;
+    s.fl = fl;
+    for (i = 0; i < PPC_FLOW_MAX; i++) {
+        if (fl->flows[i].used && minute_pkts(&fl->flows[i]) > 0) {
+            if (active) {
+                (*active)++;
+            }
+            sel_push(&s, (uint16_t)i);
+        }
+    }
+    for (i = 0; i < s.m; i++) {
+        minute_row(&fl->flows[top[i]], &row);
+        n = minute_place(out, n, max, &row);
+    }
+    for (i = 0; i < fl->ngone && max > 0; i++) {
+        n = minute_place(out, n, max, &fl->gone[i]);
+    }
+    if (active) {
+        *active += fl->gone_active;
+    }
+    /* the next minute counts from here */
+    for (i = 0; i < PPC_FLOW_MAX; i++) {
+        struct flow *f = &fl->flows[i];
+
+        if (f->used) {
+            f->snap[0] = f->bytes[0];
+            f->snap[1] = f->bytes[1];
+            f->snap_pkts = f->pkts[0] + f->pkts[1];
+        }
+    }
+    fl->ngone = 0;
+    fl->gone_active = 0;
+    return n;
+}
+
+uint32_t ppc_flow_period(struct ppc_flow *fl)
+{
+    uint32_t n;
+
+    if (!fl) {
+        return 0;
+    }
+    n = fl->period_flows;
+    fl->period_flows = 0;
+    fl->period = fl->period == 0xffffffffu ? 1u : fl->period + 1u;
+    return n;
 }
 
 uint32_t ppc_flow_talkers(const struct ppc_flow *fl, unsigned sort, struct ppc_evt_flow_talker *out, uint32_t max,

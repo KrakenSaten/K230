@@ -35,6 +35,7 @@
 
 #include "ppc_proto.h"
 #include "ppc_record.h"
+#include "ppc_rjournal.h"
 #include "ppc_view.h"
 
 #include <stdint.h>
@@ -98,6 +99,16 @@ uint32_t ppc_flow_talkers(const struct ppc_flow *fl, unsigned sort, struct ppc_e
                           uint32_t *total);
 /* The services by bytes, at most max; *total the services seen. */
 uint32_t ppc_flow_services(const struct ppc_flow *fl, struct ppc_evt_flow_svc *out, uint32_t max, uint32_t *total);
+
+/* For a recording (RECORDER; ppc_rec.h): the flows with the most bytes since
+ * the last call (since START at the first), the most first, at most max and
+ * at most PPC_RJ_FLOWS: each with its bytes and packets since then, a flow
+ * let go meanwhile included. *active: how many flows had a packet since
+ * then. Returns how many were filled. One pass over the table; each flow
+ * keeps where its counts stood at the call, and there is no other table. */
+uint32_t ppc_flow_minute(struct ppc_flow *fl, struct ppc_rj_flow *out, uint32_t max, uint32_t *active);
+/* How many flows had a packet since the last call of this one. */
+uint32_t ppc_flow_period(struct ppc_flow *fl);
 
 /* Bytes the tables take (the bench's line, the record). */
 uint32_t ppc_flow_bytes(void);
