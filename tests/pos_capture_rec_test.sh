@@ -30,6 +30,8 @@
 #     counted and said;
 #   - the end in every way: `quit`, the shell gone, SIGTERM, the helper
 #     killed, both killed, after which `hopen` closes it, once;
+#   - as root (`wsl -u root`, the unit's case) also whose the files are, and
+#     what the writer is and holds;
 #   - `hwindow`: the buffer holds the files' packets of the stretch and no
 #     other, the packet asked for found, the first never pushed out when the
 #     stretch is more than the buffer holds, a clock step inside it no jump.
@@ -50,14 +52,15 @@ if ! command -v python3 > /dev/null 2>&1; then
     exit 1
 fi
 T=$(mktemp -d)
-SV="$PWD/out/packetshark-rec-test"
+SVP="$PWD/out/packetshark-rec-test"
+SV="$SVP/Captures"
 pids=
 cleanup() {
     for p in $pids; do kill -CONT "$p" 2> /dev/null; kill -9 "$p" 2> /dev/null; done
-    rm -rf "$T" "$SV"
+    rm -rf "$T" "$SVP"
 }
 trap cleanup EXIT
-rm -rf "$SV"
+rm -rf "$SVP"
 export POCKETOS_RUNTIME_DIR="$T/run" POCKETOS_LOG_DIR="$T/log" POCKETOS_LOG_STDERR=0 POCKETOS_CAPTURES_DIR="$SV"
 unset POCKETOS_CAPTURE_SOURCE
 mkdir -p "$T/run" "$T/log" "$T/fx"
