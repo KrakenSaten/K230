@@ -302,11 +302,13 @@ STORAGE (the five largest of 100 MB to 4 GB that fit the free space less
 `PPC_REC_RESERVE`; **1 GB**), WHEN FULL (**KEEP THE NEWEST**, STOP), how long
 that lasts at 100, 1 000 and 8 000 packets a second, what it holds, where it
 goes, what recordings already take and what ends it. How long it lasts is an
-estimate and says so: `PSK_REC_PKT_BYTES`, 130 bytes a packet on the card,
-an assumption (headers of an Ethernet, IPv4 and TCP packet with pcapng's own
-bytes around them), not a measurement. The row, TURN ON, START RECORDING:
+estimate and says so: `PSK_REC_PKT_BYTES`, 130 bytes a packet on the card, a
+round figure over what the host measured (§7: 124 in the writer's bench; the
+synthetic source's night was 112). The row, TURN ON, START RECORDING:
 three taps. FULL and AIR turn it off and say so; turning it on sets stored
-bytes back to HEADERS. A start the helper refused keeps the choice.
+bytes back to HEADERS. A start the helper refused keeps the choice. Below 100
+MB beside the reserve no budget is offered and the sheet says why; the helper's
+own floor (88 MiB free) is lower.
 
 **While it runs.** The state's chip and the header say RECORDING on every tab
 (rule 13), HOLD as well as it while it holds. LIVE's first panel has how long
@@ -315,7 +317,11 @@ whether the card keeps up (packets not written are counted there), what
 happens when it is full, and TIMELINE. STOP stops it; Back, NEW CAPTURE and a
 turn of the display ask, and say that it ends. Once it has ended the panel
 says why, for each of `enum ppc_rec_end`, what is kept and where, and the
-bar's first step is TIMELINE instead of SAVE.
+bar's first step is TIMELINE instead of SAVE. After `failed` the line and the
+history are of what the card has (§3): what the timeline had answered is let
+go and asked again, and the panel and the summary are painted from the new
+line. How many files are kept for marks is said while it runs; that marks keep
+no more (PROTECT_FULL) is a note at its moment on the timeline.
 
 **The timeline** is a face of LIVE, as CAPTURES and a mark's evidence are; no
 new tab. It opens from the panel, from the bar once a recording has ended,
@@ -326,6 +332,12 @@ its state by word, its figures, its events and marks, its busiest flows
 - *While its recording runs* the timeline can be read and not opened from:
   one helper holds one capture, and memory is the running one's. An event
   whose packet memory still holds opens at once.
+- *A stored one* is opened with `hopen`, which ends in `state stopped end`: the
+  app is over setup then, with no capture and no summary. What `rec.info` says
+  is told first: interrupted, files somebody removed and that their time is
+  SUMMARY ONLY, events let go for want of room. For a recording of this
+  session the helper sends no `rec.info`, so the last of these is known only
+  once it is opened again.
 - *OPEN THESE PACKETS* starts a new, confined helper that opens the recording
   (`hopen`) and reads the stretch (`hwindow`). It is then a reopened capture:
   every tab, the inspector and EXPORT work on it, and the header says
@@ -454,6 +466,18 @@ claimed.
 ## 8. Validation
 
 *(Host only. What is not tested is listed here.)*
+
+### The screens
+
+`tests/psk_rec_test.c`, and the part `recorder` of
+`tests/packetshark_app_test.c` (`PACKETSHARK_ONLY=recorder
+tests/packetshark_shell_test.sh`, about six minutes for both shapes):
+tapped through, against the helper of this tree. A recording on the wall's
+clock with the shipped helper; everything that needs hours, or a card that
+fails, with the test build on the synthetic source's own clock. It wants some
+700 MB under `out/` while it runs (three copies of a night). Not tested: a live interface; a START
+refused for want of room through the app (the sheet that offers none is); a
+unit.
 
 ### The recorder and the helper
 
