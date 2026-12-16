@@ -39,10 +39,6 @@
 #define EDGE_MS 1000u
 #define RJB_ALL (PPC_RJB_LOSS_UNKNOWN | PPC_RJB_SHED | PPC_RJB_HOLD | PPC_RJB_UNWRITTEN | PPC_RJB_SHORT)
 
-/* bucket.bits */
-#define B_HAVE 0x01u             /* the journal has it */
-#define B_CUT 0x02u              /* a file recovery closed ends in it: what followed was cut off */
-
 /* A bucket as journaled, without its number: 96 bytes. */
 struct bucket {
     uint64_t bytes;
@@ -61,7 +57,7 @@ struct bucket {
     uint16_t flows_new;
     uint16_t blind_ms;           /* on HOLD or counting only, as the notes say */
     uint8_t flags;
-    uint8_t bits;
+    uint8_t have;                /* the journal has it */
 };
 
 struct minute {
@@ -152,6 +148,8 @@ struct ppc_hist {
     uint32_t ns;
     uint32_t last_n;             /* the highest number closed */
     uint32_t last_ms;            /* and where the files before it ended */
+    uint32_t cut;                /* 1 + the bucket in which the last file recovery closed ends: what followed was cut
+                                  * off; 0 none */
     uint32_t segs_gone;
     struct {
         uint32_t n;
@@ -297,7 +295,7 @@ static int feed_bucket(struct ppc_hist *h, const struct ppc_rj_bucket *r)
     if (r->index >= NB || r->index < h->nb) {
         return -1;
     }
-    b = &h->b[r->index]; /* its blind_ms and bits may be there already */
+    b = &h->b[r->index]; /* its blind_ms may be there already */
     b->bytes = r->bytes;
     b->frames = r->frames;
     for (i = 0; i < PPC_CLASS_COUNT; i++) {
@@ -317,7 +315,7 @@ static int feed_bucket(struct ppc_hist *h, const struct ppc_rj_bucket *r)
     b->flows_active = r->flows_active;
     b->flows_new = r->flows_new;
     b->flags = r->flags & RJB_ALL;
-    b->bits |= B_HAVE;
+    b->have = 1;
     h->nb = r->index + 1u;
     h->buckets++;
     h->seen += r->frames; /* at most NB of them: 64 bits hold every sum here */
@@ -615,7 +613,7 @@ static int feed_close(struct ppc_hist *h, const struct ppc_rj_seg *r)
             h->nkept[i]++;
         }
         if (s->flags & PPC_RJS_SALVAGED) {
-            h->b[s->t1_ms / BMS].bits |= B_CUT;
+            h->cut = s->t1_ms / BMS + 1u; /* one that another follows was whole */
         }
     }
     return 0;
@@ -821,7 +819,7 @@ static uint32_t bucket_len(const struct ppc_hist *h, uint32_t i)
 {
     uint32_t end = min32((i + 1u) * BMS, max32(dur_ms(h), i * BMS));
 
-    return (h->b[i].flags & PPC_RJB_SHORT) || !(h->b[i].bits & B_HAVE) ? end - i * BMS : BMS;
+    return (h->b[i].flags & PPC_RJB_SHORT) || !h->b[i].have ? end - i * BMS : BMS;
 }
 
 /* On HOLD or counting only all through (but for EDGE_MS). */
@@ -856,7 +854,7 @@ static unsigned state_of(const struct ppc_hist *h, uint32_t i, struct near *nr, 
         i--; /* the limit is seen a moment late, and the recorder counts that moment in the last bucket */
     }
     b = &h->b[i];
-    if (!(b->bits & B_HAVE)) {
+    if (!b->have) {
         if (running(h) && i >= h->nb) { /* being filled: its counts come when it is full */
             if (blind_all(h, i)) {
                 return PPC_HS_NOT_RECORDED;
@@ -901,7 +899,7 @@ static unsigned state_of(const struct ppc_hist *h, uint32_t i, struct near *nr, 
     if (in != T_KEPT) {
         return PPC_HS_SUMMARY;
     }
-    if (gone_at(h, i) || b->unwritten || b->shed || b->held || (b->bits & B_CUT)) {
+    if (gone_at(h, i) || b->unwritten || b->shed || b->held || i + 1u == h->cut) {
         *what |= W_CARD;
         return PPC_HS_PARTLY;
     }
@@ -927,7 +925,7 @@ int ppc_hist_bucket(const struct ppc_hist *h, uint32_t i, struct ppc_rj_bucket *
         return -1;
     }
     b = &h->b[i];
-    if (!(b->bits & B_HAVE)) {
+    if (!b->have) {
         return 0;
     }
     if (out) {
@@ -1016,10 +1014,11 @@ void ppc_hist_info(const struct ppc_hist *h, struct ppc_hist_info *out)
         out->bytes_kept = add64(out->bytes_kept, h->seg[i].bytes);
         out->packets_kept += h->seg[i].packets;
     }
-    /* the end's own figures run to its last moment; the buckets stand where
-     * it has none, as an interrupted recording's */
-    out->packets_written = h->end.written > h->written ? h->end.written : h->written;
-    out->packets_unwritten = h->end.unwritten > h->unwritten ? h->end.unwritten : h->unwritten;
+    /* What was written the end knows best: an interrupted one counts what
+     * the files hold, and what never reached them as not written. What was
+     * seen was at least what the buckets say. */
+    out->packets_written = h->have_end ? h->end.written : h->written;
+    out->packets_unwritten = h->have_end ? h->end.unwritten : h->unwritten;
     out->seen = h->end.seen > h->seen ? h->end.seen : h->seen;
     out->shed = h->end.shed > h->shed ? h->end.shed : h->shed;
     out->held = h->end.held > h->held ? h->end.held : h->held;
