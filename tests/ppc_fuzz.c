@@ -30,6 +30,12 @@
  * block and goes down the packet path above. Under libFuzzer an input that
  * starts with a Section Header is read as a file too.
  *
+ * RECORDER's journal reader (ppc_rjournal.h) takes every input twice: as a
+ * journal's bytes, and as one record's type and payload given the length
+ * and CRC they would have, so its contents are read and not only its CRC.
+ * A record it hands on is inside every range and text, and is written back
+ * to the same bytes.
+ *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -46,6 +52,7 @@
 #include "pocketpcap/ppc_pcapfile.h"
 #include "pocketpcap/ppc_pcapng.h"
 #include "pocketpcap/ppc_port.h"
+#include "pocketpcap/ppc_rjournal.h"
 #include "pocketpcap/ppc_source.h"
 #include "ppc_portframes.h"
 
@@ -467,6 +474,77 @@ static void proto_one(const uint8_t *data, size_t size)
     }
 }
 
+/* RECORDER: the journal reader (ppc_rjournal.h). */
+static uint64_t rj_parsed;
+
+static void rj_check(const uint8_t *b, int len, const struct ppc_rj_rec *r)
+{
+    uint8_t back[PPC_RJ_REC_MAX];
+
+    if (r->type == 0) {
+        fuzz_fail("a journal record of no type");
+    }
+    if (r->type >= PPC_RJ_TYPES) {
+        return; /* a later version's: its type alone */
+    }
+    rj_parsed++;
+    if ((r->type == PPC_RJ_SESSION &&
+         (!text_ok(r->u.session.iface, sizeof(r->u.session.iface)) ||
+          !text_ok(r->u.session.version, sizeof(r->u.session.version)) || r->u.session.roll >= PPC_REC_FULLS)) ||
+        (r->type == PPC_RJ_EVENT &&
+         (!text_ok(r->u.event.a, sizeof(r->u.event.a)) || !text_ok(r->u.event.b, sizeof(r->u.event.b)) ||
+          !text_ok(r->u.event.mac, sizeof(r->u.event.mac)) || !text_ok(r->u.event.mac2, sizeof(r->u.event.mac2)))) ||
+        (r->type == PPC_RJ_FLOWS_T && r->u.flows.n > PPC_RJ_FLOWS) ||
+        (r->type == PPC_RJ_END && (r->u.end.why == 0 || r->u.end.why >= PPC_REC_ENDS))) {
+        fuzz_fail("a journal record with a field or a text out of its range");
+    }
+    if (ppc_rj_put(back, sizeof(back), r) != len || memcmp(back, b, (size_t)len) != 0) {
+        fuzz_fail("a journal record is not written back to its own bytes");
+    }
+}
+
+static void rj_one(const uint8_t *data, size_t size)
+{
+    struct ppc_rj_rec r;
+    size_t at = ppc_rj_head_ok(data, size) == 0 ? PPC_RJ_HEAD_LEN : 0;
+    int k;
+
+    while ((k = ppc_rj_get(data + at, size - at, &r)) > 0) {
+        if ((size_t)k > size - at) {
+            fuzz_fail("a journal record past its bytes");
+        }
+        rj_check(data + at, k, &r);
+        at += (size_t)k;
+    }
+    if (size >= 1 && size - 1 <= PPC_RJ_REC_MAX - PPC_RJ_REC_HEAD) {
+        uint32_t len = (uint32_t)size - 1u;
+        uint8_t *h = malloc(PPC_RJ_REC_HEAD + len); /* exactly its bytes */
+        uint32_t crc;
+
+        if (!h) {
+            abort();
+        }
+        h[0] = data[0];
+        h[1] = 0;
+        h[2] = (uint8_t)len;
+        h[3] = (uint8_t)(len >> 8);
+        memcpy(h + PPC_RJ_REC_HEAD, data + 1, len);
+        crc = ppc_rj_crc32(ppc_rj_crc32(0, h, 4), h + PPC_RJ_REC_HEAD, len);
+        h[4] = (uint8_t)crc;
+        h[5] = (uint8_t)(crc >> 8);
+        h[6] = (uint8_t)(crc >> 16);
+        h[7] = (uint8_t)(crc >> 24);
+        k = ppc_rj_get(h, PPC_RJ_REC_HEAD + len, &r);
+        if (k > 0) {
+            if ((uint32_t)k != PPC_RJ_REC_HEAD + len) {
+                fuzz_fail("a journal record shorter than its length");
+            }
+            rj_check(h, k, &r);
+        }
+        free(h);
+    }
+}
+
 static int one(const uint8_t *data, size_t size)
 {
     struct ppc_frame f;
@@ -602,6 +680,7 @@ static int one(const uint8_t *data, size_t size)
             abort();
         }
     }
+    rj_one(data, size);
     return 0;
 }
 
@@ -787,6 +866,56 @@ static void add_evidence_seeds(void)
     for (i = 0; i < sizeof(seeds) / sizeof(seeds[0]); i++) {
         add_seed((const uint8_t *)seeds[i], (uint32_t)strlen(seeds[i]));
     }
+}
+
+/* A recording's journal (rj_one): each type alone, as its type and payload,
+ * and all of them as a journal's bytes. */
+static void add_journal_seeds(void)
+{
+    static struct ppc_rj_rec r;
+    uint8_t whole[INPUT_MAX];
+    size_t n = PPC_RJ_HEAD_LEN;
+    unsigned t;
+
+    ppc_rj_head(whole, sizeof(whole));
+    for (t = 1; t < PPC_RJ_TYPES; t++) {
+        uint8_t b[PPC_RJ_REC_MAX];
+        int k;
+
+        memset(&r, 0, sizeof(r));
+        r.type = (uint8_t)t;
+        if (t == PPC_RJ_SESSION) {
+            r.u.session.limit_s = 3600;
+            r.u.session.budget = 256u << 20;
+            r.u.session.roll = PPC_REC_ROLL;
+            memcpy(r.u.session.iface, "eth0", 5);
+            memcpy(r.u.session.version, "0.6.0", 6);
+        } else if (t == PPC_RJ_EVENT) {
+            r.u.event.src = PPC_RJ_SRC_NET;
+            r.u.event.kind = PPC_NK_ARP_CONFLICT;
+            memcpy(r.u.event.a, "192.0.2.10", 11);
+            memcpy(r.u.event.mac, "02:00:5e:10:00:01", 18);
+        } else if (t == PPC_RJ_FLOWS_T) {
+            r.u.flows.n = 2;
+            r.u.flows.f[0].alen = 4;
+            r.u.flows.f[1].alen = 16;
+        } else if (t == PPC_RJ_SEG_OPEN || t == PPC_RJ_SEG_CLOSE || t == PPC_RJ_SEG_GONE) {
+            r.u.seg.n = 1;
+        } else if (t == PPC_RJ_END) {
+            r.u.end.why = PPC_REC_END_USER;
+        }
+        k = ppc_rj_put(b, sizeof(b), &r);
+        if (k < 0) {
+            fuzz_fail("a journal seed is not written");
+        }
+        if (n + (size_t)k <= sizeof(whole)) {
+            memcpy(whole + n, b, (size_t)k);
+            n += (size_t)k;
+        }
+        b[PPC_RJ_REC_HEAD - 1u] = (uint8_t)t; /* its type beside its payload */
+        add_seed(b + PPC_RJ_REC_HEAD - 1u, (uint32_t)k - PPC_RJ_REC_HEAD + 1u);
+    }
+    add_seed(whole, (uint32_t)n);
 }
 
 /* Whole pcapng files, for the reader (ng_one). */
@@ -1059,6 +1188,7 @@ int main(int argc, char **argv)
     }
     add_port_seeds();
     add_evidence_seeds();
+    add_journal_seeds();
     add_seed((const uint8_t *)"", 0);
     add_ng_seeds();
     for (i = 0; i < (int)corpus_n; i++) {
@@ -1117,6 +1247,7 @@ int main(int argc, char **argv)
     printf("ppc_fuzz: %llu inputs in %.0f s from %u seeds, no finding\n", (unsigned long long)runs, seconds, corpus_n);
     printf("ppc_fuzz: %llu compiled as expressions, %llu protocol 13 lines parsed and formatted back\n",
            (unsigned long long)expr_compiled, (unsigned long long)proto_parsed);
+    printf("ppc_fuzz: %llu journal records read and written back\n", (unsigned long long)rj_parsed);
     for (i = 0; i < (int)corpus_n; i++) {
         free(corpus[i]);
     }

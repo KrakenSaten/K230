@@ -2404,6 +2404,8 @@ PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
 # EVIDENCE OUT (EVIDENCE.md §3): exports of a stopped or reopened capture,
 # written by the helper alone (ppc_export.h).
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_export.o
+# RECORDER (docs/apps/packetshark/RECORDER.md §2): a recording's journal.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_rjournal.o
 PPC_SRC_OBJS :=$(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2477,6 +2479,10 @@ tests/ppc_export_test: tests/ppc_export_test.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 tests/ppc_export_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
 PACKETSHARK_TESTS += tests/ppc_export_test
+# RECORDER (RECORDER.md §2): the journal's bytes.
+tests/ppc_rjournal_test: tests/ppc_rjournal_test.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+PACKETSHARK_TESTS += tests/ppc_rjournal_test
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2598,6 +2604,8 @@ tests/psk_xout_test: tests/psk_xout_test.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 PACKETSHARK_TESTS += tests/psk_xout_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
+# RECORDER's store (docs/apps/packetshark/RECORDER.md §2, §4).
+PACKETSHARK_TEST_RUN += && ./tests/ppc_rjournal_test
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2695,6 +2703,8 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_export_test tests/ppc_export_test.c $(PSK_DIR)/psk_port.c \
 	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_flow.c $(PPC_SAN_SRCS) -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_rjournal_test tests/ppc_rjournal_test.c $(PPC_SAN_SRCS)
+	cd $(PSK_SAN_DIR) && ./tests/ppc_rjournal_test
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_export_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 
