@@ -15,7 +15,9 @@
  *     and marks as SAVE writes them, and a gap's size on the packet after it;
  *   - closes a segment when it reaches what the analysis buffer holds
  *     (PPC_REC_SEG_PACKETS, PPC_REC_SEG_BYTES) or PPC_REC_SEG_MS, so any
- *     segment can be opened whole; each is a complete pcapng file by itself;
+ *     segment can be opened whole; each is a complete pcapng file by itself.
+ *     A step of the wall clock closes it too: a file's times are of one
+ *     clock;
  *   - keeps the recording inside its budget and the card's reserve: WHEN
  *     FULL is STOP (the recording ends) or KEEP THE NEWEST (its own oldest
  *     unprotected segment goes, journaled before it does). It names only
@@ -27,7 +29,12 @@
  *     each record to the history as it does (ppc_hist_feed()).
  *
  * Every stored packet ends as exactly one of: written, or unwritten. Every
- * written one as: kept, or removed. tests hold the sums.
+ * written one as: kept, or removed. tests/ppc_rec_test.c holds the sums.
+ *
+ * The journal stays inside PPC_REC_JOURNAL_MAX whatever the network does:
+ * at most PPC_REC_EVENTS_MIN event records and PPC_REC_NOTES_MIN notes a
+ * minute (an event over that waits for the next one), one note for all the
+ * packets of ten seconds that were not written.
  *
  * No clock is read (times are passed in), nothing is allocated after
  * ppc_rec_new(), no packet byte is parsed.
@@ -58,6 +65,8 @@
 #define PPC_REC_SEG_MS 600000u           /* ten minutes, however little came */
 #define PPC_REC_PROTECT_MS 60000u
 #define PPC_REC_JOURNAL_MAX (16u * 1024u * 1024u) /* set aside from the budget at START */
+#define PPC_REC_EVENTS_MIN 32u           /* event records in a minute, at most */
+#define PPC_REC_NOTES_MIN 32u
 
 struct ppc_rec_cfg {
     uint32_t limit_s;          /* 60 .. PPC_REC_LIMIT_MAX_S */
@@ -72,9 +81,13 @@ struct ppc_rec_cfg {
 
 /* Where what it wants written goes, in order. Each returns 0 when taken, -1
  * when there is no room (nothing of it taken). Room is kept for the journal
- * and for closing a segment: only data() may refuse for being behind. */
+ * and for closing a segment: only data() may refuse for being behind.
+ * room() says whether data() would take len bytes now: asked before a
+ * segment is opened, so one is opened only for a packet that goes into it.
+ * NULL: not known, data() is tried. */
 struct ppc_rec_sink {
     void *ctx;
+    int (*room)(void *ctx, uint32_t len);                         /* 1 yes, 0 no */
     int (*open)(void *ctx, uint32_t n);                           /* a new segment n */
     int (*data)(void *ctx, const uint8_t *p, uint32_t len);       /* whole blocks for it */
     int (*close)(void *ctx, uint32_t n, const uint8_t *p, uint32_t len); /* its last blocks; then sync and name it */
@@ -94,23 +107,30 @@ struct ppc_rec;
 struct ppc_rec *ppc_rec_new(void);
 void ppc_rec_free(struct ppc_rec *rc);
 
-/* Begin: the session's record, the first segment. s as the journal has it
- * (its budget, limit and roll are taken from cfg). hist may be NULL in a
- * test. 0, or -1 when cfg is out of range or the sink refused. */
+/* Begin: the session's record. A segment is opened by its first packet. s
+ * as the journal has it (its budget, limit and roll are taken from cfg);
+ * name the recording's folder, said in every segment; st the capture's
+ * counters, which stay where they are until ppc_rec_free(): a segment's
+ * statistics are what they grew by in its time. hist may be NULL in a test.
+ * 0, or -1 when cfg is out of range or the sink refused. */
 int ppc_rec_begin(struct ppc_rec *rc, const struct ppc_rec_cfg *cfg, const struct ppc_rec_sink *sink,
-                  struct ppc_hist *hist, const struct ppc_rj_session *s, const char *os, const char *appl);
+                  struct ppc_hist *hist, const struct ppc_rj_session *s, const char *name, const struct ppc_stats *st,
+                  const char *os, const char *appl);
 
-/* A packet the store took: its record (seq set), its stored bytes, its time
- * on the wall and on the session's clock. */
+/* A packet the store took and the counters have counted: its record (seq
+ * set), its stored bytes, its time on the wall and on the session's clock. */
 void ppc_rec_packet(struct ppc_rec *rc, const struct ppc_record *r, const uint8_t *bytes, uint32_t len,
                     uint64_t wall_ns, uint32_t t_ms);
 void ppc_rec_mark(struct ppc_rec *rc, uint32_t id, uint32_t t_ms);
 void ppc_rec_note(struct ppc_rec *rc, enum ppc_rj_note note, uint32_t t_ms, int64_t value);
 
-/* Once a second (and when it ends): the counters so far, and the tables its
- * events and flows come from (any may be NULL). Fills buckets, closes them,
- * writes what changed, closes a segment whose time is up, and does WHEN
- * FULL. rel0_ms is the first packet's lead: the tables count from it. */
+/* Once a second: the counters so far, and the tables its events and flows
+ * come from (any may be NULL). Fills buckets, closes them, writes what
+ * changed, closes a segment whose time is up, and does WHEN FULL. What was
+ * counted since the last call belongs to the second that call was in: told
+ * at each second's boundary, before the first frame after it is counted,
+ * every bucket is exact. lead_ms is the first packet's: the tables' times
+ * count from it. */
 struct ppc_rec_now {
     uint32_t t_ms;
     uint32_t lead_ms;
@@ -118,7 +138,7 @@ struct ppc_rec_now {
     int losses_known;
     const struct ppc_net *net;
     const struct ppc_port *port;
-    const struct ppc_flow *flow;
+    struct ppc_flow *flow;     /* its minute and its period are taken (ppc_flow_minute()) */
     int keep_full;             /* rule 44's switch; a recording is HEADERS, so 0 */
     const struct ppc_rec_card *card;
 };
@@ -126,10 +146,24 @@ struct ppc_rec_now {
  * caller stops the capture and calls ppc_rec_end()). */
 unsigned ppc_rec_tick(struct ppc_rec *rc, const struct ppc_rec_now *now);
 
-/* The end: the last bucket, the open segment closed, the end's record. */
-void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec_end why);
+/* The same, as soon as it is known: a budget can be full between two
+ * seconds. The packets that come meanwhile still have room. */
+unsigned ppc_rec_ending(const struct ppc_rec *rc);
 
-/* For the `rec` line (its name and phase are the caller's). */
+/* The end: the last bucket, the open segment closed. The segment's record
+ * and the end's follow once the writer has named it: ppc_rec_settle(). */
+void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec_end why);
+/* After ppc_rec_end(), with what the writer said since: 1 once the end's
+ * record is journaled (and nothing more will come), 0 while a segment is
+ * still being closed, -1 when the writer failed: there is no end's record
+ * then, and recovery closes the recording when it is opened. hurry: do not
+ * wait for the writer's word (the helper is leaving). The records go behind
+ * the segment's close in the same order, so on the card they still come
+ * after its name. */
+int ppc_rec_settle(struct ppc_rec *rc, const struct ppc_rec_card *card, int hurry);
+
+/* For the `rec` line (its name, its phase and how far the queue is behind
+ * are the caller's). */
 void ppc_rec_status(const struct ppc_rec *rc, struct ppc_evt_rec *out);
 
 #endif
