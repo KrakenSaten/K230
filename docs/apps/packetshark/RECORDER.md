@@ -406,12 +406,13 @@ events and the sums with a card in memory, 400 random recordings each run; then
 end to end through the helper's pipe, the files read by a reader that shares no
 code with PacketShark and by the host's tcpdump. Four hours pass in seconds on
 the synthetic source's own clock (a test build's switch). The writer is stopped
-with SIGSTOP to be a card that stands still, and killed to be one that fails;
-the helper is told to leave, loses its shell, gets SIGTERM and is killed. As
+with SIGSTOP to be a card that stands still; its steps are made to fail one kind
+at a time (a write, a sync, the journal, a removal), and it is killed. The
+helper is told to leave, loses its shell, gets SIGTERM and is killed. As
 root (`wsl -u root`) the same test also holds the writer's identity, its
 network and its descriptors. Not tested: a live interface, with or without
-drops; a card that is really full (the recorder's rule for it is, with the card
-in memory); hours of wall clock; anything on a unit.
+drops; a card that is really full, or filled from elsewhere (the recorder's rule
+for it is, with the card in memory); hours of wall clock; anything on a unit.
 
 **The history** (`tests/ppc_hist_test`, `tests/ppc_export_test`,
 `tests/ppc_fuzz`): recordings are made second by second, and the history, which

@@ -17,8 +17,8 @@
 #     in the journal, no folder's name in the log; every other file in the
 #     captures folder untouched;
 #   - a START that is refused leaves nothing: FULL, promiscuous, AIR, no
-#     limit, a budget out of range, a radiotap file, no folder, a privilege
-#     drop that fails;
+#     limit, a budget out of range, a radiotap file, a source that cannot be
+#     opened, no folder, a privilege drop that fails;
 #   - hours on the source's own clock: the limit ends it, a bucket for every
 #     ten seconds, eight flows a minute, and the same answers to `hist`,
 #     `hevents` and `hflows` from the helper that made it and from one that
@@ -179,6 +179,10 @@ check "FULL, promiscuous, no limit, a limit or a budget out of range, AIR: refus
     "$HELPER" session --source synthair:100:1 > "$T/x2" 2>&1
 check "a radiotap source: refused, a recording is never AIR's" \
     "$(grep -qP '^error\tbadarg\t.*AIR' "$T/x2" && ! grep -qP '^state\tcapturing' "$T/x2" && echo 1 || echo 0)"
+{ printf 'start eth9 headers 0 all 60 rec 64 roll\n'; sleep 1; printf 'quit\n'; } |
+    "$HELPER" session --source "file:$T/not-there.pcap" > "$T/x7" 2>&1
+check "a source that cannot be opened, after the folder was made: refused, and the folder goes" \
+    "$(grep -qP '^error\tnodev\t' "$T/x7" && ! grep -qP '^state\tcapturing' "$T/x7" && [ "$(ls -A "$SV")" = "$(cat "$T/ls0")" ] && echo 1 || echo 0)"
 { printf 'start synth0 headers 0 all 60 rec 64 roll\n'; sleep 0.5; printf 'quit\n'; } |
     POCKETOS_CAPTURES_DIR=/tmp/packetshark-no "$HELPER" session --source synth:100:1 > "$T/x3" 2>&1
 check "no folder to write to: refused" "$(grep -qP '^error\tnodir\t' "$T/x3" && ! grep -qP '^state\tcapturing' "$T/x3" && echo 1 || echo 0)"
