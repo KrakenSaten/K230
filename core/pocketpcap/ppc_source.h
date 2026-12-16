@@ -9,7 +9,7 @@
  *                        the same for AIR (protocol 8): radiotap 802.11
  *                        frames from a fixed neighbourhood of access points
  *                        and stations (ppc_source_synth.c)
- *   synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>]
+ *   synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>][:own]
  *                        a deterministic generator: benchmarks, the simulator,
  *                        UI tests; its traffic includes PORT's (the switch's
  *                        LLDP, CDP, BPDUs and EAP, IPv6 routers, DHCPv6, an
@@ -18,8 +18,9 @@
  *                        after n frames, step=n,s steps the wall clock by s
  *                        seconds after n frames, burst=n,ms hands over n frames
  *                        more ms after the start, all stamped then and all due
- *                        at once, so the reader falls behind briefly (tests
- *                        only)
+ *                        at once, so the reader falls behind briefly; own:
+ *                        the source's clock is its own and goes as fast as it
+ *                        is read, so a test sees hours in seconds (tests only)
  *
  * Only a live source applies a capture filter (enum ppc_cfilter): a replay
  * and the generator pass every frame they have.
@@ -122,8 +123,47 @@ enum ppc_open_err ppc_source_open_file(struct ppc_source *s, const char *arg);
 /* R5: a saved capture from a descriptor the caller opened and checked; the
  * source owns fd from here, also on failure. */
 enum ppc_open_err ppc_source_open_fd(struct ppc_source *s, int fd);
+
+/* RECORDER (docs/apps/packetshark/RECORDER.md §5): a stretch of a
+ * recording, its segments one after another as one replay. The caller
+ * keeps the feed until the source is closed, and may fill it in after the
+ * open (the segments are known once the journal is read, after the
+ * privilege drop): nothing of it is read before the first dispatch. It
+ * ends where the segments do, or before the packet that would make the
+ * buffer let its first one go. */
+struct ppc_feed_seg {
+    uint32_t n;           /* its file */
+    uint32_t t0_ms;       /* its first packet's time on the session's clock: the others' follow from it */
+    int64_t shift_ns;     /* what the wall clock was stepped by since: its packets' times are told by the clock at the end */
+};
+
+struct ppc_seg_feed {
+    const struct ppc_feed_seg *segs;
+    uint32_t nsegs;
+    int (*open)(void *ctx, uint32_t n); /* a descriptor of file n, the source's from then on; -1: it is not there */
+    void *ctx;
+    uint32_t from_ms;     /* packets of [from, to) */
+    uint32_t to_ms;
+    uint32_t seq;         /* a packet to find again, by its number in the session; 0 none */
+    uint32_t max_packets; /* what the buffer holds: packets, and bytes of its ring */
+    uint64_t max_ring;
+    /* what came of it */
+    uint32_t packets;
+    uint32_t files;       /* with a packet of the stretch */
+    uint32_t missing;     /* files that were not there */
+    uint32_t last_ms;     /* the last packet's time */
+    uint32_t found;       /* that packet, by its number among these; 0 not there */
+    uint8_t cut;          /* it ended for the buffer */
+};
+
+enum ppc_open_err ppc_source_open_segs(struct ppc_source *s, struct ppc_seg_feed *feed);
 enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg);
 enum ppc_open_err ppc_source_open_synthair(struct ppc_source *s, const char *arg);
+
+/* How far the synthetic source's own clock has come since its start
+ * (synth:...:own), in ns; 0 for any other source. For a test build of the
+ * helper, whose clock it then is. */
+uint64_t ppc_synth_own_ns(const struct ppc_source *s);
 
 /* The synthetic generator's frame n (deterministic for a seed), into buf of
  * at least 1600 bytes. Returns its length. For the bench and the tests. */

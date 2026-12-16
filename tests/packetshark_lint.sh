@@ -859,6 +859,66 @@ check "exports: SAVE's durability - synced, renamed without replacing, the folde
        hbody run_session | grep -q 'export_abort(&h, NULL);' && hbody part_name_ok | grep -q '|| ppc_export_name_ok(inner)' &&
        hbody export_pick_name | grep -q 'return ppc_export_name_ok(h->xp_name) ? 0 : -1;' && echo 1 || echo 0)"
 
+# ---- RECORDER engine (RECORDER.md §1, §3; ADR-016 amendment 10, proposed) ---------
+# The recorder decides and counts: one allocation, no file, no clock, no
+# process, nothing of a socket, every loop with a bound; a PORT event's a
+# and b only as rule 44 lets them, no name a packet gave. The helper alone
+# runs it: started with HEADERS, not promiscuous, not AIR and with a limit,
+# its writer made before the privilege drop, fed what the buffer took and
+# after it took it, ended wherever a capture ends; the card is never waited
+# for while one runs; a recording is opened through its folder's descriptor
+# and read after the drop; its folder is never named in the log.
+RC=$C/ppc_rec.c
+hits=$(code $RC | grep -nE '\b(malloc|calloc|realloc|fopen|open|openat|write|read|unlink|unlinkat|rename|fork|pipe|poll|socket|time|clock_gettime|gettimeofday|localtime|gmtime|getenv)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(sys/|netinet|arpa|unistd|time|fcntl|poll)' |
+       grep -vE 'sink\.open\(')
+check "recorder: one allocation, no file, clock, process or socket, no unbounded loop" \
+    "$([ -f $RC ] && [ "$(echo "$hits" | grep -c .)" = "1" ] && echo "$hits" | grep -q 'return calloc(1, sizeof(struct ppc_rec));' &&
+       echo 1 || echo 0)"
+[ "$(echo "$hits" | grep -c .)" = "1" ] || echo "$hits" | head -5
+rcbody() { sed -n -E "/^(static )?[a-z ]+\*?$1\(/,/^}/p" $RC; }
+check "recorder: a PORT event's a and b only through ppc_port_event_names (rule 44), no name a packet gave" \
+    "$(rcbody events | grep -qF 'ppc_port_event_names(now->port, now->keep_full, &x, &e.say_a, &e.say_b);' &&
+       rcbody event | grep -qF 'sizeof(r.u.event.a), "%s", e->say_a);' && rcbody event | grep -qF 'sizeof(r.u.event.b), "%s", e->say_b);' &&
+       ! code $RC | grep -qE 'qname|ppc_dns_name|ppc_dissect|ppc_format_row|->ssid' && echo 1 || echo 0)"
+check "recorder: a file's removal is journaled before it is asked for, its close once the writer named it" \
+    "$(rcbody drop_oldest | grep -n 'PPC_RJ_SEG_GONE\|sink.drop(' | cut -d: -f2- | tr '\n' ' ' | grep -q 'PPC_RJ_SEG_GONE.*sink.drop(' &&
+       [ "$(code $RC | grep -c 'sink\.drop(')" = "1" ] && [ "$(code $RC | grep -c 'PPC_RJ_SEG_CLOSE')" = "1" ] &&
+       rcbody confirm | grep -q 'PPC_RJ_SEG_CLOSE' && echo 1 || echo 0)"
+hits=$(grep -lE 'ppc_rec_(new|begin|packet|mark|note|tick|end|settle|status)\(|ppc_hist_(new|feed|load)\(|capture_rec_' \
+       $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
+check "recorder: in the helper alone, the app asks with protocol 14's lines ($hits)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+check "a recording starts by a START that asks for it, HEADERS, not promiscuous, not AIR, with a limit" \
+    "$(hbody cmd_start | grep -qF 'if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->promisc || c->air || !c->limit_s)) {' &&
+       hbody cmd_start | grep -qF 'if (h->air && c->rec) {' && [ "$(code $H | grep -cE '\brcd_begin\(h, c\)')" = "1" ] && echo 1 || echo 0)"
+check "its folder and its writer are made after the source opened and before the drop, its first record after it" \
+    "$([ "$(code $H | grep -c 'capture_rec_start(')" = "1" ] && hbody rcd_prepare | grep -q 'capture_rec_start(h->cap_dirfd, h->rcd_name,' &&
+       hbody cmd_start | grep -n 'h->src_open = 1;\|rcd_prepare(h) != 0\|drop_privileges(h, why, sizeof(why))\|rcd_begin(h, c)' | cut -d: -f2- |
+       tr '\n' ' ' | grep -q 'h->src_open = 1;.*rcd_prepare(h) != 0.*drop_privileges(h, why, sizeof(why)).*rcd_begin(h, c)' &&
+       hbody start_undo | grep -q 'rcd_undo(h);' && echo 1 || echo 0)"
+check "it is fed what the buffer took, after it took it and the counters counted it" \
+    "$([ "$(code $H | grep -c 'ppc_rec_packet(')" = "1" ] &&
+       hbody on_frame | grep -n 'ppc_store_add(&h->store, &r, f->data\|PPC_FATE_STORED\|ppc_rec_packet(h->rcd, &r, f->data, r.cap_len' | cut -d: -f2- |
+       tail -3 | tr '\n' ' ' | grep -q 'ppc_store_add(.*PPC_FATE_STORED.*ppc_rec_packet(' && echo 1 || echo 0)"
+check "it ends where its capture ends, before the source closes, and when the helper leaves" \
+    "$(hbody stop_capture | grep -n 'rcd_stop(h, why);\|ppc_source_close(&h->src);' | cut -d: -f2- | tr '\n' ' ' |
+       grep -q 'rcd_stop(h, why);.*ppc_source_close(&h->src);' && hbody run_session | grep -q 'rcd_leave(&h);' && echo 1 || echo 0)"
+hits=$(code $H | grep -nE '\brcd_wait\(' | grep -v 'static void rcd_wait(' | grep -c .)
+check "the card is waited for in two places: a helper that leaves (bounded) and a START that is refused; a test's clock aside" \
+    "$([ "$hits" = "3" ] && hbody rcd_leave | grep -q 'gone < REC_LEAVE_MS' && hbody rcd_leave | grep -q 'rcd_wait(h, 10);' &&
+       hbody rcd_undo | grep -q 'mono_ms() < until' && hbody test_clock_wait | grep -q 'rcd_wait(h, 10);' &&
+       grep -q '^#define REC_LEAVE_MS 200 ' $H && echo 1 || echo 0)"
+check "a recording is opened through its folder's descriptor, checked before the drop and read after it" \
+    "$([ "$(code $H | grep -c 'capture_rec_open_dir(')" = "1" ] && [ "$(code $H | grep -c 'capture_rec_load(')" = "1" ] &&
+       hbody cmd_hread | grep -q 'capture_rec_open_dir(h->cap_dirfd, c->rec_name, &code)' &&
+       hbody cmd_start | grep -n 'drop_privileges(h, why, sizeof(why))\|hread_load(h) != 0' | cut -d: -f2- | tr '\n' ' ' |
+       grep -q 'drop_privileges(h, why, sizeof(why)).*hread_load(h) != 0' && echo 1 || echo 0)"
+hits=$(code $H | awk '/LOG_[A-Z]+\(/ { on = 1 } on { print } on && /;$/ { on = 0 }' | grep -E 'rcd_name|rec_name|reopen_name|save_name|xp_name')
+check "no log line names a recording, a capture or its folder" "$([ -z "$hits" ] && echo 1 || echo 0)"
+check "the recorder's test switches are in the test build alone" \
+    "$(for v in POS_CAPTURE_TEST_CLOCK POS_CAPTURE_TEST_REC_BEHIND POS_CAPTURE_TEST_REC_SEG POS_CAPTURE_TEST_REC_SHARE test_clock.src; do
+           [ "$(code $H | grep -c "$v")" = "$(sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#\(else\|endif\)$/p' $H | code /dev/stdin | grep -c "$v")" ] || exit 0
+       done; echo 1)"
+
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \
     "$(grep -q 'PR_SET_PDEATHSIG' $A/psk_session.c && grep -q 'getppid() != parent' $A/psk_session.c && echo 1 || echo 0)"

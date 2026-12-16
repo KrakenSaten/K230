@@ -47,6 +47,32 @@ VERIFIED); the kernel's ring is 4 MiB, and a helper silent for five seconds is
 killed by the app. The helper may not start a process or a thread after its
 drop, so the writer is started before it, as AIR's tuner is.
 
+**How it runs.** A recording is an ordinary HEADERS capture with one thing
+more: what the buffer took is also handed to the recorder, the same bytes.
+Nothing of the capture waits for it.
+
+- **START.** The source is opened, then the folder and the writer are made,
+  then the helper leaves root and confines itself. When any of it fails START
+  is refused and nothing is left: it was a recording that was asked for.
+- **A second.** The recorder is told each second of the session's clock at its
+  edge: by the first frame after it, before that frame is counted, or by the
+  loop when nothing comes. So a bucket holds its ten seconds exactly, also in a
+  replayed file whose hours pass in seconds.
+- **A packet.** Its block is made first, so its size is known. The open file is
+  closed when it does not fit. With no file open, room is made in the budget
+  and the queue is asked whether it takes the packet; only then is a file
+  begun. So a file always begins with its first packet, and no file is begun
+  for a packet that cannot go into it.
+- **The end.** The recording ends where its capture does, and says why. Its
+  last file is closed, synced and named, then the journal's last record is
+  written (`ending`, then `done`, or `failed`). Meanwhile the stopped capture
+  answers as always: SAVE and EXPORT of the buffer work. A helper that is told
+  to leave gives this 200 ms; the writer does the rest by itself.
+- **A finding that comes later.** SAVE writes a finding on its packet. The
+  recorder writes a packet when it comes, so one that is decided seconds later
+  (a SYN or a DNS query nobody answered) is in the history's counts and not on
+  the packet. Opening a stretch finds it again.
+
 ## 2. A recording on the card
 
 `/root/Captures/recording-20261216-081500/` (0700, the capture identity's):
@@ -86,19 +112,24 @@ is found by its name.
 | Duration | 1, 4, 8 or 24 hours. 24 is the longest |
 | Budget | 64 MiB to 4 GiB, the journal's 16 MiB set aside inside it |
 | The card's reserve | 64 MiB always left free, **provisional**: the root file system is the system's too |
-| WHEN FULL: STOP | the recording ends and keeps what it has |
-| WHEN FULL: KEEP THE NEWEST | its own oldest file goes, then the new one opens. Its time stays on the timeline as SUMMARY ONLY |
-| A mark | protects the files with the packets a minute either side of it, while protected files take at most half the budget; after that a mark says it keeps no more |
-| The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back; with none left, or with STOP, the recording ends (NO ROOM) |
-| The card is slow | packets wait in the queue, then are not written: counted, named as a gap, the capture untouched |
-| The card fails | the recording ends (CARD); what was synced stands |
+| WHEN FULL: STOP | the recording ends and keeps what it has. It is told 512 KiB before the budget is reached, so the packets that come until the capture stops still have room |
+| WHEN FULL: KEEP THE NEWEST | its own oldest file goes, then the new one opens. Its time stays on the timeline as SUMMARY ONLY. Only a file the writer has named can go |
+| A mark | protects the files with a packet a minute either side of it, while protected files take at most half of what the files may take; after that a mark says once that it keeps no more |
+| The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back, one, then what the card says of it, a mark's files last; with none left, or with STOP, the recording ends (NO ROOM) |
+| The card is slow | packets wait in the queue, then are not written: counted, named as a gap on the next packet that is, noted at most every ten seconds, the capture untouched |
+| The card fails, or the writer is gone | the recording ends (CARD); what was synced stands, and opening it closes it |
+| The clock is set | a file ends there: its packets' times are of one clock. Opening a stretch tells them all by the clock as it was at the end, as SAVE does |
+| A storm of events | at most 32 event records and 32 notes a minute; an event over that waits for the next minute. So the journal stays inside its 16 MiB whatever the network does |
 
 Only names the recorder makes, only in its own folder. It never touches a saved
 capture, an export or another recording.
 
-**The sums,** which the tests hold at every step:
+**The sums,** which `tests/ppc_rec_test.c` holds after every step of random
+recordings (refusals, removals, marks, HOLD, shedding, a card that fills):
 `seen = stored + counted only + held`; `stored = written + not written`;
-`written = kept + removed`.
+`written = kept + removed`. The same holds in every bucket, and at the end
+between the journal's records and the files, read without PacketShark's code
+(`tests/pos_capture_rec_read.py`).
 
 ## 4. Durability
 

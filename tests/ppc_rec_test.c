@@ -28,6 +28,10 @@
  *     its table lost it; at most 32 a minute; a and b as rule 44 lets them;
  *   - the end: after the last file's name, or behind it when in a hurry;
  *     none when the card failed;
+ *   - a stretch read back (ppc_source_open_segs()): the files' packets of it
+ *     and no other, to the millisecond, across files, a clock step and a
+ *     file that is gone; ended before the buffer would turn, by packets and
+ *     by bytes; a packet found by its number; a damaged file refused;
  *   - the sums of RECORDER.md §3, after every step of random recordings with
  *     refusals, removals, marks, HOLD, shedding, clock steps, a card that
  *     names files late and one that fills.
@@ -40,6 +44,8 @@
 #include "pocketpcap/ppc_pcapng.h"
 #include "pocketpcap/ppc_rec.h"
 #include "pocketpcap/ppc_signals.h"
+#include "pocketpcap/ppc_source.h"
+#include "pocketpcap/ppc_store.h"
 #include "ppc_portframes.h"
 #include "ppc_testframes.h"
 
@@ -47,6 +53,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 /* (until ppc_hist.c is there) */
@@ -1648,6 +1655,161 @@ static void test_rule44(void)
     NOW.keep_full = 0;
 }
 
+/* ---- a stretch read back ------------------------------------------------------------------------------------------------- */
+
+#define GOT_MAX 4096u
+
+static struct {
+    uint64_t ts[GOT_MAX];
+    uint32_t cap[GOT_MAX];
+    uint32_t n;
+    uint32_t gone;   /* this file is not there */
+    uint32_t hurt;   /* and this one is cut short */
+} G;
+
+static int feed_file(void *ctx, uint32_t n)
+{
+    int fd;
+
+    (void)ctx;
+    if (n == G.gone) {
+        return -1;
+    }
+    fd = memfd_create("segment", MFD_CLOEXEC);
+    if (fd < 0 || write(fd, C.f[n].b, C.f[n].n - (n == G.hurt ? 50u : 0u)) < 0 || lseek(fd, 0, SEEK_SET) != 0) {
+        return -1;
+    }
+    return fd;
+}
+
+static void feed_frame(void *ctx, const struct ppc_frame *f)
+{
+    (void)ctx;
+    if (G.n < GOT_MAX) {
+        G.ts[G.n] = f->ts_ns;
+        G.cap[G.n++] = f->cap_len;
+    }
+}
+
+/* The stretch of `d` through the source: what its last dispatch said. */
+static int feed_all(struct ppc_seg_feed *d)
+{
+    struct ppc_source s;
+    int n = 0;
+    int turns = 0;
+
+    memset(&s, 0, sizeof(s));
+    d->open = feed_file;
+    d->packets = d->files = d->missing = d->last_ms = d->found = 0;
+    d->cut = 0;
+    G.n = 0;
+    if (ppc_source_open_segs(&s, d) != PPC_OPEN_OK || s.linktype != 1 || s.live) {
+        return 1;
+    }
+    while (n >= 0 && turns++ < 100000) {
+        n = s.ops->dispatch(&s, 7, feed_frame, NULL);
+    }
+    ppc_source_close(&s);
+    return n;
+}
+
+static void test_stretch(void)
+{
+    struct ppc_rec_cfg c = cfg_of(4u << 20, PPC_REC_ROLL);
+    struct ppc_feed_seg segs[4];
+    struct ppc_seg_feed d;
+    uint32_t i;
+    int ok;
+
+    c.seg_packets = 100;
+    c.seg_bytes = 64 * 1024;
+    begin(&c);
+    for (i = 0; i < 350; i++) { /* files from 1,000, 2,000, 3,000 and 4,000 ms */
+        if (i == 200) {
+            ppc_rec_note(R, PPC_RJN_CLOCK_STEP, 3000, 60000);
+            STEP_NS = 60000ll * 1000000;
+        }
+        if (i == 150) {
+            SEQ++; /* a number that is not there */
+        }
+        packet(1000 + i * 10, 60 + i % 3);
+    }
+    finish(5000, PPC_REC_END_USER);
+    memset(segs, 0, sizeof(segs));
+    for (i = 0; i < 4; i++) {
+        segs[i].n = i + 1u;
+        segs[i].t0_ms = 1000u + i * 1000u;
+        segs[i].shift_ns = i < 2 ? 60000ll * 1000000 : 0;
+    }
+    memset(&d, 0, sizeof(d));
+    memset(&G, 0, sizeof(G));
+    d.segs = segs;
+    d.nsegs = 4;
+    d.to_ms = UINT32_MAX;
+    d.max_packets = PPC_STORE_SUMMARIES;
+    d.max_ring = PPC_STORE_RING_BYTES;
+    ok = feed_all(&d) == PPC_SRC_EOF && G.n == 350 && d.packets == 350 && d.files == 4 && !d.cut && d.missing == 0;
+    for (i = 0; i < G.n; i++) {
+        ok &= G.cap[i] == 60 + i % 3 && G.ts[i] == wall(1000 + i * 10);
+    }
+    check("a stretch of all of it: every packet in its order, told by the clock as it was at the end", ok);
+    d.from_ms = 1500;
+    d.to_ms = 3010;
+    d.seq = 160;
+    ok = feed_all(&d) == PPC_SRC_EOF && G.n == 151 && G.ts[0] == wall(1500) && G.ts[150] == wall(3000) && d.files == 3 &&
+         d.last_ms == 3000;
+    check("from one moment to another: the first is in it, the last is not", ok);
+    check("a packet is found by its number in the session, whatever is missing before it", d.found == 160u - 1u - 50u);
+    d.seq = 151;
+    check("a number that is not there is not found", feed_all(&d) == PPC_SRC_EOF && d.found == 0);
+    G.gone = 2;
+    ok = feed_all(&d) == PPC_SRC_EOF && d.missing == 1 && G.n == 51 && d.files == 2;
+    G.gone = 0;
+    check("a file that is gone is passed over, and counted", ok);
+    d.from_ms = 0;
+    d.to_ms = UINT32_MAX;
+    d.max_packets = 120;
+    ok = feed_all(&d) == PPC_SRC_EOF && G.n == 120 && d.cut && d.last_ms == 2190 && G.ts[0] == wall(1000);
+    check("more than the buffer holds: it ends at the packets it has place for, the first one in it", ok);
+    d.max_packets = PPC_STORE_SUMMARIES;
+    d.max_ring = 10u * (8u + 64u) + 71u;
+    ok = feed_all(&d) == PPC_SRC_EOF && G.n == 10 && d.cut;
+    check("or at the bytes, counted as the buffer's ring does", ok);
+    {
+        struct ppc_store st;
+        uint8_t b[64] = { 0 };
+
+        ok = ppc_store_init(&st, 1024, 8192) == 0;
+        d.max_packets = 1024;
+        d.max_ring = 8192;
+        ok &= feed_all(&d) == PPC_SRC_EOF && d.cut;
+        for (i = 0; i < G.n; i++) {
+            struct ppc_record r;
+
+            memset(&r, 0, sizeof(r));
+            ppc_store_add(&st, &r, b, G.cap[i]);
+        }
+        ok &= ppc_store_has_bytes(&st, ppc_store_get(&st, 1));
+        {
+            struct ppc_record r;
+
+            memset(&r, 0, sizeof(r));
+            ppc_store_add(&st, &r, b, 62);
+        }
+        ok &= !ppc_store_has_bytes(&st, ppc_store_get(&st, 1));
+        ppc_store_free(&st);
+        check("exactly as many as a buffer keeps whole: one more and the first one's bytes are gone", ok);
+    }
+    d.max_packets = PPC_STORE_SUMMARIES;
+    d.max_ring = PPC_STORE_RING_BYTES;
+    G.hurt = 3;
+    ok = feed_all(&d) == PPC_SRC_ERR && G.n >= 200 && G.n <= 300;
+    G.hurt = 0;
+    check("a damaged file ends it with an error", ok);
+    d.nsegs = 0;
+    check("no file at all: nothing, and its end", feed_all(&d) == PPC_SRC_EOF && G.n == 0 && !d.cut);
+}
+
 /* ---- random recordings --------------------------------------------------------------------------------------------------- */
 
 static uint32_t rnd_s;
@@ -1797,6 +1959,7 @@ int main(void)
     test_flows();
     test_events();
     test_rule44();
+    test_stretch();
     test_random();
     ppc_rec_free(R);
     ppc_rec_free(NULL);
