@@ -2063,7 +2063,7 @@ static int recover(int dirfd, const uint8_t *j, size_t stand, size_t size, struc
     uint8_t *named = calloc(1, SEG_BITS);
     int missing = 0;
     uint32_t n;
-    int rc = -1;
+    int rc = 0;
 
     if (!b || !named) {
         free(b);
