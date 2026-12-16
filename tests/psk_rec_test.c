@@ -346,6 +346,24 @@ static void test_panel(void)
     check("all of it kept, the card keeping up, and what happens when it is full",
           p.n == 3 && is(p.line[0], "ALL 2 400 000 PACKETS KEPT") && is(p.line[1], "THE CARD KEEPS UP") &&
               is(p.line[2], "WHEN FULL: KEEPS THE NEWEST") && !p.warn[0]);
+    r.segs_protected = 3;
+    rec_line(&r);
+    psk_rec_panel(&M, &p);
+    check("what is kept for marks, beside what happens when it is full",
+          is(p.line[2], "WHEN FULL: KEEPS THE NEWEST" DOT "3 FILES KEPT FOR MARKS"));
+    /* the one file there is, a mark's: there is no oldest but marks' */
+    r.kept_from_ms = UINT32_MAX;
+    rec_line(&r);
+    psk_rec_panel(&M, &p);
+    check("every file a mark's: what is kept is kept", has(p.line[0], "ALL ") && has(p.line[0], "PACKETS KEPT"));
+    r.segs_gone = 4;
+    rec_line(&r);
+    psk_rec_panel(&M, &p);
+    check("and where the others went, said", has(p.line[0], "AROUND MARKS ALONE" DOT "SUMMARY ONLY ELSEWHERE"));
+    r.segs_gone = 0;
+    r.kept_from_ms = 0;
+    r.segs_protected = 0;
+    rec_line(&r);
     r.segs_gone = 12;
     r.segs_protected = 2;
     r.kept_from_ms = 1800000;
@@ -416,10 +434,23 @@ static void test_panel(void)
                                               is(p.line[2], "IN CAPTURES ON THIS DEVICE" DOT NAME));
     r.phase = PPC_RECP_FAILED;
     r.why = PPC_REC_END_IO;
+    r.packets_kept = r.packets_written = 2300000;
+    r.packets_unwritten = 100000;
+    M.have_hist = M.have_hevts = M.have_hflows = true;
     rec_line(&r);
     psk_rec_panel(&M, &p);
-    check("the card could not be written: said, and what stands", p.warn[0] && is(p.line[0], "! ENDED: THE CARD COULD NOT BE WRITTEN") &&
-                                                                      p.warn[1] && has(p.line[1], "WHAT IS ON THE CARD STANDS"));
+    check("the card could not be written: said, what stands by the card's own figures, not all of it, why, and where",
+          p.warn[0] && is(p.line[0], "! ENDED: THE CARD COULD NOT BE WRITTEN") && p.warn[1] && has(p.line[1], "WHAT IS ON THE CARD STANDS") &&
+              is(p.line[2], "2 300 000 PACKETS KEPT") && p.warn[3] && is(p.line[3], "! 100 000 PACKETS NOT WRITTEN: THE CARD TOOK NO MORE") &&
+              is(p.line[4], "IN CAPTURES ON THIS DEVICE" DOT NAME));
+    check("and what the timeline had answered before it is let go: it was of figures the card does not have",
+          !M.have_hist && !M.have_hevts && !M.have_hflows);
+    M.have_hist = true;
+    rec_line(&r);
+    check("once", M.have_hist);
+    M.have_hist = false;
+    r.packets_kept = r.packets_written = 2400000;
+    r.packets_unwritten = 0;
     check("closing it, and opening a stretch over it: what goes and what stays",
           has(psk_rec_ask_text(PSK_REC_ASK_CLOSE, &M, b, sizeof(b)), "What is only in memory goes") &&
               has(psk_rec_ask_text(PSK_REC_ASK_OPEN, &M, b, sizeof(b)), "in place of the capture that is there") &&
@@ -1011,8 +1042,8 @@ static void test_heads(void)
     n = psk_rec_tl_notes(&M, l, warn, 6);
     check("an interruption and what it cost, files that are not there, packets not written, losses not known, events without room",
           n == 6 && has(l[0], "! INTERRUPTED" DOT "NO END WAS WRITTEN") && has(l[1], "CLOSED WITH 1 204 PACKETS, 312 B CUT OFF") &&
-              has(l[2], "2 FILES IT NAMES ARE NOT IN ITS FOLDER") && has(l[3], "9 PACKETS NOT WRITTEN") &&
-              has(l[4], "LOSSES COULD NOT BE COUNTED") && has(l[5], "5 EVENTS WERE NOT KEPT") && warn[0] && !warn[1] && warn[2]);
+              is(l[2], "! 2 FILES IT NAMES ARE NOT IN ITS FOLDER" DOT "THEIR TIME IS SUMMARY ONLY") && has(l[3], "9 PACKETS NOT WRITTEN") &&
+              has(l[4], "LOSSES COULD NOT BE COUNTED") && has(l[5], "5 EVENTS ARE NOT ON IT") && warn[0] && !warn[1] && warn[2]);
     check("never more than asked for", psk_rec_tl_notes(&M, l, warn, 2) == 2);
     i.losses_known = 1;
     i.lost = 312;

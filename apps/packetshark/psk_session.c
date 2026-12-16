@@ -435,7 +435,7 @@ int psk_session_pin(struct psk_session *s, uint32_t seq, bool on)
 
 /* ---- RECORDER (protocol 14) ----------------------------------------------------- */
 
-int psk_session_capture_rec(struct psk_session *s, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+int psk_session_record(struct psk_session *s, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
                             uint32_t budget_mib, unsigned roll)
 {
     char line[128];

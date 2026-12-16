@@ -21,7 +21,7 @@
 #define CLOCK_SET_FROM 1735689600 /* 2025-01-01, as psk_saves.c */
 
 /* The journal's notes and a bucket's flags as `hist.evt` and `hist.col`
- * carry them: ppc_rjournal.h's values, which the app does not include (it
+ * carry them: the journal header's values, which the app does not include (it
  * takes nothing of the capture library but the protocol). The test holds
  * each equal to its own. */
 enum {
@@ -183,7 +183,7 @@ const char *psk_rec_full_sub(unsigned roll)
 {
     if (roll == PPC_REC_ROLL) {
         return "ITS OWN OLDEST PACKETS ARE REMOVED TO MAKE ROOM" DOT "THEIR TIME STAYS ON THE TIMELINE AS SUMMARY "
-               "ONLY" DOT "THE MINUTE EITHER SIDE OF A MARK GOES LAST";
+               "ONLY" DOT "THE MINUTE EITHER SIDE OF A MARK GOES LAST, FOR UP TO HALF THE STORAGE";
     }
     return "THE RECORDING ENDS AND KEEPS WHAT IT HAS" DOT "NOTHING IS REMOVED";
 }
@@ -532,10 +532,15 @@ static void kept_line(const struct psk_model *m, struct psk_rec_panel *p, bool e
     char a[32];
     char b[32];
 
-    if (r->kept_from_ms == UINT32_MAX || r->packets_kept == 0) {
+    if (r->packets_kept == 0) {
         panel_line(p, false, ended ? "NO PACKET WAS KEPT" : "NO PACKET KEPT YET");
+    } else if (r->segs_gone && r->kept_from_ms == UINT32_MAX) {
+        /* the oldest kept is told without a mark's: there are no others */
+        panel_line(p, false, "%s KEPT, AROUND MARKS ALONE" DOT "SUMMARY ONLY ELSEWHERE",
+                   count_of(r->packets_kept, "PACKET", "PACKETS", a, sizeof(a)));
     } else if (r->segs_gone == 0) {
-        panel_line(p, false, "ALL %s KEPT", count_of(r->packets_kept, "PACKET", "PACKETS", a, sizeof(a)));
+        panel_line(p, false, "%s%s KEPT", r->packets_unwritten ? "" : "ALL ",
+                   count_of(r->packets_kept, "PACKET", "PACKETS", a, sizeof(a)));
     } else {
         uint32_t len = r->elapsed_ms > r->kept_from_ms ? r->elapsed_ms - r->kept_from_ms : 0;
 
@@ -543,6 +548,17 @@ static void kept_line(const struct psk_model *m, struct psk_rec_panel *p, bool e
                    psk_rec_clock(psk_rec_start_wall(m, r->name), r->kept_from_ms, false, a, sizeof(a)),
                    psk_rec_span(len / 1000u, b, sizeof(b)), r->segs_protected ? ", BUT FOR MARKS" : "");
     }
+}
+
+/* Packets that were stored in memory and not written, and why: a card that
+ * was behind, or one that took no more. */
+static const char *unwritten(const struct ppc_evt_rec *r, char *buf, size_t buflen)
+{
+    char a[48];
+
+    snprintf(buf, buflen, "%s NOT WRITTEN: %s", count_of(r->packets_unwritten, "PACKET", "PACKETS", a, sizeof(a)),
+             r->why == PPC_REC_END_NOSPACE || r->why == PPC_REC_END_IO ? "THE CARD TOOK NO MORE" : "THE CARD WAS BEHIND");
+    return buf;
 }
 
 void psk_rec_panel(const struct psk_model *m, struct psk_rec_panel *p)
@@ -569,14 +585,20 @@ void psk_rec_panel(const struct psk_model *m, struct psk_rec_panel *p)
         kept_line(m, p, false);
         /* The card: what it already cost first, then whether it keeps up. */
         if (r->packets_unwritten) {
-            panel_line(p, true, "%s NOT WRITTEN: THE CARD WAS BEHIND",
-                       count_of(r->packets_unwritten, "PACKET", "PACKETS", a, sizeof(a)));
+            panel_line(p, true, "%s", unwritten(r, a, sizeof(a)));
         } else if (r->behind >= 500u) {
             panel_line(p, false, "THE CARD IS BEHIND" DOT "NOTHING IS LOST YET");
         } else {
             panel_line(p, false, "THE CARD KEEPS UP");
         }
-        panel_line(p, false, r->roll == PPC_REC_ROLL ? "WHEN FULL: KEEPS THE NEWEST" : "WHEN FULL: IT ENDS");
+        if (r->roll != PPC_REC_ROLL) {
+            panel_line(p, false, "WHEN FULL: IT ENDS");
+        } else if (r->segs_protected) {
+            panel_line(p, false, "WHEN FULL: KEEPS THE NEWEST" DOT "%s KEPT FOR MARKS",
+                       count_of(r->segs_protected, "FILE", "FILES", a, sizeof(a)));
+        } else {
+            panel_line(p, false, "WHEN FULL: KEEPS THE NEWEST");
+        }
         snprintf(p->go, sizeof(p->go), "ITS WHOLE LENGTH SO FAR, EVENTS AND MARKS");
         return;
     }
@@ -593,10 +615,9 @@ void psk_rec_panel(const struct psk_model *m, struct psk_rec_panel *p)
     }
     kept_line(m, p, true);
     if (r->packets_unwritten) {
-        panel_line(p, true, "%s NOT WRITTEN: THE CARD WAS BEHIND",
-                   count_of(r->packets_unwritten, "PACKET", "PACKETS", a, sizeof(a)));
+        panel_line(p, true, "%s", unwritten(r, a, sizeof(a)));
     }
-    if (r->phase == PPC_RECP_DONE) {
+    if (r->phase == PPC_RECP_DONE || r->phase == PPC_RECP_FAILED) {
         panel_line(p, false, "IN CAPTURES ON THIS DEVICE" DOT "%s", r->name);
     }
     snprintf(p->go, sizeof(p->go), "ITS WHOLE LENGTH, AND THE PACKETS IT KEEPS");
@@ -714,7 +735,7 @@ const char *psk_rec_refusal(const char *code, bool opening)
     return NULL;
 }
 
-#define FLOWS_MS 60000u /* a record of the busiest flows (ppc_rjournal.h PPC_RJ_FLOWS_MS; held by the test) */
+#define FLOWS_MS 60000u /* a record of the busiest flows (the journal's PPC_RJ_FLOWS_MS; held by the test) */
 
 /* ---- the timeline: its views ------------------------------------------------------------------ */
 
@@ -1213,22 +1234,27 @@ unsigned psk_rec_tl_notes(const struct psk_model *m, char lines[][PSK_REC_LINE],
     unsigned n = 0;
     char a[48];
     char b[48];
+    char u[96];
 
     if (m->have_rinfo && i->recovered) {
         n = note(lines, warn, n, max, true, "INTERRUPTED" DOT "NO END WAS WRITTEN" DOT "ITS LAST SECONDS MAY NOT BE HERE");
         if (i->salvaged_packets || i->cut_bytes) {
-            n = note(lines, warn, n, max, false, "ITS OPEN FILE WAS CLOSED WITH %s, %s CUT OFF ITS TORN END",
-                     count_of(i->salvaged_packets, "PACKET", "PACKETS", a, sizeof(a)),
-                     psk_fmt_bytes(i->cut_bytes, b, sizeof(b)));
+            if (i->cut_bytes) {
+                snprintf(u, sizeof(u), ", %s CUT OFF ITS TORN END", psk_fmt_bytes(i->cut_bytes, b, sizeof(b)));
+            } else {
+                u[0] = '\0';
+            }
+            n = note(lines, warn, n, max, false, "ITS OPEN FILE WAS CLOSED WITH %s%s",
+                     count_of(i->salvaged_packets, "PACKET", "PACKETS", a, sizeof(a)), u);
         }
     }
     if (m->have_rinfo && i->missing) {
-        n = note(lines, warn, n, max, true, "%s IT NAMES %s NOT IN ITS FOLDER",
-                 count_of(i->missing, "FILE", "FILES", a, sizeof(a)), i->missing == 1 ? "IS" : "ARE");
+        n = note(lines, warn, n, max, true, "%s IT NAMES %s NOT IN ITS FOLDER" DOT "%s TIME IS SUMMARY ONLY",
+                 count_of(i->missing, "FILE", "FILES", a, sizeof(a)), i->missing == 1 ? "IS" : "ARE",
+                 i->missing == 1 ? "ITS" : "THEIR");
     }
     if (m->have_rec && m->rc.packets_unwritten) {
-        n = note(lines, warn, n, max, true, "%s NOT WRITTEN: THE CARD WAS BEHIND",
-                 count_of(m->rc.packets_unwritten, "PACKET", "PACKETS", a, sizeof(a)));
+        n = note(lines, warn, n, max, true, "%s", unwritten(&m->rc, u, sizeof(u)));
     }
     if (m->have_rinfo && !i->losses_known) {
         n = note(lines, warn, n, max, true, "LOSSES COULD NOT BE COUNTED FOR ALL OF IT");
@@ -1237,8 +1263,9 @@ unsigned psk_rec_tl_notes(const struct psk_model *m, char lines[][PSK_REC_LINE],
                  count_of(i->lost, "FRAME WAS", "FRAMES WERE", a, sizeof(a)));
     }
     if (m->have_rinfo && i->events_lost) {
-        n = note(lines, warn, n, max, false, "%s NOT KEPT FOR WANT OF ROOM",
-                 count_of(i->events_lost, "EVENT WAS", "EVENTS WERE", a, sizeof(a)));
+        /* a gap among the events is then no quiet */
+        n = note(lines, warn, n, max, true, "%s NOT ON IT FOR WANT OF ROOM" DOT "THE OLDEST REPEATS GO FIRST",
+                 count_of(i->events_lost, "EVENT IS", "EVENTS ARE", a, sizeof(a)));
     }
     return n;
 }
@@ -1361,7 +1388,7 @@ static void note_words(const struct ppc_evt_hist_evt *e, struct psk_rec_evt *o)
     switch (e->kind) {
     case RN_CLOCK_STEP:
         snprintf(o->title, sizeof(o->title), "THE CLOCK WAS STEPPED");
-        snprintf(o->sub, sizeof(o->sub), "BY %s%lld.%03lld S" DOT "TIMES HERE COUNT FROM THE START",
+        snprintf(o->sub, sizeof(o->sub), "BY %s%lld.%03lld S" DOT "TIMES HERE GO ON BY THE CLOCK AS IT WAS AT START",
                  e->value < 0 ? "-" : "+", (long long)((e->value < 0 ? -e->value : e->value) / 1000),
                  (long long)((e->value < 0 ? -e->value : e->value) % 1000));
         break;
@@ -1389,7 +1416,7 @@ static void note_words(const struct ppc_evt_hist_evt *e, struct psk_rec_evt *o)
         break;
     case RN_PROTECT_FULL:
         snprintf(o->title, sizeof(o->title), "MARKS NO LONGER KEEP THEIR PACKETS");
-        snprintf(o->sub, sizeof(o->sub), "HALF THE STORAGE IS KEPT FOR MARKS ALREADY");
+        snprintf(o->sub, sizeof(o->sub), "HALF THE STORAGE IS KEPT FOR MARKS" DOT "FROM HERE ON A MARK'S PACKETS GO WHEN THEY ARE THE OLDEST");
         o->sev = PSK_SEV_WARN;
         break;
     default:
@@ -1584,7 +1611,7 @@ const char *psk_rec_limits(char *buf, size_t buflen)
 
     snprintf(buf, buflen,
              "COUNTS ARE OF WHAT REACHED THIS PORT" DOT "FLOWS ARE THE EIGHT BUSIEST OF EACH MINUTE" DOT
-             "AN EVENT THAT GOES ON IS WRITTEN AT MOST ONCE A MINUTE" DOT
+             "AN EVENT THAT GOES ON IS WRITTEN AT MOST ONCE A MINUTE, AND IN A LONG RECORDING ITS OLDEST REPEATS GO" DOT
              "SUMMARY ONLY: COUNTED, AND NEVER SHOWN AS PACKETS" DOT "A STRETCH OPENS AS FAR AS MEMORY HOLDS, %s PACKETS" DOT
              "ITS TABLES ARE THEN THE STRETCH'S OWN",
              psk_fmt_count(PSK_REC_MEMORY, c, sizeof(c)));

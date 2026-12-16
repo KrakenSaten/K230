@@ -888,7 +888,7 @@ check "exports: SAVE's durability - synced, renamed without replacing, the folde
 # the timeline is asked for by its own poll alone.
 TL=$A/psk_tl.c
 tl_body() { sed -n -E "/^(static )?[a-z0-9_]+ +\\*?$1\\(/,/^}/p" $TL; }
-hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_capture_rec\(')
+hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_record\(')
 check "RECORDER: start ... rec is sent in one place, for a START that setup's own choice turned on" \
     "$([ "$hits" = "2" ] && body react | grep -q 'if (f && a->run_rec) {' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -cE 'run_rec = [^f]')" = "1" ] &&

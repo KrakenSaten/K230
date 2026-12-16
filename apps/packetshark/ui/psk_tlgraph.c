@@ -150,6 +150,7 @@ static void chart_draw(lv_event_t *e)
     uint32_t w;
     uint32_t i;
     size_t k;
+    bool on = false; /* the column before this one had a warning */
 
     if (!s || !layer || s->col_w <= 0) {
         return;
@@ -230,11 +231,16 @@ static void chart_draw(lv_event_t *e)
             psk_graph_rect(layer, x1, loss, x2, loss + LOSS_H - 1, pos_theme_color(POS_COLOR_STATUS_WARN));
         }
         keep(layer, x1, x2 + gap, kept, c->state); /* one band, not stripes */
-        if (c->warns) {
+        if (c->warns && on) {
+            /* it goes on: a line from where it began, not a triangle a column,
+             * which says nothing where something is told all night */
+            psk_graph_rect(layer, x1 - gap, evts + EVT_H - 4, x2, evts + EVT_H - 3, pos_theme_color(POS_COLOR_STATUS_WARN));
+        } else if (c->warns) {
             triangle(layer, cx, evts, 4, EVT_H - 2, false, pos_theme_color(POS_COLOR_STATUS_WARN));
         } else if (c->events > c->marks) {
             psk_graph_rect(layer, cx, evts + 1, cx + 1, evts + EVT_H - 2, pos_theme_color(POS_COLOR_TEXT_SECONDARY));
         }
+        on = c->warns > 0;
     }
     /* the marks over everything: the moments a person pointed at */
     for (i = 0; w && i < s->h.head.cols && i < PPC_HIST_COLS; i++) {
@@ -391,7 +397,9 @@ static void mark_draw(lv_event_t *e)
         triangle(layer, cx, a.y1 + 2, 5, MARK_H - 1, true, pos_theme_color(POS_COLOR_ACCENT_PRIMARY));
         break;
     case PSK_RL_WARN:
-        triangle(layer, cx, a.y1 + 2, 4, EVT_H - 2, false, pos_theme_color(POS_COLOR_STATUS_WARN));
+        /* where one begins, and that it goes on */
+        triangle(layer, a.x1 + 4, a.y1 + 2, 4, EVT_H - 2, false, pos_theme_color(POS_COLOR_STATUS_WARN));
+        psk_graph_rect(layer, a.x1 + 8, a.y1 + EVT_H - 2, a.x2, a.y1 + EVT_H - 1, pos_theme_color(POS_COLOR_STATUS_WARN));
         break;
     case PSK_RL_EVENT:
         psk_graph_rect(layer, cx, a.y1 + 2, cx + 1, a.y1 + 2 + EVT_H - 3, pos_theme_color(POS_COLOR_TEXT_SECONDARY));

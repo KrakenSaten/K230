@@ -435,6 +435,7 @@ struct psk_recui {
     lv_obj_t *full_sub;
     lv_obj_t *rate[PSK_REC_RATES];
     lv_obj_t *lasts[PSK_REC_RATES];
+    lv_obj_t *lasts_head;
     lv_obj_t *lasts_note;
     lv_obj_t *holds[PSK_RS_LINES];
     lv_obj_t *where[PSK_RS_LINES];

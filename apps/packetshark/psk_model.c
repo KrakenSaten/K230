@@ -216,6 +216,14 @@ static uint64_t rec_apply(struct psk_model *m, const struct ppc_evt *e)
 {
     switch (e->kind) {
     case PPC_EVT_REC:
+        if (e->u.rec.phase == PPC_RECP_FAILED && !(m->have_rec && m->rc.phase == PPC_RECP_FAILED)) {
+            /* The card took no more: what the helper says from here on is of
+             * what the card has, which may be less than it had said. What
+             * was answered before is of the old figures. */
+            m->have_hist = false;
+            m->have_hevts = false;
+            m->have_hflows = false;
+        }
         m->rc = e->u.rec;
         m->have_rec = true;
         return PSK_CHANGED_REC;

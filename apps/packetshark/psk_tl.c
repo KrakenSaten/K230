@@ -595,6 +595,9 @@ void psk_tl_late(struct psk_app *a, uint64_t changed)
             }
         }
         psk_recpanel_paint(a);
+        if (m->rc.phase != PPC_RECP_ON && a->view == PSK_VIEW_LIVE) {
+            psk_live_paint(a, PSK_CHANGED_STATE); /* the summary's figures of it: its last ones, whatever was said before */
+        }
     }
     if ((changed & PSK_CHANGED_RECWIN) && t->src == PSK_TL_WINDOW && t->opening) {
         stretch_in(a);

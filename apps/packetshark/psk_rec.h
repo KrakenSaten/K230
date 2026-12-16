@@ -56,7 +56,8 @@
 #define PSK_REC_JOURNAL (16ull * 1024u * 1024u)
 /* What a packet takes in a recording's files, for the estimate: its headers
  * as HEADERS keeps them and pcapng's block around them. A round figure, and
- * the screen says it. */
+ * the screen says it: the writer's bench had 124 and the synthetic source's
+ * night 112 on the build host (RECORDER.md §7). */
 #define PSK_REC_PKT_BYTES 130u
 /* The packets memory holds, so the most a stretch opens at once (ppc_rec.h
  * PPC_REC_SEG_PACKETS; the test holds the two equal). */
@@ -171,7 +172,7 @@ const char *psk_rec_end_text(const struct ppc_evt_rec *r, char *buf, size_t bufl
 unsigned psk_rec_end_sev(unsigned why);
 
 /* LIVE's RECORDING panel. */
-#define PSK_REC_PANEL_LINES 4
+#define PSK_REC_PANEL_LINES 5
 struct psk_rec_panel {
     char hero[24];       /* "1:12:33" */
     char hero_cap[32];   /* "OF 8 H", "RECORDED" */
@@ -213,7 +214,7 @@ const char *psk_rec_refusal(const char *code, bool opening);
 
 /* ---- the timeline --------------------------------------------------------------------------- */
 
-#define PSK_REC_BUCKET_MS 10000u /* a bucket of the history (ppc_rjournal.h PPC_RJ_BUCKET_MS; held by the test) */
+#define PSK_REC_BUCKET_MS 10000u /* a bucket of the history (the journal's PPC_RJ_BUCKET_MS; held by the test) */
 #define PSK_REC_SEL_MS 60000u    /* the least a finger chooses: a minute */
 /* The buckets a history holds at most, and the mark of a column that repeats
  * one (ppc_hist.h PPC_HIST_BUCKETS, ppc_proto.h PPC_HCF_REPEAT): no view asks

@@ -1793,7 +1793,7 @@ static void react(struct psk_app *a, uint64_t changed)
         if (f && a->run_rec) {
             /* RECORDER: HEADERS, not promiscuous, with its duration, its
              * budget and WHEN FULL (ADR-016 amendment 10, rules 58 to 62) */
-            if (psk_session_capture_rec(a->session, f->name, a->cfilter, a->run_limit_s, psk_rec_budget_mib(a->rec.budget),
+            if (psk_session_record(a->session, f->name, a->cfilter, a->run_limit_s, psk_rec_budget_mib(a->rec.budget),
                                         a->rec.roll) != 0) {
                 f = NULL;
             }

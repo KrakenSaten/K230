@@ -203,11 +203,12 @@ static lv_obj_t *chip_row(lv_obj_t *parent)
     return r;
 }
 
-static void heading(lv_obj_t *parent, unsigned word)
+static lv_obj_t *heading(lv_obj_t *parent, unsigned word)
 {
     lv_obj_t *h = pocketui_label(parent, psk_rec_word(word), POS_STYLE_CAPTION);
 
     lv_obj_set_style_margin_top(h, 10, 0);
+    return h;
 }
 
 void psk_recsheet_build(struct psk_app *a)
@@ -269,7 +270,7 @@ void psk_recsheet_build(struct psk_app *a)
     u->full_sub = wrapping(card, POS_STYLE_CAPTION);
 
     card = u->r;
-    heading(card, PSK_REC_W_LASTS);
+    u->lasts_head = heading(card, PSK_REC_W_LASTS);
     for (i = 0; i < PSK_REC_RATES; i++) {
         lv_obj_t *l = row(card, 12);
 
@@ -409,8 +410,12 @@ void psk_recsheet_paint(struct psk_app *a)
 
         psk_rec_lasts_line(r, i, rate, sizeof(rate), b, sizeof(b));
         psk_text(u->rate[i], rate);
-        psk_text(u->lasts[i], offered ? b : "");
+        psk_text(u->lasts[i], b);
+        psk_set_hidden(lv_obj_get_parent(u->rate[i]), !offered);
     }
+    /* no budget, nothing to last */
+    psk_set_hidden(u->lasts_head, !offered);
+    psk_set_hidden(u->lasts_note, !offered);
     psk_fit_words(u->lasts_note, psk_rec_lasts_note(b, sizeof(b)));
     n = psk_rec_holds(a->keep == PPC_KEEP_FULL, text, warn, 4);
     lines(u->holds, PSK_RS_LINES, text, warn, n);
