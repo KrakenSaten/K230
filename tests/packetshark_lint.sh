@@ -290,6 +290,23 @@ hits=$(grep -lE 'ppc_flow_(new|frame|tick|blind|list|get|of|filter|talkers|servi
        $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
 check "the flow engine runs in the helper alone: the app and the shell read protocol 12 ($hits)" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
+# RECORDER's history (docs/apps/packetshark/RECORDER.md §5): one allocation,
+# in ppc_hist_new; no text of its own (an address is ppc_format_addr's), no
+# file, no clock, no unbounded loop; its answers allocate nothing; and only
+# the helper has it: the app and the shell read protocol 14.
+hits=$(code $C/ppc_hist.c $C/ppc_hist_answer.c | grep -nE '\b(malloc|calloc|realloc|v?s?n?printf|fprintf|puts)\(')
+check "the history allocates once, in ppc_hist_new, and calls no printf; its answers allocate nothing" \
+    "$([ "$(echo "$hits" | grep -c .)" = "1" ] &&
+       sed -n -E '/^struct ppc_hist \*ppc_hist_new\(/,/^}/p' $C/ppc_hist.c | grep -q 'h = calloc(1, sizeof(struct ppc_hist));' &&
+       echo 1 || echo 0)"
+hits=$(code $C/ppc_hist.c $C/ppc_hist_answer.c |
+       grep -nE '\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(pcap|sys/|netinet|arpa|unistd|time|fcntl|net/|stdio)|\b(clock_gettime|gettimeofday|time|socket|open|openat|read|write)\(')
+check "the history has no unbounded loop, no goto, no clock, no file and no socket" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(grep -lE 'ppc_hist_(new|feed|load|now|info|cols|events|flows|segs|bucket|state_at|answer|rec_info)\(' \
+       $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
+check "the history is the helper's alone: the app and the shell read protocol 14 ($hits)" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
 # R1.0: the session record's writer. No allocation, no file, no clock, no
 # socket; no text from a packet: a DHCP host name (->name) is never read,
 # a network name (->ssid) only to make its pseudonym under HEADERS or to
