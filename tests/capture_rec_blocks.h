@@ -155,11 +155,11 @@ static inline int tape_bucket(struct tape *t, uint32_t index, uint32_t written, 
 }
 
 /* A new segment whose first packet is seq. */
-static inline int tape_open(struct tape *t, uint32_t seq)
+static inline int tape_open_as(struct tape *t, uint32_t seq, int with_packet)
 {
     struct ppc_rj_rec r;
-    uint8_t b[1024];
-    uint32_t len = blk_head(b, sizeof(b));
+    uint8_t b[1024 + 256];
+    uint32_t len = blk_head(b, 1024);
     int rc;
 
     t->n = t->next ? t->next : 1u;
@@ -167,6 +167,9 @@ static inline int tape_open(struct tape *t, uint32_t seq)
     t->t0 = PKT_MS(seq);
     t->first = seq;
     t->packets = 0;
+    if (with_packet) {
+        len += blk_packet(b + len, seq, PKT_NS(seq));
+    }
     t->bytes = len;
     memset(&r, 0, sizeof(r));
     r.type = PPC_RJ_SEG_OPEN;
@@ -175,7 +178,25 @@ static inline int tape_open(struct tape *t, uint32_t seq)
     r.u.seg.first_seq = seq;
     rc = tape_rec(t, &r);
     rc |= t->k.open(t->k.ctx, t->n);
-    return rc | t->k.data(t->k.ctx, b, len);
+    rc |= t->k.data(t->k.ctx, b, len);
+    if (with_packet && rc == 0) {
+        t->packets = 1;
+        t->written++;
+        t->last = seq;
+    }
+    return rc;
+}
+
+static inline int tape_open(struct tape *t, uint32_t seq)
+{
+    return tape_open_as(t, seq, 0);
+}
+
+/* As the recorder opens one: its head and its first packet in one piece, so
+ * a full queue cannot refuse the packet the SEG_OPEN record names. */
+static inline int tape_open_with(struct tape *t, uint32_t seq)
+{
+    return tape_open_as(t, seq, 1);
 }
 
 static inline int tape_packet(struct tape *t, uint32_t seq)

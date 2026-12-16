@@ -1745,7 +1745,7 @@ static void killed_any_time(void)
             if (t.packets > 3000u && t.n < 60u) {
                 tape_close(&t);
                 tape_bucket(&t, t.next - 2u, 1, 0);
-                tape_open(&t, seq);
+                seq += tape_open_with(&t, seq) == 0;
                 if (t.n > 4u) {
                     tape_drop(&t, t.n - 4u);
                 }
