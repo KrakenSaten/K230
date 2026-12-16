@@ -3086,7 +3086,7 @@ static void say_reopened(struct helper *h)
  *
  * SAVE's default format. What the file says beside its packets is in
  * PacketShark's own words, never text taken from a packet (ADR-016
- * amendment 9, proposed, rules 54 to 56): the Section Header's comments say
+ * amendment 9, rules 54 to 56): the Section Header's comments say
  * what the capture kept and what the file leaves out; a packet's comments
  * name the packets before it that are not in the file, the marks it is the
  * first packet at or after, and its findings; the Interface Statistics at
@@ -3874,7 +3874,7 @@ static void save_step(struct helper *h)
 /* ---- exports (EVIDENCE OUT, protocol 13; docs/apps/packetshark/EVIDENCE.md §3) ------------------ *
  *
  * `xcount` and `export` of a stopped or reopened capture (ADR-016
- * amendment 9, proposed, rule 53): never while capturing or saving, one at
+ * amendment 9, rule 53): never while capturing or saving, one at
  * a time. The engine (ppc_export.h) reads the helper's tables and writes to
  * one descriptor; everything about the file is SAVE's: a name this helper
  * makes, a part file made through the captures folder's descriptor
@@ -3916,6 +3916,7 @@ static void xp_view_fill(struct helper *h)
     v->source = h->reopen ? h->reopen_name : h->xp_source[0] ? h->xp_source : NULL;
     v->reopened = h->reopen;
     v->version = pocketlog_version();
+    v->view = h->view_ready ? &h->view : NULL; /* SHOWN: what the list shows, by its own filter */
 }
 
 static void export_fail(struct helper *h, uint32_t req, const char *code)

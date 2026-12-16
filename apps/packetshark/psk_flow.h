@@ -1,6 +1,6 @@
 /*
  * PacketShark FLOW in words (docs/apps/packetshark/FLOW.md §1, §5; DS
- * §59.15, proposed): everything the FLOWS tab, a flow's sheet, LIVE's FLOWS
+ * §59.15): everything the FLOWS tab, a flow's sheet, LIVE's FLOWS
  * line and the session summary say of a capture's conversations, from the
  * model alone - the totals the helper sends by itself and the newest whole
  * answers to `flows`, `flow`, `talkers` and `services`.

@@ -9050,12 +9050,13 @@ static void evidence_part(bool portrait)
     CHECK("PACKETS of a stopped capture: EXPORT… is the bar's first button", containing_in(part("bar0"), "EXPORT\xe2\x80\xa6") &&
                                                                                target_ok(part("bar0"), button_h(), "EXPORT…"));
     tap_obj(part("bar0"));
-    CHECK("PACKETS' EXPORT…: the packets shown, with the expression; PINNED beside it; the whole capture",
-          x_scope_is(PSK_XO_PACKETS, PPC_XS_SHOWN) && x_is("xsdetail", "udp") &&
-              strcmp(a->xs.spec.expr, "udp") == 0 && a->xs.x.nscopes == (m->pins ? 3u : 2u) &&
+    CHECK("PACKETS' EXPORT…: the packets shown, the list's own view; PINNED beside it; the whole capture",
+          x_scope_is(PSK_XO_PACKETS, PPC_XS_SHOWN) && x_is("xsdetail", "udp") && a->xs.spec.id == a->view_id &&
+              a->xs.spec.expr[0] == '\0' && a->xs.x.nscopes == (m->pins ? 3u : 2u) &&
               (!m->pins || strcmp(a->xs.x.scopes[1].chip, "PINNED") == 0));
     ok = x_counted();
-    CHECK("SHOWN: the helper counts the packets the expression keeps", ok && m->xc.packets > 0 &&
+    CHECK("SHOWN: the helper counts the packets the list shows", ok && m->xc.packets > 0 &&
+                                                                        m->rows_filter_id == a->view_id && m->xc.packets == m->rows_match &&
                                                                         m->xc.packets < m->c.last_seq - m->c.first_seq + 1u &&
                                                                         x_says_figure("xshold0", m->xc.packets, " PACKETS IN SCOPE"));
     shot("evidence-export-shown");
@@ -9063,6 +9064,57 @@ static void evidence_part(bool portrait)
     tap_obj(part("xsscope1"));
     CHECK("the switch: another scope, counted anew", a->xs.x.pick == 1 && a->xs.spec.scope == a->xs.x.scopes[1].spec.scope);
     psk_xsheet_show(a, false);
+    {
+        /* Chips no expression says (a protocol, a MAC), and a diagnosis:
+         * the export is the list all the same (the owner's decision on DS
+         * §59.16, question 5). */
+        static const struct {
+            uint8_t classes;
+            const char *host;
+            unsigned diag;
+        } chip[3] = { { 1u << PPC_CLASS_TCP, "", 0 },
+                      { PPC_CLASSES_ALL, "02:00:5e:10:00:02", 0 },
+                      { PPC_CLASSES_ALL, "", PPC_DIAG_DNS_ANSWER } };
+        uint64_t held = (uint64_t)m->c.last_seq - m->c.first_seq + 1u;
+        int same = 0;
+        int nc;
+
+        for (nc = 0; nc < 3; nc++) {
+            int64_t end = mono_ms() + 2000;
+
+            psk_set_view_diag(a, chip[nc].classes, chip[nc].host, 0, false, 0, chip[nc].diag);
+            while (mono_ms() < end && m->rows_filter_id != a->view_id) {
+                pump(20);
+            }
+            tap_obj(part("bar0"));
+            ok = x_counted() && x_scope_is(PSK_XO_PACKETS, PPC_XS_SHOWN) && m->rows_filter_id == a->view_id &&
+                 m->xc.packets == m->rows_match && m->xc.packets > 0 && m->xc.packets < held &&
+                 lv_obj_has_flag(part("xswarn"), LV_OBJ_FLAG_HIDDEN);
+            printf("     chips %d: listed %llu, in the export %u of %llu\n", nc, (unsigned long long)m->rows_match,
+                   (unsigned)m->xc.packets, (unsigned long long)held);
+            same += ok;
+            if (nc == 1) {
+                shot("evidence-export-chips");
+                /* the list changes behind the sheet: refused, said, never another list */
+                a->view_id++;
+                psk_session_view_diag(a->session, a->view_id, a->sort, PPC_CLASSES_ALL, "", 0, false, 0, 0);
+                a->xs.counted = false;
+                psk_export_format(a, PPC_XF_PCAP);
+                end = mono_ms() + 2000;
+                while (mono_ms() < end && !(m->have_xcount && m->xc_fail[0])) {
+                    pump(20);
+                }
+                CHECK("the list changed behind the sheet: not counted, said in words, EXPORT not offered",
+                      strcmp(m->xc_fail, "view") == 0 && x_says("xshold0", "HAS CHANGED SINCE") &&
+                          lv_obj_has_state(part("xsgo"), LV_STATE_DISABLED));
+                shot("evidence-export-view-changed");
+            }
+            psk_xsheet_show(a, false);
+        }
+        CHECK("SHOWN with a protocol, a MAC, a diagnosis: exactly the packets listed", same == 3);
+        psk_set_view_diag(a, PPC_CLASSES_ALL, "", 0, false, 0, 0);
+        pump(200);
+    }
 
     /* a flow's sheet */
     {

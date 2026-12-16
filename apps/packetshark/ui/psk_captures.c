@@ -1,6 +1,6 @@
 /*
  * PacketShark's CAPTURES (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md
- * §4; DS §59.16, proposed): the captures folder, its captures and exports
+ * §4; DS §59.16): the captures folder, its captures and exports
  * together, the newest first. M8's saved captures grew into it: the setup
  * face's panel, the summary after STOP and an export's outcome lead here.
  *

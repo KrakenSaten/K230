@@ -1,6 +1,6 @@
 /*
  * PacketShark EVIDENCE OUT in words (docs/apps/packetshark/EVIDENCE.md §2 to
- * §4; ADR-016 amendment 9, proposed; DS §59.16, proposed): everything the
+ * §4; ADR-016 amendment 9; DS §59.16): everything the
  * CAPTURES workspace, the EXPORT sheet, the ways to it from the other pages
  * and the filter sheet's EXPRESSION say, from the model and the folder's
  * listing alone.
@@ -38,7 +38,7 @@
 #include <stdint.h>
 
 #define PSK_XO_HEAD 64
-#define PSK_XO_TEXT 320
+#define PSK_XO_TEXT 576 /* the longest is the packet list's filter: its flow, its chips and its expression */
 #define PSK_XO_LINE 160
 #define PSK_XO_TERM 48   /* a quick term: "host 2001:db8::1", "port 53" */
 #define PSK_XO_TERMS 8
@@ -80,25 +80,21 @@ struct psk_xo_scope {
     bool ok;                       /* it can be asked for */
 };
 
-/* The view as PACKETS has it: its chips, its flow and its expression. */
+/* The view as PACKETS has it. */
 struct psk_xo_view {
-    uint8_t classes;
-    const char *host;
-    uint16_t port;
-    bool pinned;
-    uint8_t signals;  /* PPC_SIG_* */
-    uint8_t diag;     /* enum ppc_diag_code */
-    uint32_t flow;
-    const char *expr; /* the display filter's canonical expression, "" none */
+    uint32_t id;       /* the view's name between the app and the helper; 0: none was asked for */
+    bool filtered;     /* a chip, a flow or an expression holds packets back */
+    const char *words; /* the chips and the flow in PACKETS' own words */
+    const char *expr;  /* the display filter's canonical expression, "" none */
 };
 
 /* The whole capture; file is a reopened capture's name, or NULL. */
 void psk_xo_scope_all(struct psk_xo_scope *s, const char *file);
-/* The packets PACKETS shows: the expression ANDed with the chips that have
- * a word in it (an address, a port, PINNED, the findings, a flow). A chip
- * with none (a protocol choice but ARP or ICMP, a diagnosis, a MAC) is said
- * in warn: the export holds what the rest matches. Nothing filtered: the
- * whole capture. Too long for a line: not ok. */
+/* The packets PACKETS shows: the view by its id, which the helper exports by
+ * the very filter the list is made with - every chip, the flow and the
+ * expression - or refuses ("view") when the list is another by then. Never
+ * a retelling that could hold more than is shown. Nothing filtered: the
+ * whole capture, which is what is shown. */
 void psk_xo_scope_shown(struct psk_xo_scope *s, const struct psk_xo_view *v);
 void psk_xo_scope_pinned(struct psk_xo_scope *s, uint32_t pins);
 /* One flow, both ways: "FLOW 9", "192.0.2.7:51514 ⇄ 198.51.100.4:443 · TCP". */

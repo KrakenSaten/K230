@@ -1,6 +1,6 @@
 #!/bin/bash
 # EVIDENCE OUT's exports (protocol 13; docs/apps/packetshark/EVIDENCE.md §3;
-# ADR-016 amendment 9, proposed) end to end through pos-capture, driven
+# ADR-016 amendment 9) end to end through pos-capture, driven
 # through a pipe, on the synthetic source, and what the host's tcpdump and
 # Python make of the files.
 #
@@ -250,10 +250,19 @@ saved=$(grep -P '^saved\tdone\t' "$A" | head -1 | cut -f6)
 check "during SAVE an export is refused (state), and SAVE goes on ($saved)" \
     "$(reply "$A" 6 | grep -qP '^export\.fail\t6\tstate$' && [ -n "$saved" ] && echo 1 || echo 0)"
 
+# the list SHOWN is of: TCP as a protocol choice (a chip no expression says)
+# and an expression over it, the view 42 of the helper
+ask 'view 41 time 1 - 0 0 0'
+ask 'vexpr 42 time port 443'
+wait_for "$A" '^vexpr\.ok\t42\t' 10
+ask 'window 43 tail 1 0'
+wait_for "$A" '^rows\.begin\t43\t' 10
+listed=$(grep -P '^rows\.begin\t43\t' "$A" | tail -1)
+
 # the scopes: name, scope, id, arg, expr, the CSV's table
 scopes=(
     "all 0 0 - - 0"
-    "shown 1 0 - tcp and port 443 0"
+    "shown 1 42 - - 0"
     "flow 2 ${flow:-1} - - 0"
     "device 3 0 192.0.2.10 - 2"
     "finding-sig 4 0 sig:1 - 3"
@@ -294,7 +303,9 @@ ask 'export 300 2 0 0 999999 0 0 - -'
 ask 'export 301 3 0 0 0 0 0 bogus -'
 ask 'export 302 4 0 0 0 0 0 net:99:1 -'
 ask 'export 303 4 0 0 0 0 0 sig:9 -'
-ask 'export 304 1 0 0 0 0 0 - tcp and ('
+ask 'export 304 0 0 0 0 0 0 - tcp and port 443'
+ask 'export 311 1 0 0 41 0 0 - -'
+ask 'xcount 312 1 0 0 0 0 0 - -'
 ask 'export 305 5 0 0 0 5000 1000 - -'
 ask 'xcount 306 2 0 0 999999 0 0 - -'
 ask 'xcount 307 5 0 0 0 999000000 999001000 - -'
@@ -309,7 +320,9 @@ ok=1
 for r in 300 301 302 303 304 305 306; do
     reply "$A" $r | grep -qP "^export\.fail\t$r\tbadscope$" || ok=0
 done
-check "a flow the table does not hold, a device that is no address, an unknown event, a finding past six, a broken expression, a time backwards: badscope" "$ok"
+check "a flow the table does not hold, a device that is no address, an unknown event, a finding past six, a scope with an expression beside it, a time backwards: badscope" "$ok"
+check "SHOWN of a view the list no longer shows, or of none: refused (view), no file" \
+    "$(reply "$A" 311 | grep -qP '^export\.fail\t311\tview$' && reply "$A" 312 | grep -qP '^export\.fail\t312\tview$' && echo 1 || echo 0)"
 check "a scope with nothing in it: xcount 0, export empty (TIME past the end; PINNED without a pin, pcapng and report)" \
     "$(reply "$A" 307 | grep -qP '^xcount\t307\t0\t0\t0\t0\t' && reply "$A" 308 | grep -qP '^export\.fail\t308\tempty$' &&
        reply "$A" 309 | grep -qP '^export\.fail\t309\tempty$' && reply "$A" 310 | grep -qP '^export\.fail\t310\tempty$' &&
@@ -403,8 +416,11 @@ check "ALL pcapng: the section names its source (the save) and says every line S
 check "ALL pcapng: the privacy line, and the mark on a packet as SAVE puts it" \
     "$(grep -q '^shb=PacketShark: privacy: no comment holds text taken from a packet; no name resolution block is written$' "$w" &&
        grep -qE '^pkt=PacketShark: MARK 1 · [0-9][0-9]:[0-9][0-9] into the capture$' "$w" && echo 1 || echo 0)"
-check "SHOWN pcapng: the filter as the canonical expression" \
-    "$(grep -q '^shb=PacketShark: filter: tcp and port 443$' "$T/w-shown" && echo 1 || echo 0)"
+check "SHOWN pcapng: the list's filter, its protocol choice and its expression" \
+    "$(grep -q '^shb=PacketShark: filter: protocol TCP$' "$T/w-shown" &&
+       grep -q '^shb=PacketShark: filter, and the expression: port 443$' "$T/w-shown" && echo 1 || echo 0)"
+check "SHOWN holds as many packets as the list it is of ($(echo "$listed" | cut -f5) listed)" \
+    "$([ -n "$listed" ] && [ "$(echo "$listed" | cut -f5)" = "$(echo "${XC[shown.0]}" | cut -f3)" ] && echo 1 || echo 0)"
 check "FLOW pcapng: its evidence, the first and last packets, named on them" \
     "$(grep -qF "pkt=PacketShark: evidence · FLOW ${flow:-x} · FIRST PACKET" "$T/w-flow" &&
        grep -qE "^pkt=PacketShark: evidence · FLOW ${flow:-x} .*· LAST PACKET$" "$T/w-flow" && echo 1 || echo 0)"

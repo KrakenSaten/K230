@@ -117,115 +117,29 @@ static bool is_mac(const char *s)
     return i == 17 && colons == 5;
 }
 
-/* The PPC_SIG_* findings by their bit's index, as an expression names them
- * (EVIDENCE.md §2: retrans rst dnsfail unreach synunanswered dnsnoreply). */
-static const char *const finding_names[PPC_SIGNAL_COUNT] = { "retrans",       "rst",       "dnsfail", "unreach",
-                                                             "synunanswered", "dnsnoreply" };
-
 void psk_xo_scope_shown(struct psk_xo_scope *s, const struct psk_xo_view *v)
 {
-    char terms[PPC_EXPR_LINE * 2];
-    char warn[160];
-    int k;
-    size_t t = 0;
-    size_t w = 0;
-    unsigned nterms = 0;
-    const char *expr = v && v->expr ? v->expr : "";
-    unsigned c;
+    char w[PSK_XO_TEXT];
 
+    if (!v || !v->filtered) {
+        /* What is shown is every packet held. */
+        psk_xo_scope_all(s, NULL);
+        snprintf(s->chip, sizeof(s->chip), "SHOWN");
+        snprintf(s->head, sizeof(s->head), "PACKETS SHOWN");
+        snprintf(s->detail, sizeof(s->detail), "NOTHING IS FILTERED" DOT "EVERY PACKET HELD");
+        return;
+    }
     scope_init(s, PPC_XS_SHOWN);
     snprintf(s->chip, sizeof(s->chip), "SHOWN");
     snprintf(s->head, sizeof(s->head), "PACKETS SHOWN");
-    terms[0] = '\0';
-    warn[0] = '\0';
-    if (!v) {
-        psk_xo_scope_all(s, NULL);
-        return;
-    }
-    /* The chips that have a word in an expression, exactly as the view
-     * matches them; the rest are said. */
-    if (v->classes && v->classes != PPC_CLASSES_ALL) {
-        for (c = 0; c < PPC_CLASS_COUNT; c++) {
-            if (!(v->classes & (1u << c))) {
-                continue;
-            }
-            if (c == PPC_CLASS_ARP || c == PPC_CLASS_ICMP) {
-                t = put(terms, sizeof(terms), t, "%s%s", nterms++ ? " and " : "", c == PPC_CLASS_ARP ? "arp" : "icmp");
-            } else {
-                w = put(warn, sizeof(warn), w, "%s%s (A PROTOCOL CHOICE)", w ? ", " : "", psk_class_word(c));
-            }
-        }
-    }
-    if (v->host && v->host[0]) {
-        if (is_mac(v->host)) {
-            w = put(warn, sizeof(warn), w, "%sHOST %s (A MAC)", w ? ", " : "", v->host);
-        } else {
-            t = put(terms, sizeof(terms), t, "%shost %s", nterms++ ? " and " : "", v->host);
-        }
-    }
-    if (v->port) {
-        t = put(terms, sizeof(terms), t, "%sport %u", nterms++ ? " and " : "", (unsigned)v->port);
-    }
-    if (v->pinned) {
-        t = put(terms, sizeof(terms), t, "%spinned", nterms++ ? " and " : "");
-    }
-    if (v->signals) {
-        unsigned sig = v->signals & PPC_SIG_FINDINGS_ALL;
-        unsigned k = 0;
-
-        if (sig == PPC_SIG_FINDINGS_ALL) {
-            t = put(terms, sizeof(terms), t, "%sfinding", nterms++ ? " and " : "");
-        } else {
-            for (c = 0; c < PPC_SIGNAL_COUNT; c++) {
-                k += (sig >> c) & 1u;
-            }
-            t = put(terms, sizeof(terms), t, "%s%s", nterms++ ? " and " : "", k > 1 ? "(" : "");
-            for (c = 0, k = 0; c < PPC_SIGNAL_COUNT; c++) {
-                if (sig & (1u << c)) {
-                    t = put(terms, sizeof(terms), t, "%sfinding %s", k++ ? " or " : "", finding_names[c]);
-                }
-            }
-            t = put(terms, sizeof(terms), t, "%s", k > 1 ? ")" : "");
-        }
-    }
-    if (v->diag) {
-        w = put(warn, sizeof(warn), w, "%s%s (A DIAGNOSIS)", w ? ", " : "", psk_diag_plural(v->diag));
-    }
-    if (v->flow) {
-        t = put(terms, sizeof(terms), t, "%sflow %u", nterms++ ? " and " : "", (unsigned)v->flow);
-    }
-    /* The expression, in parentheses where an "or" in it would otherwise
-     * bind looser than the chips' "and". */
-    if (expr[0] && nterms) {
-        k = snprintf(s->spec.expr, sizeof(s->spec.expr), "%s%s%s and %s", strstr(expr, " or ") ? "(" : "", expr,
-                     strstr(expr, " or ") ? ")" : "", terms);
-    } else if (expr[0]) {
-        k = snprintf(s->spec.expr, sizeof(s->spec.expr), "%s", expr);
-    } else {
-        k = snprintf(s->spec.expr, sizeof(s->spec.expr), "%s", terms);
-    }
-    if (k < 0 || (size_t)k >= sizeof(s->spec.expr)) {
+    /* The list itself is named, not its filter retold: the helper exports
+     * by the filter the list is made with, or refuses when the list is
+     * another by then ("view"). */
+    s->spec.id = v->id;
+    snprintf(s->detail, sizeof(s->detail), "%s", psk_xo_list_words(v->words, v->expr, w, sizeof(w)));
+    if (v->id == 0) {
         s->ok = false;
-    }
-    if (!s->ok) {
-        s->spec.expr[0] = '\0';
-        snprintf(s->detail, sizeof(s->detail), "THE FILTER IS LONGER THAN AN EXPORT CAN CARRY");
-        snprintf(s->warn, sizeof(s->warn), "AN EXPORT CARRIES %u CHARACTERS OF FILTER" DOT "SHORTEN THE EXPRESSION",
-                 (unsigned)(PPC_EXPR_LINE - 1));
-        return;
-    }
-    if (s->spec.expr[0] == '\0') {
-        /* Nothing an expression can say: every packet the buffer holds. */
-        s->spec.scope = PPC_XS_ALL;
-        snprintf(s->detail, sizeof(s->detail), "%s", w ? "EVERY PACKET THE BUFFER HOLDS" : "NOTHING IS FILTERED"
-                                                                                           DOT "EVERY PACKET HELD");
-    } else {
-        snprintf(s->detail, sizeof(s->detail), "%s", s->spec.expr);
-    }
-    if (w) {
-        snprintf(s->warn, sizeof(s->warn), "NOT IN THE EXPORT" DOT "%s" DOT
-                                           "NO EXPRESSION WORD SAYS IT, SO THE FILE HOLDS WHAT THE REST MATCHES",
-                 warn);
+        snprintf(s->warn, sizeof(s->warn), "THE PACKET LIST IS NOT SHOWN YET");
     }
 }
 
@@ -656,6 +570,9 @@ bool psk_xo_can_export(const struct psk_xo_sheet *x, const struct psk_model *m)
         return false;
     }
     /* a count that found nothing of a packet scope: nothing to write */
+    if (m->want_xcount && m->have_xcount && m->xc_fail[0] && strcmp(m->xc_fail, "state") != 0) {
+        return false; /* refused for what it asks, not for the moment: the export would be too */
+    }
     return !(m->want_xcount && m->have_xcount && !m->xc_fail[0] && m->xc.packets == 0 &&
              !psk_xo_summary_format(x->format));
 }
@@ -770,6 +687,9 @@ const char *psk_xo_fail_text(const char *code)
     }
     if (strcmp(code, "badscope") == 0) {
         return "THE HELPER DOES NOT TAKE THIS SCOPE";
+    }
+    if (strcmp(code, "view") == 0) {
+        return "THE PACKET LIST HAS CHANGED SINCE" DOT "CLOSE THIS AND EXPORT THE LIST AS IT IS NOW";
     }
     return "THE HELPER REFUSED IT";
 }

@@ -51,7 +51,7 @@ The folder is synced after a removal. The log says how many were removed and how
 
 ## 3. The schema (`doors.packetshark.session`, version 4)
 
-Version 5 (EVIDENCE OUT, [EVIDENCE.md](EVIDENCE.md) §1; on its development branch, ADR-016 amendment 9 proposed): SAVE writes pcapng by default and classic pcap when asked. `capture` gains `format` (`"pcapng"` or `"pcap"`, its last key); `session.capture_file` names the file with its extension; `session.capture_format` is `"pcapng-ethernet"` or `"pcapng-radiotap"` for a pcapng, as before for a classic file; `frame` is the packet's place in either file. No key of version 4 changed its meaning. A reopen takes a version 5 record only when its `format` is the file name's.
+Version 5 (EVIDENCE OUT, [EVIDENCE.md](EVIDENCE.md) §1; ADR-016 amendment 9, accepted 2026-12-16): SAVE writes pcapng by default and classic pcap when asked. `capture` gains `format` (`"pcapng"` or `"pcap"`, its last key); `session.capture_file` names the file with its extension; `session.capture_format` is `"pcapng-ethernet"` or `"pcapng-radiotap"` for a pcapng, as before for a classic file; `frame` is the packet's place in either file. No key of version 4 changed its meaning. A reopen takes a version 5 record only when its `format` is the file name's.
 
 Version 4 (FLOW, [FLOW.md](FLOW.md) §4) adds `flows` (§3.10b) after `port`, and `privacy.flow_names`; no key of version 3 changed its meaning. Version 3 (PORT, ADR-016 amendment 7, accepted 2026-12-15) added `port` (§3.10a) and two `privacy` keys; no key of version 2 changed its meaning. A reopened capture reads versions 1 to 4 (1 to 5 on EVIDENCE OUT's branch).
 

@@ -110,6 +110,21 @@ int ppc_filter_match(const struct ppc_filter *f, const struct ppc_record *r);
 int ppc_filter_match_ex(const struct ppc_filter *f, const struct ppc_record *r, int pinned,
                         const struct ppc_expr_ctx *ctx);
 
+/* Whether f keeps every packet: no criterion, no expression. */
+int ppc_filter_none(const struct ppc_filter *f);
+
+/* The criteria in words, plain ASCII, ANDed: "pinned; findings CONNECTION
+ * RESET or DNS FAILURE; diagnosis OUT-OF-ORDER SEGMENTS; protocol TCP or
+ * DNS; host 192.0.2.7; port 443; flow 192.0.2.7:51514 and 198.51.100.4:443,
+ * IP protocol 6". The expression is not among them (ppc_expr_text()). ""
+ * when there is none. PPC_VIEW_FTEXT holds the longest. Returns buf. */
+#define PPC_VIEW_FTEXT 448u
+const char *ppc_filter_text(const struct ppc_filter *f, char *buf, size_t n);
+
+/* A diagnosis's packets in words ("OUT-OF-ORDER SEGMENTS"), as PACKETS
+ * names the filter (psk_diag_plural()); "?" past the list. */
+const char *ppc_diag_plural(unsigned diag);
+
 /* "time", "newest", "len"; -1 for anything else. */
 int ppc_sort_parse(const char *word);
 const char *ppc_sort_name(enum ppc_sort s);

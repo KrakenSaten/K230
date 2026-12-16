@@ -1,6 +1,6 @@
 /*
  * PacketShark's exports (core/pocketpcap/ppc_export.c; EVIDENCE OUT,
- * docs/apps/packetshark/EVIDENCE.md §3; ADR-016 amendment 9, proposed).
+ * docs/apps/packetshark/EVIDENCE.md §3; ADR-016 amendment 9).
  *
  * A capture in miniature - the store and every analysis, fed frame by frame
  * as the helper feeds them: the synthetic source's frames, then frames that
@@ -52,6 +52,7 @@
  * the export's words are held equal to the screens'. */
 const char *psk_net_event_title(unsigned kind);
 const char *psk_port_event_title(unsigned kind);
+const char *psk_diag_plural(unsigned diag);
 
 static int failures;
 static int checks;
@@ -517,14 +518,9 @@ static void test_scopes(struct cap *c)
               n.summary_only == held - whole && n.expired == 0);
     printf("     %u held, %u whole, first packet %u\n", (unsigned)held, (unsigned)whole, (unsigned)c->store.first_seq);
     check("the store turned: packets expired, some summary only", c->store.first_seq > 1 && whole < held);
-    xs = spec(PPC_XS_SHOWN, PPC_XF_PCAPNG, 0, 0, NULL, "");
-    check("SHOWN without an expression is every packet", ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.packets == held);
-    xs = spec(PPC_XS_SHOWN, PPC_XF_PCAPNG, 0, 0, NULL, "TCP  and   PORT 443");
-    check("SHOWN compiles its expression, any case and spacing, and keeps its canonical text",
-          ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.packets > 0 && n.packets < held &&
-              strcmp(X.canon, "tcp and port 443") == 0);
-    xs = spec(PPC_XS_SHOWN, PPC_XF_PCAPNG, 0, 0, NULL, "tcp and (");
-    check("SHOWN refuses an expression that does not compile", ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_BADSCOPE);
+    xs = spec(PPC_XS_ALL, PPC_XF_PCAPNG, 0, 0, NULL, "tcp");
+    check("no scope takes an expression of its own: BADSCOPE, never an export that leaves it out",
+          ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_BADSCOPE);
     xs = spec(PPC_XS_FLOW, PPC_XF_PCAPNG, 0, flow, NULL, NULL);
     check("FLOW: its packets, both ways, as flowof finds them",
           flow && ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.packets == fl && fl > 0 &&
@@ -901,6 +897,209 @@ static void test_air(int full)
     cap_free(&a);
 }
 
+/* ---- SHOWN is what the packet list shows ------------------------------------------------------ */
+
+static struct ppc_view W;
+
+/* The list as the helper makes it for f, and an export of it: the same
+ * count, and the file's packets the list's, one for one and in order (by
+ * time and length), but those whose bytes are gone. Returns the list's
+ * count, or -1 and what differed. */
+static int shown_same(struct cap *c, const struct ppc_filter *f, const char *what)
+{
+    static uint32_t id = 40;
+    struct ppc_export_counts n;
+    struct ppc_export_spec xs;
+    struct ppc_capfile cf;
+    struct ppc_frame fr;
+    FILE *t;
+    uint32_t i;
+    uint32_t count;
+    uint32_t k = 0;
+    int rc;
+
+    W.ctx.flow = c->is_air ? NULL : c->fl;
+    ppc_view_set(&W, &c->store, ++id, PPC_SORT_TIME, f);
+    ppc_view_prepare(&W, &c->store, 1);
+    count = ppc_view_count(&W);
+    c->v.view = &W;
+    xs = spec(PPC_XS_SHOWN, PPC_XF_PCAPNG, 0, id, NULL, NULL);
+    rc = ppc_export_count(&X, &c->v, &xs, &n);
+    if (rc != PPC_XE_OK || n.packets != count) {
+        printf("     %s: the list %u, the count %u (%d)\n", what, (unsigned)count, (unsigned)n.packets, rc);
+        return -1;
+    }
+    if (n.whole == 0) {
+        return run(c, &xs, 100) == PPC_XE_EMPTY ? (int)count : -1;
+    }
+    if (run(c, &xs, 77) != PPC_XE_OK || X.done != n.whole || !(t = tmpfile())) {
+        return -1;
+    }
+    memset(&cf, 0, sizeof(cf));
+    rc = -1;
+    if (fwrite(OUT, 1, OUTN, t) == OUTN && fflush(t) == 0 && lseek(fileno(t), 0, SEEK_SET) == 0 &&
+        ppc_capfile_open_fd(&cf, dup(fileno(t))) == 0) {
+        rc = (int)count;
+        for (i = 0; i < count && rc >= 0; i++) {
+            const struct ppc_pin *pin = NULL;
+            const struct ppc_record *r = ppc_view_record(&c->store, ppc_view_at(&W, i), &pin);
+
+            if (!r || r->cap_len == 0 ||
+                !(ppc_store_has_bytes(&c->store, r) || (f->pinned && (pin = ppc_store_pinned(&c->store, r->seq)) && pin->n == r->cap_len))) {
+                continue;
+            }
+            if (ppc_capfile_next(&cf, &fr) != 1 || fr.ts_ns != ppc_timebase_wall(&c->tb, r->rel_ns) ||
+                fr.wire_len != r->wire_len || fr.cap_len != r->cap_len) {
+                printf("     %s: packet %u of the list is not the file's %u\n", what, (unsigned)r->seq, (unsigned)k);
+                rc = -1;
+            }
+            k++;
+        }
+        if (rc >= 0 && (ppc_capfile_next(&cf, &fr) == 1 || k != n.whole)) {
+            printf("     %s: the file holds more than the list\n", what);
+            rc = -1;
+        }
+        ppc_capfile_close(&cf);
+    }
+    fclose(t);
+    return rc;
+}
+
+static void expr_of(struct ppc_filter *f, const char *text)
+{
+    char why[64];
+    uint32_t pos;
+
+    if (ppc_expr_compile(text, &f->expr, &pos, why, sizeof(why)) != 0) {
+        check("an expression of the test compiles", 0);
+    }
+}
+
+static void test_shown(struct cap *c)
+{
+    struct ppc_export_counts n;
+    struct ppc_export_spec xs;
+    struct ppc_filter f;
+    char t[PPC_VIEW_FTEXT];
+    uint32_t held = c->store.last_seq - c->store.first_seq + 1u;
+    uint32_t packets;
+    unsigned k;
+    int narrower = 0;
+    int some = 0;
+    int ok = 1;
+    int r;
+
+    memset(&f, 0, sizeof(f));
+    ok = ppc_filter_none(&f) && shown_same(c, &f, "no filter") == (int)held && X.all;
+    f.classes = PPC_CLASSES_ALL;
+    check("SHOWN, nothing filtered: every packet held", ok && ppc_filter_none(&f) && shown_same(c, &f, "all") == (int)held);
+    for (k = 0, ok = 1; k < PPC_CLASS_COUNT; k++) {
+        f.classes = (uint8_t)(1u << k);
+        r = shown_same(c, &f, ppc_class_name(k));
+        ok &= r >= 0;
+        narrower += r >= 0 && r < (int)held;
+        some += r > 0;
+    }
+    check("SHOWN, each protocol choice: the list's packets, one for one, never more", ok && narrower == PPC_CLASS_COUNT && some >= 5);
+    f.classes = (1u << PPC_CLASS_TCP) | (1u << PPC_CLASS_DNS);
+    check("SHOWN, two protocols: either", shown_same(c, &f, "TCP or DNS") > 0);
+    for (k = 1, ok = 1, some = 0; k < PPC_DIAG_COUNT; k++) {
+        memset(&f, 0, sizeof(f));
+        f.diag = (uint8_t)k;
+        r = shown_same(c, &f, ppc_diag_plural(k));
+        ok &= r >= 0 && r < (int)held;
+        some += r > 0;
+    }
+    check("SHOWN, each diagnosis: the list's packets", ok && some >= 3);
+    memset(&f, 0, sizeof(f));
+    f.host_len = 6;
+    memcpy(f.host, MAC_GW, 6);
+    r = shown_same(c, &f, "a MAC");
+    check("SHOWN, a MAC host: the list's packets (its ARP, as the list reads a MAC; the word `mac` would hold more)",
+          r > 0 && r < (int)held);
+    f.host_len = 4;
+    memcpy(f.host, ME, 4);
+    f.port = 443;
+    f.classes = 1u << PPC_CLASS_TCP;
+    f.signals = PPC_SIG_FINDINGS_ALL;
+    check("SHOWN, an address, a port, a protocol and the findings at once", shown_same(c, &f, "four") >= 0);
+    memset(&f, 0, sizeof(f));
+    ok = ppc_flow_filter(c->fl, first_flow(c, "198.51.100.80"), &f) == 0 && shown_same(c, &f, "a flow") > 0;
+    f.classes = 1u << PPC_CLASS_TCP;
+    expr_of(&f, "port 443 or len < 100");
+    check("SHOWN, a flow, then with a protocol and an expression over it", ok && shown_same(c, &f, "a flow and an expression") >= 0);
+    memset(&f, 0, sizeof(f));
+    f.classes = 1u << PPC_CLASS_TCP;
+    f.host_len = 4;
+    memcpy(f.host, ME, 4);
+    f.diag = PPC_DIAG_TCP_SYN;
+    expr_of(&f, "TCP and  port 443");
+    ok = shown_same(c, &f, "all at once") > 0 && walk(&packets) == 0;
+    check("the section says the list's filter: its chips, then its expression",
+          ok && comment("PacketShark: scope: SHOWN: the packets the packet list shows") &&
+              comment("PacketShark: filter: diagnosis CONNECTION ATTEMPTS; protocol TCP; host 192.0.2.10") &&
+              comment("PacketShark: filter, and the expression: tcp and port 443"));
+    xs = spec(PPC_XS_SHOWN, PPC_XF_CSV, PPC_XT_FLOWS, W.id, NULL, NULL);
+    check("a table of SHOWN says the same filter", run(c, &xs, 100) == PPC_XE_OK &&
+                                                       has("filter: diagnosis CONNECTION ATTEMPTS; protocol TCP; host "
+                                                           "192.0.2.10; and the expression tcp and port 443\r\n"));
+    xs = spec(PPC_XS_SHOWN, PPC_XF_PCAPNG, 0, W.id + 1u, NULL, NULL);
+    ok = ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_VIEW && run(c, &xs, 10) == PPC_XE_VIEW && OUTN == 0;
+    xs.id = 0;
+    ok &= ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_VIEW;
+    xs.id = W.id;
+    c->v.view = NULL;
+    ok &= ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_VIEW;
+    check("SHOWN of another view than the helper's, of none, or without a list: refused (view), nothing written", ok);
+    memset(&f, 0xff, sizeof(f));
+    f.classes = 0x7f;
+    f.host_len = 16;
+    f.flow_alen = 16;
+    f.diag = PPC_DIAG_TCP_RETRANS_UNSEEN;
+    memset(&f.expr, 0, sizeof(f.expr));
+    ppc_filter_text(&f, t, sizeof(t));
+    check("the longest filter's words fit, whole", strlen(t) + 1u < sizeof(t) && strstr(t, ", IP protocol 255") != NULL);
+    for (k = 0, ok = 1; k < PPC_DIAG_COUNT; k++) {
+        ok &= strcmp(ppc_diag_plural(k), psk_diag_plural(k)) == 0;
+    }
+    check("the diagnoses' words are the list's (psk_diag_plural)", ok);
+}
+
+/* The PINNED list keeps a pinned packet after it left the buffer (D9), and
+ * so does its export: the pin's own copy. */
+static void test_old_pins(void)
+{
+    static struct cap c;
+    struct ppc_export_counts n;
+    struct ppc_export_spec xs;
+    struct ppc_filter f;
+    uint32_t i;
+    int ok;
+
+    eth_cap(&c, PPC_KEEP_HEADERS, 1024, 1u << 20, 900);
+    ok = ppc_store_pin(&c.store, 12) == 0 && ppc_store_pin(&c.store, 700) == 0 && ppc_store_pin(&c.store, 30) == 0;
+    for (i = 0; i < 600; i++) {
+        lldp(&c, 1, "Gi1/0/14", "sw", "d", PPC_CAP_BRIDGE);
+    }
+    view_of(&c);
+    check("two of three pinned packets left the buffer", ok && !ppc_store_get(&c.store, 12) && !ppc_store_get(&c.store, 30) &&
+                                                             ppc_store_get(&c.store, 700));
+    memset(&f, 0, sizeof(f));
+    f.pinned = 1;
+    check("SHOWN with PINNED: the three the list shows, the old ones from their pins", shown_same(&c, &f, "pinned") == 3 &&
+                                                                                          X.cnt.whole == 3);
+    f.classes = 0x7f & ~(1u << PPC_CLASS_UDP);
+    check("and with a protocol beside it: as the list", shown_same(&c, &f, "pinned and a protocol") >= 0);
+    xs = spec(PPC_XS_PINNED, PPC_XF_PCAP, 0, 0, NULL, NULL);
+    check("PINNED: the same three, in capture order", ppc_export_count(&X, &c.v, &xs, &n) == PPC_XE_OK && n.packets == 3 &&
+                                                          n.whole == 3 && n.expired == 0 && run(&c, &xs, 1) == PPC_XE_OK &&
+                                                          X.done == 3 && readback(&ok) == 3 && ok == 0);
+    memset(&f, 0, sizeof(f));
+    expr_of(&f, "pinned");
+    check("the word `pinned` in an expression reads the buffer, as its list does", shown_same(&c, &f, "the word") == 1);
+    cap_free(&c);
+}
+
 static void test_words(void)
 {
     unsigned k;
@@ -928,6 +1127,10 @@ int main(void)
     /* a small store, so the oldest packets expire and bytes go first */
     eth_cap(&c, PPC_KEEP_HEADERS, 8192, 256u * 1024u, 12000);
     test_scopes(&c);
+    if (ppc_view_init(&W, 8192) == 0) {
+        test_shown(&c);
+        test_old_pins();
+    }
     test_packets(&c);
     test_tables(&c, 0);
     test_refusals(&c);

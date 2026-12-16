@@ -27,7 +27,7 @@
 #include <unistd.h>
 
 #define NS 1000000000ull
-#define CLINE 320
+#define CLINE 480 /* a comment line; the longest is SHOWN's filter (PPC_VIEW_FTEXT) */
 #define SHB_LINES (24u + PPC_EV_MARKS)
 #define PKT_LINES (4u + PPC_EV_MARKS + PPC_SIGNAL_COUNT)
 #define SNAPLEN 65535u
@@ -47,7 +47,7 @@ enum { PH_IDLE = 0, PH_HEAD, PH_BODY, PH_TAIL, PH_DONE, PH_FAILED };
 enum { K_NONE = 0, K_ADV, K_SEEN, K_INF };
 enum { EV_NONE = 0, EV_NET, EV_PORT, EV_SIG };
 
-static const char *const err_codes[] = { "", "badscope", "empty", "toolarge", "io", "nospace" };
+static const char *const err_codes[] = { "", "badscope", "empty", "toolarge", "io", "nospace", "view" };
 static const char *const scope_names[PPC_XS_COUNT] = { "all", "shown", "flow", "device", "finding", "time", "pinned" };
 static const char *const exts[PPC_XF_COUNT] = { "pcapng", "pcap", "csv", "html" };
 static const char *const kind_words[4] = { "", "ADVERTISED", "SEEN", "INFERRED" };
@@ -533,16 +533,52 @@ static const char *elapsed(uint32_t ms, char *b, size_t n)
 
 /* ---- the scope ------------------------------------------------------------------------------- */
 
-static int pinned_now(const struct ppc_export *x, uint32_t seq)
+/* The pin of a packet as it was when the export began, or NULL. */
+static const struct ppc_pin *pin_of(const struct ppc_export *x, uint32_t seq)
 {
     unsigned i;
 
-    for (i = 0; i < PPC_PINS; i++) {
-        if (x->pins[i] == seq) {
-            return 1;
+    for (i = 0; seq && i < x->npin; i++) {
+        if (x->pin[i].seq == seq) {
+            return &x->pin[i];
         }
     }
-    return 0;
+    return NULL;
+}
+
+static int pinned_now(const struct ppc_export *x, uint32_t seq)
+{
+    return pin_of(x, seq) != NULL;
+}
+
+/* A scope that is the pins: the PINNED list shows a pinned packet after it
+ * left the buffer, from the pin's own copy, so the scope holds it too. */
+static int of_pins(const struct ppc_export *x)
+{
+    return x->xs.scope == PPC_XS_PINNED || (x->byview && x->shown.pinned);
+}
+
+/* The scope's passes go over the pins that left the store first (nold, only
+ * for a scope of_pins), then the store, oldest first: how many, and the
+ * i-th. */
+static uint32_t recs(const struct ppc_export *x)
+{
+    const struct ppc_store *s = x->v->store;
+
+    return x->nold + (s->first_seq != 0 && s->last_seq >= s->first_seq ? s->last_seq - s->first_seq + 1u : 0u);
+}
+
+static const struct ppc_record *rec_at(const struct ppc_export *x, uint32_t i)
+{
+    return i < x->nold ? &x->pin[i].rec : ppc_store_get(x->v->store, x->v->store->first_seq + (i - x->nold));
+}
+
+static const struct ppc_record *rec_of(const struct ppc_export *x, uint32_t seq)
+{
+    const struct ppc_record *r = seq ? ppc_store_get(x->v->store, seq) : NULL;
+    const struct ppc_pin *p = !r && of_pins(x) ? pin_of(x, seq) : NULL;
+
+    return p ? &p->rec : r;
 }
 
 static int in_scope(const struct ppc_export *x, const struct ppc_record *r)
@@ -556,14 +592,43 @@ static int in_scope(const struct ppc_export *x, const struct ppc_record *r)
     if (x->nnamed) {
         return r->seq == x->named[0] || (x->nnamed > 1 && r->seq == x->named[1]);
     }
+    if (x->byview) {
+        /* The list's own matcher on the list's own filter, so the scope is
+         * what PACKETS shows, whatever is chosen there. */
+        int pinned = pinned_now(x, r->seq);
+
+        return (!x->shown.pinned || pinned) && ppc_filter_match_ex(&x->shown, r, pinned, &x->ctx);
+    }
     return ppc_expr_match(&x->expr, r, pinned_now(x, r->seq), &x->ctx);
 }
 
+/* The pin that still has a packet's bytes, all that were stored of them,
+ * for a scope of_pins; NULL otherwise. */
+static const struct ppc_pin *pin_bytes(const struct ppc_export *x, const struct ppc_record *r)
+{
+    const struct ppc_pin *p = of_pins(x) ? pin_of(x, r->seq) : NULL;
+
+    return p && p->n == r->cap_len ? p : NULL;
+}
+
 /* Whether a packet file holds a packet: it has bytes and they are still in
- * the buffer (SAVE's rule). */
+ * the buffer (SAVE's rule), or, for a scope of_pins, in its pin. */
 static int whole(const struct ppc_export *x, const struct ppc_record *r)
 {
-    return r->cap_len > 0 && ppc_store_has_bytes(x->v->store, r);
+    return r->cap_len > 0 && (ppc_store_has_bytes(x->v->store, r) || pin_bytes(x, r) != NULL);
+}
+
+/* Its bytes into x->pkt: how many, 0 when they are gone. */
+static uint32_t take_bytes(struct ppc_export *x, const struct ppc_record *r)
+{
+    uint32_t n = ppc_store_copy(x->v->store, r, x->pkt, sizeof(x->pkt));
+    const struct ppc_pin *p = n ? NULL : pin_bytes(x, r);
+
+    if (p) {
+        n = p->n;
+        memcpy(x->pkt, p->bytes, n);
+    }
+    return n;
 }
 
 /* Whether a row's packet is one of the scope's packets the buffer holds. */
@@ -571,17 +636,14 @@ static int seq_in(const struct ppc_export *x, uint32_t seq)
 {
     const struct ppc_record *r;
 
-    if (seq == 0) {
-        return 0;
-    }
-    r = ppc_store_get(x->v->store, seq);
+    r = rec_of(x, seq);
     return r && in_scope(x, r);
 }
 
 /* Where a named packet is: "IN THE BUFFER", "SUMMARY ONLY", "LEFT THE BUFFER". */
 static const char *where_of(const struct ppc_export *x, uint32_t seq)
 {
-    const struct ppc_record *r = seq ? ppc_store_get(x->v->store, seq) : NULL;
+    const struct ppc_record *r = rec_of(x, seq);
 
     if (!r) {
         return "LEFT THE BUFFER";
@@ -727,6 +789,14 @@ static int resolve_finding(struct ppc_export *x, const struct ppc_export_view *v
     }
 }
 
+/* A scope of_pins: the pins that left the store are the first of them. */
+static void old_pins(struct ppc_export *x)
+{
+    while (of_pins(x) && x->nold < x->npin && !ppc_store_get(x->v->store, x->pin[x->nold].seq)) {
+        x->nold++;
+    }
+}
+
 static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const struct ppc_export_spec *xs)
 {
     char text[PPC_EXPR_LINE + 48];
@@ -755,8 +825,20 @@ static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const 
         (xs->format == PPC_XF_CSV && xs->table >= PPC_XT_COUNT)) {
         return PPC_XE_BADSCOPE;
     }
+    if (x->xs.expr[0]) {
+        return PPC_XE_BADSCOPE; /* no scope takes one: SHOWN's is the view's */
+    }
     for (i = 0; i < PPC_PINS; i++) {
-        x->pins[i] = v->store->pins[i].seq;
+        const struct ppc_pin *p = &v->store->pins[i];
+        unsigned j;
+
+        if (p->seq) {
+            for (j = x->npin; j > 0 && x->pin[j - 1u].seq > p->seq; j--) {
+                x->pin[j] = x->pin[j - 1u];
+            }
+            x->pin[j] = *p;
+            x->npin++;
+        }
     }
     switch (xs->scope) {
     case PPC_XS_ALL:
@@ -764,15 +846,23 @@ static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const 
         snprintf(x->words, sizeof(x->words), "ALL: every packet held");
         return PPC_XE_OK;
     case PPC_XS_SHOWN:
-        if (compile(x, x->xs.expr) != 0) {
-            return PPC_XE_BADSCOPE;
+        if (!v->view || xs->id == 0 || v->view->id != xs->id) {
+            return PPC_XE_VIEW; /* never a guess at what another view showed */
         }
-        if (x->expr.empty || x->expr.nops == 0) {
+        if (ppc_filter_none(&v->view->f)) {
             x->all = 1;
             snprintf(x->words, sizeof(x->words), "SHOWN: no display filter, every packet held");
-        } else {
-            snprintf(x->words, sizeof(x->words), "SHOWN: the packets the display filter shows");
+            return PPC_XE_OK;
         }
+        x->byview = 1;
+        x->shown = v->view->f;
+        x->ctx = v->view->ctx;
+        ppc_filter_text(&x->shown, x->chips, sizeof(x->chips));
+        if (!x->shown.expr.empty && x->shown.expr.nops) {
+            ppc_expr_text(&x->shown.expr, x->canon, sizeof(x->canon));
+        }
+        old_pins(x);
+        snprintf(x->words, sizeof(x->words), "SHOWN: the packets the packet list shows");
         return PPC_XE_OK;
     case PPC_XS_FLOW:
         if (v->air || !v->flow || xs->id == 0 || ppc_flow_get(v->flow, xs->id, &x->fdet, NULL, NULL) != 0) {
@@ -843,6 +933,7 @@ static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const 
         if (compile(x, "pinned") != 0) {
             return PPC_XE_BADSCOPE;
         }
+        old_pins(x);
         snprintf(x->words, sizeof(x->words), "PINNED: the pinned packets");
         return PPC_XE_OK;
     case PPC_XS_FINDING:
@@ -1296,7 +1387,8 @@ static void count_all(struct ppc_export *x)
     unsigned fmt = x->xs.format;
     int text = fmt >= PPC_XF_CSV;
     uint64_t lead_ns = (uint64_t)v->lead_ms * 1000000u;
-    uint32_t seq;
+    uint32_t k;
+    uint32_t nk = recs(x);
     unsigned i;
     int gap;
 
@@ -1317,8 +1409,8 @@ static void count_all(struct ppc_export *x)
     }
     gap = x->all ? s->first_seq > 1 : c->expired > 0;
     c->bytes = fmt == PPC_XF_PCAPNG ? NG_FIXED : fmt == PPC_XF_PCAP ? PPC_PCAP_HEADER_LEN : 0;
-    for (seq = s->first_seq; seq != 0 && seq <= s->last_seq; seq++) {
-        const struct ppc_record *r = ppc_store_get(s, seq);
+    for (k = 0; k < nk; k++) {
+        const struct ppc_record *r = rec_at(x, k);
 
         if (!r || !in_scope(x, r)) {
             continue;
@@ -1343,7 +1435,7 @@ static void count_all(struct ppc_export *x)
             /* a mark is said on the first written packet at or after it */
             for (i = 0; i < x->nmarks; i++) {
                 if (x->mark_seq[i] == 0 && lead_ns + r->rel_ns >= (uint64_t)x->mark_ms[i] * 1000000u) {
-                    x->mark_seq[i] = seq;
+                    x->mark_seq[i] = r->seq;
                 }
             }
         }
@@ -1484,7 +1576,12 @@ static void ng_head(struct ppc_export *x)
 
     snprintf(lines[n++], CLINE, "PacketShark: %s", source_of(x, src, sizeof(src)));
     snprintf(lines[n++], CLINE, "PacketShark: scope: %s", x->words);
-    if (x->canon[0]) {
+    if (x->chips[0]) {
+        snprintf(lines[n++], CLINE, "PacketShark: filter: %s", x->chips);
+        if (x->canon[0]) {
+            snprintf(lines[n++], CLINE, "PacketShark: filter, and the expression: %s", x->canon);
+        }
+    } else if (x->canon[0]) {
         snprintf(lines[n++], CLINE, "PacketShark: filter: %s", x->canon);
     } else {
         snprintf(lines[n++], CLINE, "PacketShark: filter: none%s",
@@ -1618,11 +1715,10 @@ static void ng_end(struct ppc_export *x)
 static int body_packets(struct ppc_export *x, uint32_t budget)
 {
     const struct ppc_export_view *v = x->v;
-    const struct ppc_store *s = v->store;
     uint32_t n = 0;
 
-    while (x->next != 0 && x->next <= x->last && n < budget && !x->err) {
-        const struct ppc_record *r = ppc_store_get(s, x->next++);
+    while (x->next < x->last && n < budget && !x->err) {
+        const struct ppc_record *r = rec_at(x, x->next++);
         uint32_t len;
 
         n++;
@@ -1633,7 +1729,7 @@ static int body_packets(struct ppc_export *x, uint32_t budget)
             x->gap_empty++; /* not in the file: the next written packet says so */
             continue;
         }
-        len = ppc_store_copy(s, r, x->pkt, sizeof(x->pkt));
+        len = take_bytes(x, r);
         if (len == 0) {
             x->gap++; /* its bytes left the buffer */
             continue;
@@ -1661,7 +1757,7 @@ static int body_packets(struct ppc_export *x, uint32_t budget)
             x->done++;
         }
     }
-    return x->next != 0 && x->next <= x->last;
+    return x->next < x->last;
 }
 
 /* ---- the tables ------------------------------------------------------------------------------- */
@@ -2569,8 +2665,8 @@ static void csv_head(struct ppc_export *x)
 
     putf(x, "# PacketShark %s table: %s; Doors %s, protocol %d\r\n", ppc_export_table_word(t),
          source_of(x, src, sizeof(src)), v->version && plain(v->version, 31) ? v->version : "unknown", PPC_PROTO_VERSION);
-    putf(x, "# scope: %s; filter: %s\r\n", x->words,
-         x->canon[0] ? x->canon : x->nnamed ? "none: the packets the finding's evidence names" : "none");
+    putf(x, "# scope: %s; filter: %s%s%s\r\n", x->words, x->chips, x->chips[0] && x->canon[0] ? "; and the expression " : "",
+         x->canon[0] ? x->canon : x->chips[0] ? "" : x->nnamed ? "none: the packets the finding's evidence names" : "none");
     n = limit_lines(x, lim, SHB_LINES, 0);
     for (i = 0; i < n; i++) {
         putf(x, "# limits: %s\r\n", lim[i]);
@@ -2833,7 +2929,13 @@ static void sect_scope(struct ppc_export *x)
 
     puts_(x, "<table class=\"kv\">\n");
     kv(x, "Scope", x->words);
-    kv(x, "Filter", x->canon[0] ? x->canon : x->nnamed ? "none: the packets the finding's evidence names" : "none");
+    if (x->chips[0]) {
+        kv(x, "Filter", x->chips);
+    }
+    if (x->canon[0] || !x->chips[0]) {
+        kv(x, x->chips[0] ? "Filter, and the expression" : "Filter",
+           x->canon[0] ? x->canon : x->nnamed ? "none: the packets the finding's evidence names" : "none");
+    }
     kvf(x, "Packets in the scope, held", "%u", (unsigned)c->packets);
     kvf(x, "Of them, with their bytes", "%u", (unsigned)c->whole);
     kvf(x, "Of them, summary only", "%u", (unsigned)c->summary_only);
@@ -3063,8 +3165,8 @@ int ppc_export_begin(struct ppc_export *x, const struct ppc_export_view *v, cons
     x->part = 0;
     x->sect_open = 0;
     x->done = 0;
-    x->next = fmt <= PPC_XF_PCAP ? v->store->first_seq : 0;
-    x->last = v->store->last_seq;
+    x->next = 0;
+    x->last = recs(x); /* packet files: the place in rec_at()'s order */
     x->total = fmt <= PPC_XF_PCAP ? c->whole : c->rows;
     x->omitted = fmt <= PPC_XF_PCAP ? c->summary_only + c->expired : c->expired;
     x->gap = fmt == PPC_XF_PCAPNG ? initial_gap(x) : 0;

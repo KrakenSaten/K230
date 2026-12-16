@@ -6,7 +6,13 @@
  */
 #include "ppc_view.h"
 
+#include "ppc_decode.h"
+#include "ppc_format.h"
+#include "ppc_signals.h"
+
 #include <arpa/inet.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -149,6 +155,120 @@ int ppc_filter_match_ex(const struct ppc_filter *f, const struct ppc_record *r, 
         }
     }
     return host_match(f, r) && ppc_expr_match(&f->expr, r, pinned, ctx);
+}
+
+int ppc_filter_none(const struct ppc_filter *f)
+{
+    return (!f->classes || f->classes == PPC_CLASSES_ALL) && !f->host_len && !f->port && !f->pinned && !f->signals &&
+           !f->diag && !f->flow_alen && (f->expr.empty || f->expr.nops == 0);
+}
+
+const char *ppc_diag_plural(unsigned diag)
+{
+    static const char *const words[PPC_DIAG_COUNT] = {
+        "ANY PACKET",
+        "DNS QUERIES",
+        "DNS QUERIES ASKED AGAIN",
+        "DNS ANSWERS",
+        "LATE DNS ANSWERS",
+        "ANSWERS WITHOUT THEIR QUERY",
+        "CONNECTION ATTEMPTS",
+        "HANDSHAKE STEPS SENT AGAIN",
+        "SYN-ACKS",
+        "COMPLETED HANDSHAKES",
+        "CONNECTIONS WITHOUT HANDSHAKE",
+        "REFUSED CONNECTIONS",
+        "RESETS OF OPEN CONNECTIONS",
+        "RESETS AFTER CLOSE",
+        "RESETS OF UNSEEN CONNECTIONS",
+        "RETRANSMISSIONS SEEN BEFORE",
+        "SPURIOUS RETRANSMISSIONS",
+        "RETRANSMISSIONS OF UNSEEN DATA",
+        "OUT-OF-ORDER SEGMENTS",
+    };
+
+    return diag < PPC_DIAG_COUNT ? words[diag] : "?";
+}
+
+/* snprintf at the end of b, never past it. */
+static void __attribute__((format(printf, 3, 4))) add(char *b, size_t n, const char *fmt, ...)
+{
+    size_t o = strlen(b);
+    va_list ap;
+
+    if (o + 1u >= n) {
+        return;
+    }
+    va_start(ap, fmt);
+    vsnprintf(b + o, n - o, fmt, ap);
+    va_end(ap);
+}
+
+/* An end of a flow: "192.0.2.7:443", "[2001:db8::1]:443", the address alone
+ * without a port. */
+static void add_end(char *b, size_t n, const uint8_t *a, unsigned len, uint16_t port)
+{
+    char t[PPC_ADDR_TEXT];
+
+    ppc_format_addr(t, sizeof(t), a, len);
+    if (!port) {
+        add(b, n, "%s", t);
+    } else if (len == 16) {
+        add(b, n, "[%s]:%u", t, (unsigned)port);
+    } else {
+        add(b, n, "%s:%u", t, (unsigned)port);
+    }
+}
+
+const char *ppc_filter_text(const struct ppc_filter *f, char *buf, size_t n)
+{
+    char t[PPC_ADDR_TEXT];
+    unsigned i;
+    unsigned k;
+
+#define SEP (buf[0] ? "; " : "")
+    if (n == 0) {
+        return buf;
+    }
+    buf[0] = '\0';
+    if (f->pinned) {
+        add(buf, n, "pinned");
+    }
+    if (f->signals) {
+        add(buf, n, "%sfindings ", SEP);
+        for (i = 0, k = 0; i < PPC_SIGNAL_COUNT; i++) {
+            if (f->signals & (1u << i)) {
+                add(buf, n, "%s%s", k++ ? " or " : "", ppc_signal_name(i));
+            }
+        }
+    }
+    if (f->diag) {
+        add(buf, n, "%sdiagnosis %s", SEP, ppc_diag_plural(f->diag));
+    }
+    if (f->classes && f->classes != PPC_CLASSES_ALL) {
+        add(buf, n, "%sprotocol ", SEP);
+        for (i = 0, k = 0; i < PPC_CLASS_COUNT; i++) {
+            if (f->classes & (1u << i)) {
+                add(buf, n, "%s%s", k++ ? " or " : "", ppc_class_name(i));
+            }
+        }
+    }
+    if (f->host_len) {
+        ppc_format_addr(t, sizeof(t), f->host, f->host_len);
+        add(buf, n, "%shost %s", SEP, t);
+    }
+    if (f->port) {
+        add(buf, n, "%sport %u", SEP, (unsigned)f->port);
+    }
+    if (f->flow_alen) {
+        add(buf, n, "%sflow ", SEP);
+        add_end(buf, n, f->flow_a, f->flow_alen, f->flow_pa);
+        add(buf, n, " and ");
+        add_end(buf, n, f->flow_b, f->flow_alen, f->flow_pb);
+        add(buf, n, ", IP protocol %u", (unsigned)f->flow_l4);
+    }
+#undef SEP
+    return buf;
 }
 
 static const char *const sort_names[PPC_SORT_COUNT] = { "time", "newest", "len" };

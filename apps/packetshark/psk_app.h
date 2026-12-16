@@ -1278,6 +1278,12 @@ bool psk_fsheet_shown(const struct psk_app *a);
  * "REFUSED CONNECTIONS" (a diagnosis, M11.1). */
 const char *psk_filter_words(uint8_t classes, const char *host, uint16_t port, bool pinned, unsigned signals,
                              unsigned diag, char *buf, size_t buflen);
+/* The packet list as it is filtered, its expression apart: one flow first
+ * (protocol 12), then every chip that is on too. */
+#define PSK_VIEW_WORDS 320
+const char *psk_view_words(const struct psk_app *a, char *buf, size_t buflen);
+/* Whether a chip, a flow or an expression holds packets back. */
+bool psk_view_filtered(const struct psk_app *a);
 /* ui/psk_netview.c: the network overview (M12.1), the NETWORK tab (R4). */
 void psk_net_build(struct psk_app *a, lv_obj_t *page);
 void psk_net_shape(struct psk_app *a);

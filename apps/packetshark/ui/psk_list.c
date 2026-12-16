@@ -825,21 +825,15 @@ static void caption_line(lv_obj_t *lb)
 static void paint_tools(struct psk_app *a)
 {
     const struct psk_model *m = a->model;
-    char words[160];
+    char words[PSK_VIEW_WORDS];
     char n[32];
     char t[96];
     uint64_t held = m->c.last_seq >= m->c.first_seq && m->c.last_seq ? (uint64_t)m->c.last_seq - m->c.first_seq + 1u : 0;
     uint32_t match = m->rows_filter_id == a->view_id ? m->rows_match : m->c.match;
-    bool filtered = a->classes != PPC_CLASSES_ALL || a->host[0] || a->port || a->pinned_only || a->sigmask || a->diagf ||
-                    a->flowf || a->vexpr[0];
+    bool filtered = psk_view_filtered(a);
     char all[sizeof(words) + PPC_EXPR_LINE];
 
-    if (a->flowf) {
-        /* One flow's packets (protocol 12): the flow in words. */
-        snprintf(words, sizeof(words), "%s", a->flowf_words);
-    } else {
-        psk_filter_words(a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, words, sizeof(words));
-    }
+    psk_view_words(a, words, sizeof(words));
     /* EVIDENCE OUT (protocol 13): the expression's canonical text after
      * the chips' words, as vexpr.ok gave it */
     psk_text(a->pk_sum1, psk_xo_list_words(words, a->vexpr, all, sizeof(all)));

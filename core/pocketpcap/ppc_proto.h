@@ -673,12 +673,13 @@ struct ppc_evt_flow_svc {
 /* What an export holds. Part of the protocol. */
 enum ppc_export_scope {
     PPC_XS_ALL = 0,     /* every packet held, as SAVE */
-    PPC_XS_SHOWN,       /* the display filter's (the expression in xs.expr) */
+    PPC_XS_SHOWN,       /* the packets the view xs.id shows: the helper's own filter of it, every chip and the
+                         * expression; refused ("view") when the view is another by now */
     PPC_XS_FLOW,        /* one flow's, both ways: xs.id */
     PPC_XS_DEVICE,      /* an address's or a MAC's: xs.arg */
     PPC_XS_FINDING,     /* the packets a finding rests on: xs.arg names it ("net:<kind>:<seq>", "port:<kind>:<seq>", "sig:<bit>") */
     PPC_XS_TIME,        /* an interval in ms on START's clock (the marks'): xs.from_ms, xs.to_ms */
-    PPC_XS_PINNED,      /* the pinned packets */
+    PPC_XS_PINNED,      /* the pinned packets, those that left the buffer too (a pin keeps its bytes) */
     PPC_XS_COUNT
 };
 
@@ -705,11 +706,11 @@ struct ppc_export_spec {
     uint8_t scope;              /* enum ppc_export_scope */
     uint8_t format;             /* enum ppc_export_format */
     uint8_t table;              /* enum ppc_export_table (CSV) */
-    uint32_t id;                /* PPC_XS_FLOW */
+    uint32_t id;                /* PPC_XS_FLOW: the flow; PPC_XS_SHOWN: the view */
     uint64_t from_ms;           /* PPC_XS_TIME */
     uint64_t to_ms;
     char arg[PPC_HOST_TEXT];    /* PPC_XS_DEVICE: an address or MAC; PPC_XS_FINDING: its spec; "" none */
-    char expr[PPC_EXPR_LINE];   /* PPC_XS_SHOWN: the expression; "" none */
+    char expr[PPC_EXPR_LINE];   /* no scope takes one: "" (the line's "-"), else badscope */
 };
 
 /* `vexpr.ok <view> <canonical>` / `vexpr.bad <view> <pos> <why>`. */
@@ -739,7 +740,7 @@ struct ppc_evt_export {
     uint32_t total;
     uint64_t bytes;             /* done: the file's size */
     uint32_t omitted;           /* done: packets of the scope not in the file (summary only or expired) */
-    char name[PPC_EXPORT_NAME]; /* done: the file's name; fail: the code (nospace, io, empty, toolarge, state, badscope) */
+    char name[PPC_EXPORT_NAME]; /* done: the file's name; fail: the code (nospace, io, empty, toolarge, state, badscope, view) */
 };
 
 struct ppc_cmd {

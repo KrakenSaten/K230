@@ -5975,16 +5975,18 @@ the state's line losing how long after STOP beside the marks' count (N1's
 "room back" now means where and why), and the row closing up so the chip
 stays whole on Unit A's panel at Large.
 
-### 59.16 EVIDENCE OUT [PROPOSED]
+### 59.16 EVIDENCE OUT [ACCEPTED]
 
-**Proposed 2026-12-15** with PacketShark EVIDENCE OUT (protocol 13,
+**Accepted by the owner on 2026-12-16** (proposed 2026-12-15), question 5 with
+the owner's adjustment (below), with PacketShark EVIDENCE OUT (protocol 13,
 [../apps/packetshark/EVIDENCE.md](../apps/packetshark/EVIDENCE.md) §4;
-ADR-016 amendment 9, proposed). No mockup was drawn: the app test's
+ADR-016 amendment 9, accepted). No mockup was drawn: the app test's
 screenshots (`PACKETSHARK_SHOTS`, part `evidence`: `evidence-captures`,
 `evidence-capture-sheet`, `evidence-export-file-sheet`, `evidence-export-all`,
 `evidence-export-full`, `evidence-export-shown`, `evidence-export-flow`,
 `evidence-export-device`, `evidence-export-csv`, `evidence-done`,
-`evidence-summary`, `evidence-filter-good`, `evidence-filter-bad`,
+`evidence-summary`, `evidence-export-chips`, `evidence-export-view-changed`,
+`evidence-filter-good`, `evidence-filter-bad`,
 `evidence-filter-filters`, `evidence-save`, `evidence-save-pcap` and their
 `-large` faces, both orientations) are the reference. None shows an export
 being written: on the synthetic source the helper finishes it before the
@@ -6025,7 +6027,7 @@ each opening the sheet with its scope set:
 | Page | Control | Scope |
 | --- | --- | --- |
 | LIVE, the summary after STOP | `EXPORT… ›` beside `CAPTURES ›`, two secondary slabs under its lines (64 px) | the whole capture |
-| PACKETS of a stopped capture | the capture bar's first button, the tab's own (`EXPORT…`; FILTER stays in the list's row; FILTER BY keeps its place when a field is selected) | the packets shown: the display filter's expression with the chips an expression can say; PINNED beside it when pins exist |
+| PACKETS of a stopped capture | the capture bar's first button, the tab's own (`EXPORT…`; FILTER stays in the list's row; FILTER BY keeps its place when a field is selected) | the packets shown: the list itself, by the filter it is made with, every chip and the expression; PINNED beside it when pins exist |
 | A flow's sheet | a slab under EVIDENCE, after ALL ITS PACKETS | the flow, both ways |
 | A NETWORK device's sheet | its last line, `EXPORT` in the accent | the device, by its address (its MAC without one) |
 | A finding's sheet; a TO CHECK item's (PORT) | its last line | the finding (`net:<kind>:<seq>`, `port:<kind>:<seq>`) |
@@ -6054,10 +6056,10 @@ with their lines:
 - *WHAT* the scope's head in `VALUE` (`PACKETS SHOWN`, `FLOW 9`, `DEVICE
   192.0.2.7`, `2 MINUTES AROUND MARK 2`, `THE WHOLE CAPTURE`), its detail in
   `TEXT_SECONDARY` (`tcp and host 192.0.2.7`, `192.0.2.7:51514 ⇄
-  198.51.100.4:443 · TCP`), what the scope cannot carry in `CAPTION`
-  `status_warn` with `!` (`! NOT IN THE EXPORT · TCP (A PROTOCOL CHOICE) ·
-  NO EXPRESSION WORD SAYS IT, SO THE FILE HOLDS WHAT THE REST MATCHES`), and
-  the switch's chips (the entry's scope, PINNED, WHOLE CAPTURE);
+  198.51.100.4:443 · TCP`, and for the packets shown the words PACKETS
+  shows them under), why a scope cannot be asked for in `CAPTION`
+  `status_warn` with `!`, and the switch's chips (the entry's scope, PINNED,
+  WHOLE CAPTURE);
 - *AS* PCAPNG, PCAP, CSV, REPORT as chips, what the chosen one is and where
   it opens in `CAPTION`; for a CSV, *TABLE* and the tables the scope makes
   sense for, with what a row is;
@@ -6087,13 +6089,18 @@ those, an estimate and said to be (`ABOUT`).
   and from a narrower entry `A CSV TABLE DESCRIBES THE WHOLE CAPTURE, NOT
   ONLY FLOW 9`. Their privacy line is the record's (amendment 5): no DNS
   name, no identity; neighbours named only for infrastructure unless FULL.
-- *SHOWN means shown.* The expression is ANDed with the chips that have a
-  word in it (host, port, PINNED, findings, flow). A chip with none (a
-  protocol choice but ARP and ICMP, whose classes differ from the protocol
-  words; a diagnosis; a MAC host) is named in the warning line, never
-  silently dropped or approximated.
+- *SHOWN means shown.* The export is the list on the screen, packet for
+  packet: the sheet names the list, and the helper keeps the packets by the
+  filter that list is made with, whatever is chosen there (a protocol, an
+  address or a MAC, a port, PINNED, findings, a diagnosis, a flow, an
+  expression). It is never retold in other words, so it is never broader.
+  If the list is another by the time the helper is asked, the export is
+  refused and the sheet says why: `THE PACKET LIST HAS CHANGED SINCE · CLOSE
+  THIS AND EXPORT THE LIST AS IT IS NOW`, with EXPORT dimmed. What the count
+  says is in scope is the count PACKETS shows.
 - *Refusals* are export.fail's codes in words (no space, the card, nothing
-  in scope, too large, not now, a scope the helper does not take).
+  in scope, too large, not now, a scope the helper does not take, a list
+  that has changed).
 - Every sentence is `psk_xout.c`'s and is tested there; no verdict word.
 
 **The display filter in words.** The filter sheet gains, under its title,
@@ -6151,7 +6158,12 @@ refusals in their words. The progress line is checked only when the poll
 sees an export run; on the synthetic source the export finishes first, so
 it was never seen. No unit.
 
-**For the owner.** Accept, change or reject:
+**Decided by the owner on 2026-12-16: (1) to (4) and (6) to (9) accepted as
+written; (5) with an adjustment:** SHOWN must never export a broader packet
+set than the displayed selection; exact support is preferred, and a
+condition that cannot be represented exactly refuses the export and says
+why. Every condition is now exact (*SHOWN means shown*, above), and the one
+refusal left is a list that has changed. The questions were:
 1. CAPTURES as the page's name, and as a face of LIVE rather than a tab or
    a sheet (five tabs stay five);
 2. no EXPORT… while a capture runs (absent, as SAVE), rather than a dimmed
@@ -6161,7 +6173,8 @@ it was never seen. No unit.
 4. CSV and REPORT always asked for the whole capture and said to be, with
    the tables offered by the entry's scope;
 5. SHOWN translating only the chips an expression says exactly, and naming
-   the rest in the warning tone rather than approximating a protocol choice;
+   the rest in the warning tone (**not accepted as proposed**: the export
+   then held more than was shown);
 6. the expression's error as the text field's own (§17.1), the one
    `status_error` outside PacketShark's error panel, with the caret at the
    character;

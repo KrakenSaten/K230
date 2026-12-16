@@ -356,6 +356,28 @@ const char *psk_filter_words(uint8_t classes, const char *host, uint16_t port, b
     return buf;
 }
 
+bool psk_view_filtered(const struct psk_app *a)
+{
+    return (a->classes != PPC_CLASSES_ALL && a->classes != 0) || a->host[0] || a->port || a->pinned_only || a->sigmask ||
+           a->diagf || a->flowf || a->vexpr[0];
+}
+
+const char *psk_view_words(const struct psk_app *a, char *buf, size_t buflen)
+{
+    bool chips = (a->classes != PPC_CLASSES_ALL && a->classes != 0) || a->host[0] || a->port || a->pinned_only ||
+                 a->sigmask || a->diagf;
+    size_t o = 0;
+
+    buf[0] = '\0';
+    if (a->flowf) {
+        o = (size_t)snprintf(buf, buflen, "%s%s", a->flowf_words, chips ? " · " : "");
+    }
+    if (o < buflen && (chips || !a->flowf)) {
+        psk_filter_words(a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, buf + o, buflen - o);
+    }
+    return buf;
+}
+
 static void fs_paint(struct psk_app *a)
 {
     char n[32];
@@ -665,8 +687,8 @@ void psk_fsheet_expr_paint(struct psk_app *a)
     char terms[PSK_FS_TERMS][PSK_XO_TERM];
     char keys[PSK_FS_FILTERS][32];
     char vals[PSK_FS_FILTERS][PSK_XO_LINE];
-    char words[256];
-    char chips[160];
+    char words[PSK_VIEW_WORDS + PPC_EXPR_LINE];
+    char chips[PSK_VIEW_WORDS];
     char b[PPC_EXPR_LINE + 96];
     unsigned n;
     int i;
@@ -714,11 +736,7 @@ void psk_fsheet_expr_paint(struct psk_app *a)
     psk_set_hidden(lv_obj_get_user_data(a->fs_terms), n == 0);
     psk_fit_words(a->fs_help, psk_xo_expr_help());
     /* the three filters */
-    if (a->flowf) {
-        snprintf(chips, sizeof(chips), "%s", a->flowf_words);
-    } else {
-        psk_filter_words(a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, chips, sizeof(chips));
-    }
+    psk_view_words(a, chips, sizeof(chips));
     psk_xo_list_words(chips, a->vexpr, words, sizeof(words));
     n = psk_xo_filters(psk_cfilter_label(a->cfilter), a->model->air, psk_reopened(a), words, keys, vals,
                        PSK_FS_FILTERS);

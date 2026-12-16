@@ -804,7 +804,7 @@ check "expressions are compiled and matched in the helper alone: the app sends t
 check "the record is 96 bytes: the filter's MACs, outer VLAN and direction (EVIDENCE OUT)" \
     "$(grep -q 'sizeof(struct ppc_record) == 96' $C/ppc_record.h && echo 1 || echo 0)"
 
-# ---- EVIDENCE OUT's exports (EVIDENCE.md §3; ADR-016 amendment 9, proposed) -------------
+# ---- EVIDENCE OUT's exports (EVIDENCE.md §3; ADR-016 amendment 9) -------------
 # The engine allocates nothing, opens, renames, syncs and removes nothing,
 # reads no clock and writes only to the descriptor it is given, in one
 # place; it reads no name a DNS answer gave (a flow's, a talker's), no DHCP

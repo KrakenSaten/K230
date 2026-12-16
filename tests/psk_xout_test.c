@@ -167,52 +167,38 @@ static void test_scopes(void)
     check("a reopened one names its file", strstr(s.detail, "capture-20261215-120000.pcap") != NULL);
 
     memset(&v, 0, sizeof(v));
-    v.classes = PPC_CLASSES_ALL;
-    v.host = "";
+    v.id = 17;
+    v.filtered = true;
+    v.words = "ALL PROTOCOLS";
     v.expr = "tcp and host 192.0.2.7";
     psk_xo_scope_shown(&s, &v);
-    check("SHOWN: the display filter's expression", s.ok && s.spec.scope == PPC_XS_SHOWN &&
-                                                         strcmp(s.spec.expr, "tcp and host 192.0.2.7") == 0 &&
-                                                         strcmp(s.head, "PACKETS SHOWN") == 0 &&
-                                                         strcmp(s.detail, "tcp and host 192.0.2.7") == 0 && !s.warn[0]);
-    v.expr = "dns or ntp";
-    v.port = 53;
-    v.pinned = true;
-    v.host = "192.0.2.10";
-    v.signals = PPC_SIG_RETRANS | PPC_SIG_RST;
-    v.flow = 9;
-    psk_xo_scope_shown(&s, &v);
-    check("the chips an expression can say are ANDed, an \"or\" kept in parentheses",
-          strcmp(s.spec.expr, "(dns or ntp) and host 192.0.2.10 and port 53 and pinned and (finding retrans or finding "
-                              "rst) and flow 9") == 0 &&
-              !s.warn[0]);
-    memset(&v, 0, sizeof(v));
-    v.classes = 1u << PPC_CLASS_TCP;
-    v.diag = 1;
-    v.host = "02:00:5e:10:00:fe";
+    check("SHOWN: the list itself by its id, its expression said and not retold",
+          s.ok && s.spec.scope == PPC_XS_SHOWN && s.spec.id == 17 && s.spec.expr[0] == '\0' &&
+              strcmp(s.head, "PACKETS SHOWN") == 0 && strcmp(s.detail, "tcp and host 192.0.2.7") == 0 && !s.warn[0]);
+    v.words = "REFUSED CONNECTIONS" DOT "TCP" DOT "HOST 02:00:5e:10:00:fe";
     v.expr = "";
     psk_xo_scope_shown(&s, &v);
-    check("a protocol choice, a diagnosis and a MAC have no word: said, and the whole capture asked",
-          s.ok && s.spec.scope == PPC_XS_ALL && strstr(s.warn, "TCP (A PROTOCOL CHOICE)") &&
-              strstr(s.warn, "(A DIAGNOSIS)") && strstr(s.warn, "HOST 02:00:5e:10:00:fe (A MAC)") &&
-              strstr(s.warn, "NOT IN THE EXPORT"));
-    v.classes = 1u << PPC_CLASS_ARP;
-    v.diag = 0;
-    v.host = "";
-    v.signals = PPC_SIG_FINDINGS_ALL;
+    check("a protocol choice, a diagnosis and a MAC: the same list, never the whole capture, nothing left out to warn of",
+          s.ok && s.spec.scope == PPC_XS_SHOWN && s.spec.id == 17 && !s.warn[0] &&
+              strcmp(s.detail, "REFUSED CONNECTIONS" DOT "TCP" DOT "HOST 02:00:5e:10:00:fe") == 0);
+    v.expr = "dns or ntp";
     psk_xo_scope_shown(&s, &v);
-    check("ARP and every finding have their words", strcmp(s.spec.expr, "arp and finding") == 0 && !s.warn[0]);
-    memset(&v, 0, sizeof(v));
-    v.classes = PPC_CLASSES_ALL;
-    psk_xo_scope_shown(&s, &v);
-    check("nothing filtered: the whole capture", s.ok && s.spec.scope == PPC_XS_ALL &&
-                                                     strstr(s.detail, "NOTHING IS FILTERED") != NULL);
-    memset(longexpr, 'a', 250);
-    longexpr[250] = '\0';
+    check("chips and an expression: both said", strstr(s.detail, "02:00:5e:10:00:fe" DOT "dns or ntp") != NULL);
+    memset(longexpr, 'a', 255);
+    longexpr[255] = '\0';
     v.expr = longexpr;
-    v.port = 443;
     psk_xo_scope_shown(&s, &v);
-    check("a filter too long for an export is refused, and said", !s.ok && strstr(s.warn, "255 CHARACTERS") != NULL);
+    check("the longest expression beside chips is said whole, and is still the list",
+          s.ok && s.spec.id == 17 && strstr(s.detail, longexpr) != NULL);
+    v.id = 0;
+    psk_xo_scope_shown(&s, &v);
+    check("no list asked for yet: not asked, and said", !s.ok && strstr(s.warn, "NOT SHOWN YET") != NULL);
+    memset(&v, 0, sizeof(v));
+    v.words = "ALL PROTOCOLS";
+    psk_xo_scope_shown(&s, &v);
+    check("nothing filtered: the whole capture, which is what is shown", s.ok && s.spec.scope == PPC_XS_ALL &&
+                                                                              strstr(s.detail, "NOTHING IS FILTERED") != NULL);
+    check("a list that changed since is refused in words", strstr(psk_xo_fail_text("view"), "HAS CHANGED SINCE") != NULL);
 
     psk_xo_scope_pinned(&s, 4);
     check("PINNED", s.spec.scope == PPC_XS_PINNED && strcmp(s.head, "PINNED PACKETS") == 0 &&
@@ -338,7 +324,9 @@ static void test_sheet(void)
         struct psk_xo_view v;
 
         memset(&v, 0, sizeof(v));
-        v.classes = PPC_CLASSES_ALL;
+        v.id = 8;
+        v.filtered = true;
+        v.words = "ALL PROTOCOLS";
         v.expr = "udp";
         psk_xo_scope_shown(&s, &v);
         psk_xo_open(&x, PSK_XO_PACKETS, &s, 2, false, PPC_KEEP_HEADERS, NULL);
@@ -347,16 +335,31 @@ static void test_sheet(void)
                   x.scopes[2].spec.scope == PPC_XS_ALL);
         psk_xo_open(&x, PSK_XO_PACKETS, &s, 0, false, PPC_KEEP_HEADERS, NULL);
         check("and without pins, no PINNED", x.nscopes == 2);
-        v.host = "02:00:5e:10:00:fe";
+        v.id = 0;
         psk_xo_scope_shown(&s, &v);
         psk_xo_open(&x, PSK_XO_PACKETS, &s, 0, false, PPC_KEEP_HEADERS, NULL);
-        check("what the scope cannot carry is the sheet's warning", strstr(psk_xo_warn(&x), "(A MAC)") != NULL);
+        {
+            struct ppc_export_spec xs;
+
+            check("a list not shown yet is the sheet's warning, and nothing is asked",
+                  strstr(psk_xo_warn(&x), "NOT SHOWN YET") != NULL && !psk_xo_spec(&x, &xs));
+        }
     }
 
     /* what it holds */
     psk_model_init(&M);
     psk_xo_open(&x, PSK_XO_SUMMARY, NULL, 0, false, PPC_KEEP_HEADERS, NULL);
     M.want_xcount = 5;
+    n = psk_xo_holds(&x, &M, lines, warn, 6);
+    M.have_xcount = true;
+    snprintf(M.xc_fail, sizeof(M.xc_fail), "view");
+    n = psk_xo_holds(&x, &M, lines, warn, 6);
+    check("a count refused for what it asks: said, and EXPORT not offered",
+          n == 1 && warn[0] && strstr(lines[0], "HAS CHANGED SINCE") != NULL && !psk_xo_can_export(&x, &M));
+    snprintf(M.xc_fail, sizeof(M.xc_fail), "state");
+    check("refused for the moment only: EXPORT stays", psk_xo_can_export(&x, &M));
+    M.xc_fail[0] = '\0';
+    M.have_xcount = false;
     n = psk_xo_holds(&x, &M, lines, warn, 6);
     check("asked, not answered: counting", n == 1 && strstr(lines[0], "COUNTING") != NULL && !warn[0]);
     M.have_xcount = true;

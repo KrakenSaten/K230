@@ -1,6 +1,6 @@
 /*
  * PacketShark's FLOWS tab and a flow's sheet (protocol 12;
- * docs/apps/packetshark/FLOW.md §5, DS §59.15, proposed): who talks to
+ * docs/apps/packetshark/FLOW.md §5, DS §59.15): who talks to
  * whom, how much, how fast, over what, since when, and which packets prove
  * it - for a technician at a wired jack, passively.
  *

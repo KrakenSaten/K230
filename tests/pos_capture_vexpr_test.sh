@@ -96,7 +96,7 @@ long=$(for i in $(seq 1 32); do printf 'ip or '; done | sed 's/ or $//')
 ask 71 "$long" 72
 printf 'vexpr 73 time %s or tcp\n' "$long" >&7
 printf 'vexpr x time tcp\nvexpr 74 sideways tcp\nvexpr 75 time tcp\tudp\nvexpr 76 time\n' >&7
-printf 'xcount 80 0 0 0 0 0 0 - -\nexport 81 1 0 0 0 0 0 - tcp port 443\nexport 82 9 0 0 0 0 0 - -\n' >&7
+printf 'xcount 80 0 0 0 0 0 0 - -\nexport 81 1 0 0 71 0 0 - -\nexport 82 9 0 0 0 0 0 - -\n' >&7
 sleep 0.8
 printf 'quit\n' >&7
 exec 7>&-

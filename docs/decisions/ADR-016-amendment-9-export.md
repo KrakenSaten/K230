@@ -1,10 +1,12 @@
 # ADR-016 amendment 9: exports and pcapng
 
-Status: **Proposed**, 2026-12-15, for the product owner's decision.
+Status: **Accepted**, 2026-12-16, by the product owner (proposed 2026-12-15).
+Implemented by PR #233, host-tested only: no unit has run it, and Wireshark
+has not read its files yet (interoperability with it is pending and blocks
+nothing).
 
 ADR-016 rule 9 says a file is written only by SAVE. This amendment adds
 exports beside SAVE under the same conditions. It is kept in its own file.
-Until it is accepted, exports stay on their development branch.
 
 Design: [docs/apps/packetshark/EVIDENCE.md](../apps/packetshark/EVIDENCE.md).
 
@@ -55,7 +57,9 @@ from a packet. No Name Resolution Block is written. Diagnosis codes are not
 written as comments, by SAVE or by an export: they stay in the record.
 
 **56. Every export says what it leaves out.** That covers:
-- the scope and the filter it was made with;
+- the scope and the filter it was made with. An export of the packets shown
+  holds exactly the displayed selection; where that cannot be had, the export
+  is refused and says why. No export's scope is ever wider than it says;
 - the packets of the scope whose bytes left the buffer (summary only), and
   how many;
 - the packets that are gone: counted where the scope names its packets (a
@@ -84,3 +88,4 @@ screens do not state.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-15 | Proposed with EVIDENCE OUT | AI engineering partner |
+| 2026-12-16 | **Accepted.** With it, on DS §59.16 question 5: an export of the packets shown must never hold a broader set than the displayed selection (rule 56 says so now); a condition that cannot be represented exactly refuses the export. Wireshark interoperability and all hardware validation stay pending | Product owner |

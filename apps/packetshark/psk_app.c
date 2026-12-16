@@ -1333,15 +1333,12 @@ void psk_export_packets(struct psk_app *a)
 {
     struct psk_xo_scope s;
     struct psk_xo_view v;
+    char words[PSK_VIEW_WORDS];
 
     memset(&v, 0, sizeof(v));
-    v.classes = a->classes;
-    v.host = a->host;
-    v.port = a->port;
-    v.pinned = a->pinned_only;
-    v.signals = a->sigmask;
-    v.diag = a->diagf;
-    v.flow = a->flowf;
+    v.id = a->view_id;
+    v.filtered = psk_view_filtered(a);
+    v.words = psk_view_words(a, words, sizeof(words));
     v.expr = a->vexpr;
     psk_xo_scope_shown(&s, &v);
     psk_export_open(a, PSK_XO_PACKETS, &s);

@@ -1,6 +1,6 @@
 /*
  * pocketpcap exports (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md §3;
- * ADR-016 amendment 9, proposed): what a stopped or reopened capture holds,
+ * ADR-016 amendment 9): what a stopped or reopened capture holds,
  * as a file a person asked for.
  *
  *   PCAPNG   the scope's packets whose bytes the buffer still holds, through
@@ -85,6 +85,7 @@
 #include "ppc_signals.h"
 #include "ppc_stats.h"
 #include "ppc_store.h"
+#include "ppc_view.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -113,6 +114,7 @@ enum ppc_export_err {
     PPC_XE_TOOLARGE,  /* past PPC_EXPORT_MAX_BYTES */
     PPC_XE_IO,        /* a write failed */
     PPC_XE_NOSPACE,   /* the disk is full */
+    PPC_XE_VIEW,      /* SHOWN: the view the spec names is not the one the helper shows */
 };
 /* "badscope", "empty", "toolarge", "io", "nospace"; "" for OK. */
 const char *ppc_export_err_code(unsigned e);
@@ -144,6 +146,7 @@ struct ppc_export_view {
     const char *source;              /* the saved or reopened capture's name; NULL or "": not saved */
     int reopened;
     const char *version;             /* the helper's ("0.6.0") */
+    const struct ppc_view *view;     /* the packet list: SHOWN is what it shows; NULL none */
 };
 
 /* What a scope holds (xcount). */
@@ -172,6 +175,8 @@ struct ppc_export {
     /* the scope, resolved */
     uint8_t all;                     /* every packet: no expression, no named set */
     uint8_t none;                    /* no packet: a TIME that ends before the first packet */
+    uint8_t byview;                  /* SHOWN: shown decides, as the list's own matcher does */
+    struct ppc_filter shown;         /* the view's filter when it began: every chip, the flow and the expression */
     struct ppc_expr expr;
     struct ppc_expr_ctx ctx;
     uint32_t named[2];               /* FINDING of the network or PORT: its packets (0: none) */
@@ -179,9 +184,13 @@ struct ppc_export {
     uint8_t sig_bit;                 /* FINDING sig: the bit index; 0xff none */
     uint8_t ev_src;                  /* FINDING: 1 network, 2 PORT, 3 per packet */
     uint8_t ev_kind;
-    uint32_t pins[PPC_PINS];         /* the pins when it began */
+    struct ppc_pin pin[PPC_PINS];    /* the pins when it began, their records and bytes, by seq */
+    uint8_t npin;
+    uint8_t nold;                    /* PINNED, and SHOWN with PINNED: of them, those that left the store (the first
+                                      * nold): in the scope all the same, as the list shows them */
     char words[PPC_EXPORT_SCOPE_TEXT];   /* "FLOW 9: one conversation, both ways" */
     char canon[PPC_EXPR_TEXT];       /* the canonical expression, "" none */
+    char chips[PPC_VIEW_FTEXT];     /* SHOWN: the view's criteria in words, "" none */
     char evid[96];                   /* "evidence · FLOW 9", "evidence · NETWORK ..." */
     struct ppc_export_counts cnt;
     /* rows touched by the scope's packets (tables of a scope that is not ALL) */
@@ -207,7 +216,7 @@ struct ppc_export {
     int part;                        /* a report section's place */
     uint8_t sect_open;
     uint32_t sect_rows;              /* rows the open section wrote */
-    uint32_t next;                   /* the next seq or row */
+    uint32_t next;                   /* the next packet (a place in the pass, not a seq) or row */
     uint32_t last;
     uint32_t done;                   /* packets or rows written */
     uint32_t total;

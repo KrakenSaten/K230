@@ -1,7 +1,7 @@
 /*
  * PacketShark's EXPORT sheet (EVIDENCE OUT, docs/apps/packetshark/
- * EVIDENCE.md §3 and §4; ADR-016 amendment 9, proposed; DS §59.16,
- * proposed): what an export of a stopped or reopened capture would hold,
+ * EVIDENCE.md §3 and §4; ADR-016 amendment 9; DS §59.16):
+ * what an export of a stopped or reopened capture would hold,
  * before it is made, and the export itself.
  *
  * Top to bottom: WHAT (the scope in words, and a switch to the whole

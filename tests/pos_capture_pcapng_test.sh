@@ -1,6 +1,6 @@
 #!/bin/bash
 # SAVE's pcapng (EVIDENCE OUT; docs/apps/packetshark/EVIDENCE.md §1; ADR-016
-# amendment 9, proposed), end to end through pos-capture, driven through
+# amendment 9), end to end through pos-capture, driven through
 # pipes, and what the host's tcpdump makes of it.
 #
 #   tests/pos_capture_pcapng_test.sh <pos-capture> <ppc_mkfixtures>

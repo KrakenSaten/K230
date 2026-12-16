@@ -3709,7 +3709,8 @@ static const char *const export_format_words[PPC_XF_COUNT] = { "PCAPNG", "PCAP",
 static const char *const export_table_words[PPC_XT_COUNT] = { "FLOWS", "TALKERS", "DEVICES", "FINDINGS", "PORT",
                                                               "SERVICES" };
 static const char *const export_exts[] = { ".pcapng", ".pcap", ".csv", ".html" };
-static const char *const export_fail_codes[] = { "nospace", "io", "empty", "toolarge", "state", "badscope" };
+static const char *const export_fail_codes[] = { "nospace", "io",       "empty", "toolarge",
+                                               "state",   "badscope", "view" };
 #define EXPORT_FAIL_CODES (sizeof(export_fail_codes) / sizeof(export_fail_codes[0]))
 
 const char *ppc_export_scope_word(unsigned scope)

@@ -1,6 +1,6 @@
 /*
  * PacketShark's PORT tab (protocol 11; docs/apps/packetshark/PORT.md §7,
- * DS §59.14, proposed): what the switch says of the port this capture
+ * DS §59.14): what the switch says of the port this capture
  * listens on, what the capture saw of it, and what that may mean - for a
  * technician at a wired jack, passively.
  *
