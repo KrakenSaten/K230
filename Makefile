@@ -2429,6 +2429,8 @@ PPC_REPORT_OBJS := $(PPC_DIR)/ppc_report.o $(PPC_DIR)/ppc_reread.o
 PPC_REREAD_LIBS := -lcjson
 POS_CAPTURE_OBJS := tools/capture/pos_capture.o tools/capture/capture_priv.o tools/capture/capture_tune.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS) $(PATHS_OBJS) \
                     $(LOG_OBJS)
+# RECORDER: the writer process, the queue to it, and opening a recording.
+POS_CAPTURE_OBJS += tools/capture/capture_rec.o
 PSK_DIR := apps/packetshark
 PSK_OBJS := $(PSK_DIR)/psk_session.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_saves.o \
             $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_port.o \
@@ -2508,7 +2510,11 @@ tests/capture_priv_hooks.o: tools/capture/capture_priv.c tools/capture/capture_p
 tests/capture_tune_hooks.o: tools/capture/capture_tune.c tools/capture/capture_tune.h
 	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
 
+tests/capture_rec_hooks.o: tools/capture/capture_rec.c tools/capture/capture_rec.h tools/capture/capture_priv.h
+	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
+
 tests/pos-capture-testhooks: tests/pos_capture_hooks.o tests/capture_priv_hooks.o tests/capture_tune_hooks.o \
+                             tests/capture_rec_hooks.o \
                              $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS) \
                              $(PATHS_OBJS) $(LOG_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
@@ -2522,6 +2528,17 @@ tests/capture_priv_test.o: tests/capture_priv_test.c tools/capture/capture_priv.
 
 tests/capture_priv_test: tests/capture_priv_test.o tests/capture_priv_hooks.o $(PATHS_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS)
+
+# RECORDER's store (docs/apps/packetshark/RECORDER.md §2, §4): a real writer
+# process on a folder under out/, its steps failing one after the other, and
+# recovery. The bench (packetshark-rec-bench) drives the same writer.
+tests/capture_rec_test.o tests/capture_rec_bench.o: tests/%.o: tests/%.c tools/capture/capture_rec.h tests/capture_rec_blocks.h
+	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
+
+tests/capture_rec_test tests/capture_rec_bench: tests/%: tests/%.o tests/capture_rec_hooks.o tests/capture_priv_hooks.o \
+                                                $(PPC_OBJS) $(PATHS_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+PACKETSHARK_TESTS += tests/capture_rec_test
 
 tests/capture_tune_test.o: tests/capture_tune_test.c tools/capture/capture_tune.h
 	$(CC) $(ALL_CFLAGS) -Itools/capture -c -o $@ $<
@@ -2605,7 +2622,7 @@ tests/psk_xout_test: tests/psk_xout_test.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_
 PACKETSHARK_TESTS += tests/psk_xout_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
 # RECORDER's store (docs/apps/packetshark/RECORDER.md §2, §4).
-PACKETSHARK_TEST_RUN += && ./tests/ppc_rjournal_test
+PACKETSHARK_TEST_RUN += && ./tests/ppc_rjournal_test && ./tests/capture_rec_test
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2667,10 +2684,10 @@ packetshark-san-test:
 	    $(PSK_DIR)/psk_session.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_saves.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tools/capture/pos-capture tools/capture/pos_capture.c \
-	    tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/pos-capture-testhooks \
-	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 	    ./tests/ppc_pcapng_test && \
@@ -2705,6 +2722,9 @@ packetshark-san-test:
 	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_rjournal_test tests/ppc_rjournal_test.c $(PPC_SAN_SRCS)
 	cd $(PSK_SAN_DIR) && ./tests/ppc_rjournal_test
+	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/capture_rec_test tests/capture_rec_test.c \
+	    tools/capture/capture_rec.c tools/capture/capture_priv.c $(PPC_SAN_SRCS) core/pocketpaths.c
+	cd $(PSK_SAN_DIR) && ./tests/capture_rec_test
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_export_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 
@@ -2729,6 +2749,13 @@ packetshark-flow-bench: tests/ppc_flow_bench
 packetshark-expr-bench: tests/ppc_expr_bench
 	./tests/ppc_expr_bench
 .PHONY: packetshark-expr-bench
+
+# RECORDER's queue and writer (docs/apps/packetshark/RECORDER.md §7): what
+# they take and what they give the card, at four rates and flat out, on a
+# folder under out/. Host figures, never a K230's.
+packetshark-rec-bench: tests/capture_rec_bench
+	./tests/capture_rec_bench
+.PHONY: packetshark-rec-bench
 
 # The intelligence engine's first slice alone (N1.1): its six replay
 # fixtures against their expected ledgers, determinism, replay parity from
