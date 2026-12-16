@@ -27,6 +27,9 @@
  *     x32 ABI): killed by SIGSYS;
  *   - refuses a capture socket on a standard descriptor, fails closed on a
  *     forced failure, and the socket's number stays taken after STOP.
+ * The filter of a recording's writer (RECORDER, amendment 10): a shorter
+ * list. What the writer does works; a socket is refused; every other call,
+ * what reads or sends on a socket among them, ends it.
  * Without root: the helper leaves nothing to switch, still drops and
  * checks, and the folder rules that need no root hold.
  *
@@ -51,6 +54,7 @@
 #include <sys/prctl.h>
 #include <sys/ptrace.h>
 #include <sys/statvfs.h>
+#include <sys/vfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <time.h>
@@ -396,7 +400,8 @@ static int filter_child(const char *unused)
         getsockname(capfd, (struct sockaddr *)&ss, &sl) != 0 /* libpcap after ENETDOWN (G11) */ ||
         poll(&pf, 1, 0) < 0 ||
         fcntl(capfd, F_GETFL) < 0 || fcntl(capfd, F_SETFL, O_NONBLOCK) != 0 ||
-        clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || fd < 0 || write(fd, "x", 1) != 1 || fsync(fd) != 0 ||
+        clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || fd < 0 || write(fd, "x", 1) != 1 ||
+        ftruncate(fd, 0) != 0 /* cutting an interrupted recording's torn end (RECORDER) */ || fsync(fd) != 0 ||
         close(fd) != 0 || renameat(dfd, ".capture-1.pcap.part", dfd, "capture-1.pcap") != 0 ||
         fstatat(dfd, "capture-1.pcap", &sb, AT_SYMLINK_NOFOLLOW) != 0 || fstatvfs(dfd, &vfs) != 0 ||
         unlinkat(dfd, "capture-1.pcap", 0) != 0 || !malloc(8 << 20) || getppid() <= 0) {
@@ -559,6 +564,133 @@ static void the_filter(void)
     check("filter: a forced failure of its last check fails closed", in_child(forced_filter_child, NULL) == 0);
 }
 
+/* ---- the recording's writer (RECORDER) ------------------------------------------------------- */
+
+#define W_INSTALL 0x01
+#define W_WORK 0x02
+#define W_SOCKET 0x04
+
+/* Everything capture_rec.c's writer asks for once it is confined, as it
+ * asks: its pipe, a file of its folder from its making to its removal. */
+static int writer_child(const char *unused)
+{
+    struct capture_priv p;
+    struct statfs fs;
+    struct timespec ts = { 0, 0 };
+    struct pollfd pf;
+    struct stat sb;
+    char path[640];
+    char buf[8];
+    int bad = 0;
+    int pp[2];
+    int dfd;
+    int fd;
+
+    (void)unused;
+    path_of(path, sizeof(path), "w-captures");
+    dfd = capture_captures_dir(path);
+    if (dfd < 0 || pipe(pp) != 0 || write(pp[1], "block", 5) != 5 || capture_drop(&p) != 0 ||
+        capture_confine_writer(&p) != 0 || p.seccomp_mode != 2) {
+        return W_INSTALL;
+    }
+    pf.fd = pp[0];
+    pf.events = POLLIN;
+    pf.revents = 0;
+    fd = ppoll(&pf, 1, &ts, NULL) == 1 && read(pp[0], buf, sizeof(buf)) == 5
+             ? openat(dfd, ".seg-000001.pcapng.part", O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)
+             : -1;
+    if (fd < 0 || write(fd, buf, 5) != 5 || lseek(fd, 0, SEEK_SET) != 0 || read(fd, buf, 5) != 5 || ftruncate(fd, 4) != 0 ||
+        lseek(fd, 0, SEEK_END) != 4 || fsync(fd) != 0 ||
+        renameat2(dfd, ".seg-000001.pcapng.part", dfd, "seg-000001.pcapng", RENAME_NOREPLACE) != 0 || fsync(dfd) != 0 ||
+        close(fd) != 0 || fstatat(dfd, "seg-000001.pcapng", &sb, AT_SYMLINK_NOFOLLOW) != 0 || sb.st_size != 4 ||
+        fstatfs(dfd, &fs) != 0 || clock_gettime(CLOCK_MONOTONIC, &ts) != 0 ||
+        unlinkat(dfd, "seg-000001.pcapng", 0) != 0) {
+        bad |= W_WORK;
+    }
+    if (!refused(socket(AF_INET, SOCK_DGRAM, 0)) || !refused(socket(AF_PACKET, SOCK_RAW, 0)) ||
+        !refused(socket(AF_UNIX, SOCK_STREAM, 0))) {
+        bad |= W_SOCKET;
+    }
+    return bad;
+}
+
+/* One call each that the writer never makes; the helper may make some. */
+static int writer_killed_child(const char *which)
+{
+    static const struct {
+        const char *name;
+        long nr;
+    } calls[] = {
+        { "recvfrom", SYS_recvfrom },   { "recvmsg", SYS_recvmsg },     { "sendto", SYS_sendto },
+        { "sendmsg", SYS_sendmsg },     { "connect", SYS_connect },     { "bind", SYS_bind },
+        { "setsockopt", SYS_setsockopt }, { "socketpair", SYS_socketpair }, { "clone", SYS_clone },
+        { "execve", SYS_execve },       { "ptrace", SYS_ptrace },       { "kill", SYS_kill },
+        { "tgkill", SYS_tgkill },       { "prctl", SYS_prctl },         { "ioctl", SYS_ioctl },
+        { "dup", SYS_dup },             { "fcntl", SYS_fcntl },         { "mmap", SYS_mmap },
+        { "mprotect", SYS_mprotect },   { "linkat", SYS_linkat },       { "symlinkat", SYS_symlinkat },
+        { "mkdirat", SYS_mkdirat },     { "fchmodat", SYS_fchmodat },   { "fchownat", SYS_fchownat },
+        { "getdents64", SYS_getdents64 }, { "flock", SYS_flock },       { "setresuid", SYS_setresuid },
+        { "unshare", SYS_unshare },     { "sendfile", SYS_sendfile },   { "splice", SYS_splice },
+    };
+    struct capture_priv p;
+    size_t i;
+
+    if (capture_drop(&p) != 0 || capture_confine_writer(&p) != 0) {
+        return 1;
+    }
+    for (i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+        if (strcmp(which, calls[i].name) == 0) {
+            syscall(calls[i].nr, -1L, 0L, 0L, 0L, 0L, 0L);
+        }
+    }
+    return 3; /* still alive */
+}
+
+static int writer_forced_child(const char *unused)
+{
+    struct capture_priv p;
+
+    (void)unused;
+    capture_priv_test_fail(3);
+    return capture_drop(&p) == 0 && capture_confine_writer(&p) == -1 && strstr(p.why, "forced") ? 0 : 1;
+}
+
+static void the_writer(void)
+{
+    static const char *const names[] = { "recvfrom", "recvmsg",   "sendto",     "sendmsg",   "connect",   "bind",
+                                         "setsockopt", "socketpair", "clone",   "execve",    "ptrace",    "kill",
+                                         "tgkill",   "prctl",     "ioctl",      "dup",       "fcntl",     "mmap",
+                                         "mprotect", "linkat",    "symlinkat",  "mkdirat",   "fchmodat",  "fchownat",
+                                         "getdents64", "flock",   "setresuid",  "unshare",   "sendfile",  "splice" };
+    char got[200] = "";
+    char what[400];
+    unsigned ended = 0;
+    size_t i;
+    int bits = in_child(writer_child, NULL);
+
+    check("writer's filter: installs after the drop and reads back as Seccomp 2", !(bits & W_INSTALL));
+    check("writer's filter: its own calls work (its pipe, a file made, written, cut, synced, named, removed, the room left)",
+          !(bits & (W_INSTALL | W_WORK)));
+    check("writer's filter: no socket of any kind can be made", !(bits & (W_INSTALL | W_SOCKET)));
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        int status = 0;
+        pid_t pid = fork();
+
+        if (pid == 0) {
+            _exit(writer_killed_child(names[i]));
+        }
+        if (pid > 0 && waitpid(pid, &status, 0) == pid && WIFSIGNALED(status) && WTERMSIG(status) == SIGSYS) {
+            ended++;
+        } else if (strlen(got) < sizeof(got) - 16u) {
+            snprintf(got + strlen(got), sizeof(got) - strlen(got), " %s", names[i]);
+        }
+    }
+    snprintf(what, sizeof(what), "writer's filter: each of %u other calls ends it with SIGSYS, what a socket is read or sent on "
+             "with among them%s%s", ended, got[0] ? "; not:" : "", got);
+    check(what, ended == sizeof(names) / sizeof(names[0]));
+    check("writer's filter: a forced failure of its last check fails closed", in_child(writer_forced_child, NULL) == 0);
+}
+
 /* ---- without root -------------------------------------------------------------------------- */
 
 static int user_child(const char *unused)
@@ -615,6 +747,7 @@ int main(void)
     }
     as_user();
     the_filter();
+    the_writer();
     if (geteuid() == 0) {
         as_root();
     } else {

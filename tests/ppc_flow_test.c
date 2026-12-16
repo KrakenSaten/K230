@@ -8,7 +8,10 @@
  * counted to their flow; the tracked set and its series (enter, keep,
  * leave); talkers and services against the flows' sums; lists (filters,
  * orders, pages, ties); flowof and the view's flow criterion; frames
- * passing unseen; 20,000 flows through a table of 4,096; every cut length
+ * passing unseen; 20,000 flows through a table of 4,096; a recording's
+ * minute (the busiest flows since the last call and how many were active,
+ * against a count kept here of every frame, flows let go included) and
+ * period; every cut length
  * of a DNS answer, each on the heap for ASan; the tables' size.
  *
  * Every frame goes through the real decoder (tests/ppc_testframes.h,
@@ -1503,6 +1506,161 @@ static void test_eviction(void)
     check("ended flows go before live ones", t.ended > 0 && t.active + t.ended <= PPC_FLOW_MAX);
 }
 
+/* ---- a recording's minute and period (RECORDER) ------------------------------------------- */
+
+#define REF_MAX 60000u
+
+struct ref {
+    uint64_t bytes;
+    uint32_t pkts;
+};
+
+static struct ref REFS[REF_MAX]; /* by flow id, since the last call */
+
+/* The minute's rows against what was counted here: the same flows in the
+ * same order with the same figures, and the same number active. */
+static int minute_is(uint32_t max)
+{
+    struct ppc_rj_flow f[PPC_RJ_FLOWS];
+    uint32_t active = 0;
+    uint32_t want_active = 0;
+    uint32_t n = ppc_flow_minute(FL, f, max, &active);
+    uint32_t i;
+    uint32_t k;
+    int ok = 1;
+
+    for (i = 0; i < REF_MAX; i++) {
+        want_active += REFS[i].pkts > 0;
+    }
+    ok &= active == want_active && n == (want_active < max ? want_active : max);
+    for (k = 0; k < n; k++) {
+        uint32_t best = 0;
+
+        for (i = 1; i < REF_MAX; i++) {
+            if (REFS[i].pkts && (!best || REFS[i].bytes > REFS[best].bytes)) {
+                best = i;
+            }
+        }
+        ok &= best != 0 && f[k].id == best && (uint64_t)f[k].bytes_ab + f[k].bytes_ba == REFS[best].bytes &&
+              f[k].packets == REFS[best].pkts;
+        REFS[best].pkts = 0;
+        REFS[best].bytes = 0;
+    }
+    memset(REFS, 0, sizeof(REFS));
+    return ok;
+}
+
+static void ref_feed(uint64_t ns)
+{
+    uint32_t id;
+
+    feed(ns);
+    id = ppc_flow_of(FL, &LAST);
+    if (id < REF_MAX) {
+        REFS[id].pkts++;
+        REFS[id].bytes += LAST.wire_len;
+    }
+}
+
+static void test_minute(void)
+{
+    struct ppc_rj_flow f[PPC_RJ_FLOWS + 1];
+    struct ppc_flow_totals before;
+    uint32_t active = 99;
+    uint32_t seen_replaced;
+    uint8_t src[16];
+    unsigned r;
+    unsigned i;
+    int ok = 1;
+
+    fresh();
+    check("a minute: no engine, an empty table", ppc_flow_minute(NULL, f, 8, &active) == 0 && active == 0 &&
+                                                      ppc_flow_period(NULL) == 0 &&
+                                                      ppc_flow_minute(FL, f, 8, &active) == 0 && active == 0 &&
+                                                      ppc_flow_period(FL) == 0);
+    tcp4(IP_A, IP_C, 50000, 443, PPC_TCP_SYN, 0);
+    feed(S);
+    tcp4(IP_C, IP_A, 443, 50000, PPC_TCP_SYN | PPC_TCP_ACK, 0);
+    feed(S + MS);
+    tcp4(IP_C, IP_A, 443, 50000, PPC_TCP_ACK, 1000);
+    feed(S + 2 * MS);
+    memset(f, 0xee, sizeof(f));
+    i = ppc_flow_minute(FL, f, 8, &active);
+    check("a minute: a flow's ends as FLOW has them (a began it), its bytes each way, its packets, no padding left unset",
+          i == 1 && active == 1 && f[0].id == 1 && f[0].l4 == 6 && f[0].alen == 4 && memcmp(f[0].a, IP_A, 4) == 0 &&
+              memcmp(f[0].b, IP_C, 4) == 0 && f[0].a[4] == 0 && f[0].b[15] == 0 && f[0].a_port == 50000 &&
+              f[0].b_port == 443 && f[0].bytes_ab > 0 && f[0].bytes_ba > 1000 && f[0].packets == 3);
+    check("a minute: counted from the last call: nothing since is nothing",
+          ppc_flow_minute(FL, f, 8, &active) == 0 && active == 0);
+    tcp4(IP_A, IP_C, 50000, 443, PPC_TCP_ACK, 0);
+    feed(2 * S);
+    i = ppc_flow_minute(FL, f, 8, &active);
+    check("a minute: only what came since", i == 1 && f[0].packets == 1 && f[0].bytes_ba == 0 && f[0].bytes_ab == F.n);
+    check("a minute: no room is asked for: the count alone",
+          (feed(2 * S), ppc_flow_minute(FL, NULL, 8, &active) == 0 && active == 1) &&
+              (feed(2 * S), ppc_flow_minute(FL, f, 0, &active) == 0 && active == 1));
+    before = T();
+    ppc_flow_minute(FL, f, 8, NULL);
+    ppc_flow_period(FL);
+    {
+        struct ppc_flow_totals after = T();
+
+        check("a minute: reading it changes no figure of FLOW's", memcmp(&before, &after, sizeof(before)) == 0);
+    }
+
+    /* a period's flows: each once, whatever it sends */
+    fresh();
+    for (i = 0; i < 40; i++) {
+        udp4(IP_A, IP_C, 30000 + i % 10, 6000, 100);
+        feed(S + i * MS);
+    }
+    check("a period: ten flows, four packets each: ten", ppc_flow_period(FL) == 10 && ppc_flow_period(FL) == 0);
+    udp4(IP_A, IP_C, 30003, 6000, 100);
+    feed(2 * S);
+    check("a period: then one of them", ppc_flow_period(FL) == 1);
+
+    /* the same connection's ports used again: the one that went is not lost */
+    fresh();
+    memset(REFS, 0, sizeof(REFS));
+    for (i = 0; i < 12; i++) {
+        tcp4(IP_A, IP_C, 50000, 443, PPC_TCP_SYN, 0);
+        ref_feed(S + i * 3 * MS);
+        tcp4(IP_A, IP_C, 50000, 443, PPC_TCP_ACK, 100 + 37 * ((i * 7) % 12));
+        ref_feed(S + i * 3 * MS + 1);
+        tcp4(IP_C, IP_A, 443, 50000, PPC_TCP_RST, 0);
+        ref_feed(S + i * 3 * MS + 2);
+    }
+    check("a minute: twelve connections one after another on the same ports: the eight busiest of them all, twelve active",
+          T().flows == 12 && minute_is(8));
+
+    /* many more flows than places, some busy, over several minutes, every
+     * answer against the reference */
+    fresh();
+    memset(REFS, 0, sizeof(REFS));
+    memcpy(src, IP6_A, 16);
+    for (r = 0; r < 5 && ok; r++) {
+        for (i = 0; i < 9000; i++) {
+            uint32_t k = (r * 9000u + i) * 2654435761u;
+
+            if (k % 5u == 0) {
+                udp4(IP_A, IP_C, 30000 + (k >> 8) % 40u, 6000, 60 + (k >> 16) % 900u);
+            } else {
+                src[12] = (uint8_t)(k >> 24);
+                src[13] = (uint8_t)(k >> 16);
+                v6(MAC_A, MAC_B, src, IP6_C, 17, 40000 + (k >> 4) % 1000u, 7000, 0, 10 + (k >> 8) % 1000u);
+            }
+            ref_feed((uint64_t)(60 * r) * S + i * MS);
+            if (i % 1000 == 0) {
+                ppc_flow_tick(FL, (uint64_t)(60 * r) * S + i * MS);
+            }
+        }
+        ok &= minute_is(r == 3 ? 3 : 8);
+    }
+    seen_replaced = T().replaced;
+    check("a minute: 45,000 frames of far more flows than places, five minutes: the busiest of all, let go or not", ok &&
+                                                                                                                seen_replaced > 5000);
+}
+
 static void test_api(void)
 {
     struct ppc_flow_totals t;
@@ -1569,6 +1727,7 @@ int main(void)
     test_flowof_filter();
     test_blind();
     test_eviction();
+    test_minute();
     test_api();
     ppc_flow_free(FL);
     printf("ppc_flow_test: %d checks, %d failed\n", checks, failures);

@@ -765,12 +765,15 @@ struct ppc_evt_export {
  *                         full, promisc 1, air or no limit with rec: refused
  *   hopen <name>          a new helper: the recording's journal read (and the
  *                         recording recovered when it was interrupted), then
- *                         `rec` (phase read) and `rec.info`; no packet yet
+ *                         `rec` (phase read) and `rec.info`, then `state
+ *                         stopped end`: a stopped capture of no packet
  *   hwindow <name> <from_ms> <to_ms> <seq>
  *                         a new helper: as hopen, and the packets kept of
  *                         [from, to) read into the buffer as a reopened
  *                         capture is, until it is full; then `rec.window`.
  *                         seq: a packet of the session to find again, 0 none
+ *                         (a recording that is refused: `error` nofile,
+ *                         notours, unsafe, busy, badfile, toolarge or io)
  *   hist <req> <from_ms> <to_ms> <cols>
  *   hevents <req> <from_ms> <to_ms> <skip>
  *   hflows <req> <from_ms> <to_ms>

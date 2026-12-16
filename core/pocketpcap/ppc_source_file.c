@@ -12,12 +12,17 @@
  * addressed to it, the rest as a live interface would call them. Without
  * it, or when it does not parse, direction stays what the file says.
  *
+ * A recording's segments (RECORDER) are read by the same reader, one after
+ * another: ppc_source_open_segs().
+ *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
  */
 #define _GNU_SOURCE
 #include "ppc_pcapfile.h"
+#include "ppc_pcapng.h"
 #include "ppc_source.h"
+#include "ppc_store.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -35,6 +40,12 @@
 struct file_src {
     struct ppc_capfile rd;
     int fd;
+    struct ppc_seg_feed *feed; /* a recording's segments (ppc_source_open_segs); NULL: one file */
+    uint32_t feed_at;          /* the next of them */
+    int open;                  /* one is open in rd */
+    int counted;               /* it had a packet of the stretch */
+    uint64_t wall0_ns;         /* its first packet, on the file's clock; 0: none read yet */
+    uint64_t ring;             /* bytes the buffer's ring has taken */
     uint32_t pps;       /* 0: as fast as the loop takes it */
     uint64_t start_ns;  /* monotonic, for the pace */
     uint64_t sent;
@@ -148,6 +159,98 @@ static int file_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *c
     return n;
 }
 
+#define FEED_LOOK 4096 /* packets looked at in a turn: those before the stretch are read and passed over */
+
+/* A recording's stretch: each segment's packets of [from, to). A packet's
+ * time on the session's clock is its segment's first one's and what its
+ * own stamp is past that one's: a segment is of one wall clock. */
+static int feed_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *ctx)
+{
+    struct file_src *f = s->impl;
+    struct ppc_seg_feed *d = f->feed;
+    int looked = 0;
+    int n = 0;
+
+    while (n < max && looked < FEED_LOOK && !f->ended) {
+        const struct ppc_feed_seg *g;
+        struct ppc_frame fr;
+        uint64_t t;
+        uint64_t need;
+        int r;
+
+        if (!f->open) {
+            int fd;
+
+            if (f->feed_at >= d->nsegs) {
+                f->ended = 1;
+                break;
+            }
+            fd = d->open(d->ctx, d->segs[f->feed_at++].n);
+            if (fd < 0) {
+                d->missing++;
+                continue;
+            }
+            if (ppc_capfile_open_fd(&f->rd, fd) != 0) {
+                snprintf(s->err, sizeof(s->err), "%s", f->rd.err);
+                f->ended = 1;
+                return PPC_SRC_ERR;
+            }
+            f->open = 1;
+            f->counted = 0;
+            f->wall0_ns = 0;
+            if (!f->rd.ng || f->rd.linktype != s->linktype) {
+                snprintf(s->err, sizeof(s->err), "not a file of a recording");
+                f->ended = 1;
+                return PPC_SRC_ERR;
+            }
+        }
+        g = &d->segs[f->feed_at - 1u];
+        r = ppc_capfile_next(&f->rd, &fr);
+        if (r < 0) {
+            snprintf(s->err, sizeof(s->err), "%s", f->rd.err);
+            f->ended = 1;
+            return PPC_SRC_ERR;
+        }
+        if (r == 0) {
+            ppc_capfile_close(&f->rd);
+            f->open = 0;
+            continue;
+        }
+        looked++;
+        if (!f->wall0_ns) {
+            f->wall0_ns = fr.ts_ns ? fr.ts_ns : 1u;
+        }
+        t = g->t0_ms + (fr.ts_ns > f->wall0_ns ? (fr.ts_ns - f->wall0_ns) / 1000000u : 0);
+        if (t < d->from_ms || t >= d->to_ms) {
+            continue;
+        }
+        need = PPC_STORE_ENTRY_HDR + (((uint64_t)fr.cap_len + 7u) & ~7ull);
+        if (d->packets >= d->max_packets || f->ring + need > d->max_ring) {
+            d->cut = 1;
+            f->ended = 1;
+            break;
+        }
+        f->ring += need;
+        d->packets++;
+        d->last_ms = (uint32_t)t;
+        if (!f->counted) {
+            f->counted = 1;
+            d->files++;
+        }
+        if (d->seq && f->rd.png->packet_id == d->seq) {
+            d->found = d->packets;
+        }
+        fr.ts_ns = (uint64_t)((int64_t)fr.ts_ns + g->shift_ns);
+        if (f->have_self && fr.pkttype == PPC_PKT_UNKNOWN) {
+            fr.pkttype = direction(f, &fr);
+        }
+        fn(ctx, &fr);
+        f->sent++;
+        n++;
+    }
+    return f->ended && n == 0 ? PPC_SRC_EOF : n;
+}
+
 static int file_stats(struct ppc_source *s, uint64_t *kdrop, uint64_t *ifdrop)
 {
     (void)s;
@@ -161,7 +264,9 @@ static void file_close(struct ppc_source *s)
     struct file_src *f = s->impl;
 
     if (f) {
-        ppc_capfile_close(&f->rd);
+        if (!f->feed || f->open) {
+            ppc_capfile_close(&f->rd);
+        }
         if (f->fd >= 0) {
             close(f->fd);
         }
@@ -173,6 +278,15 @@ static const struct ppc_source_ops file_ops = {
     .name = "file",
     .fd = file_fd,
     .dispatch = file_dispatch,
+    .stats = file_stats,
+    .wall_ns = NULL,
+    .close = file_close,
+};
+
+static const struct ppc_source_ops feed_ops = {
+    .name = "recording",
+    .fd = file_fd,
+    .dispatch = feed_dispatch,
     .stats = file_stats,
     .wall_ns = NULL,
     .close = file_close,
@@ -240,6 +354,25 @@ enum ppc_open_err ppc_source_open_fd(struct ppc_source *s, int fd)
     return finish_open(s, f, 0);
 }
 
+enum ppc_open_err ppc_source_open_segs(struct ppc_source *s, struct ppc_seg_feed *feed)
+{
+    struct file_src *f = calloc(1, sizeof(*f));
+    enum ppc_open_err e;
+
+    if (!f) {
+        snprintf(s->err, sizeof(s->err), "out of memory");
+        return PPC_OPEN_NOMEM;
+    }
+    f->fd = -1;
+    f->feed = feed;
+    f->rd.linktype = PPC_PCAP_LINKTYPE_ETHERNET; /* a recording is never AIR's */
+    e = finish_open(s, f, 0);
+    if (e == PPC_OPEN_OK) {
+        s->ops = &feed_ops;
+    }
+    return e;
+}
+
 static enum ppc_open_err finish_open(struct ppc_source *s, struct file_src *f, uint32_t pps)
 {
     f->pps = pps;
@@ -261,7 +394,9 @@ static enum ppc_open_err finish_open(struct ppc_source *s, struct file_src *f, u
     }
     if (f->fd < 0) {
         snprintf(s->err, sizeof(s->err), "timer: %s", strerror(errno));
-        ppc_capfile_close(&f->rd);
+        if (!f->feed) {
+            ppc_capfile_close(&f->rd);
+        }
         free(f);
         return PPC_OPEN_OTHER;
     }

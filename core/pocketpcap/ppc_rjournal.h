@@ -52,8 +52,11 @@ enum ppc_rj_type {
     PPC_RJ_FLOWS_T,     /* every PPC_RJ_FLOWS_MS */
     PPC_RJ_MARK,
     PPC_RJ_SEG_OPEN,    /* before the segment's file is made */
-    PPC_RJ_SEG_CLOSE,   /* once its file is whole, synced and named */
-    PPC_RJ_SEG_GONE,    /* before its file is removed (WHEN FULL: KEEP THE NEWEST) */
+    PPC_RJ_SEG_CLOSE,   /* once its file is whole, synced and named. Segments close by rising number; a
+                         * second one for a segment closed before only sets PPC_RJS_PROTECTED (a mark came to
+                         * keep it) and changes nothing else: it is not counted again */
+    PPC_RJ_SEG_GONE,    /* before its file is removed (WHEN FULL: KEEP THE NEWEST); and by recovery, before
+                         * RECOVERED, for a closed segment whose file it did not find */
     PPC_RJ_NOTE,        /* something that happened to the recording itself */
     PPC_RJ_END,         /* last, once; a journal without one was interrupted */
     PPC_RJ_RECOVERED,   /* an interrupted recording was opened: what was found, what was cut */
@@ -200,7 +203,7 @@ struct ppc_rj_recovered {
     uint32_t salvaged_packets;
     uint32_t cut_bytes;           /* torn bytes cut from that segment */
     uint32_t journal_cut;         /* torn bytes cut from the journal */
-    uint32_t missing;             /* segments the journal names whose file is not there */
+    uint32_t missing;             /* closed segments whose file was not there: each got its SEG_GONE */
 };
 
 struct ppc_rj_rec {
