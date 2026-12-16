@@ -201,16 +201,19 @@ const char *psk_xo_files_note(void);
 
 /* ---- CAPTURES ------------------------------------------------------------------------------ */
 
-/* "3 CAPTURES · 2 EXPORTS · 41.2 MB"; "NOTHING SAVED OR EXPORTED YET". */
+/* "3 CAPTURES · 1 RECORDING · 2 EXPORTS · 41.2 MB"; "NOTHING SAVED OR
+ * EXPORTED YET". A recording's own words are psk_rec.h's. */
 const char *psk_xo_files_head(const struct psk_files_totals *t, char *buf, size_t buflen);
 /* "34.2 GB FREE ON THIS DEVICE"; "" when the folder is not there yet. */
 const char *psk_xo_files_free(const struct psk_files_totals *t, char *buf, size_t buflen);
 /* The setup panel's value: "NONE", "3 · 41.2 MB" (captures and exports). */
 const char *psk_xo_files_count(const struct psk_files_totals *t, char *buf, size_t buflen);
-/* The switch's words: "ALL", "CAPTURES", "EXPORTS"; and whether it is
- * offered (both kinds are in the folder). */
+/* The switch's words: "ALL", "CAPTURES", "EXPORTS", "RECORDINGS"; whether
+ * it is offered (more than one kind is in the folder), and whether a kind
+ * has a chip on it (it is there). */
 const char *psk_xo_show_word(unsigned show);
 bool psk_xo_show_offered(const struct psk_files_totals *t);
+bool psk_xo_show_has(unsigned show, const struct psk_files_totals *t);
 /* What a list shows when it has nothing, and what more there is. */
 const char *psk_xo_files_empty(unsigned show, const struct psk_files_totals *t, char *buf, size_t buflen);
 const char *psk_xo_files_more(unsigned show, const struct psk_files_totals *t, int listed, char *buf, size_t buflen);

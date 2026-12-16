@@ -39,6 +39,14 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms)
     m->reopening = false; /* R5: the app says so when this helper reopens a file */
     m->reopened = false;
     memset(&m->ro, 0, sizeof(m->ro));
+    /* RECORDER: the recording this helper is to make or open says itself;
+     * the timeline stays until another recording's takes its place */
+    m->have_rec = false;
+    memset(&m->rc, 0, sizeof(m->rc));
+    m->have_rinfo = false;
+    memset(&m->ri, 0, sizeof(m->ri));
+    m->have_rwin = false;
+    memset(&m->rw, 0, sizeof(m->rw));
     psk_class_legend(false);
     psk_model_clear_packets(m);
 }
@@ -93,6 +101,14 @@ void psk_model_clear_packets(struct psk_model *m)
     m->want_export = 0;
     m->xp_phase = PSK_XP_NONE;
     memset(&m->xp, 0, sizeof(m->xp));
+    /* RECORDER (protocol 14): no answer of a helper that went is awaited;
+     * what the timeline shows is the recording's, and stays */
+    m->want_hist = 0;
+    m->hist_open = false;
+    m->want_hevts = 0;
+    m->hevts_req = 0;
+    m->want_hflows = 0;
+    m->hflows_req = 0;
 }
 
 void psk_model_clear_flow(struct psk_model *m)
@@ -168,7 +184,135 @@ static void bin_store(struct psk_model *m, uint64_t second, const uint32_t cls[P
     }
 }
 
-unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t now_ms)
+void psk_model_clear_hist(struct psk_model *m)
+{
+    m->want_hist = 0;
+    m->hist_open = false;
+    m->have_hist = false;
+    memset(&m->hist, 0, sizeof(m->hist));
+    m->want_hevts = 0;
+    m->hevts_req = 0;
+    m->have_hevts = false;
+    memset(&m->hevts, 0, sizeof(m->hevts));
+    m->want_hflows = 0;
+    m->hflows_req = 0;
+    m->have_hflows = false;
+    memset(&m->hflows, 0, sizeof(m->hflows));
+}
+
+bool psk_model_rec_alive(const struct psk_model *m)
+{
+    return m->running && m->have_rec && (m->rc.phase == PPC_RECP_ON || m->rc.phase == PPC_RECP_ENDING);
+}
+
+bool psk_model_recording(const struct psk_model *m)
+{
+    return m->running && m->have_rec && m->rc.phase == PPC_RECP_ON;
+}
+
+/* RECORDER (protocol 14): the recording's figures any time; each answer of
+ * the timeline whole, for the newest request of its kind only. */
+static uint64_t rec_apply(struct psk_model *m, const struct ppc_evt *e)
+{
+    switch (e->kind) {
+    case PPC_EVT_REC:
+        m->rc = e->u.rec;
+        m->have_rec = true;
+        return PSK_CHANGED_REC;
+    case PPC_EVT_REC_INFO:
+        m->ri = e->u.rec_info;
+        m->have_rinfo = true;
+        return PSK_CHANGED_REC;
+    case PPC_EVT_REC_WINDOW:
+        /* A stretch is in the buffer: from here on it is a reopened capture
+         * (R5), HEADERS as every recording is (ADR-016 amendment 10, rule
+         * 59), named by its recording. */
+        m->rw = e->u.rec_window;
+        m->have_rwin = true;
+        m->reopened = true;
+        memset(&m->ro, 0, sizeof(m->ro));
+        m->ro.keep = PPC_KEEP_HEADERS;
+        snprintf(m->ro.name, sizeof(m->ro.name), "%s", m->have_rec ? m->rc.name : "");
+        return PSK_CHANGED_RECWIN | PSK_CHANGED_REOPEN | PSK_CHANGED_STATE;
+    case PPC_EVT_HIST_BEGIN:
+        if (m->want_hist == 0 || e->u.hist_head.req != m->want_hist) {
+            m->hist_open = false; /* stale: an answer to an older request */
+            return 0;
+        }
+        memset(&m->hist_next, 0, sizeof(m->hist_next));
+        m->hist_next.head = e->u.hist_head;
+        m->hist_open = true;
+        return 0;
+    case PPC_EVT_HIST_COL:
+        if (m->hist_open && e->u.hist_col.req == m->want_hist && e->u.hist_col.i < m->hist_next.head.cols &&
+            e->u.hist_col.i < PPC_HIST_COLS) {
+            m->hist_next.col[e->u.hist_col.i] = e->u.hist_col;
+            m->hist_next.n++;
+        }
+        return 0;
+    case PPC_EVT_HIST_END:
+        if (m->hist_open && e->u.hist_head.req == m->want_hist) {
+            m->hist_open = false;
+            m->hist = m->hist_next;
+            m->have_hist = true;
+            return PSK_CHANGED_HIST;
+        }
+        m->hist_open = false;
+        return 0;
+    case PPC_EVT_HIST_EVT:
+        if (m->want_hevts == 0 || e->u.hist_evt.req != m->want_hevts) {
+            return 0;
+        }
+        if (m->hevts_req != m->want_hevts) {
+            memset(&m->hevts_next, 0, sizeof(m->hevts_next));
+            m->hevts_req = m->want_hevts;
+        }
+        if (m->hevts_next.n < PPC_HIST_EVT_PAGE) {
+            m->hevts_next.e[m->hevts_next.n++] = e->u.hist_evt;
+        }
+        return 0;
+    case PPC_EVT_HIST_EVTS_END:
+        if (m->want_hevts == 0 || e->u.hist_total.req != m->want_hevts) {
+            return 0;
+        }
+        if (m->hevts_req != m->want_hevts) {
+            memset(&m->hevts_next, 0, sizeof(m->hevts_next)); /* none in the stretch */
+        }
+        m->hevts = m->hevts_next;
+        m->hevts.total = e->u.hist_total.total;
+        m->hevts_req = 0;
+        m->have_hevts = true;
+        return PSK_CHANGED_HEVTS;
+    case PPC_EVT_HIST_FLOW:
+        if (m->want_hflows == 0 || e->u.hist_flow.req != m->want_hflows) {
+            return 0;
+        }
+        if (m->hflows_req != m->want_hflows) {
+            memset(&m->hflows_next, 0, sizeof(m->hflows_next));
+            m->hflows_req = m->want_hflows;
+        }
+        if (m->hflows_next.n < PPC_HIST_FLOW_MAX) {
+            m->hflows_next.f[m->hflows_next.n++] = e->u.hist_flow;
+        }
+        return 0;
+    case PPC_EVT_HIST_FLOWS_END:
+        if (m->want_hflows == 0 || e->u.hist_total.req != m->want_hflows) {
+            return 0;
+        }
+        if (m->hflows_req != m->want_hflows) {
+            memset(&m->hflows_next, 0, sizeof(m->hflows_next));
+        }
+        m->hflows = m->hflows_next;
+        m->hflows.minutes = e->u.hist_total.total;
+        m->hflows_req = 0;
+        m->have_hflows = true;
+        return PSK_CHANGED_HFLOWS;
+    default:
+        return 0;
+    }
+}
+
+uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t now_ms)
 {
     switch (e->kind) {
     case PPC_EVT_HELLO:
@@ -793,6 +937,17 @@ unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
                       : e->u.export_.phase == PPC_XP_FAIL ? PSK_XP_FAIL
                                                           : PSK_XP_RUN;
         return PSK_CHANGED_EXPORT;
+    case PPC_EVT_REC:
+    case PPC_EVT_REC_INFO:
+    case PPC_EVT_REC_WINDOW:
+    case PPC_EVT_HIST_BEGIN:
+    case PPC_EVT_HIST_COL:
+    case PPC_EVT_HIST_END:
+    case PPC_EVT_HIST_EVT:
+    case PPC_EVT_HIST_EVTS_END:
+    case PPC_EVT_HIST_FLOW:
+    case PPC_EVT_HIST_FLOWS_END:
+        return rec_apply(m, e);
     case PPC_EVT_BYE:
     case PPC_EVT_NONE:
     case PPC_EVT_BAD:

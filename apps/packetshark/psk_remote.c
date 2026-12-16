@@ -95,6 +95,7 @@ static uint8_t reason_of(enum ppc_reason r)
         return PSK_RR_END;
     case PPC_REASON_ERROR:
         return PSK_RR_ERROR;
+    case PPC_REASON_STORAGE: /* a recording's storage (protocol 14): the contract has no word for it */
     case PPC_REASON_NONE:
     default:
         return PSK_RR_NONE;

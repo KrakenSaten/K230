@@ -87,7 +87,7 @@ int psk_session_start(struct psk_session *s, const struct psk_session_config *cf
 /* Read what the helper wrote and apply it to m; enforce the deadlines; reap
  * it when it has gone (and say so in m). Never blocks. Returns
  * PSK_CHANGED_* bits. */
-unsigned psk_session_poll(struct psk_session *s, struct psk_model *m, int64_t now_ms);
+uint64_t psk_session_poll(struct psk_session *s, struct psk_model *m, int64_t now_ms);
 
 /* Commands. Each returns 0, or -1 when there is no helper or the line could
  * not be sent whole. */
@@ -167,6 +167,22 @@ int psk_session_vexpr(struct psk_session *s, struct psk_model *m, uint32_t view_
 int psk_session_xcount(struct psk_session *s, struct psk_model *m, const struct ppc_export_spec *xs);
 int psk_session_export(struct psk_session *s, struct psk_model *m, const struct ppc_export_spec *xs);
 int psk_session_pin(struct psk_session *s, uint32_t seq, bool on);
+/* RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md; ADR-016
+ * amendment 10): a capture that is also recorded to the card - HEADERS, not
+ * promiscuous, always with a duration and a budget, so there is no word for
+ * any other. A recording opened by its folder's name (never a path), and a
+ * stretch of one read into a new helper's buffer; seq: a packet of the
+ * recording to find again, 0 none. */
+int psk_session_capture_rec(struct psk_session *s, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+                            uint32_t budget_mib, unsigned roll);
+int psk_session_hopen(struct psk_session *s, const char *name);
+int psk_session_hwindow(struct psk_session *s, const char *name, uint32_t from_ms, uint32_t to_ms, uint32_t seq);
+/* The timeline of the recording this helper makes or has opened: its
+ * columns, a page of a stretch's events and marks, its busiest flows. The
+ * model takes only the newest request's answer of each, whole. */
+int psk_session_hist(struct psk_session *s, struct psk_model *m, uint32_t from_ms, uint32_t to_ms, uint32_t cols);
+int psk_session_hevents(struct psk_session *s, struct psk_model *m, uint32_t from_ms, uint32_t to_ms, uint32_t skip);
+int psk_session_hflows(struct psk_session *s, struct psk_model *m, uint32_t from_ms, uint32_t to_ms);
 
 /* For a destroyed app or a new capture: quit, SIGTERM, wait up to grace_ms,
  * SIGKILL, wait up to PSK_KILL_REAP_MS. Idle afterwards whatever happened. */

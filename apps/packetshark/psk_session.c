@@ -433,6 +433,72 @@ int psk_session_pin(struct psk_session *s, uint32_t seq, bool on)
     return n < 0 ? -1 : send_raw(s, line, n);
 }
 
+/* ---- RECORDER (protocol 14) ----------------------------------------------------- */
+
+int psk_session_capture_rec(struct psk_session *s, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+                            uint32_t budget_mib, unsigned roll)
+{
+    char line[128];
+    int n = ppc_cmd_format_start_rec(line, sizeof(line), iface, cf, limit_s, budget_mib, roll);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
+int psk_session_hopen(struct psk_session *s, const char *name)
+{
+    char line[64];
+    int n = ppc_cmd_format_hopen(line, sizeof(line), name);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
+int psk_session_hwindow(struct psk_session *s, const char *name, uint32_t from_ms, uint32_t to_ms, uint32_t seq)
+{
+    char line[96];
+    int n = ppc_cmd_format_hwindow(line, sizeof(line), name, from_ms, to_ms, seq);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
+int psk_session_hist(struct psk_session *s, struct psk_model *m, uint32_t from_ms, uint32_t to_ms, uint32_t cols)
+{
+    char line[80];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_hist(line, sizeof(line), req, from_ms, to_ms, cols);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_hist = req;
+    return 0;
+}
+
+int psk_session_hevents(struct psk_session *s, struct psk_model *m, uint32_t from_ms, uint32_t to_ms, uint32_t skip)
+{
+    char line[80];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_hevents(line, sizeof(line), req, from_ms, to_ms, skip);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_hevts = req;
+    return 0;
+}
+
+int psk_session_hflows(struct psk_session *s, struct psk_model *m, uint32_t from_ms, uint32_t to_ms)
+{
+    char line[64];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_hflows(line, sizeof(line), req, from_ms, to_ms);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_hflows = req;
+    return 0;
+}
+
 /* ---- the child ---------------------------------------------------------------- */
 
 static void say(char *err, size_t errlen, const char *what)
@@ -535,9 +601,9 @@ static void kill_helper(struct psk_session *s, enum psk_exit why)
     }
 }
 
-static unsigned feed(struct psk_session *s, struct psk_model *m, const char *buf, size_t n, int64_t now)
+static uint64_t feed(struct psk_session *s, struct psk_model *m, const char *buf, size_t n, int64_t now)
 {
-    unsigned changed = 0;
+    uint64_t changed = 0;
     size_t i;
 
     for (i = 0; i < n; i++) {
@@ -595,9 +661,9 @@ static unsigned feed(struct psk_session *s, struct psk_model *m, const char *buf
     return changed;
 }
 
-static unsigned finish(struct psk_session *s, struct psk_model *m, int status, int64_t now)
+static uint64_t finish(struct psk_session *s, struct psk_model *m, int status, int64_t now)
 {
-    unsigned changed = 0;
+    uint64_t changed = 0;
     enum psk_exit reason;
     int value;
 
@@ -637,9 +703,9 @@ static unsigned finish(struct psk_session *s, struct psk_model *m, int status, i
     return changed | PSK_CHANGED_EXITED | PSK_CHANGED_STATE;
 }
 
-unsigned psk_session_poll(struct psk_session *s, struct psk_model *m, int64_t now_ms)
+uint64_t psk_session_poll(struct psk_session *s, struct psk_model *m, int64_t now_ms)
 {
-    unsigned changed = 0;
+    uint64_t changed = 0;
     char buf[4096];
     int status;
     pid_t r;

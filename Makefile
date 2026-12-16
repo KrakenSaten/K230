@@ -2598,6 +2598,15 @@ tests/psk_xout_test: tests/psk_xout_test.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 PACKETSHARK_TESTS += tests/psk_xout_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
+# RECORDER's words (protocol 14; docs/apps/packetshark/RECORDER.md §6): the
+# setup, the running recording, the timeline, and recordings in a captures
+# folder the test fills; built model states, no helper, no screen.
+PSK_OBJS += $(PSK_DIR)/psk_rec.o
+PSK_REC_WITH := psk_rec psk_xout psk_saves psk_summary psk_flow psk_port psk_net psk_model
+tests/psk_rec_test: tests/psk_rec_test.o $(PSK_REC_WITH:%=$(PSK_DIR)/%.o) $(PPC_APP_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+PACKETSHARK_TESTS += tests/psk_rec_test
+PACKETSHARK_TEST_RUN += && ./tests/psk_rec_test
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2697,6 +2706,9 @@ packetshark-san-test:
 	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_export_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_rec_test tests/psk_rec_test.c $(PSK_REC_WITH:%=$(PSK_DIR)/%.c) \
+	    $(PPC_DIR)/ppc_proto.c -lm
+	cd $(PSK_SAN_DIR) && ./tests/psk_rec_test
 
 # FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the
 # helper's answers on the synthetic source and its MIRROR fixture, the record's

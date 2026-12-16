@@ -98,7 +98,10 @@ void psk_xo_scope_all(struct psk_xo_scope *s, const char *file)
     scope_init(s, PPC_XS_ALL);
     snprintf(s->chip, sizeof(s->chip), "WHOLE CAPTURE");
     snprintf(s->head, sizeof(s->head), "THE WHOLE CAPTURE");
-    if (file && file[0]) {
+    if (file && ppc_rec_name_ok(file)) {
+        /* RECORDER: a stretch of a recording, opened as a capture */
+        snprintf(s->detail, sizeof(s->detail), "EVERY PACKET OF THE STRETCH OPENED" DOT "%s", file);
+    } else if (file && file[0]) {
         snprintf(s->detail, sizeof(s->detail), "EVERY PACKET OF %s", file);
     } else {
         snprintf(s->detail, sizeof(s->detail), "EVERY PACKET THE BUFFER HOLDS");
@@ -731,13 +734,16 @@ const char *psk_xo_files_head(const struct psk_files_totals *t, char *buf, size_
     char s[32];
     size_t o = 0;
 
-    if (!t || t->captures + t->exports == 0) {
+    if (!t || t->captures + t->exports + t->recordings == 0) {
         snprintf(buf, buflen, "NOTHING SAVED OR EXPORTED YET");
         return buf;
     }
     buf[0] = '\0';
     if (t->captures) {
         o = put(buf, buflen, o, "%s", count_of(t->captures, "CAPTURE", "CAPTURES", a, sizeof(a)));
+    }
+    if (t->recordings) {
+        o = put(buf, buflen, o, "%s%s", o ? DOT : "", count_of(t->recordings, "RECORDING", "RECORDINGS", b, sizeof(b)));
     }
     if (t->exports) {
         o = put(buf, buflen, o, "%s%s", o ? DOT : "", count_of(t->exports, "EXPORT", "EXPORTS", b, sizeof(b)));
@@ -762,24 +768,39 @@ const char *psk_xo_files_count(const struct psk_files_totals *t, char *buf, size
 {
     char b[32];
 
-    if (!t || t->captures + t->exports == 0) {
+    if (!t || t->captures + t->exports + t->recordings == 0) {
         snprintf(buf, buflen, "NONE");
     } else {
-        snprintf(buf, buflen, "%u" DOT "%s", (unsigned)(t->captures + t->exports), psk_fmt_bytes(t->bytes, b, sizeof(b)));
+        snprintf(buf, buflen, "%u" DOT "%s", (unsigned)(t->captures + t->exports + t->recordings),
+                 psk_fmt_bytes(t->bytes, b, sizeof(b)));
     }
     return buf;
 }
 
 const char *psk_xo_show_word(unsigned show)
 {
-    static const char *const words[PSK_FILES_SHOWS] = { "ALL", "CAPTURES", "EXPORTS" };
+    static const char *const words[PSK_FILES_SHOWS] = { "ALL", "CAPTURES", "EXPORTS", "RECORDINGS" };
 
     return show < PSK_FILES_SHOWS ? words[show] : "";
 }
 
 bool psk_xo_show_offered(const struct psk_files_totals *t)
 {
-    return t && t->captures > 0 && t->exports > 0;
+    return t && (t->captures > 0) + (t->exports > 0) + (t->recordings > 0) > 1;
+}
+
+bool psk_xo_show_has(unsigned show, const struct psk_files_totals *t)
+{
+    switch (show) {
+    case PSK_FILES_CAPTURES:
+        return t && t->captures > 0;
+    case PSK_FILES_EXPORTS:
+        return t && t->exports > 0;
+    case PSK_FILES_RECORDINGS:
+        return t && t->recordings > 0;
+    default:
+        return true;
+    }
 }
 
 const char *psk_xo_files_empty(unsigned show, const struct psk_files_totals *t, char *buf, size_t buflen)
@@ -792,6 +813,9 @@ const char *psk_xo_files_empty(unsigned show, const struct psk_files_totals *t, 
     case PSK_FILES_EXPORTS:
         snprintf(buf, buflen, "Nothing has been exported. STOP a capture, then EXPORT a part of it, or all of it.");
         break;
+    case PSK_FILES_RECORDINGS:
+        snprintf(buf, buflen, "Nothing has been recorded. Turn Record to the card on, then START.");
+        break;
     default:
         snprintf(buf, buflen,
                  "No capture has been saved or exported. STOP a capture, then SAVE it or EXPORT a part of it: the "
@@ -803,8 +827,11 @@ const char *psk_xo_files_empty(unsigned show, const struct psk_files_totals *t, 
 
 const char *psk_xo_files_more(unsigned show, const struct psk_files_totals *t, int listed, char *buf, size_t buflen)
 {
-    uint32_t total = !t ? 0 : show == PSK_FILES_CAPTURES ? t->captures : show == PSK_FILES_EXPORTS ? t->exports
-                                                                                               : t->captures + t->exports;
+    uint32_t total = !t                             ? 0
+                     : show == PSK_FILES_CAPTURES   ? t->captures
+                     : show == PSK_FILES_EXPORTS    ? t->exports
+                     : show == PSK_FILES_RECORDINGS ? t->recordings
+                                                    : t->captures + t->exports + t->recordings;
 
     if (listed < 0 || (uint32_t)listed >= total) {
         snprintf(buf, buflen, "%s", "");
