@@ -1623,6 +1623,8 @@ void psk_xsheet_paint(struct psk_app *a);
 void psk_xsheet_destroy(struct psk_app *a);
 /* The filter sheet's EXPRESSION: painted again when the helper answers. */
 void psk_fsheet_expr_paint(struct psk_app *a);
+/* ... and brought on screen, when SHOW had to refuse it. */
+void psk_fsheet_expr_reveal(struct psk_app *a);
 /* A wrapping label's text with its lines broken at spaces only, never inside
  * an address, a figure or a count's groups (this LVGL breaks lines at a dot,
  * a colon or a dash; DS §46.5, §59.15); a " · " at a break is left out. */
