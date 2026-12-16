@@ -250,14 +250,14 @@ the rest events, files and room to sort in. A figure of the code, the same on
 any 64-bit build.
 
 Host figures (the build machine under WSL, `tests/ppc_hist_test`, 2026-12-16),
-never the K230's:
+never the K230's; the host was doing other work too:
 
 | | |
 | --- | --- |
-| A day's journal (27,000 records, 2.15 MB) read and fed | 11 ms, 2 to 3 ms of it the history |
-| `hist`, 120 columns of a day, as lines | 0.24 ms |
-| `hevents`, a page of 32 deep in a day | 0.02 ms |
-| `hflows`, twelve of a day | 0.4 ms |
+| A day's journal (27,000 records, 2.15 MB) read and fed | 11 to 15 ms, 2 to 3 ms of it the history |
+| `hist`, 120 columns of a day, as lines | 0.2 to 0.3 ms |
+| `hevents`, a page of 32 deep in a day | 0.02 to 0.03 ms |
+| `hflows`, twelve of a day | 0.4 to 0.5 ms |
 | A journal of 16 MiB made to be slow | at most 0.55 s |
 
 ## 8. Validation
@@ -268,7 +268,7 @@ never the K230's:
 `tests/ppc_fuzz`): recordings are made second by second, and the history, which
 sees their journal alone, is held against the seconds themselves: a full day,
 one that keeps the newest, an interrupted one, quiet hours, and 150 at random
-in each run (80,000 in one run on 2026-12-16). Fed live and loaded from the
+in each run (20,000 in one run on 2026-12-16, `PPC_HIST_ROUNDS`). Fed live and loaded from the
 journal's bytes it gives the same answers. Not tested: the journal of a
 recording made on a unit.
 
