@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 12 /* FLOW: flow, flows, flow, flowof, talkers, services, view flow */
+#define PPC_PROTO_VERSION 13 /* EVIDENCE OUT: vexpr, xcount, export, save <format> */
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -384,6 +384,9 @@ enum ppc_cmd_kind {
     PPC_CMD_FLOWOF, /* the flow a stored packet belongs to, req + seq */
     PPC_CMD_TALKERS,/* the top talkers, req + flowq.sort */
     PPC_CMD_SERVICES, /* the service distribution, req */
+    PPC_CMD_VEXPR,    /* protocol 13: a view's filter as an expression: view_id, sort, expr */
+    PPC_CMD_XCOUNT,   /* what an export of a scope would hold: req, xs */
+    PPC_CMD_EXPORT,   /* an export: req, xs */
 };
 
 /* ---- AIR's channel plan (protocol 8; ADR-016 amendment 4, rule 28) ----------------- */
@@ -662,6 +665,84 @@ struct ppc_evt_flow_svc {
     uint16_t permille;    /* its share of the flows' bytes */
 };
 
+/* ---- EVIDENCE OUT (protocol 13; docs/apps/packetshark/EVIDENCE.md) ---------------- */
+
+#define PPC_EXPR_LINE 256      /* an expression's text on the wire (ppc_expr.h PPC_EXPR_TEXT) */
+#define PPC_EXPORT_NAME 64     /* "export-20261215-153000-flow.pcapng" */
+
+/* What an export holds. Part of the protocol. */
+enum ppc_export_scope {
+    PPC_XS_ALL = 0,     /* every packet held, as SAVE */
+    PPC_XS_SHOWN,       /* the packets the view xs.id shows: the helper's own filter of it, every chip and the
+                         * expression; refused ("view") when the view is another by now */
+    PPC_XS_FLOW,        /* one flow's, both ways: xs.id */
+    PPC_XS_DEVICE,      /* an address's or a MAC's: xs.arg */
+    PPC_XS_FINDING,     /* the packets a finding rests on: xs.arg names it ("net:<kind>:<seq>", "port:<kind>:<seq>", "sig:<bit>") */
+    PPC_XS_TIME,        /* an interval in ms on START's clock (the marks'): xs.from_ms, xs.to_ms */
+    PPC_XS_PINNED,      /* the pinned packets, those that left the buffer too (a pin keeps its bytes) */
+    PPC_XS_COUNT
+};
+
+enum ppc_export_format {
+    PPC_XF_PCAPNG = 0,
+    PPC_XF_PCAP,        /* classic: no comments, no statistics */
+    PPC_XF_CSV,         /* one table: xs.table */
+    PPC_XF_REPORT,      /* one readable HTML file */
+    PPC_XF_COUNT
+};
+
+enum ppc_export_table {
+    PPC_XT_FLOWS = 0,
+    PPC_XT_TALKERS,
+    PPC_XT_DEVICES,
+    PPC_XT_FINDINGS,
+    PPC_XT_PORT,        /* PORT's neighbours, bridges, routers and events */
+    PPC_XT_SERVICES,    /* the service distribution (FLOW): bytes, packets, flows by the service a port is taken for */
+    PPC_XT_COUNT
+};
+
+/* An export's question (`xcount`, `export`). */
+struct ppc_export_spec {
+    uint8_t scope;              /* enum ppc_export_scope */
+    uint8_t format;             /* enum ppc_export_format */
+    uint8_t table;              /* enum ppc_export_table (CSV) */
+    uint32_t id;                /* PPC_XS_FLOW: the flow; PPC_XS_SHOWN: the view */
+    uint64_t from_ms;           /* PPC_XS_TIME */
+    uint64_t to_ms;
+    char arg[PPC_HOST_TEXT];    /* PPC_XS_DEVICE: an address or MAC; PPC_XS_FINDING: its spec; "" none */
+    char expr[PPC_EXPR_LINE];   /* no scope takes one: "" (the line's "-"), else badscope */
+};
+
+/* `vexpr.ok <view> <canonical>` / `vexpr.bad <view> <pos> <why>`. */
+struct ppc_evt_vexpr {
+    uint32_t view_id;
+    uint8_t ok;
+    uint32_t pos;               /* bad: the byte where the error is */
+    char text[PPC_EXPR_LINE];   /* ok: the canonical text; bad: the reason */
+};
+
+/* `xcount`: what an export of a scope would hold, before it is made. */
+struct ppc_evt_xcount {
+    uint32_t req;
+    uint32_t packets;           /* in the scope and held (summary or bytes) */
+    uint32_t whole;             /* of them, with their stored bytes: what a pcapng holds */
+    uint32_t summary_only;      /* their bytes left the buffer: not in a packet file, counted in reports */
+    uint32_t expired;           /* in the scope but gone from the store: named in reports only */
+    uint64_t bytes;             /* an estimate of the file's size */
+};
+
+enum ppc_export_phase { PPC_XP_RUN = 0, PPC_XP_DONE, PPC_XP_FAIL };
+
+struct ppc_evt_export {
+    uint32_t req;
+    uint8_t phase;              /* enum ppc_export_phase */
+    uint32_t done;              /* run: packets or rows written so far */
+    uint32_t total;
+    uint64_t bytes;             /* done: the file's size */
+    uint32_t omitted;           /* done: packets of the scope not in the file (summary only or expired) */
+    char name[PPC_EXPORT_NAME]; /* done: the file's name; fail: the code (nospace, io, empty, toolarge, state, badscope, view) */
+};
+
 struct ppc_cmd {
     enum ppc_cmd_kind kind;
     char iface[PPC_IFACE_MAX];
@@ -691,6 +772,10 @@ struct ppc_cmd {
     /* flows (protocol 12) */
     uint32_t flow_id;
     struct ppc_flow_query flowq;
+    /* evidence out (protocol 13) */
+    char expr[PPC_EXPR_LINE];   /* vexpr: the expression, the line's last field (may hold spaces) */
+    struct ppc_export_spec xs;  /* xcount, export */
+    uint8_t save_format;        /* save [pcapng|pcap]: enum ppc_export_format, PPC_XF_PCAPNG when not given */
     /* inspect */
     int8_t step;
     /* marks */
@@ -817,6 +902,9 @@ enum ppc_evt_kind {
     PPC_EVT_SVC_BEGIN,   /* u.flows_head (req, total) */
     PPC_EVT_SVC_ROW,     /* u.flow_svc */
     PPC_EVT_SVC_END,     /* u.flows_head (req only) */
+    PPC_EVT_VEXPR,       /* protocol 13: u.vexpr */
+    PPC_EVT_XCOUNT,      /* u.xcount */
+    PPC_EVT_EXPORT,      /* u.export */
 };
 
 #define PPC_FIELD_NAME 24
@@ -832,7 +920,7 @@ enum ppc_evt_kind {
  * unknown otherwise). Sent once the file has been read to its end. */
 #define PPC_REOPEN_KEEP_UNKNOWN 0xffu
 struct ppc_evt_reopened {
-    char name[PPC_SAVE_NAME];   /* "capture-X.pcap" */
+    char name[PPC_SAVE_NAME];   /* "capture-X.pcapng" or "capture-X.pcap" */
     uint8_t rec;                /* enum ppc_rr (ppc_reread.h) */
     uint8_t version;            /* the record's schema_version, 0 when none */
     uint8_t keep;               /* enum ppc_keep, or PPC_REOPEN_KEEP_UNKNOWN */
@@ -1718,6 +1806,9 @@ struct ppc_evt {
         struct ppc_evt_flow_of flow_of;
         struct ppc_evt_flow_talker flow_talker;
         struct ppc_evt_flow_svc flow_svc;
+        struct ppc_evt_vexpr vexpr;
+        struct ppc_evt_xcount xcount;
+        struct ppc_evt_export export_;
     } u;
 };
 
@@ -1796,11 +1887,14 @@ int ppc_evt_format_record(char *buf, size_t n, int written, uint64_t bytes, cons
 int ppc_cmd_format_reopen(char *buf, size_t n, const char *name);
 int ppc_evt_format_reopened(char *buf, size_t n, const struct ppc_evt_reopened *r);
 /* A saved capture's name as the helper makes it: "capture-" then digits
- * and dashes, ".pcap"; nothing else is ever shown or deleted. */
+ * and dashes, ".pcapng" (SAVE's default since protocol 13) or ".pcap" (a
+ * classic save, and every save before); nothing else is ever shown or
+ * deleted. */
 int ppc_save_name_ok(const char *name);
 /* A capture's session record (R1.0, ppc_report.h) has the capture's name
- * with ".json" for ".pcap": "capture-X.pcap" gives "capture-X.json". 0, or
- * -1 when pcap is not a name the helper makes or out is too small. */
+ * with ".json" for ".pcapng" or ".pcap": "capture-X.pcapng" and
+ * "capture-X.pcap" both give "capture-X.json" (SAVE never makes both). 0,
+ * or -1 when pcap is not a name the helper makes or out is too small. */
 int ppc_record_name_of(const char *pcap, char *out, size_t outlen);
 /* A record's name as the helper makes it: "capture-" then digits and
  * dashes, ".json". */
@@ -1866,5 +1960,29 @@ const char *ppc_flow_service_word(unsigned service);
 /* The service a port pair of an IP protocol is taken for (INFERRED):
  * the lower well-known port of the two decides. */
 unsigned ppc_flow_service_of(uint8_t l4, uint16_t port_a, uint16_t port_b);
+
+/* EVIDENCE OUT (protocol 13). Commands:
+ *   vexpr <view-id> <sort> <expr...>     the rest of the line is the expression
+ *   xcount <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->
+ *   export <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->
+ *   save [pcapng|pcap]                    (no word: pcapng)
+ * Events: vexpr.ok, vexpr.bad, xcount, export.run, export.done, export.fail. */
+int ppc_cmd_format_vexpr(char *buf, size_t n, uint32_t view_id, unsigned sort, const char *expr);
+int ppc_cmd_format_xcount(char *buf, size_t n, uint32_t req, const struct ppc_export_spec *xs);
+int ppc_cmd_format_export(char *buf, size_t n, uint32_t req, const struct ppc_export_spec *xs);
+int ppc_cmd_format_save_format(char *buf, size_t n, unsigned format);
+int ppc_evt_format_vexpr(char *buf, size_t n, const struct ppc_evt_vexpr *v);
+int ppc_evt_format_xcount(char *buf, size_t n, const struct ppc_evt_xcount *x);
+int ppc_evt_format_export(char *buf, size_t n, const struct ppc_evt_export *x);
+/* An export's file name as the helper makes it: "export-" then digits and
+ * dashes, "-", a scope word (all shown flow device finding time pinned),
+ * and ".pcapng", ".pcap", ".csv" or ".html". */
+int ppc_export_name_ok(const char *name);
+/* Short words for the screens and the files: "ALL", "SHOWN", ... and
+ * "PCAPNG", "PCAP", "CSV", "REPORT"; "FLOWS", "TALKERS", "DEVICES",
+ * "FINDINGS", "PORT", "SERVICES". */
+const char *ppc_export_scope_word(unsigned scope);
+const char *ppc_export_format_word(unsigned format);
+const char *ppc_export_table_word(unsigned table);
 
 #endif

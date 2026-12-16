@@ -64,7 +64,7 @@
  * (`loss_counted_at`) and where they cannot be (`losses_not_counted`), and
  * the limitations carry `losses_before_capture_not_counted`. No key of
  * version 1 changed its meaning. */
-#define PPC_REPORT_VERSION 4
+#define PPC_REPORT_VERSION 5
 /* Version 3 (PORT, ADR-016 amendment 7): a `port` object - the groups
  * joined, the switch's own protocols, VLANs and IPv6's infrastructure,
  * their events. Under rule 44 a neighbour's names are written only when
@@ -79,6 +79,13 @@
  * PPC_REPORT_TALKERS top talkers and the services. No name a DNS answer
  * gave is written (privacy.flow_names "withheld"). Null for AIR and when
  * FLOW did not run. No key of version 3 changed its meaning. */
+/* Version 5 (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md §1): SAVE
+ * writes pcapng by default, classic pcap when asked. The `capture` object
+ * gains `format` ("pcapng" or "pcap"); session.capture_file names the file
+ * with its extension, and session.capture_format is "pcapng-ethernet" or
+ * "pcapng-radiotap" for a pcapng (as before, "pcap-ethernet" or
+ * "pcap-radiotap", for a classic file). A frame number is the packet's
+ * place in either file. No key of version 4 changed its meaning. */
 #define PPC_REPORT_MAX (192u * 1024u)
 /* Lists and how many of each are written, at most. */
 #define PPC_REPORT_DEVICES 64u
@@ -109,7 +116,8 @@ typedef void (*ppc_report_locate_fn)(void *ctx, uint32_t seq, struct ppc_report_
 struct ppc_report_in {
     /* the files */
     const char *stem;            /* "capture-20261201-101500": the session's id */
-    uint32_t in_file;            /* packets the .pcap holds */
+    unsigned format;             /* the capture file's: PPC_XF_PCAPNG (0, the default) or PPC_XF_PCAP (version 5) */
+    uint32_t in_file;            /* packets the capture file holds */
     uint64_t pcap_bytes;         /* its size */
     /* who wrote it */
     const char *version;         /* the helper's */

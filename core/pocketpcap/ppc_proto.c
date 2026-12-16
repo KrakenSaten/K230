@@ -313,14 +313,23 @@ static int host_ok(const char *h)
 /* FLOW (protocol 12): its commands and its lines, at the end of this file. */
 static enum ppc_cmd_kind flow_cmd_parse(char **f, int n, struct ppc_cmd *c);
 static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e);
+/* EVIDENCE OUT (protocol 13): the commands whose last field is an
+ * expression, and the lines, after FLOW's. */
+static int evidence_cmd_word(const char *line);
+static enum ppc_cmd_kind evidence_cmd_parse(const char *line, struct ppc_cmd *c);
+static enum ppc_evt_kind evidence_evt_parse(char **f, int n, struct ppc_evt *e);
 
 enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
 {
     char buf[PPC_LINE_MAX];
     char *f[PPC_FIELDS_MAX];
-    int n = split(line, buf, sizeof(buf), f, PPC_FIELDS_MAX, 1);
+    int n;
     uint32_t v;
 
+    if (evidence_cmd_word(line)) {
+        return evidence_cmd_parse(line, c); /* the expression may hold more words than PPC_FIELDS_MAX */
+    }
+    n = split(line, buf, sizeof(buf), f, PPC_FIELDS_MAX, 1);
     memset(c, 0, sizeof(*c));
     if (n <= 0) {
         c->kind = n < 0 ? PPC_CMD_BAD : PPC_CMD_NONE;
@@ -402,7 +411,15 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
         c->pair = (uint8_t)pair;
         c->kind = PPC_CMD_INTEL;
     } else if (strcmp(f[0], "save") == 0) {
-        c->kind = n == 1 ? PPC_CMD_SAVE : PPC_CMD_BAD;
+        /* protocol 13: `save [pcapng|pcap]`; the bare word (every shell
+         * before it) writes pcapng */
+        c->save_format = PPC_XF_PCAPNG;
+        if (n == 2 && strcmp(f[1], "pcap") == 0) {
+            c->save_format = PPC_XF_PCAP;
+        } else if (n != 1 && !(n == 2 && strcmp(f[1], "pcapng") == 0)) {
+            return c->kind;
+        }
+        c->kind = PPC_CMD_SAVE;
     } else if (strcmp(f[0], "reopen") == 0) {
         /* R5: only a name the helper makes; never a path */
         if (n != 2 || copy(c->name, sizeof(c->name), f[1]) != 0 || !ppc_save_name_ok(c->name)) {
@@ -1429,6 +1446,16 @@ int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_
                (unsigned long long)bytes, nm);
 }
 
+/* `save pcapng` or `save pcap` (protocol 13); a helper reads a bare `save`
+ * as pcapng. Only the two packet formats: CSV and REPORT are exports'. */
+int ppc_cmd_format_save_format(char *buf, size_t n, unsigned format)
+{
+    if (format != PPC_XF_PCAPNG && format != PPC_XF_PCAP) {
+        return -1;
+    }
+    return fmt(buf, n, "save\t%s", format == PPC_XF_PCAP ? "pcap" : "pcapng");
+}
+
 int ppc_cmd_format_reopen(char *buf, size_t n, const char *name)
 {
     if (!ppc_save_name_ok(name)) {
@@ -1489,16 +1516,29 @@ const char *ppc_captures_dir(char *buf, size_t n)
     return buf;
 }
 
+/* The length of a saved capture's extension: 7 for ".pcapng" (SAVE's
+ * default since protocol 13), 5 for ".pcap", 0 for anything else. */
+static size_t save_ext_len(const char *name, size_t len)
+{
+    if (len > 7 && strcmp(name + len - 7, ".pcapng") == 0) {
+        return 7;
+    }
+    if (len > 5 && strcmp(name + len - 5, ".pcap") == 0) {
+        return 5;
+    }
+    return 0;
+}
+
 int ppc_save_name_ok(const char *name)
 {
     size_t len = name ? strlen(name) : 0;
+    size_t ext = name ? save_ext_len(name, len) : 0;
     size_t i;
 
-    if (len < 14 || len >= PPC_SAVE_NAME || strncmp(name, "capture-", 8) != 0 ||
-        strcmp(name + len - 5, ".pcap") != 0) {
+    if (ext == 0 || len - ext < 9 || len >= PPC_SAVE_NAME || strncmp(name, "capture-", 8) != 0) {
         return 0;
     }
-    for (i = 8; i < len - 5; i++) {
+    for (i = 8; i < len - ext; i++) {
         if (!((name[i] >= '0' && name[i] <= '9') || name[i] == '-')) {
             return 0;
         }
@@ -1509,6 +1549,7 @@ int ppc_save_name_ok(const char *name)
 int ppc_record_name_of(const char *pcap, char *out, size_t outlen)
 {
     size_t len;
+    size_t stem;
 
     if (!out || outlen == 0) {
         return -1;
@@ -1517,12 +1558,13 @@ int ppc_record_name_of(const char *pcap, char *out, size_t outlen)
     if (!ppc_save_name_ok(pcap)) {
         return -1;
     }
-    len = strlen(pcap); /* ".pcap" and ".json" are both five bytes */
-    if (len >= outlen) {
+    len = strlen(pcap);
+    stem = len - save_ext_len(pcap, len); /* ".pcap" or ".pcapng" off, ".json" on */
+    if (stem + 6 > outlen) {
         return -1;
     }
-    memcpy(out, pcap, len - 5);
-    memcpy(out + len - 5, ".json", 6);
+    memcpy(out, pcap, stem);
+    memcpy(out + stem, ".json", 6);
     return 0;
 }
 
@@ -3090,6 +3132,13 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
             memset(e, 0, sizeof(*e)); /* nothing half-filled is left behind */
         }
         e->kind = k;
+    } else if (strncmp(f[0], "vexpr.", 6) == 0 || strcmp(f[0], "xcount") == 0 || strncmp(f[0], "export.", 7) == 0) {
+        enum ppc_evt_kind k = evidence_evt_parse(f, n, e); /* protocol 13 */
+
+        if (k == PPC_EVT_BAD || k == PPC_EVT_NONE) {
+            memset(e, 0, sizeof(*e));
+        }
+        e->kind = k;
     } else {
         e->kind = PPC_EVT_NONE;
     }
@@ -3620,6 +3669,449 @@ static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e)
             return PPC_EVT_BAD;
         }
         return PPC_EVT_SVC_ROW;
+    }
+    return PPC_EVT_NONE;
+}
+
+/* ---- EVIDENCE OUT (protocol 13; docs/apps/packetshark/EVIDENCE.md) ------------------------- *
+ *
+ * FLOW's conventions: figures in decimal, enums as their numbers (a sort as
+ * the word `view` gives it), every line exactly its fields. A command's
+ * expression is its last field and the rest of the line: printable ASCII
+ * with spaces, never a tab or another control byte, at most
+ * PPC_EXPR_LINE - 1 bytes, "-" for none. The helper compiles it
+ * (ppc_expr.h); here it is only carried. `save [pcapng|pcap]` is SAVE's.
+ *
+ *   shell -> helper
+ *     vexpr <view-id> <time|newest|len> <expr...|->
+ *                                     the view's expression, ANDed with what
+ *                                     `view` set; "-" clears it
+ *     xcount <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->
+ *     export <req> <scope> <format> <table> <id> <from_ms> <to_ms> <arg|-> <expr...|->
+ *                                     struct ppc_export_spec in its order; arg
+ *                                     is letters, digits and . : _ - only
+ *   helper -> shell
+ *     vexpr.ok <view-id> <canonical|->
+ *     vexpr.bad <view-id> <pos> <why>  pos the byte of the expression where it
+ *                                     went wrong; why upper-case words
+ *     xcount <req> <packets> <whole> <summary_only> <expired> <bytes>
+ *                                     whole + summary_only = packets
+ *     export.run <req> <done> <total>
+ *     export.done <req> <done> <total> <bytes> <omitted> <name>
+ *     export.fail <req> <code>        nospace io empty toolarge state badscope
+ */
+
+static const char *const export_scope_words[PPC_XS_COUNT] = { "ALL", "SHOWN", "FLOW", "DEVICE", "FINDING", "TIME",
+                                                              "PINNED" };
+static const char *const export_scope_names[PPC_XS_COUNT] = { "all", "shown", "flow", "device", "finding", "time",
+                                                              "pinned" };
+static const char *const export_format_words[PPC_XF_COUNT] = { "PCAPNG", "PCAP", "CSV", "REPORT" };
+static const char *const export_table_words[PPC_XT_COUNT] = { "FLOWS", "TALKERS", "DEVICES", "FINDINGS", "PORT",
+                                                              "SERVICES" };
+static const char *const export_exts[] = { ".pcapng", ".pcap", ".csv", ".html" };
+static const char *const export_fail_codes[] = { "nospace", "io",       "empty", "toolarge",
+                                               "state",   "badscope", "view" };
+#define EXPORT_FAIL_CODES (sizeof(export_fail_codes) / sizeof(export_fail_codes[0]))
+
+const char *ppc_export_scope_word(unsigned scope)
+{
+    return scope < PPC_XS_COUNT ? export_scope_words[scope] : "?";
+}
+
+const char *ppc_export_format_word(unsigned format)
+{
+    return format < PPC_XF_COUNT ? export_format_words[format] : "?";
+}
+
+const char *ppc_export_table_word(unsigned table)
+{
+    return table < PPC_XT_COUNT ? export_table_words[table] : "?";
+}
+
+int ppc_export_name_ok(const char *name)
+{
+    size_t len = name ? strnlen(name, PPC_EXPORT_NAME) : 0;
+    const char *dot;
+    const char *dash = NULL;
+    const char *p;
+    size_t i;
+    int ext = 0;
+
+    if (len < 7 || len >= PPC_EXPORT_NAME || strncmp(name, "export-", 7) != 0 || !(dot = strrchr(name, '.'))) {
+        return 0;
+    }
+    for (i = 0; i < sizeof(export_exts) / sizeof(export_exts[0]); i++) {
+        ext |= strcmp(dot, export_exts[i]) == 0;
+    }
+    for (p = name + 7; p < dot; p++) {
+        if (*p == '-') {
+            dash = p;
+        }
+    }
+    if (!ext || !dash || dash == name + 7) {
+        return 0;
+    }
+    /* the stamp: digits and dashes, a digit at each end */
+    for (p = name + 7; p < dash; p++) {
+        if (!((*p >= '0' && *p <= '9') || *p == '-')) {
+            return 0;
+        }
+    }
+    if (name[7] < '0' || name[7] > '9' || dash[-1] < '0' || dash[-1] > '9') {
+        return 0;
+    }
+    for (i = 0; i < PPC_XS_COUNT; i++) {
+        size_t w = strlen(export_scope_names[i]);
+
+        if ((size_t)(dot - dash - 1) == w && strncmp(dash + 1, export_scope_names[i], w) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* An expression as a command's last field: spaces at its ends dropped, "-"
+ * for none. -1 when it cannot be sent: too long, a tab or another control
+ * byte, anything not ASCII, or "-" itself. */
+static int expr_field(char *out, size_t n, const char *expr)
+{
+    size_t b = 0;
+    size_t e = expr ? strlen(expr) : 0;
+    size_t i;
+
+    if (e >= PPC_EXPR_LINE) {
+        return -1;
+    }
+    while (b < e && expr[b] == ' ') {
+        b++;
+    }
+    while (e > b && expr[e - 1] == ' ') {
+        e--;
+    }
+    for (i = b; i < e; i++) {
+        unsigned char c = (unsigned char)expr[i];
+
+        if (c < 0x20 || c >= 0x7f) {
+            return -1;
+        }
+    }
+    if (e == b) {
+        return snprintf(out, n, "-") == 1 ? 0 : -1;
+    }
+    if ((e - b == 1 && expr[b] == '-') || e - b >= n) {
+        return -1;
+    }
+    memcpy(out, expr + b, e - b);
+    out[e - b] = '\0';
+    return 0;
+}
+
+/* An export's argument: an address, a MAC or a finding's spec. */
+static int xarg_ok(const char *s)
+{
+    size_t len = strlen(s);
+    size_t i;
+
+    if (len == 0 || len >= PPC_HOST_TEXT) {
+        return 0;
+    }
+    for (i = 0; i < len; i++) {
+        char c = s[i];
+
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == ':' ||
+              c == '_' || c == '-')) {
+            return 0;
+        }
+    }
+    return strcmp(s, "-") != 0;
+}
+
+/* Printable ASCII, at most n - 1 bytes (a field already split at tabs). */
+static int printable_in(char *dst, size_t n, const char *src)
+{
+    size_t i;
+
+    for (i = 0; src[i]; i++) {
+        if ((unsigned char)src[i] < 0x20 || (unsigned char)src[i] >= 0x7f) {
+            return -1;
+        }
+    }
+    return copy(dst, n, src);
+}
+
+int ppc_cmd_format_vexpr(char *buf, size_t n, uint32_t view_id, unsigned sort, const char *expr)
+{
+    char x[PPC_EXPR_LINE];
+
+    if (sort >= sizeof(sort_words) / sizeof(sort_words[0]) || expr_field(x, sizeof(x), expr) != 0) {
+        return -1;
+    }
+    return fmt(buf, n, "vexpr\t%u\t%s\t%s", (unsigned)view_id, sort_words[sort], x);
+}
+
+static int format_xspec(char *buf, size_t n, const char *word, uint32_t req, const struct ppc_export_spec *xs)
+{
+    char x[PPC_EXPR_LINE];
+
+    if (!xs || xs->scope >= PPC_XS_COUNT || xs->format >= PPC_XF_COUNT || xs->table >= PPC_XT_COUNT ||
+        (xs->arg[0] && !xarg_ok(xs->arg)) || strnlen(xs->arg, sizeof(xs->arg)) >= sizeof(xs->arg) ||
+        strnlen(xs->expr, sizeof(xs->expr)) >= sizeof(xs->expr) || expr_field(x, sizeof(x), xs->expr) != 0) {
+        return -1;
+    }
+    return fmt(buf, n, "%s\t%u\t%u\t%u\t%u\t%u\t%llu\t%llu\t%s\t%s", word, (unsigned)req, (unsigned)xs->scope,
+               (unsigned)xs->format, (unsigned)xs->table, (unsigned)xs->id, (unsigned long long)xs->from_ms,
+               (unsigned long long)xs->to_ms, xs->arg[0] ? xs->arg : "-", x);
+}
+
+int ppc_cmd_format_xcount(char *buf, size_t n, uint32_t req, const struct ppc_export_spec *xs)
+{
+    return format_xspec(buf, n, "xcount", req, xs);
+}
+
+int ppc_cmd_format_export(char *buf, size_t n, uint32_t req, const struct ppc_export_spec *xs)
+{
+    return format_xspec(buf, n, "export", req, xs);
+}
+
+/* Whether a command line's first word is one whose last field is an
+ * expression. */
+static int evidence_cmd_word(const char *line)
+{
+    const char *p = line;
+    size_t k = 0;
+
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    while (p[k] && p[k] != ' ' && p[k] != '\t' && p[k] != '\n' && p[k] != '\r') {
+        k++;
+    }
+    return (k == 5 && memcmp(p, "vexpr", 5) == 0) || (k == 6 && memcmp(p, "xcount", 6) == 0) ||
+           (k == 6 && memcmp(p, "export", 6) == 0);
+}
+
+/* The command's words before its expression (separated by spaces or tabs,
+ * as any command's), then the rest of the line as the expression: its
+ * spaces kept inside, dropped at its end. */
+static enum ppc_cmd_kind evidence_cmd_parse(const char *line, struct ppc_cmd *c)
+{
+    char buf[PPC_LINE_MAX];
+    char *f[10];
+    char *p = buf;
+    char *rest;
+    size_t len = strlen(line);
+    int heads;
+    int i;
+
+    memset(c, 0, sizeof(*c));
+    c->kind = PPC_CMD_BAD;
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+        len--;
+    }
+    if (len >= sizeof(buf)) {
+        return c->kind;
+    }
+    memcpy(buf, line, len);
+    buf[len] = '\0';
+    while (*p == ' ' || *p == '\t') {
+        p++;
+    }
+    heads = p[0] == 'v' ? 3 : 9;
+    for (i = 0; i < heads; i++) {
+        if (!*p) {
+            return c->kind; /* a field short */
+        }
+        f[i] = p;
+        while (*p && *p != ' ' && *p != '\t') {
+            p++;
+        }
+        if (*p) {
+            *p++ = '\0';
+        }
+        while (*p == ' ' || *p == '\t') {
+            p++;
+        }
+    }
+    rest = p;
+    len = strlen(rest);
+    while (len > 0 && rest[len - 1] == ' ') {
+        rest[--len] = '\0';
+    }
+    if (len == 0 || len >= sizeof(c->expr)) {
+        return c->kind; /* no expression field, or too long */
+    }
+    for (i = 0; rest[i]; i++) {
+        if ((unsigned char)rest[i] < 0x20 || (unsigned char)rest[i] >= 0x7f) {
+            return c->kind; /* a tab or another control byte inside it */
+        }
+    }
+    if (strcmp(rest, "-") != 0) {
+        memcpy(c->expr, rest, len + 1);
+    }
+    if (heads == 3) {
+        int sort = sort_parse(f[2]);
+
+        if (u32(f[1], &c->view_id) != 0 || sort < 0) {
+            memset(c, 0, sizeof(*c));
+            c->kind = PPC_CMD_BAD;
+            return c->kind;
+        }
+        c->sort = (uint8_t)sort;
+        c->kind = PPC_CMD_VEXPR;
+        return c->kind;
+    }
+    {
+        struct ppc_export_spec *xs = &c->xs;
+
+        if (u32(f[1], &c->req) != 0 || u8in(f[2], &xs->scope, PPC_XS_COUNT - 1u) != 0 ||
+            u8in(f[3], &xs->format, PPC_XF_COUNT - 1u) != 0 || u8in(f[4], &xs->table, PPC_XT_COUNT - 1u) != 0 ||
+            u32(f[5], &xs->id) != 0 || u64(f[6], &xs->from_ms) != 0 || u64(f[7], &xs->to_ms) != 0 ||
+            (strcmp(f[8], "-") != 0 && (!xarg_ok(f[8]) || copy(xs->arg, sizeof(xs->arg), f[8]) != 0))) {
+            memset(c, 0, sizeof(*c));
+            c->kind = PPC_CMD_BAD;
+            return c->kind;
+        }
+        memcpy(xs->expr, c->expr, sizeof(xs->expr));
+        memset(c->expr, 0, sizeof(c->expr));
+        c->kind = f[0][1] == 'c' ? PPC_CMD_XCOUNT : PPC_CMD_EXPORT;
+        return c->kind;
+    }
+}
+
+int ppc_evt_format_vexpr(char *buf, size_t n, const struct ppc_evt_vexpr *v)
+{
+    char t[PPC_EXPR_LINE];
+    size_t len = strnlen(v->text, sizeof(v->text));
+    size_t i;
+
+    if (len >= sizeof(v->text)) {
+        return -1;
+    }
+    for (i = 0; i < len; i++) {
+        if ((unsigned char)v->text[i] < 0x20 || (unsigned char)v->text[i] >= 0x7f) {
+            return -1;
+        }
+    }
+    if (v->ok) {
+        if (strcmp(v->text, "-") == 0) {
+            return -1;
+        }
+        return fmt(buf, n, "vexpr.ok\t%u\t%s\n", (unsigned)v->view_id, len ? v->text : "-");
+    }
+    if (len == 0 || v->pos >= PPC_EXPR_LINE) {
+        return -1;
+    }
+    memcpy(t, v->text, len + 1);
+    return fmt(buf, n, "vexpr.bad\t%u\t%u\t%s\n", (unsigned)v->view_id, (unsigned)v->pos, t);
+}
+
+int ppc_evt_format_xcount(char *buf, size_t n, const struct ppc_evt_xcount *x)
+{
+    if ((uint64_t)x->whole + x->summary_only != x->packets) {
+        return -1;
+    }
+    return fmt(buf, n, "xcount\t%u\t%u\t%u\t%u\t%u\t%llu\n", (unsigned)x->req, (unsigned)x->packets, (unsigned)x->whole,
+               (unsigned)x->summary_only, (unsigned)x->expired, (unsigned long long)x->bytes);
+}
+
+int ppc_evt_format_export(char *buf, size_t n, const struct ppc_evt_export *x)
+{
+    unsigned i;
+
+    switch (x->phase) {
+    case PPC_XP_RUN:
+        if (x->done > x->total) {
+            return -1;
+        }
+        return fmt(buf, n, "export.run\t%u\t%u\t%u\n", (unsigned)x->req, (unsigned)x->done, (unsigned)x->total);
+    case PPC_XP_DONE:
+        if (x->done > x->total || !ppc_export_name_ok(x->name)) {
+            return -1;
+        }
+        return fmt(buf, n, "export.done\t%u\t%u\t%u\t%llu\t%u\t%s\n", (unsigned)x->req, (unsigned)x->done,
+                   (unsigned)x->total, (unsigned long long)x->bytes, (unsigned)x->omitted, x->name);
+    case PPC_XP_FAIL:
+        for (i = 0; i < EXPORT_FAIL_CODES; i++) {
+            if (strncmp(x->name, export_fail_codes[i], sizeof(x->name)) == 0) {
+                return fmt(buf, n, "export.fail\t%u\t%s\n", (unsigned)x->req, export_fail_codes[i]);
+            }
+        }
+        return -1;
+    default:
+        return -1;
+    }
+}
+
+/* The EVIDENCE OUT lines: vexpr.ok, vexpr.bad, xcount, export.*. Each has
+ * exactly its fields. An unknown word of these families is not an event. */
+static enum ppc_evt_kind evidence_evt_parse(char **f, int n, struct ppc_evt *e)
+{
+    if (strcmp(f[0], "vexpr.ok") == 0 || strcmp(f[0], "vexpr.bad") == 0) {
+        struct ppc_evt_vexpr *v = &e->u.vexpr;
+        int ok = f[0][6] == 'o';
+
+        if (n != (ok ? 3 : 4) || u32(f[1], &v->view_id) != 0) {
+            return PPC_EVT_BAD;
+        }
+        v->ok = (uint8_t)ok;
+        if (ok) {
+            if (strcmp(f[2], "-") != 0 && (f[2][0] == '\0' || printable_in(v->text, sizeof(v->text), f[2]) != 0)) {
+                return PPC_EVT_BAD;
+            }
+            return PPC_EVT_VEXPR;
+        }
+        if (u32(f[2], &v->pos) != 0 || v->pos >= PPC_EXPR_LINE || f[3][0] == '\0' ||
+            printable_in(v->text, sizeof(v->text), f[3]) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_VEXPR;
+    }
+    if (strcmp(f[0], "xcount") == 0) {
+        struct ppc_evt_xcount *x = &e->u.xcount;
+
+        if (n != 7 || u32(f[1], &x->req) != 0 || u32(f[2], &x->packets) != 0 || u32(f[3], &x->whole) != 0 ||
+            u32(f[4], &x->summary_only) != 0 || u32(f[5], &x->expired) != 0 || u64(f[6], &x->bytes) != 0 ||
+            (uint64_t)x->whole + x->summary_only != x->packets) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_XCOUNT;
+    }
+    if (strcmp(f[0], "export.run") == 0) {
+        struct ppc_evt_export *x = &e->u.export_;
+
+        if (n != 4 || u32(f[1], &x->req) != 0 || u32(f[2], &x->done) != 0 || u32(f[3], &x->total) != 0 ||
+            x->done > x->total) {
+            return PPC_EVT_BAD;
+        }
+        x->phase = PPC_XP_RUN;
+        return PPC_EVT_EXPORT;
+    }
+    if (strcmp(f[0], "export.done") == 0) {
+        struct ppc_evt_export *x = &e->u.export_;
+
+        if (n != 7 || u32(f[1], &x->req) != 0 || u32(f[2], &x->done) != 0 || u32(f[3], &x->total) != 0 ||
+            x->done > x->total || u64(f[4], &x->bytes) != 0 || u32(f[5], &x->omitted) != 0 ||
+            !ppc_export_name_ok(f[6]) || copy(x->name, sizeof(x->name), f[6]) != 0) {
+            return PPC_EVT_BAD;
+        }
+        x->phase = PPC_XP_DONE;
+        return PPC_EVT_EXPORT;
+    }
+    if (strcmp(f[0], "export.fail") == 0) {
+        struct ppc_evt_export *x = &e->u.export_;
+        unsigned i;
+
+        if (n != 3 || u32(f[1], &x->req) != 0) {
+            return PPC_EVT_BAD;
+        }
+        for (i = 0; i < EXPORT_FAIL_CODES; i++) {
+            if (strcmp(f[2], export_fail_codes[i]) == 0) {
+                copy(x->name, sizeof(x->name), f[2]);
+                x->phase = PPC_XP_FAIL;
+                return PPC_EVT_EXPORT;
+            }
+        }
+        return PPC_EVT_BAD;
     }
     return PPC_EVT_NONE;
 }

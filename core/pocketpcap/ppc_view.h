@@ -31,6 +31,7 @@
 #ifndef PPC_VIEW_H
 #define PPC_VIEW_H
 
+#include "ppc_expr.h"
 #include "ppc_proto.h"
 #include "ppc_record.h"
 #include "ppc_store.h"
@@ -57,6 +58,10 @@ struct ppc_filter {
     uint8_t flow_b[16];
     uint16_t flow_pa;   /* 0 without ports (ICMP, another protocol) */
     uint16_t flow_pb;
+    /* protocol 13 (EVIDENCE OUT): an expression (ppc_expr.h), ANDed with
+     * every criterion above; nops 0 (zeroed): none. `view` keeps it,
+     * `vexpr` sets it. */
+    struct ppc_expr expr;
 };
 
 enum ppc_sort {
@@ -86,14 +91,39 @@ struct ppc_view {
     /* the pinned view: up to PPC_PINS seqs, in this view's order */
     uint32_t pins[PPC_PINS];
     uint32_t npins;
+    /* what the expression's `flow` terms read (protocol 13): the helper sets
+     * ctx.flow after ppc_view_init(); NULL: they match nothing */
+    struct ppc_expr_ctx ctx;
 };
 
 /* An address as the shell sends it: IPv4 dotted, IPv6, or a MAC with
  * colons. Returns its length (4, 16 or 6), or -1. */
 int ppc_filter_host(const char *text, uint8_t out[16]);
 
-/* Whether r passes f. pinned is not checked here (the caller knows). */
+/* Whether r passes f. pinned is not checked here (the caller knows). An
+ * expression in f is judged as for a packet that is not pinned, without a
+ * flow table: ppc_filter_match_ex() says what its `pinned` and `flow` terms
+ * read. */
 int ppc_filter_match(const struct ppc_filter *f, const struct ppc_record *r);
+/* The same, with what the expression's terms need beyond the record (the
+ * criteria first, the expression last: O(its ops) more). */
+int ppc_filter_match_ex(const struct ppc_filter *f, const struct ppc_record *r, int pinned,
+                        const struct ppc_expr_ctx *ctx);
+
+/* Whether f keeps every packet: no criterion, no expression. */
+int ppc_filter_none(const struct ppc_filter *f);
+
+/* The criteria in words, plain ASCII, ANDed: "pinned; findings CONNECTION
+ * RESET or DNS FAILURE; diagnosis OUT-OF-ORDER SEGMENTS; protocol TCP or
+ * DNS; host 192.0.2.7; port 443; flow 192.0.2.7:51514 and 198.51.100.4:443,
+ * IP protocol 6". The expression is not among them (ppc_expr_text()). ""
+ * when there is none. PPC_VIEW_FTEXT holds the longest. Returns buf. */
+#define PPC_VIEW_FTEXT 448u
+const char *ppc_filter_text(const struct ppc_filter *f, char *buf, size_t n);
+
+/* A diagnosis's packets in words ("OUT-OF-ORDER SEGMENTS"), as PACKETS
+ * names the filter (psk_diag_plural()); "?" past the list. */
+const char *ppc_diag_plural(unsigned diag);
 
 /* "time", "newest", "len"; -1 for anything else. */
 int ppc_sort_parse(const char *word);
@@ -105,7 +135,8 @@ int ppc_view_init(struct ppc_view *v, uint32_t cap);
 void ppc_view_free(struct ppc_view *v);
 
 /* A new filter and sort: the ring is rebuilt from the store now (one check
- * per stored packet, at most cap). */
+ * per stored packet, at most cap: one pass, an expression's O(ops) and, when
+ * it asks, a look at the PPC_PINS pins and a flow-table probe per packet). */
 void ppc_view_set(struct ppc_view *v, const struct ppc_store *s, uint32_t id, enum ppc_sort sort,
                   const struct ppc_filter *f);
 

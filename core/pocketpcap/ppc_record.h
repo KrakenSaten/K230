@@ -2,7 +2,7 @@
  * pocketpcap: the packet record PacketShark's helper keeps for every stored
  * frame (docs/apps/PACKETSHARK.md, ADR-016 accepted).
  *
- * A record is 80 bytes, fixed, binary, and private to the helper: it never
+ * A record is 96 bytes, fixed, binary, and private to the helper: it never
  * crosses the socket to the shell. The shell receives text formatted from it
  * (ppc_format.h) for the rows it shows, and nothing else.
  *
@@ -90,6 +90,7 @@ enum ppc_info {
 #define PPC_F_MALFORMED 0x0100u  /* a header ran past the captured bytes or lied */
 #define PPC_F_NONFIRST 0x0200u   /* a non-first fragment: no transport header */
 #define PPC_F_AIR 0x0400u        /* an 802.11 frame with radiotap (AIR, ppc_air.h): its fields mean what ppc_air.h says */
+#define PPC_F_DIRKNOWN 0x0800u   /* the source knew the direction (PPC_PKT_* not UNKNOWN): PPC_F_OUT clear then means inbound (EVIDENCE OUT, protocol 13) */
 
 /* Signals (findings, M7): set by ppc_signals.h as a packet is stored, or
  * added later by ppc_store_mark() (an unanswered SYN or DNS query). The
@@ -173,9 +174,18 @@ struct ppc_record {
     uint8_t dst[16];
     uint32_t a;          /* the sentence's arguments (enum ppc_info) */
     uint32_t b;
+    /* EVIDENCE OUT (protocol 13), for the filter's `mac` and `vlan`
+     * (ppc_expr.h). The frame's Ethernet source and destination MAC (zero
+     * for a runt); for an AIR record the transmitter (TA) and receiver (RA)
+     * as stored, a station's address replaced by its pseudonym (rule 24),
+     * the same bytes as src and dst [0..5]. */
+    uint8_t smac[6];
+    uint8_t dmac[6];
+    uint16_t vlan;       /* the outer 802.1Q or 802.1ad tag's VLAN id, when PPC_F_VLAN is set (0 when cut short) */
+    uint16_t spare;
 };
 
-_Static_assert(sizeof(struct ppc_record) == 80, "struct ppc_record is 80 bytes");
+_Static_assert(sizeof(struct ppc_record) == 96, "struct ppc_record is 96 bytes");
 
 /* One frame as a source hands it over: bytes valid for the call only. */
 struct ppc_frame {

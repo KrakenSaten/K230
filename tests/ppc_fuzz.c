@@ -16,12 +16,26 @@
  * stored length never exceed the bytes, and every text is terminated,
  * printable and free of tabs and newlines. FLOW's engine takes every
  * input too, its sums and bounds checked as its tables fill and let go.
+ * EVIDENCE OUT (protocol 13): every input is also an expression's text,
+ * compiled (refused inside the text with a reason, or a program whose
+ * canonical text is clean, its own fixed point and matches the decoded
+ * record as the program does), and the rest of a vexpr, xcount or export
+ * command and of their answer lines (what parses formats back and parses
+ * to the same).
+ *
+ * The pcapng reader (EVIDENCE OUT, ppc_pcapng.h) is fuzzed on whole files:
+ * the .pcapng files in the directories given (ppc_mkfixtures writes some)
+ * and files the writer makes here, mutated where lengths and options live,
+ * read through a memory file; every packet it returns stays inside its
+ * block and goes down the packet path above. Under libFuzzer an input that
+ * starts with a Section Header is read as a file too.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
  */
 #define _GNU_SOURCE
 #include "pocketpcap/ppc_decode.h"
+#include "pocketpcap/ppc_expr.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_dissect.h"
@@ -30,6 +44,7 @@
 #include "pocketpcap/ppc_l2ctl.h"
 #include "pocketpcap/ppc_nd6.h"
 #include "pocketpcap/ppc_pcapfile.h"
+#include "pocketpcap/ppc_pcapng.h"
 #include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_source.h"
 #include "ppc_portframes.h"
@@ -38,7 +53,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <time.h>
+#include <unistd.h>
 
 static int text_ok(const char *s, size_t cap)
 {
@@ -229,6 +246,8 @@ static void port_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
  * and the totals are checked: counts inside the tables, the services'
  * sums equal to the totals, shares at most 1000 permille, orders kept,
  * text printable. */
+static const struct ppc_flow *flow_table; /* flow_one's, for the expressions' `flow` */
+
 static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r, uint32_t pay)
 {
     static const uint8_t self[6] = { 0x02, 0x00, 0x00, 0x00, 0x00, 0x0a };
@@ -241,6 +260,7 @@ static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
             abort();
         }
         ppc_flow_set_self(fl, self);
+        flow_table = fl;
     }
     x.seq = ++fseq;
     ppc_flow_frame(fl, &x, data, n, pay, fseq);
@@ -329,6 +349,120 @@ static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
         }
         if ((fseq & 4095u) == 0) {
             ppc_flow_blind(fl);
+        }
+    }
+}
+
+/* EVIDENCE OUT (protocol 13): the input as an expression's text (cut at
+ * its first NUL). Refused: inside the text, with a clean reason, the empty
+ * program left. Compiled: its canonical text is clean, within bounds, its
+ * own fixed point, and matches the decoded record as the program does,
+ * pinned or not, with the flow table or without. */
+static uint64_t expr_compiled; /* inputs that compiled, and that parsed as protocol 13's lines */
+static uint64_t proto_parsed;
+
+static void expr_one(const uint8_t *data, size_t size, const struct ppc_record *r)
+{
+    char text[PPC_EXPR_TEXT + 64];
+    char why[64];
+    char canon[PPC_EXPR_TEXT];
+    char twice[PPC_EXPR_TEXT];
+    struct ppc_expr e;
+    struct ppc_expr again;
+    struct ppc_expr_ctx cx;
+    size_t n = size < sizeof(text) - 1 ? size : sizeof(text) - 1;
+    uint32_t pos = 0;
+    int p;
+
+    memcpy(text, data, n);
+    text[n] = '\0';
+    if (ppc_expr_compile(text, &e, &pos, why, sizeof(why)) != 0) {
+        if (pos > strlen(text) || !why[0] || !text_ok(why, sizeof(why)) || !e.empty || e.nops) {
+            fuzz_fail("an expression refused outside its text, without a reason, or not left empty");
+        }
+        return;
+    }
+    expr_compiled++;
+    ppc_expr_text(&e, canon, sizeof(canon));
+    if (e.nterms > PPC_EXPR_TERMS || e.nops > PPC_EXPR_OPS || !text_ok(canon, sizeof(canon)) ||
+        ppc_expr_compile(canon, &again, NULL, NULL, 0) != 0 ||
+        strcmp(ppc_expr_text(&again, twice, sizeof(twice)), canon) != 0) {
+        fuzz_fail("an expression's canonical text unclean, out of bounds or not its own fixed point");
+    }
+    memset(&cx, 0, sizeof(cx));
+    cx.flow = flow_table;
+    for (p = 0; p < 4; p++) {
+        const struct ppc_expr_ctx *c = (p & 2) ? &cx : NULL;
+
+        if (ppc_expr_match(&e, r, p & 1, c) != ppc_expr_match(&again, r, p & 1, c)) {
+            fuzz_fail("an expression and its canonical text disagree");
+        }
+    }
+}
+
+/* The input as the rest of protocol 13's lines: what parses formats back,
+ * and that parses to the same. */
+static void proto_one(const uint8_t *data, size_t size)
+{
+    static const char *const heads[] = {
+        "",
+        "vexpr 1 time ",
+        "vexpr\t4294967295\tlen\t",
+        "xcount 1 1 0 0 0 0 0 - ",
+        "export 7 3 2 2 9 1 2 02:00:5e:10:00:01 ",
+        "vexpr.ok\t1\t",
+        "vexpr.bad\t2\t5\t",
+        "xcount\t",
+        "export.run\t",
+        "export.done\t9\t1\t1\t5\t0\t",
+        "export.fail\t3\t",
+    };
+    char text[PPC_LINE_MAX + 64];
+    char line[PPC_LINE_MAX];
+    size_t n = size < 700 ? size : 700;
+    unsigned h;
+
+    for (h = 0; h < sizeof(heads) / sizeof(heads[0]); h++) {
+        size_t hl = strlen(heads[h]);
+        struct ppc_cmd c;
+        struct ppc_cmd c2;
+        struct ppc_evt e;
+        struct ppc_evt e2;
+        enum ppc_cmd_kind ck;
+        enum ppc_evt_kind ek;
+        int k = -1;
+
+        memcpy(text, heads[h], hl);
+        memcpy(text + hl, data, n);
+        text[hl + n] = '\0';
+        ck = ppc_cmd_parse(text, &c);
+        if (ck == PPC_CMD_VEXPR) {
+            k = ppc_cmd_format_vexpr(line, sizeof(line), c.view_id, c.sort, c.expr);
+        } else if (ck == PPC_CMD_XCOUNT) {
+            k = ppc_cmd_format_xcount(line, sizeof(line), c.req, &c.xs);
+        } else if (ck == PPC_CMD_EXPORT) {
+            k = ppc_cmd_format_export(line, sizeof(line), c.req, &c.xs);
+        }
+        if (ck == PPC_CMD_VEXPR || ck == PPC_CMD_XCOUNT || ck == PPC_CMD_EXPORT) {
+            proto_parsed++;
+            if (k < 0 || ppc_cmd_parse(line, &c2) != ck || memcmp(&c, &c2, sizeof(c)) != 0) {
+                fuzz_fail("an EVIDENCE OUT command does not format back to itself");
+            }
+        }
+        ek = ppc_evt_parse(text, &e);
+        k = -1;
+        if (ek == PPC_EVT_VEXPR) {
+            k = ppc_evt_format_vexpr(line, sizeof(line), &e.u.vexpr);
+        } else if (ek == PPC_EVT_XCOUNT) {
+            k = ppc_evt_format_xcount(line, sizeof(line), &e.u.xcount);
+        } else if (ek == PPC_EVT_EXPORT) {
+            k = ppc_evt_format_export(line, sizeof(line), &e.u.export_);
+        }
+        if (ek == PPC_EVT_VEXPR || ek == PPC_EVT_XCOUNT || ek == PPC_EVT_EXPORT) {
+            proto_parsed++;
+            if (k < 0 || ppc_evt_parse(line, &e2) != ek || memcmp(&e, &e2, sizeof(e)) != 0) {
+                fuzz_fail("an EVIDENCE OUT line does not format back to itself");
+            }
         }
     }
 }
@@ -430,6 +564,8 @@ static int one(const uint8_t *data, size_t size)
     }
     port_one(data, f.cap_len, &r, pay, keep, (size & 2u) != 0);
     flow_one(data, f.cap_len, &r, pay);
+    expr_one(data, size, &r);
+    proto_one(data, size);
     ppc_format_row(&r, data, keep, &t);
     ds_kept = keep;
     ppc_dissect(&r, data, keep, ds_item, NULL);
@@ -469,9 +605,73 @@ static int one(const uint8_t *data, size_t size)
     return 0;
 }
 
+/* ---- the pcapng reader on whole files (EVIDENCE OUT) -------------------------------------------- */
+
+static struct ppc_pcapng_reader ng_rd;
+static int ng_fd = -1;
+static uint64_t ng_files;
+
+/* A file's bytes through the reader, from a memory file: a refusal says
+ * why in clean text, every packet lies inside the reader's block with a
+ * direction it may give, damage is never forgotten, and the first packets
+ * go down the packet path, each in a heap copy of exactly its bytes. */
+static void ng_one(const uint8_t *data, size_t size)
+{
+    struct ppc_frame f;
+    unsigned k = 0;
+    int r;
+
+    if (ng_fd < 0) {
+        ng_fd = memfd_create("ppc_fuzz", MFD_CLOEXEC);
+        if (ng_fd < 0) {
+            fuzz_fail("no memory file for the pcapng reader");
+        }
+    }
+    if (ftruncate(ng_fd, 0) != 0 || lseek(ng_fd, 0, SEEK_SET) != 0 ||
+        (size && write(ng_fd, data, size) != (ssize_t)size) || lseek(ng_fd, 0, SEEK_SET) != 0) {
+        fuzz_fail("the memory file cannot be written");
+    }
+    ng_files++;
+    if (ppc_pcapng_open(&ng_rd, ng_fd) != 0) {
+        if (!ng_rd.why[0] || !text_ok(ng_rd.why, sizeof(ng_rd.why))) {
+            fuzz_fail("a pcapng refusal without a clean reason");
+        }
+        return;
+    }
+    if ((ng_rd.linktype != 1u && ng_rd.linktype != 127u) || ng_rd.ts_div == 0) {
+        fuzz_fail("a pcapng interface out of range");
+    }
+    while ((r = ppc_pcapng_next(&ng_rd, &f)) == 1) {
+        if (f.data < ng_rd.buf || f.cap_len > sizeof(ng_rd.buf) ||
+            (size_t)(f.data - ng_rd.buf) + f.cap_len > sizeof(ng_rd.buf) || f.wire_len < f.cap_len ||
+            (f.pkttype != PPC_PKT_HOST && f.pkttype != PPC_PKT_OUTGOING && f.pkttype != PPC_PKT_UNKNOWN)) {
+            fuzz_fail("a pcapng packet out of its block");
+        }
+        if (k++ < 4u) {
+            uint8_t *h = malloc(f.cap_len ? f.cap_len : 1);
+
+            if (!h) {
+                abort();
+            }
+            memcpy(h, f.data, f.cap_len);
+            one(h, f.cap_len);
+            free(h);
+        }
+    }
+    if (r < 0 && (!ng_rd.why[0] || !text_ok(ng_rd.why, sizeof(ng_rd.why)))) {
+        fuzz_fail("pcapng damage without a clean reason");
+    }
+    if (ppc_pcapng_next(&ng_rd, &f) != r) {
+        fuzz_fail("the pcapng reader forgot how it ended");
+    }
+}
+
 #ifdef PPC_LIBFUZZER
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
+    if (ppc_pcapng_sniff(data, size)) {
+        ng_one(data, size);
+    }
     return one(data, size);
 }
 #else
@@ -555,6 +755,110 @@ static void add_port_seeds(void)
     add_seed(pf.b, pf.n);
 }
 
+/* EVIDENCE OUT's expressions and lines as seeds (text, for expr_one and
+ * proto_one; the decoder takes them too). */
+static void add_evidence_seeds(void)
+{
+    static const char *const seeds[] = {
+        "tcp and port 443",
+        "src host 192.0.2.10 or dst host 2001:db8::a",
+        "not (arp or dns) and len >= 64",
+        "net 198.51.100.0/24 and not net 2001:db8::/32",
+        "vlan 20 and mac 02:00:5e:10:00:01 and dst mac ff:ff:ff:ff:ff:ff",
+        "time 0.5-9.000000001 and finding retrans",
+        "flow 1 or flow 2 or pinned or finding",
+        "in or out or not in and not out",
+        "portrange 1000-2000 udp len<60 len 100-200",
+        "(((((((( tcp ))))))))",
+        "lldp or cdp or stp or eapol or other or icmp or icmp6 or dhcp or dhcp6 or mdns or ntp or ip or ip6",
+        "TCP Port 80 And Not Src Port 80",
+        "vexpr 1 time tcp and port 443",
+        "export 7 1 0 0 0 0 0 - host 192.0.2.10",
+        "xcount 3 3 2 2 0 0 0 02:00:5e:10:00:01 -",
+        "vexpr.ok\t1\ttcp and port 443",
+        "vexpr.bad\t1\t5\tPORT OUT OF RANGE",
+        "xcount\t1\t10\t6\t4\t0\t100",
+        "export.run\t1\t5\t9",
+        "export.done\t9\t1\t1\t5\t0\texport-20261215-153000-flow.pcapng",
+        "export.fail\t3\tstate",
+    };
+    unsigned i;
+
+    for (i = 0; i < sizeof(seeds) / sizeof(seeds[0]); i++) {
+        add_seed((const uint8_t *)seeds[i], (uint32_t)strlen(seeds[i]));
+    }
+}
+
+/* Whole pcapng files, for the reader (ng_one). */
+#define FCORPUS_MAX 64
+#define FILE_MAX (64u * 1024u)
+
+static uint8_t *fcorpus[FCORPUS_MAX];
+static uint32_t fcorpus_len[FCORPUS_MAX];
+static unsigned fcorpus_n;
+
+static void add_file_seed(const uint8_t *b, size_t n)
+{
+    if (fcorpus_n >= FCORPUS_MAX) {
+        return;
+    }
+    if (n > FILE_MAX) {
+        n = FILE_MAX;
+    }
+    fcorpus[fcorpus_n] = malloc(n ? n : 1);
+    if (!fcorpus[fcorpus_n]) {
+        return;
+    }
+    memcpy(fcorpus[fcorpus_n], b, n);
+    fcorpus_len[fcorpus_n++] = (uint32_t)n;
+}
+
+/* Files the writer makes, whatever the fixture directories hold: every
+ * block and option it writes, Ethernet and radiotap. */
+static void add_ng_seeds(void)
+{
+    static uint8_t file[FILE_MAX];
+    static uint8_t blk[4096];
+    static const char *const lines[] = { "PacketShark: HEADERS: headers and network plumbing only, no payload",
+                                         "PacketShark: capture filter: IP AND ARP" };
+    static const char *const cm[] = { "PacketShark: 3 packets before this one are not in this file: they left the buffer",
+                                      "PacketShark: MARK 1 \xc2\xb7 00:01 into the capture",
+                                      "PacketShark: RETRANSMISSION" };
+    struct ppc_pcapng_section s = { "Doors 0.6.0", "PacketShark 0.6.0 (protocol 13)", lines, 2 };
+    struct ppc_pcapng_iface ifc = { 1, 65535, "eth0", "HEADERS", "ip or ip6 or arp" };
+    struct ppc_pcapng_stats st = { 1, 2, 3, 4, 5, 6, 1, 1, 1, 1 };
+    unsigned lt;
+
+    for (lt = 0; lt < 2; lt++) {
+        size_t n = 0;
+        int k;
+        int i;
+
+        ifc.linktype = lt ? 127 : 1;
+        k = ppc_pcapng_section(blk, sizeof(blk), &s);
+        memcpy(file + n, blk, (size_t)k);
+        n += (size_t)k;
+        k = ppc_pcapng_iface(blk, sizeof(blk), &ifc);
+        memcpy(file + n, blk, (size_t)k);
+        n += (size_t)k;
+        for (i = 0; i < 8; i++) {
+            uint8_t b[1600];
+            uint32_t len = ppc_synth_frame((uint64_t)i, 11, b);
+
+            k = ppc_pcapng_packet(blk, sizeof(blk), 1735776000000000000ull + (uint64_t)i * 1000u, b,
+                                  len > 1200u ? 1200u : len, len, (unsigned)i % 3u, cm, (uint32_t)i % 4u);
+            if (k > 0 && n + (size_t)k < sizeof(file)) {
+                memcpy(file + n, blk, (size_t)k);
+                n += (size_t)k;
+            }
+        }
+        k = ppc_pcapng_stats(blk, sizeof(blk), 1735776001000000000ull, &st);
+        memcpy(file + n, blk, (size_t)k);
+        n += (size_t)k;
+        add_file_seed(file, n);
+    }
+}
+
 static void load_dir(const char *dir)
 {
     DIR *d = opendir(dir);
@@ -562,25 +866,109 @@ static void load_dir(const char *dir)
 
     while (d && (e = readdir(d)) != NULL) {
         char path[512];
-        struct ppc_pcap_reader rd;
+        static struct ppc_capfile rd;
         struct ppc_frame f;
         size_t l = strlen(e->d_name);
+        int ng = l > 7 && strcmp(e->d_name + l - 7, ".pcapng") == 0;
 
-        if (l < 6 || strcmp(e->d_name + l - 5, ".pcap") != 0) {
+        if (!ng && (l < 6 || strcmp(e->d_name + l - 5, ".pcap") != 0)) {
             continue;
         }
         snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
-        if (ppc_pcap_open(&rd, path) != 0) {
+        if (ng) {
+            /* the whole file for the reader, its packets for the packet path */
+            static uint8_t whole[FILE_MAX];
+            FILE *fp = fopen(path, "rb");
+
+            if (fp) {
+                add_file_seed(whole, fread(whole, 1, sizeof(whole), fp));
+                fclose(fp);
+            }
+        }
+        if (ppc_capfile_open(&rd, path) != 0) {
             continue;
         }
-        while (ppc_pcap_next(&rd, &f) == 1) {
+        while (ppc_capfile_next(&rd, &f) == 1) {
             add_seed(f.data, f.cap_len);
         }
-        ppc_pcap_close(&rd);
+        ppc_capfile_close(&rd);
     }
     if (d) {
         closedir(d);
     }
+}
+
+/* A file's mutation: where pcapng keeps its lengths, types and option
+ * codes (32-bit fields at 4-byte offsets, 16-bit codes and lengths), cuts,
+ * and one block's bytes copied over another's. */
+static uint32_t mutate_file(uint8_t *b, uint32_t n)
+{
+    static const uint32_t v32[] = { 0,   4,          8,          12,         16,          20,          28,
+                                    32,  0xffffffffu, 0x80000000u, 0x0A0D0D0Au, 0x1A2B3C4Du, 0x4D3C2B1Au, 1,
+                                    2,   3,          5,          6,          0x00000BADu, PPC_PCAPNG_BLOCK_MAX,
+                                    PPC_PCAPNG_BLOCK_MAX + 4u };
+    static const uint16_t v16[] = { 0, 1, 2, 3, 4, 8, 9, 11, 14, 0x80, 0xffff, 512, 13 };
+    unsigned k;
+    unsigned edits = 1 + rnd() % 6u;
+
+    for (k = 0; k < edits; k++) {
+        switch (rnd() % 6u) {
+        case 0:
+            if (n) {
+                b[rnd() % n] ^= (uint8_t)(1u << (rnd() % 8u));
+            }
+            break;
+        case 1:
+            if (n) {
+                b[rnd() % n] = (uint8_t)rnd();
+            }
+            break;
+        case 2:
+            if (n >= 4) {
+                uint32_t at = (rnd() % (n / 4u)) * 4u;
+                uint32_t x = v32[rnd() % (sizeof(v32) / sizeof(v32[0]))];
+
+                b[at] = (uint8_t)x;
+                b[at + 1] = (uint8_t)(x >> 8);
+                b[at + 2] = (uint8_t)(x >> 16);
+                b[at + 3] = (uint8_t)(x >> 24);
+            }
+            break;
+        case 3:
+            if (n >= 2) {
+                uint32_t at = (rnd() % (n / 2u)) * 2u;
+                uint16_t x = v16[rnd() % (sizeof(v16) / sizeof(v16[0]))];
+
+                b[at] = (uint8_t)x;
+                b[at + 1] = (uint8_t)(x >> 8);
+            }
+            break;
+        case 4:
+            if (n) {
+                n = rnd() % (n + 1u);
+            }
+            break;
+        default:
+            if (n >= 8) {
+                uint32_t from = (rnd() % (n / 4u)) * 4u;
+                uint32_t to = (rnd() % (n / 4u)) * 4u;
+                uint32_t len = 4u * (1u + rnd() % 64u);
+
+                if (from + len > n) {
+                    len = n - from;
+                }
+                if (to + len > FILE_MAX) {
+                    len = FILE_MAX - to;
+                }
+                memmove(b + to, b + from, len);
+                if (to + len > n) {
+                    n = to + len;
+                }
+            }
+            break;
+        }
+    }
+    return n;
 }
 
 static uint32_t mutate(uint8_t *b, uint32_t n)
@@ -670,9 +1058,14 @@ int main(int argc, char **argv)
         add_seed(b, ppc_synth_frame((uint64_t)i, 11, b));
     }
     add_port_seeds();
+    add_evidence_seeds();
     add_seed((const uint8_t *)"", 0);
+    add_ng_seeds();
     for (i = 0; i < (int)corpus_n; i++) {
         one(corpus[i], corpus_len[i]);
+    }
+    for (i = 0; i < (int)fcorpus_n; i++) {
+        ng_one(fcorpus[i], fcorpus_len[i]);
     }
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (;;) {
@@ -681,16 +1074,35 @@ int main(int argc, char **argv)
         uint32_t n = corpus_len[s];
         double el;
 
-        memcpy(buf, corpus[s], n);
-        n = mutate(buf, n);
-        /* Exactly n bytes on the heap: a read past the input is a heap
-         * overflow ASan reports, not a read of the static buffer's tail. */
-        {
-            uint8_t *h = malloc(n ? n : 1);
+        if ((runs & 7u) == 7u && fcorpus_n) {
+            /* one input in eight: a whole pcapng file, mutated, in a heap
+             * copy of exactly its bytes */
+            static uint8_t fbuf[FILE_MAX];
+            unsigned fs = rnd() % fcorpus_n;
+            uint32_t fn = fcorpus_len[fs];
+            uint8_t *h;
 
-            memcpy(h, buf, n);
-            one(h, n);
+            memcpy(fbuf, fcorpus[fs], fn);
+            fn = mutate_file(fbuf, fn);
+            h = malloc(fn ? fn : 1);
+            if (!h) {
+                abort();
+            }
+            memcpy(h, fbuf, fn);
+            ng_one(h, fn);
             free(h);
+        } else {
+            memcpy(buf, corpus[s], n);
+            n = mutate(buf, n);
+            /* Exactly n bytes on the heap: a read past the input is a heap
+             * overflow ASan reports, not a read of the static buffer's tail. */
+            {
+                uint8_t *h = malloc(n ? n : 1);
+
+                memcpy(h, buf, n);
+                one(h, n);
+                free(h);
+            }
         }
         runs++;
         if ((runs & 1023u) == 0) {
@@ -701,9 +1113,18 @@ int main(int argc, char **argv)
             }
         }
     }
+    printf("ppc_fuzz: %llu pcapng files read from %u file seeds\n", (unsigned long long)ng_files, fcorpus_n);
     printf("ppc_fuzz: %llu inputs in %.0f s from %u seeds, no finding\n", (unsigned long long)runs, seconds, corpus_n);
+    printf("ppc_fuzz: %llu compiled as expressions, %llu protocol 13 lines parsed and formatted back\n",
+           (unsigned long long)expr_compiled, (unsigned long long)proto_parsed);
     for (i = 0; i < (int)corpus_n; i++) {
         free(corpus[i]);
+    }
+    for (i = 0; i < (int)fcorpus_n; i++) {
+        free(fcorpus[i]);
+    }
+    if (ng_fd >= 0) {
+        close(ng_fd);
     }
     return 0;
 }

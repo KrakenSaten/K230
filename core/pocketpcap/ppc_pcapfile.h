@@ -11,7 +11,9 @@
  * The reader takes microsecond and nanosecond files in either byte order,
  * Ethernet or radiotap 802.11 (AIR's SAVE writes those), and refuses a record longer than PPC_PCAP_RECORD_MAX: it is
  * what `pos-capture decode` and the replay source read, and its input is a
- * file someone else may have made.
+ * file someone else may have made. Since EVIDENCE OUT SAVE writes pcapng by
+ * default (ppc_pcapng.h) and classic pcap when asked; ppc_capfile below
+ * reads either.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -61,5 +63,33 @@ int ppc_pcap_open_fd(struct ppc_pcap_reader *r, int fd);
  * the file, -1 for a damaged file (r->err says why). pkttype is UNKNOWN. */
 int ppc_pcap_next(struct ppc_pcap_reader *r, struct ppc_frame *out);
 void ppc_pcap_close(struct ppc_pcap_reader *r);
+
+/* ---- either format (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md §1) ---------------- *
+ *
+ * A capture file as `pos-capture decode`, the replay source and a reopen
+ * (R5) read it: pcapng when its first four bytes are a Section Header
+ * Block (ppc_pcapng.h), else classic pcap as above. The descriptor must be
+ * a file that can be read from its start again (the four bytes are read,
+ * then the reader starts over). Classic files carry no direction
+ * (pkttype UNKNOWN); a pcapng's epb_flags give one when they have it. */
+struct ppc_pcapng_reader;
+
+struct ppc_capfile {
+    int ng;                          /* the file is pcapng */
+    int fd;                          /* pcapng: the descriptor, closed by ppc_capfile_close; else -1 */
+    uint32_t linktype;               /* PPC_PCAP_LINKTYPE_* */
+    struct ppc_pcap_reader pc;       /* classic */
+    struct ppc_pcapng_reader *png;   /* pcapng: allocated at open */
+    char err[96];
+};
+
+/* 0, or -1 with c->err set (nothing to close). The fd form owns fd from
+ * here, also when it fails. */
+int ppc_capfile_open(struct ppc_capfile *c, const char *path);
+int ppc_capfile_open_fd(struct ppc_capfile *c, int fd);
+/* 1 with *out (data valid until the next call), 0 at a clean end, -1 for a
+ * damaged file (c->err says why). */
+int ppc_capfile_next(struct ppc_capfile *c, struct ppc_frame *out);
+void ppc_capfile_close(struct ppc_capfile *c);
 
 #endif

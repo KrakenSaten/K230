@@ -12,15 +12,17 @@
  *       shell dies. Packets live in its memory only (DESIGN_DECISIONS D10,
  *       accepted): one capture file is ever written, by `save` on a stopped
  *       capture, 0600 in the 0700 captures folder (ADR-016 rule 9, M8),
- *       with its session record beside it under the same name, .json
- *       (R1.0, ppc_report.h; ADR-016 amendment 5, accepted 2026-12-01).
+ *       pcapng unless `save pcap` asks for classic pcap (EVIDENCE OUT,
+ *       protocol 13), with its session record beside it under the same
+ *       name, .json (R1.0, ppc_report.h; ADR-016 amendment 5, accepted
+ *       2026-12-01).
  *       SPEC: an interface (the default: the one `start` names), file:PATH,
  *       or synth:PPS[:SEED][:crash=N][:step=N,S][:mirror] (ppc_source.h;
  *       mirror: FLOW's fixture of what a mirror port delivers, for tests).
  *       $POCKETOS_CAPTURE_SOURCE is the default for SPEC.
  *   pos-capture decode FILE [--keep headers|full]
- *       One tab-separated row per frame of a .pcap, as the app would show it,
- *       built only from the bytes the stored-bytes rule keeps.
+ *       One tab-separated row per frame of a .pcapng or .pcap, as the app
+ *       would show it, built only from the bytes the stored-bytes rule keeps.
  *   pos-capture bench [FRAMES]
  *       Nanoseconds per frame for decode, decode+store and decode+store+
  *       account on synthetic frames, and per formatted row; the list's view
@@ -60,10 +62,12 @@
 #include "pocketpcap/ppc_decode.h"
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_evid.h"
+#include "pocketpcap/ppc_export.h"
 #include "pocketpcap/ppc_flow.h"
 #include "pocketpcap/ppc_intel.h"
 #include "pocketpcap/ppc_format.h"
 #include "pocketpcap/ppc_pcapfile.h"
+#include "pocketpcap/ppc_pcapng.h"
 #include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_net.h"
@@ -134,10 +138,22 @@
 /* A part file nobody has written to for this long is abandoned: a save
  * writes on every turn of its helper's loop until it is whole (R3). */
 #define PART_STALE_S 600
+/* pcapng's cost over a packet's stored bytes (EVIDENCE OUT), at most: the
+ * Enhanced Packet Block's fields, its padding, the direction and the end of
+ * its options (48), a comment for each finding (at most 48 bytes each), and
+ * two gap comments (at most 96 bytes each). The Section Header, the
+ * Interface Description, the statistics and the marks' comments are counted
+ * once (SAVE_NG_FIXED). */
+#define SAVE_NG_PACKET 48u
+#define SAVE_NG_FINDING 48u
+#define SAVE_NG_GAP 96u
+#define SAVE_NG_FIXED (8u * 1024u)
+#define SAVE_NG_PACKET_MAX (SAVE_NG_PACKET + PPC_SIGNAL_COUNT * SAVE_NG_FINDING + 2u * SAVE_NG_GAP)
 /* The largest saved capture a reopen reads (R5): what SAVE can write - the
- * byte ring, a record header for every summary the store keeps, the file's
- * header - with room to spare. A larger file is not one SAVE made. */
-#define REOPEN_MAX_BYTES (PPC_STORE_RING_BYTES + 16u * PPC_STORE_SUMMARIES + 1024u * 1024u)
+ * byte ring, a record's or a block's overhead for every summary the store
+ * keeps (pcapng's, the larger), the file's header - with room to spare. A
+ * larger file is not one SAVE made. */
+#define REOPEN_MAX_BYTES (PPC_STORE_RING_BYTES + (uint64_t)SAVE_NG_PACKET_MAX * PPC_STORE_SUMMARIES + 1024u * 1024u)
 #define TUNER_READY_MS 6000
 #define TUNER_REAP_MS 3000 /* a refused tuner's time to put the adapter back and end */
 #define AIR_EVERY_MS 1000
@@ -261,6 +277,24 @@ struct helper {
     uint32_t save_done;
     uint32_t save_total;
     uint64_t save_bytes;
+    /* EVIDENCE OUT (protocol 13): the file's format, and what pcapng's
+     * comments say as the packets are written */
+    uint8_t save_fmt;         /* PPC_XF_PCAPNG (the default) or PPC_XF_PCAP */
+    uint32_t save_gap;        /* packets since the last written one whose bytes left the buffer (or the record) */
+    uint32_t save_gap_empty;  /* ... that had no bytes stored at all */
+    unsigned save_nmarks;     /* the marks held, by id, and the packet each is said on (0: none in the file) */
+    uint32_t save_mark_id[PPC_EV_MARKS];
+    uint32_t save_mark_ms[PPC_EV_MARKS];
+    uint32_t save_mark_seq[PPC_EV_MARKS];
+    uint64_t save_last_ns;    /* the last written packet's time */
+    /* EVIDENCE OUT's exports (protocol 13; ppc_export.h): one at a time, of
+     * a stopped or reopened capture, written a batch a turn as SAVE is */
+    int xp_active;            /* an export is being written */
+    int xp_fd;                /* its part file in the captures folder; -1: none */
+    uint32_t xp_req;
+    char xp_name[PPC_EXPORT_NAME];
+    char xp_part[PPC_EXPORT_NAME + 8];
+    char xp_source[PPC_SAVE_NAME]; /* the capture this helper saved, once whole; "" none */
     /* the session record (R1.0): written whole when the capture file is,
      * under the same name with .json, renamed after it */
     char rec_name[PPC_SAVE_NAME];
@@ -849,7 +883,8 @@ static void on_late_signal(void *ctx, uint32_t seq, uint16_t bit)
     struct helper *h = ctx;
 
     count_signals(h, bit);
-    if (ppc_store_mark(&h->store, seq, bit) == 0 && h->view.f.signals) {
+    if (ppc_store_mark(&h->store, seq, bit) == 0 &&
+        (h->view.f.signals || (ppc_expr_needs(&h->view.f.expr) & PPC_EXPR_NEEDS_FINDING))) {
         h->view_stale = 1;
     }
 }
@@ -1027,6 +1062,7 @@ static void view_refresh(struct helper *h)
     if (!h->view_ready) {
         return;
     }
+    h->view.ctx.flow = h->flow; /* the expression's `flow <id>` (protocol 13): the table as it is now */
     if (h->view_stale) {
         struct ppc_filter f = h->view.f;
 
@@ -1394,7 +1430,7 @@ static void ingest(struct helper *h)
 /* Give back what a refused start had taken: tables, the source, the lock. */
 /* ---- abandoned part files (R3) ------------------------------------------------------------- *
  *
- * A save writes `.capture-X.pcap.part` and `.capture-X.json.part` and
+ * A save writes `.capture-X.pcapng.part` (or `.pcap.part`) and `.capture-X.json.part` and
  * renames them when whole; a failure removes them. A helper that dies
  * mid-save (a crash, `kill -9`, a power cut) cannot: its parts stay, hidden
  * from the app's list, and under FULL they hold payload and network names.
@@ -1415,7 +1451,7 @@ static void ingest(struct helper *h)
 
 static int part_name_ok(const char *name)
 {
-    char inner[PPC_SAVE_NAME];
+    char inner[PPC_EXPORT_NAME > PPC_SAVE_NAME ? PPC_EXPORT_NAME : PPC_SAVE_NAME];
     size_t len = strlen(name);
 
     if (len < 7 || name[0] != '.' || strcmp(name + len - 5, ".part") != 0 || len - 6 >= sizeof(inner)) {
@@ -1423,7 +1459,8 @@ static int part_name_ok(const char *name)
     }
     memcpy(inner, name + 1, len - 6);
     inner[len - 6] = '\0';
-    return ppc_save_name_ok(inner) || ppc_record_name_ok(inner);
+    /* a capture's, its record's, or an export's (EVIDENCE OUT) */
+    return ppc_save_name_ok(inner) || ppc_record_name_ok(inner) || ppc_export_name_ok(inner);
 }
 
 static int part_abandoned(const struct stat *sb, time_t now)
@@ -1968,13 +2005,49 @@ static void cmd_view(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "noflow", "a flow this capture does not hold");
         return;
     }
+    f.expr = h->pend_f.expr; /* protocol 13: `view` keeps the expression `vexpr` set */
     h->pend_f = f;
     h->pend_sort = (enum ppc_sort)c->sort;
     h->pend_id = c->view_id;
     if (h->view_ready) {
         h->view_stale = 0;
+        h->view.ctx.flow = h->flow;
         ppc_view_set(&h->view, &h->store, c->view_id, (enum ppc_sort)c->sort, &f);
     }
+}
+
+/* Protocol 13: the view's expression, compiled here (the shell only sends
+ * the text), ANDed with what `view` set. A good one becomes the view's at
+ * once and is answered with its canonical text; a bad one is answered with
+ * where and why, and the view stays as it was. "-" (none) clears it. */
+static void cmd_vexpr(struct helper *h, const struct ppc_cmd *c)
+{
+    char line[PPC_LINE_MAX];
+    char why[PPC_EXPR_LINE];
+    struct ppc_evt_vexpr ev;
+    struct ppc_filter f;
+    uint32_t pos = 0;
+
+    memset(&ev, 0, sizeof(ev));
+    ev.view_id = c->view_id;
+    f = h->pend_f;
+    if (ppc_expr_compile(c->expr, &f.expr, &pos, why, sizeof(why)) != 0) {
+        ev.pos = pos;
+        snprintf(ev.text, sizeof(ev.text), "%s", why);
+        out_line(h, line, ppc_evt_format_vexpr(line, sizeof(line), &ev), 0);
+        return;
+    }
+    h->pend_f = f;
+    h->pend_sort = (enum ppc_sort)c->sort;
+    h->pend_id = c->view_id;
+    if (h->view_ready) {
+        h->view_stale = 0;
+        h->view.ctx.flow = h->flow;
+        ppc_view_set(&h->view, &h->store, c->view_id, (enum ppc_sort)c->sort, &f);
+    }
+    ev.ok = 1;
+    ppc_expr_text(&f.expr, ev.text, sizeof(ev.text));
+    out_line(h, line, ppc_evt_format_vexpr(line, sizeof(line), &ev), 0);
 }
 
 /* Where the view's findings are (M7): the view cut into `buckets` equal
@@ -2679,6 +2752,9 @@ static void cmd_pin(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "gone", c->on ? "the packet has left the buffer" : "the packet is not pinned");
         return;
     }
+    if (ppc_expr_needs(&h->view.f.expr) & PPC_EXPR_NEEDS_PINNED) {
+        h->view_stale = 1; /* an expression's `pinned` (protocol 13) reads the pins */
+    }
     for (i = 0; i < PPC_PINS; i++) {
         pins += h->store.pins[i].seq != 0;
     }
@@ -2705,8 +2781,8 @@ static int save_create(struct helper *h, const char *part)
 }
 
 /* fsync, and in the test-hooks build a failure on demand:
- * POS_CAPTURE_TEST_SYNC_FAIL=capture|record|folder makes that one sync fail
- * as a broken disk would (EIO). */
+ * POS_CAPTURE_TEST_SYNC_FAIL=capture|record|export|folder makes that one
+ * sync fail as a broken disk would (EIO). */
 static int save_sync(int fd, const char *what)
 {
 #if POS_CAPTURE_TEST_HOOKS
@@ -2767,13 +2843,23 @@ static void save_abort(struct helper *h, const char *code)
     }
 }
 
+/* Whether a name is free in the captures folder (nothing there, not even a
+ * link). */
+static int name_free(int dirfd, const char *name)
+{
+    struct stat sb;
+
+    return fstatat(dirfd, name, &sb, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
+}
+
 /* A name no file has, for the capture and for its record: the UTC time
- * when the clock is set, else a number. Names only: the folder is the
- * descriptor opened before the drop. */
+ * when the clock is set, else a number; ".pcapng" or ".pcap" by the save's
+ * format. Names only: the folder is the descriptor opened before the drop. */
 static int save_pick_name(struct helper *h)
 {
+    const char *ext = h->save_fmt == PPC_XF_PCAP ? "pcap" : "pcapng";
     char stem[32];
-    struct stat sb;
+    char other[PPC_SAVE_NAME];
     int i;
 
     if (clock_set_now()) {
@@ -2787,22 +2873,25 @@ static int save_pick_name(struct helper *h)
         snprintf(stem, sizeof(stem), "capture");
     }
     for (i = clock_set_now() ? 0 : 1; i < 10000; i++) {
-        if (i == 0) {
-            snprintf(h->save_name, sizeof(h->save_name), "%s.pcap", stem);
-        } else if (clock_set_now()) {
-            snprintf(h->save_name, sizeof(h->save_name), "%s-%d.pcap", stem, i + 1);
-        } else {
-            snprintf(h->save_name, sizeof(h->save_name), "%s-%04d.pcap", stem, i);
+        char sfx[16] = "";
+
+        if (i > 0) {
+            snprintf(sfx, sizeof(sfx), clock_set_now() ? "-%d" : "-%04d", clock_set_now() ? i + 1 : i);
         }
-        if (snprintf(h->save_path, sizeof(h->save_path), "%s", h->save_name) >= (int)sizeof(h->save_path) ||
+        if (snprintf(h->save_name, sizeof(h->save_name), "%s%s.%s", stem, sfx, ext) >= (int)sizeof(h->save_name) ||
+            snprintf(other, sizeof(other), "%s%s.%s", stem, sfx, h->save_fmt == PPC_XF_PCAP ? "pcapng" : "pcap") >=
+                (int)sizeof(other) ||
+            snprintf(h->save_path, sizeof(h->save_path), "%s", h->save_name) >= (int)sizeof(h->save_path) ||
             snprintf(h->save_part, sizeof(h->save_part), ".%s.part", h->save_name) >= (int)sizeof(h->save_part) ||
             ppc_record_name_of(h->save_name, h->rec_name, sizeof(h->rec_name)) != 0 ||
             snprintf(h->rec_part, sizeof(h->rec_part), ".%s.part", h->rec_name) >= (int)sizeof(h->rec_part)) {
             return -1;
         }
-        /* Both names free: a record never lands beside another capture. */
-        if (fstatat(h->cap_dirfd, h->save_path, &sb, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT &&
-            fstatat(h->cap_dirfd, h->rec_name, &sb, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT) {
+        /* Every name of the stem free - the capture in either format and
+         * the record they share: a record never lands beside another
+         * capture, and no stem holds two captures. */
+        if (name_free(h->cap_dirfd, h->save_path) && name_free(h->cap_dirfd, other) &&
+            name_free(h->cap_dirfd, h->rec_name)) {
             return ppc_save_name_ok(h->save_name) && ppc_record_name_ok(h->rec_name) ? 0 : -1;
         }
     }
@@ -2993,18 +3082,313 @@ static void say_reopened(struct helper *h)
     out_line(h, line, ppc_evt_format_reopened(line, sizeof(line), &r), 0);
 }
 
-/* `save`: the stopped capture's packets, as they are in the buffer, to one
- * new .pcap in the captures folder: 0700 folder, 0600 file, written under
- * another name and renamed when whole, never over a file that is there.
- * Its session record (R1.0) goes beside it the same way. */
-static void cmd_save(struct helper *h)
+/* ---- pcapng (EVIDENCE OUT, protocol 13; docs/apps/packetshark/EVIDENCE.md §1) ------------------ *
+ *
+ * SAVE's default format. What the file says beside its packets is in
+ * PacketShark's own words, never text taken from a packet (ADR-016
+ * amendment 9, rules 54 to 56): the Section Header's comments say
+ * what the capture kept and what the file leaves out; a packet's comments
+ * name the packets before it that are not in the file, the marks it is the
+ * first packet at or after, and its findings; the Interface Statistics at
+ * the end are the counters the helper read, and leave out what it did not.
+ * No Name Resolution Block is written. Each block is formatted into ng_buf
+ * and written whole, under the part name SAVE has always used. */
+
+#define NG_LINE 128
+#define NG_SHB_LINES (12u + PPC_EV_MARKS)
+#define NG_PKT_LINES (2u + PPC_EV_MARKS + PPC_SIGNAL_COUNT)
+#define NG_NS 1000000000ull
+
+static uint8_t ng_buf[PPC_PCAPNG_BLOCK_MAX];
+
+static int save_write_all(int fd, const uint8_t *p, size_t n)
+{
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+
+        if (w < 0 && errno == EINTR) {
+            continue;
+        }
+        if (w <= 0) {
+            if (w == 0) {
+                errno = EIO;
+            }
+            return -1;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+/* One block formatted into ng_buf (len, or -1 when it did not format) to
+ * the file. 0, or -1 with errno. */
+static int ng_put(struct helper *h, int len)
+{
+    if (len < 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    if (save_write_all(h->save_fd, ng_buf, (size_t)len) != 0) {
+        return -1;
+    }
+    h->save_bytes += (uint64_t)len;
+    return 0;
+}
+
+/* A time in the capture as the screens write it: "04:13", "1:04:13". */
+static const char *ng_elapsed(uint32_t ms, char *b, size_t n)
+{
+    uint32_t s = ms / 1000u;
+
+    if (s >= 3600u) {
+        snprintf(b, n, "%u:%02u:%02u", (unsigned)(s / 3600u), (unsigned)(s / 60u % 60u), (unsigned)(s % 60u));
+    } else {
+        snprintf(b, n, "%02u:%02u", (unsigned)(s / 60u), (unsigned)(s % 60u));
+    }
+    return b;
+}
+
+/* The capture filter as setup names it (the app's words, psk_model.c). */
+static const char *ng_cfilter_words(enum ppc_cfilter f)
+{
+    static const char *const words[PPC_CFILTER_COUNT] = { "EVERYTHING", "IP AND ARP", "DNS AND DHCP",
+                                                          "NOT MY SSH (SSH to and from this device left out)" };
+
+    return (unsigned)f < PPC_CFILTER_COUNT ? words[f] : words[0];
+}
+
+/* The marks the capture holds, oldest first, none placed yet. */
+static void ng_marks_held(struct helper *h)
+{
+    uint32_t first = 0;
+    uint32_t last = 0;
+    uint32_t id;
+
+    h->save_nmarks = 0;
+    if (!h->ev_ready || ppc_evid_ids(&h->ev, &first, &last) == 0) {
+        return;
+    }
+    for (id = first; id != 0 && id <= last && h->save_nmarks < PPC_EV_MARKS; id++) {
+        const struct ppc_ev_mark *m = ppc_evid_get(&h->ev, id);
+
+        if (m) {
+            h->save_mark_id[h->save_nmarks] = m->id;
+            h->save_mark_ms[h->save_nmarks] = m->at_ms;
+            h->save_mark_seq[h->save_nmarks] = 0;
+            h->save_nmarks++;
+        }
+    }
+}
+
+/* The Section Header's lines: the capture's mode, its interface and
+ * medium, where losses are counted and where not (R3, as the record says
+ * it), what was counted and not stored, HOLD, what left the buffer before
+ * the file was written, the capture filter, and the marks no packet of
+ * the file comes at or after. left and empty: the packets of the capture
+ * that are not in the file. */
+static unsigned ng_section_lines(const struct helper *h, char (*l)[NG_LINE], uint32_t left, uint32_t empty)
+{
+    const char *p = "PacketShark: ";
+    int losses_known = h->ev_ready ? !h->ev.failing : 1;
+    unsigned n = 0;
+    unsigned i;
+
+    if (h->keep == PPC_KEEP_FULL) {
+        snprintf(l[n++], NG_LINE, "%sFULL: every byte captured of each frame, payload included", p);
+    } else {
+        snprintf(l[n++], NG_LINE, "%sHEADERS: headers and network plumbing only, no payload", p);
+    }
+    if (h->air && h->keep != PPC_KEEP_FULL) {
+        snprintf(l[n++], NG_LINE, "%sAIR: each network name is replaced by the session's pseudonym of it", p);
+    }
+    if (!h->src.live) {
+        snprintf(l[n++], NG_LINE, "%sa replayed or generated source, not an interface; %s", p,
+                 h->air ? "802.11 with radiotap" : "Ethernet");
+    } else {
+        snprintf(l[n++], NG_LINE, "%sinterface %s, %s", p, ppc_iface_ok(h->iface) ? h->iface : "-",
+                 h->air        ? "AIR: 802.11 monitor with radiotap"
+                 : h->wireless ? "Wi-Fi in managed mode"
+                               : "Ethernet");
+    }
+    if (!h->src.live) {
+        snprintf(l[n++], NG_LINE, "%sa replay: no loss is counted", p);
+    } else {
+        snprintf(l[n++], NG_LINE, "%slosses are counted at the capture socket only", p);
+        snprintf(l[n++], NG_LINE, "%slosses before the socket are not counted: %s%sNIC, driver, bus", p,
+                 h->air || h->wireless ? "radio, " : "", h->promisc ? "mirror source, " : "");
+        if (!losses_known) {
+            snprintf(l[n++], NG_LINE, "%sthe last reading of the loss counters failed: losses are not known", p);
+        }
+    }
+    snprintf(l[n++], NG_LINE, "%s%llu %s counted but not stored: the capture fell behind", p,
+             (unsigned long long)h->st.shed, h->st.shed == 1 ? "frame was" : "frames were");
+    if (h->st.held > 0) {
+        snprintf(l[n++], NG_LINE, "%sHOLD: %llu %s counted, not stored", p, (unsigned long long)h->st.held,
+                 h->st.held == 1 ? "frame was" : "frames were");
+    }
+    snprintf(l[n++], NG_LINE, "%s%u %s of this capture left the buffer before this file was written: not in it", p,
+             (unsigned)left, left == 1 ? "packet" : "packets");
+    if (empty > 0) {
+        snprintf(l[n++], NG_LINE, "%s%u %s no bytes stored: not in this file", p, (unsigned)empty,
+                 empty == 1 ? "packet had" : "packets had");
+    }
+    snprintf(l[n++], NG_LINE, "%scapture filter: %s", p, ng_cfilter_words(h->cfilter));
+    for (i = 0; i < h->save_nmarks && n < NG_SHB_LINES; i++) {
+        char t[24];
+
+        if (h->save_mark_seq[i] == 0) {
+            snprintf(l[n++], NG_LINE, "%sMARK %u \xc2\xb7 %s into the capture: after the last packet in this file", p,
+                     (unsigned)h->save_mark_id[i], ng_elapsed(h->save_mark_ms[i], t, sizeof(t)));
+        }
+    }
+    return n;
+}
+
+/* The Section Header and the Interface Description. 0, or -1 with errno. */
+static int ng_begin(struct helper *h, uint32_t left, uint32_t empty)
+{
+    static char lines[NG_SHB_LINES][NG_LINE];
+    const char *lp[NG_SHB_LINES];
+    char os[64];
+    char appl[80];
+    char expr[160];
+    struct ppc_pcapng_section s;
+    struct ppc_pcapng_iface ifc;
+    unsigned n = ng_section_lines(h, lines, left, empty);
+    unsigned i;
+
+    for (i = 0; i < n; i++) {
+        lp[i] = lines[i];
+    }
+    snprintf(os, sizeof(os), "Doors %s", pocketlog_version());
+    snprintf(appl, sizeof(appl), "PacketShark %s (protocol %d)", pocketlog_version(), PPC_PROTO_VERSION);
+    memset(&s, 0, sizeof(s));
+    s.os = os;
+    s.appl = appl;
+    s.comments = lp;
+    s.ncomments = n;
+    if (ng_put(h, ppc_pcapng_section(ng_buf, sizeof(ng_buf), &s)) != 0) {
+        return -1;
+    }
+    memset(&ifc, 0, sizeof(ifc));
+    ifc.linktype = (uint16_t)(h->air ? PPC_PCAP_LINKTYPE_RADIOTAP : PPC_PCAP_LINKTYPE_ETHERNET);
+    ifc.snaplen = SAVE_SNAPLEN;
+    ifc.name = h->src.live && ppc_iface_ok(h->iface) ? h->iface : NULL;
+    ifc.description = h->keep == PPC_KEEP_FULL ? "FULL" : "HEADERS";
+    /* The capture filter's expression when it is the one the source
+     * applied: NOT MY SSH's named the interface's address at START, which
+     * the helper does not keep, so its section comment names it instead. */
+    if (h->cfilter == PPC_CFILTER_IP || h->cfilter == PPC_CFILTER_NAMES) {
+        ifc.filter = ppc_cfilter_expr(h->cfilter, NULL, expr, sizeof(expr));
+    }
+    return ng_put(h, ppc_pcapng_iface(ng_buf, sizeof(ng_buf), &ifc));
+}
+
+/* One packet: its stored bytes, its direction when the record knows it,
+ * and its comments. 0, or -1 with errno. */
+static int ng_packet(struct helper *h, const struct ppc_record *r, const uint8_t *bytes, uint32_t len)
+{
+    static char cl[NG_PKT_LINES][NG_LINE];
+    const char *cp[NG_PKT_LINES];
+    const char *p = "PacketShark: ";
+    uint64_t ts = ppc_timebase_wall(&h->tb, r->rel_ns);
+    unsigned nc = 0;
+    unsigned i;
+
+    if (h->save_gap) {
+        snprintf(cl[nc++], NG_LINE, "%s%u %s not in this file: %s the buffer", p, (unsigned)h->save_gap,
+                 h->save_gap == 1 ? "packet before this one is" : "packets before this one are",
+                 h->save_gap == 1 ? "it left" : "they left");
+    }
+    if (h->save_gap_empty) {
+        snprintf(cl[nc++], NG_LINE, "%s%u %s not in this file: no bytes of %s stored", p, (unsigned)h->save_gap_empty,
+                 h->save_gap_empty == 1 ? "packet before this one is" : "packets before this one are",
+                 h->save_gap_empty == 1 ? "it were" : "them were");
+    }
+    for (i = 0; i < h->save_nmarks; i++) {
+        char t[24];
+
+        if (h->save_mark_seq[i] == r->seq) {
+            snprintf(cl[nc++], NG_LINE, "%sMARK %u \xc2\xb7 %s into the capture", p, (unsigned)h->save_mark_id[i],
+                     ng_elapsed(h->save_mark_ms[i], t, sizeof(t)));
+        }
+    }
+    if (!h->air && !(r->flags & PPC_F_AIR)) {
+        /* AIR names no finding (ADR-016 amendment 4, rule 29) */
+        for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+            if (ppc_sig_findings(r->signal) & (1u << i)) {
+                snprintf(cl[nc++], NG_LINE, "%s%s", p, ppc_signal_name(i));
+            }
+        }
+    }
+    for (i = 0; i < nc; i++) {
+        cp[i] = cl[i];
+    }
+    if (ng_put(h, ppc_pcapng_packet(ng_buf, sizeof(ng_buf), ts, bytes, len, r->wire_len, ppc_pcapng_dir_of(r->flags),
+                                    cp, nc)) != 0) {
+        return -1;
+    }
+    h->save_gap = 0;
+    h->save_gap_empty = 0;
+    h->save_last_ns = ts;
+    return 0;
+}
+
+/* The Interface Statistics, at the end: the capture's start and end on the
+ * wall clock (when it was set), the frames it saw, the drops the kernel's
+ * socket and the interface reported (a live capture whose counters were
+ * last read), and the packets in this file. 0, or -1 with errno. */
+static int ng_end(struct helper *h)
+{
+    struct ppc_pcapng_stats st;
+    int clock = h->start_wall_s != 0 && h->stop_wall_s != 0;
+    int losses_known = h->ev_ready ? !h->ev.failing : 1;
+
+    memset(&st, 0, sizeof(st));
+    st.start_ns = clock ? h->start_wall_s * NG_NS : 0;
+    st.end_ns = clock ? h->stop_wall_s * NG_NS : 0;
+    st.ifrecv = h->st.seen;
+    st.have_ifrecv = 1;
+    if (h->src.live && losses_known) {
+        st.ifdrop = h->st.ifdrop;
+        st.osdrop = h->st.kdrop;
+        st.have_ifdrop = 1;
+        st.have_osdrop = 1;
+    }
+    st.usrdeliv = h->save_done;
+    st.have_usrdeliv = 1;
+    return ng_put(h, ppc_pcapng_stats(ng_buf, sizeof(ng_buf), st.end_ns ? st.end_ns : h->save_last_ns, &st));
+}
+
+static unsigned bits6(unsigned v)
+{
+    unsigned n = 0;
+
+    for (v &= PPC_SIG_FINDINGS_ALL; v; v &= v - 1u) {
+        n++;
+    }
+    return n;
+}
+
+/* `save [pcapng|pcap]`: the stopped capture's packets, as they are in the
+ * buffer, to one new capture file in the captures folder - pcapng unless
+ * classic pcap is asked for: 0700 folder, 0600 file, written under another
+ * name and renamed when whole, never over a file that is there. Its session
+ * record (R1.0) goes beside it the same way. */
+static void cmd_save(struct helper *h, const struct ppc_cmd *c)
 {
     struct statvfs vfs;
-    uint64_t need = PPC_PCAP_HEADER_LEN;
+    uint64_t need;
+    uint64_t lead_ns;
     uint32_t seq;
+    uint32_t left;
+    uint32_t empty = 0;
+    int ng = c->save_format != PPC_XF_PCAP;
+    int gap;
 
-    if (h->state != PPC_STATE_STOPPED || !h->store_ready || h->save_fd >= 0) {
-        say_error(h, "state", "only a stopped capture can be saved");
+    if (h->state != PPC_STATE_STOPPED || !h->store_ready || h->save_fd >= 0 || h->xp_active) {
+        say_error(h, "state", "only a stopped capture can be saved, and not while an export is written");
         return;
     }
     if (h->reopen) {
@@ -3018,12 +3402,40 @@ static void cmd_save(struct helper *h)
     h->save_name[0] = '\0';
     h->rec_ready = 0;
     h->rec_bytes = 0;
+    h->save_fmt = ng ? PPC_XF_PCAPNG : PPC_XF_PCAP;
+    h->save_gap = h->store.first_seq > 1 ? h->store.first_seq - 1u : 0; /* expired before SAVE */
+    h->save_gap_empty = 0;
+    h->save_last_ns = 0;
+    ng_marks_held(h);
+    left = h->save_gap;
+    gap = left > 0;
+    need = ng ? SAVE_NG_FIXED : PPC_PCAP_HEADER_LEN;
+    lead_ns = (uint64_t)(h->ev_lead_set ? h->ev_lead_ms : 0) * 1000000u;
     for (seq = h->store.first_seq; seq != 0 && seq <= h->store.last_seq; seq++) {
         const struct ppc_record *r = ppc_store_get(&h->store, seq);
+        unsigned i;
 
-        if (save_writes(h, r)) {
-            h->save_total++;
+        if (!save_writes(h, r)) {
+            gap = 1;
+            if (r && r->cap_len == 0) {
+                empty++;
+            } else {
+                left++;
+            }
+            continue;
+        }
+        h->save_total++;
+        if (!ng) {
             need += PPC_PCAP_RECORD_HEADER_LEN + r->cap_len;
+            continue;
+        }
+        need += SAVE_NG_PACKET + r->cap_len + bits6(r->signal) * SAVE_NG_FINDING + (gap ? 2u * SAVE_NG_GAP : 0u);
+        gap = 0;
+        /* a mark is said on the first written packet at or after it */
+        for (i = 0; i < h->save_nmarks; i++) {
+            if (h->save_mark_seq[i] == 0 && lead_ns + r->rel_ns >= (uint64_t)h->save_mark_ms[i] * 1000000u) {
+                h->save_mark_seq[i] = seq;
+            }
         }
     }
     if (h->save_total == 0) {
@@ -3046,17 +3458,27 @@ static void cmd_save(struct helper *h)
         return;
     }
     h->save_fd = save_create(h, h->save_part);
-    if (h->save_fd < 0 ||
-        ppc_pcap_write_header_linktype(h->save_fd, SAVE_SNAPLEN,
-                                       h->air ? PPC_PCAP_LINKTYPE_RADIOTAP : PPC_PCAP_LINKTYPE_ETHERNET) != 0) {
+    if (h->save_fd < 0) {
         save_abort(h, "io");
         return;
     }
-    h->save_bytes = PPC_PCAP_HEADER_LEN;
+    if (ng) {
+        if (ng_begin(h, left, empty) != 0) {
+            save_abort(h, errno == ENOSPC ? "nospace" : "io");
+            return;
+        }
+    } else {
+        if (ppc_pcap_write_header_linktype(h->save_fd, SAVE_SNAPLEN,
+                                           h->air ? PPC_PCAP_LINKTYPE_RADIOTAP : PPC_PCAP_LINKTYPE_ETHERNET) != 0) {
+            save_abort(h, "io");
+            return;
+        }
+        h->save_bytes = PPC_PCAP_HEADER_LEN;
+    }
     h->save_next = h->store.first_seq;
     h->save_last = h->store.last_seq;
     h->state = PPC_STATE_SAVING;
-    LOG_INFO("capture: saving %u packets", (unsigned)h->save_total);
+    LOG_INFO("capture: saving %u packets as %s", (unsigned)h->save_total, ng ? "pcapng" : "pcap");
     say_state(h);
     say_saved(h, PPC_SAVE_RUN, h->save_name, 0);
 }
@@ -3142,6 +3564,7 @@ static void rec_locate(void *ctx, uint32_t seq, struct ppc_report_ref *out)
 static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_locate_fn fn)
 {
     memset(in, 0, sizeof(*in));
+    in->format = h->save_fmt;
     in->in_file = h->save_done;
     in->pcap_bytes = h->save_bytes;
     in->version = pocketlog_version();
@@ -3182,14 +3605,14 @@ static int rec_build(struct helper *h, const char **code)
 {
     static char stem[PPC_SAVE_NAME];
     struct ppc_report_in in;
-    size_t n = strlen(h->save_name);
+    const char *dot = strrchr(h->save_name, '.'); /* ".pcapng" or ".pcap" */
     uint32_t seq;
     uint32_t frame = 0;
     unsigned i = 0;
     unsigned u;
     int len;
 
-    snprintf(stem, sizeof(stem), "%.*s", n > 5 ? (int)(n - 5) : 0, h->save_name);
+    snprintf(stem, sizeof(stem), "%.*s", dot ? (int)(dot - h->save_name) : 0, h->save_name);
     rec_nrefs = 0;
     rec_trouble = 0;
     rec_input(h, &in, rec_collect);
@@ -3322,10 +3745,17 @@ static void save_step(struct helper *h)
 
         n++;
         if (!r || r->cap_len == 0) {
+            /* not in the file: the next written packet's comment says so */
+            if (r) {
+                h->save_gap_empty++;
+            } else {
+                h->save_gap++;
+            }
             continue;
         }
         len = ppc_store_copy(&h->store, r, bytes, sizeof(bytes));
         if (len == 0) {
+            h->save_gap++; /* its bytes left the buffer */
             continue;
         }
         if (h->air && h->air_ready && h->keep != PPC_KEEP_FULL) {
@@ -3343,15 +3773,27 @@ static void save_step(struct helper *h)
             return;
         }
 #endif
-        if (ppc_pcap_write_record(h->save_fd, ppc_timebase_wall(&h->tb, r->rel_ns), bytes, len, r->wire_len) != 0) {
-            save_abort(h, errno == ENOSPC ? "nospace" : "io");
-            return;
+        if (h->save_fmt == PPC_XF_PCAPNG) {
+            if (ng_packet(h, r, bytes, len) != 0) {
+                save_abort(h, errno == ENOSPC ? "nospace" : "io");
+                return;
+            }
+        } else {
+            if (ppc_pcap_write_record(h->save_fd, ppc_timebase_wall(&h->tb, r->rel_ns), bytes, len, r->wire_len) != 0) {
+                save_abort(h, errno == ENOSPC ? "nospace" : "io");
+                return;
+            }
+            h->save_bytes += PPC_PCAP_RECORD_HEADER_LEN + len;
         }
         h->save_done++;
-        h->save_bytes += PPC_PCAP_RECORD_HEADER_LEN + len;
     }
     if (h->save_next != 0 && h->save_next <= h->save_last) {
         say_saved(h, PPC_SAVE_RUN, h->save_name, 1);
+        return;
+    }
+    /* pcapng ends with what the capture counted (its statistics) */
+    if (h->save_fmt == PPC_XF_PCAPNG && ng_end(h) != 0) {
+        save_abort(h, errno == ENOSPC ? "nospace" : "io");
         return;
     }
     /* Crash consistency (R3). The order: the capture's part synced, the
@@ -3413,6 +3855,7 @@ static void save_step(struct helper *h)
         return;
     }
     h->state = PPC_STATE_STOPPED;
+    snprintf(h->xp_source, sizeof(h->xp_source), "%s", h->save_name); /* what an export names as its source */
     {
         unsigned long long size = h->save_bytes;
 
@@ -3426,6 +3869,311 @@ static void save_step(struct helper *h)
     say_state(h);
     say_record(h, rec_code == NULL, rec_code ? rec_code : h->rec_name);
     say_saved(h, PPC_SAVE_DONE, h->save_name, 0);
+}
+
+/* ---- exports (EVIDENCE OUT, protocol 13; docs/apps/packetshark/EVIDENCE.md §3) ------------------ *
+ *
+ * `xcount` and `export` of a stopped or reopened capture (ADR-016
+ * amendment 9, rule 53): never while capturing or saving, one at
+ * a time. The engine (ppc_export.h) reads the helper's tables and writes to
+ * one descriptor; everything about the file is SAVE's: a name this helper
+ * makes, a part file made through the captures folder's descriptor
+ * (save_create), written a batch a turn, synced, renamed without replacing,
+ * the folder synced. A failure, `quit`, `discard`, a signal or the shell
+ * going removes the part file. Nothing about it is logged but its counts. */
+
+#define XP_BATCH 1024u
+
+static struct ppc_export xp;           /* the engine and its buffers */
+static struct ppc_export_view xp_view; /* what it reads: the helper's tables */
+
+static void xp_view_fill(struct helper *h)
+{
+    struct ppc_export_view *v = &xp_view;
+
+    memset(v, 0, sizeof(*v));
+    v->store = h->store_ready ? &h->store : NULL;
+    v->st = &h->st;
+    v->tb = &h->tb;
+    v->sig = h->sig_ready ? &h->sig : NULL;
+    v->net = h->net_ready ? &h->net : NULL;
+    v->port = h->port;
+    v->flow = h->flow;
+    v->ev = h->ev_ready ? &h->ev : NULL;
+    v->airt = h->air_ready ? &h->airt : NULL;
+    v->keep = h->keep;
+    v->air = h->air;
+    v->iface = h->iface; /* what the person chose; written only for a live interface */
+    v->live = h->src.live;
+    v->wireless = h->wireless;
+    v->promisc = h->promisc;
+    v->cfilter = h->cfilter;
+    v->losses_known = h->ev_ready ? !h->ev.failing : 1;
+    v->lead_ms = h->ev_lead_set ? h->ev_lead_ms : 0;
+    v->start_wall_s = h->start_wall_s;
+    v->stop_wall_s = h->stop_wall_s;
+    v->duration_ms = h->frozen_ms;
+    v->source = h->reopen ? h->reopen_name : h->xp_source[0] ? h->xp_source : NULL;
+    v->reopened = h->reopen;
+    v->version = pocketlog_version();
+    v->view = h->view_ready ? &h->view : NULL; /* SHOWN: what the list shows, by its own filter */
+}
+
+static void export_fail(struct helper *h, uint32_t req, const char *code)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_export e;
+
+    memset(&e, 0, sizeof(e));
+    e.req = req;
+    e.phase = PPC_XP_FAIL;
+    snprintf(e.name, sizeof(e.name), "%s", code);
+    out_line(h, line, ppc_evt_format_export(line, sizeof(line), &e), 0);
+}
+
+static void say_export(struct helper *h, enum ppc_export_phase phase, int snapshot)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_export e;
+
+    memset(&e, 0, sizeof(e));
+    e.req = h->xp_req;
+    e.phase = (uint8_t)phase;
+    e.total = xp.total;
+    e.done = xp.done < xp.total ? xp.done : xp.total;
+    if (phase == PPC_XP_DONE) {
+        e.bytes = xp.out.bytes;
+        e.omitted = xp.omitted;
+        snprintf(e.name, sizeof(e.name), "%s", h->xp_name);
+    }
+    out_line(h, line, ppc_evt_format_export(line, sizeof(line), &e), snapshot);
+}
+
+/* Give up the export being written: its part file goes, nothing of it is
+ * left. code NULL: said to no one (the helper is ending). */
+static void export_abort(struct helper *h, const char *code)
+{
+    if (h->xp_fd >= 0) {
+        close(h->xp_fd);
+        h->xp_fd = -1;
+        unlinkat(h->cap_dirfd, h->xp_part, 0);
+    }
+    if (h->xp_active) {
+        h->xp_active = 0;
+        ppc_export_abort(&xp);
+        if (code) {
+            LOG_WARN("capture: export failed (%s)", code);
+            export_fail(h, h->xp_req, code);
+        }
+    }
+}
+
+/* A stopped capture (a reopened one once its replay ended), nothing being
+ * saved or exported. */
+static int export_state_ok(const struct helper *h)
+{
+    return h->state == PPC_STATE_STOPPED && h->store_ready && h->save_fd < 0 && !h->xp_active;
+}
+
+/* What an export of a scope would hold, at once, writing nothing. */
+static void cmd_xcount(struct helper *h, const struct ppc_cmd *c)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_export_counts n;
+    struct ppc_evt_xcount e;
+    int rc;
+
+    if (!export_state_ok(h)) {
+        export_fail(h, c->req, "state");
+        return;
+    }
+    xp_view_fill(h);
+    rc = ppc_export_count(&xp, &xp_view, &c->xs, &n);
+    if (rc != PPC_XE_OK) {
+        export_fail(h, c->req, ppc_export_err_code((unsigned)rc));
+        return;
+    }
+    memset(&e, 0, sizeof(e));
+    e.req = c->req;
+    e.packets = n.packets;
+    e.whole = n.whole;
+    e.summary_only = n.summary_only;
+    e.expired = n.expired;
+    e.bytes = n.bytes;
+    out_line(h, line, ppc_evt_format_xcount(line, sizeof(line), &e), 0);
+}
+
+/* A name no file has: "export-" the UTC time when the clock is set (else a
+ * number), the scope's word, the format's extension; its part name free
+ * too. Names only: the folder is the descriptor opened before the drop. */
+static int export_pick_name(struct helper *h, unsigned scope, unsigned format)
+{
+    char stem[32];
+    int set = clock_set_now();
+    int i;
+
+    if (set) {
+        time_t now = time(NULL);
+        struct tm tm;
+
+        if (!gmtime_r(&now, &tm) || strftime(stem, sizeof(stem), "export-%Y%m%d-%H%M%S", &tm) == 0) {
+            return -1;
+        }
+    } else {
+        snprintf(stem, sizeof(stem), "export");
+    }
+    for (i = set ? 0 : 1; i < 10000; i++) {
+        char sfx[16] = "";
+
+        if (i > 0) {
+            snprintf(sfx, sizeof(sfx), set ? "-%d" : "-%04d", set ? i + 1 : i);
+        }
+        if (snprintf(h->xp_name, sizeof(h->xp_name), "%s%s-%s.%s", stem, sfx, ppc_export_scope_name(scope),
+                     ppc_export_ext(format)) >= (int)sizeof(h->xp_name) ||
+            snprintf(h->xp_part, sizeof(h->xp_part), ".%s.part", h->xp_name) >= (int)sizeof(h->xp_part)) {
+            return -1;
+        }
+        if (name_free(h->cap_dirfd, h->xp_name) && name_free(h->cap_dirfd, h->xp_part)) {
+            return ppc_export_name_ok(h->xp_name) ? 0 : -1;
+        }
+    }
+    return -1;
+}
+
+/* `export`: refused before a byte is written when the scope is bad or
+ * empty, or there is no room for the file at its largest and SAVE's margin;
+ * then the part file, and the steps. */
+static void cmd_export(struct helper *h, const struct ppc_cmd *c)
+{
+    struct statvfs vfs;
+    int floor = 0;
+    int rc;
+
+    if (!export_state_ok(h)) {
+        export_fail(h, c->req, "state");
+        return;
+    }
+    xp_view_fill(h);
+    rc = ppc_export_begin(&xp, &xp_view, &c->xs, -1);
+    if (rc != PPC_XE_OK) {
+        export_fail(h, c->req, ppc_export_err_code((unsigned)rc));
+        return;
+    }
+    if (h->cap_dirfd < 0) {
+        LOG_WARN("capture: the captures folder cannot be used");
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, "io");
+        return;
+    }
+    floor = fstatvfs(h->cap_dirfd, &vfs) == 0 &&
+            (uint64_t)vfs.f_bavail * vfs.f_frsize < xp.cnt.bytes + PPC_EXPORT_MARGIN;
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_EXPORT_FAIL=floor: the folder has less room
+         * than the export at its largest and the margin. */
+        const char *t = getenv("POS_CAPTURE_TEST_EXPORT_FAIL");
+
+        floor |= t && strcmp(t, "floor") == 0;
+    }
+#endif
+    if (floor) {
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, "nospace");
+        return;
+    }
+    if (export_pick_name(h, c->xs.scope, c->xs.format) != 0) {
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, "io");
+        return;
+    }
+    h->xp_fd = save_create(h, h->xp_part);
+    if (h->xp_fd < 0) {
+        ppc_export_abort(&xp);
+        export_fail(h, c->req, errno == ENOSPC ? "nospace" : "io");
+        return;
+    }
+    ppc_export_output(&xp, h->xp_fd);
+    h->xp_active = 1;
+    h->xp_req = c->req;
+    LOG_INFO("capture: exporting %u %s as %s", (unsigned)xp.total, c->xs.format <= PPC_XF_PCAP ? "packets" : "rows",
+             ppc_export_format_word(c->xs.format));
+    say_export(h, PPC_XP_RUN, 0);
+}
+
+/* One batch of the export. The loop calls this each turn while one runs. */
+static void export_step(struct helper *h)
+{
+    uint32_t batch = XP_BATCH;
+    int rc;
+
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_EXPORT_BATCH=<n>: n packets or rows a turn, so
+         * a test can stop an export halfway. */
+        const char *b = getenv("POS_CAPTURE_TEST_EXPORT_BATCH");
+
+        if (b && atoi(b) > 0) {
+            batch = (uint32_t)atoi(b);
+        }
+    }
+#endif
+    rc = ppc_export_step(&xp, batch);
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_EXPORT_FAIL=nospace: the disk fills halfway
+         * through the export's file. */
+        const char *t = getenv("POS_CAPTURE_TEST_EXPORT_FAIL");
+
+        if (rc >= 0 && t && strcmp(t, "nospace") == 0 && xp.done > 0 && xp.done * 2u >= xp.total) {
+            export_abort(h, "nospace");
+            return;
+        }
+    }
+#endif
+    if (rc < 0) {
+        export_abort(h, ppc_export_err_code(xp.err));
+        return;
+    }
+    if (rc > 0) {
+        say_export(h, PPC_XP_RUN, 1);
+        return;
+    }
+    if (ppc_export_finish(&xp) != 0) {
+        export_abort(h, ppc_export_err_code(xp.err));
+        return;
+    }
+    /* SAVE's durability: the part synced and closed, renamed without
+     * replacing, then the folder synced so the name outlives a power cut;
+     * a final name is never on a file that is not whole. */
+    if (save_sync(h->xp_fd, "export") != 0) {
+        export_abort(h, errno == ENOSPC ? "nospace" : "io");
+        return;
+    }
+    if (close(h->xp_fd) != 0) {
+        h->xp_fd = -1;
+        unlinkat(h->cap_dirfd, h->xp_part, 0);
+        export_abort(h, "io");
+        return;
+    }
+    h->xp_fd = -1;
+    if (save_publish(h->cap_dirfd, h->xp_part, h->xp_name) != 0) {
+        unlinkat(h->cap_dirfd, h->xp_part, 0);
+        export_abort(h, "io");
+        return;
+    }
+    if (save_sync(h->cap_dirfd, "folder") != 0) {
+        unlinkat(h->cap_dirfd, h->xp_name, 0);
+        (void)fsync(h->cap_dirfd);
+        export_abort(h, "io");
+        return;
+    }
+    h->xp_active = 0;
+    {
+        unsigned long long size = xp.out.bytes;
+
+        LOG_INFO("capture: exported %u of %u in a file of %llu B", (unsigned)xp.done, (unsigned)xp.total, size);
+    }
+    say_export(h, PPC_XP_DONE, 0);
 }
 
 /* ---- the network intelligence's answer (M12.1) ------------------------------------------ */
@@ -4319,6 +5067,15 @@ static int command(struct helper *h, const char *line)
     case PPC_CMD_VIEW:
         cmd_view(h, &c);
         return 0;
+    case PPC_CMD_VEXPR:
+        cmd_vexpr(h, &c);
+        return 0;
+    case PPC_CMD_XCOUNT:
+        cmd_xcount(h, &c);
+        return 0;
+    case PPC_CMD_EXPORT:
+        cmd_export(h, &c);
+        return 0;
     case PPC_CMD_INSPECT:
         cmd_inspect(h, &c);
         return 0;
@@ -4329,7 +5086,7 @@ static int command(struct helper *h, const char *line)
         cmd_marks(h, &c);
         return 0;
     case PPC_CMD_SAVE:
-        cmd_save(h);
+        cmd_save(h, &c);
         return 0;
     case PPC_CMD_REOPEN:
         cmd_reopen(h, &c);
@@ -4498,6 +5255,7 @@ static int run_session(const char *source_spec)
     h.pend_f.classes = PPC_CLASSES_ALL;
     h.lock_fd = -1;
     h.save_fd = -1;
+    h.xp_fd = -1;
     h.cap_dirfd = -1;
     h.reopen_fd = -1;
     h.conf_fd = -1;
@@ -4531,8 +5289,8 @@ static int run_session(const char *source_spec)
         int wait = (int)(h.next_stats_ms > now ? h.next_stats_ms - now : 0);
         int pr;
 
-        if (h.save_fd >= 0) {
-            wait = 0; /* a save in hand: its next batch, between the app's lines */
+        if (h.save_fd >= 0 || h.xp_active) {
+            wait = 0; /* a save or an export in hand: its next batch, between the app's lines */
         } else if (h.state == PPC_STATE_IDLE || h.state == PPC_STATE_STOPPED) {
             wait = 1000;
         } else if (wait > STATS_EVERY_MS) {
@@ -4573,9 +5331,13 @@ static int run_session(const char *source_spec)
         if (h.save_fd >= 0 && !leave) {
             save_step(&h);
         }
+        if (h.xp_active && !leave) {
+            export_step(&h);
+        }
         tick(&h, mono_ms());
     }
     save_abort(&h, NULL); /* a save cut short leaves no part file */
+    export_abort(&h, NULL); /* nor does an export */
     if (h.src_open) {
         ppc_source_close(&h.src);
         h.src_open = 0;
@@ -4622,9 +5384,11 @@ static int run_session(const char *source_spec)
 
 /* ---- decode -------------------------------------------------------------------------- */
 
+/* A capture file of either format SAVE writes (pcapng or classic pcap, by
+ * its first four bytes), decoded row by row. */
 static int run_decode(const char *path, enum ppc_keep keep)
 {
-    struct ppc_pcap_reader rd;
+    static struct ppc_capfile rd;
     struct ppc_frame f;
     uint64_t first = 0;
     uint32_t seq = 0;
@@ -4632,12 +5396,12 @@ static int run_decode(const char *path, enum ppc_keep keep)
     uint64_t wire = 0;
     int r;
 
-    if (ppc_pcap_open(&rd, path) != 0) {
+    if (ppc_capfile_open(&rd, path) != 0) {
         fprintf(stderr, "pos-capture: %s: %s\n", path, rd.err);
         return 1;
     }
     printf("# seq\trel_us\tdir\tproto\tsrc\tdst\tlen\tstored\tclass\tinfo\n");
-    while ((r = ppc_pcap_next(&rd, &f)) == 1) {
+    while ((r = ppc_capfile_next(&rd, &f)) == 1) {
         struct ppc_record rec;
         struct ppc_row_text t;
         uint32_t keepn;
@@ -4677,7 +5441,7 @@ static int run_decode(const char *path, enum ppc_keep keep)
     if (r < 0) {
         fprintf(stderr, "pos-capture: %s: %s\n", path, rd.err);
     }
-    ppc_pcap_close(&rd);
+    ppc_capfile_close(&rd);
     return r < 0 ? 1 : 0;
 }
 

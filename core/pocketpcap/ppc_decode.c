@@ -554,6 +554,11 @@ uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *r)
     default:
         break;
     }
+    if (f->pkttype <= PPC_PKT_OUTGOING) {
+        /* The source said which way the frame went (EVIDENCE OUT): OUT
+         * clear then means it came in. */
+        r->flags |= PPC_F_DIRKNOWN;
+    }
     if (n < ETH_HDR) {
         r->info = PPC_INFO_RUNT;
         malformed(r);
@@ -561,6 +566,8 @@ uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *r)
     }
     memcpy(r->dst, d, 6);
     memcpy(r->src, d + 6, 6);
+    memcpy(r->dmac, d, 6);
+    memcpy(r->smac, d + 6, 6);
     if (rd32(d) == 0xffffffffu && rd16(d + 4) == 0xffffu) {
         r->flags |= PPC_F_BROADCAST;
     } else if (d[0] & 1u) {
@@ -569,6 +576,9 @@ uint32_t ppc_decode(const struct ppc_frame *f, struct ppc_record *r)
     et = rd16(d + 12);
     while ((et == 0x8100 || et == 0x88a8 || et == 0x9100) && tags < VLAN_TAGS_MAX) {
         r->flags |= PPC_F_VLAN;
+        if (tags == 0 && n >= off + 2) {
+            r->vlan = (uint16_t)(rd16(d + off) & 0x0fffu); /* the outer tag's VLAN id */
+        }
         if (n < off + 4) {
             malformed(r);
             r->l3 = PPC_L3_OTHER;

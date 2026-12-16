@@ -359,6 +359,59 @@ int psk_session_save(struct psk_session *s)
     return send_word(s, "save");
 }
 
+int psk_session_save_format(struct psk_session *s, unsigned format)
+{
+    char line[32];
+    int n = ppc_cmd_format_save_format(line, sizeof(line), format);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
+/* ---- EVIDENCE OUT (protocol 13) ----------------------------------------------- */
+
+int psk_session_vexpr(struct psk_session *s, struct psk_model *m, uint32_t view_id, unsigned sort, const char *expr)
+{
+    char line[PPC_LINE_MAX];
+    int n = ppc_cmd_format_vexpr(line, sizeof(line), view_id, sort, expr);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_vexpr = view_id;
+    m->have_vexpr = false;
+    return 0;
+}
+
+int psk_session_xcount(struct psk_session *s, struct psk_model *m, const struct ppc_export_spec *xs)
+{
+    char line[PPC_LINE_MAX];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_xcount(line, sizeof(line), req, xs);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_xcount = req;
+    m->have_xcount = false;
+    m->xc_fail[0] = '\0';
+    return 0;
+}
+
+int psk_session_export(struct psk_session *s, struct psk_model *m, const struct ppc_export_spec *xs)
+{
+    char line[PPC_LINE_MAX];
+    uint32_t req = next_req(s);
+    int n = ppc_cmd_format_export(line, sizeof(line), req, xs);
+
+    if (n < 0 || send_raw(s, line, n) != 0) {
+        return -1;
+    }
+    m->want_export = req;
+    m->xp_phase = PSK_XP_ASKED;
+    memset(&m->xp, 0, sizeof(m->xp));
+    return 0;
+}
+
 int psk_session_inspect(struct psk_session *s, struct psk_model *m, uint32_t seq, int step)
 {
     char line[64];

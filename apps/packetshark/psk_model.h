@@ -79,6 +79,12 @@ enum psk_exit {
 #define PSK_CHANGED_SERVICES 0x20000000u /* the services arrived whole */
 #define PSK_CHANGED_FLOWANY (PSK_CHANGED_FLOW | PSK_CHANGED_FLOWS | PSK_CHANGED_FLOWONE | PSK_CHANGED_FLOWOF | \
                              PSK_CHANGED_TALKERS | PSK_CHANGED_SERVICES)
+#define PSK_CHANGED_VEXPR 0x40000000u   /* the view's expression: vexpr.ok or vexpr.bad (protocol 13) */
+#define PSK_CHANGED_EXPORT 0x80000000u  /* an export's count, progress or outcome (xcount, export.*) */
+
+/* An export as the app follows it (EVIDENCE OUT, protocol 13): asked, being
+ * written, written, or refused (export.fail and its code). */
+enum psk_xp { PSK_XP_NONE = 0, PSK_XP_ASKED, PSK_XP_RUN, PSK_XP_DONE, PSK_XP_FAIL };
 
 /* The inspector's packet, as text (M6). */
 struct psk_layer {
@@ -402,6 +408,24 @@ struct psk_model {
     bool have_svc;
     struct psk_flow_svcs svc;
     struct psk_flow_svcs svc_next;
+
+    /* EVIDENCE OUT (protocol 13; docs/apps/packetshark/EVIDENCE.md): the
+     * answer to the newest `vexpr` (by the view id it named), to the newest
+     * `xcount` (its counts, or the code of the export.fail that answered it)
+     * and to the newest `export` (its progress, its file or its code). Each
+     * is taken for the request asked last only; an answer to it may be
+     * replaced by a later one for the same request. All of it goes with the
+     * helper. */
+    uint32_t want_vexpr;
+    bool have_vexpr;
+    struct ppc_evt_vexpr vx;
+    uint32_t want_xcount;
+    bool have_xcount;
+    struct ppc_evt_xcount xc;
+    char xc_fail[16];         /* "" when the count came; else export.fail's code */
+    uint32_t want_export;
+    uint8_t xp_phase;         /* enum psk_xp */
+    struct ppc_evt_export xp; /* the last export.* line of the newest export */
 };
 
 /* Forget everything of FLOW: a new capture, a helper gone. */
@@ -508,7 +532,8 @@ const char *psk_signal_plural(unsigned index);
 enum psk_sev { PSK_SEV_OK = 0, PSK_SEV_NOTE, PSK_SEV_WARN };
 /* Where a line leads: nowhere, the packets it counts, the packet it names,
  * the packets of a class and a host (M12.1). */
-enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST, PSK_GO_FLOWS /* FLOWS, by host (protocol 12) */ };
+enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST, PSK_GO_FLOWS /* FLOWS, by host (protocol 12) */,
+              PSK_GO_EXPORT /* the EXPORT sheet, the sheet's scope set (EVIDENCE OUT) */ };
 enum psk_diag_kind { PSK_DIAG_DNS = 0, PSK_DIAG_TCP, PSK_DIAG_KINDS };
 /* M12.1: what else the same sheet shows (psk_net.h). LIVE's own two lines
  * stay the two above; these are reached from the network overview. */

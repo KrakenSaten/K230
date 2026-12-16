@@ -6,7 +6,7 @@
  *              walked word by word with the radiotap alignment rules;
  *              unknown or vendor fields end the walk (what was read so far
  *              stands, the frame is still decoded: PPC_AIRF_RT_PARTIAL)
- *   decode     one frame to the 80-byte record (PPC_F_AIR set), and the
+ *   decode     one frame to the 96-byte record (PPC_F_AIR set), and the
  *              stored copy: the FCS removed, every station address replaced
  *              by its pseudonym (rule 24), the bytes HEADERS keeps counted
  *              (rule 25)
@@ -29,7 +29,9 @@
  *   src       transmitter (TA) in [0..5]; the BSSID in [8..13], with
  *             src[14] = 1 when the frame names one
  *   dst       receiver (RA) in [0..5]
- *   a         (uint8_t)rssi << 24 | channel << 16 | rate (see PPC_AIR_RATE_*)
+ *   smac/dmac the same TA and RA (protocol 13's filter); no direction flag,
+ *             no VLAN
+ *   a        (uint8_t)rssi << 24 | channel << 16 | rate (see PPC_AIR_RATE_*)
  *   b         PPC_AIRF_* in the low 16 bits; a reason or status code in the
  *             high 16 (deauthentication, disassociation, authentication,
  *             association response); for a beacon or probe response, the

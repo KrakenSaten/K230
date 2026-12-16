@@ -426,15 +426,18 @@ static void sec_session(struct jw *w, const struct ppc_report_in *in)
 {
     char name[PPC_SAVE_NAME + 8];
 
+    int ng = in->format != PPC_XF_PCAP;
+
     k_obj(w, "session");
     k_str(w, "id", in->stem);
-    snprintf(name, sizeof(name), "%s.pcap", in->stem);
+    snprintf(name, sizeof(name), "%s.%s", in->stem, ng ? "pcapng" : "pcap");
     k_str(w, "capture_file", name);
     snprintf(name, sizeof(name), "%s.json", in->stem);
     k_str(w, "record_file", name);
     k_u64(w, "capture_packets", in->in_file);
     k_u64(w, "capture_bytes", in->pcap_bytes);
-    k_str(w, "capture_format", in->air ? "pcap-radiotap" : "pcap-ethernet");
+    k_str(w, "capture_format", ng ? (in->air ? "pcapng-radiotap" : "pcapng-ethernet")
+                                  : (in->air ? "pcap-radiotap" : "pcap-ethernet"));
     close_(w, '}');
     k_obj(w, "producer");
     k_str(w, "program", "pos-capture");
@@ -487,6 +490,7 @@ static void sec_capture(struct jw *w, const struct ppc_report_in *in)
     k_u64(w, "duration_ms", in->duration_ms);
     k_u64(w, "first_packet_ms", in->lead_ms);
     k_str(w, "stopped_by", ppc_reason_name((enum ppc_reason)in->reason));
+    k_str(w, "format", in->format == PPC_XF_PCAP ? "pcap" : "pcapng"); /* version 5: the capture file's */
     close_(w, '}');
 }
 
@@ -1570,6 +1574,8 @@ static void sec_port(struct jw *w, const struct ppc_report_in *in, unsigned *nam
     struct ppc_evt_port_pfx pf;
     struct ppc_evt_port_d6 d6;
     struct ppc_evt_port_event ev;
+    const char *ea;
+    const char *eb;
     uint32_t i;
     unsigned j;
 
@@ -1780,8 +1786,11 @@ static void sec_port(struct jw *w, const struct ppc_report_in *in, unsigned *nam
         k_u64(w, "count", ev.count);
         k_u64(w, "first_ms", ms_of_us(in, ev.first_us));
         k_u64(w, "last_ms", ms_of_us(in, ev.last_us));
-        k_text(w, "a", ev.a);
-        k_text(w, "b", ev.b);
+        /* A neighbour event's port ids and names only where rule 44 names
+         * the neighbour, as the exports write them. */
+        (void)ppc_port_event_names(in->port, in->keep == PPC_KEEP_FULL, &ev, &ea, &eb);
+        k_text(w, "a", ea);
+        k_text(w, "b", eb);
         k_text(w, "mac", ev.mac);
         k_text(w, "mac2", ev.mac2);
         k_u64(w, "v1", ev.v1);

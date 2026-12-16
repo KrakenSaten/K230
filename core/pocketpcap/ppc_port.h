@@ -97,6 +97,17 @@ int ppc_port_pfx(const struct ppc_port *pt, uint32_t i, struct ppc_evt_port_pfx 
 int ppc_port_d6(const struct ppc_port *pt, uint32_t i, struct ppc_evt_port_d6 *out);
 int ppc_port_event(const struct ppc_port *pt, uint32_t i, struct ppc_evt_port_event *out);
 
+/* Rule 44 (ADR-016 amendment 7) for an event's a and b, as the session record
+ * and every export write them. The neighbour events (NBR_CHANGED, NBR_LEFT,
+ * NBR_MANY, VLAN_MISMATCH) carry a neighbour's port id, chassis or name: each
+ * is written only when every neighbour heard from its MAC (mac for a, mac2
+ * for b; NBR_CHANGED and NBR_LEFT: mac for both) advertises an infrastructure
+ * capability, or when full is set (the capture kept FULL); otherwise *a or *b
+ * points at "withheld". Every other kind's a and b are addresses, written as
+ * they are. Returns how many it withheld (0 to 2). */
+unsigned ppc_port_event_names(const struct ppc_port *pt, int full, const struct ppc_evt_port_event *e,
+                              const char **a, const char **b);
+
 /* Bytes the tables take (the bench's line, the record). */
 uint32_t ppc_port_bytes(void);
 

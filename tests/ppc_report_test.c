@@ -286,11 +286,21 @@ static void test_empty(void)
     check("empty: a record is written", n > 0 && (size_t)n == strlen(buf));
     check("empty: it is JSON", json_ok(buf));
     check("empty: schema and version first",
-          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":4,", 57) == 0);
-    check("empty: the session's id and both file names",
+          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":5,", 57) == 0);
+    check("empty: the session's id and both file names, the capture pcapng (schema 5)",
           strstr(buf, "\"id\":\"capture-20261201-101500\"") &&
-              strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
-              strstr(buf, "\"record_file\":\"capture-20261201-101500.json\""));
+              strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcapng\"") &&
+              strstr(buf, "\"record_file\":\"capture-20261201-101500.json\"") &&
+              strstr(buf, "\"capture_format\":\"pcapng-ethernet\"") &&
+              strstr(buf, "\"stopped_by\":\"user\",\"format\":\"pcapng\"}"));
+    in.format = PPC_XF_PCAP;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("empty: a classic save names its .pcap and says pcap",
+          n > 0 && json_ok(buf) && strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcap\"") &&
+              strstr(buf, "\"capture_format\":\"pcap-ethernet\"") && strstr(buf, "\"format\":\"pcap\"}") &&
+              !strstr(buf, "pcapng"));
+    in.format = PPC_XF_PCAPNG;
+    n = ppc_report_write(&in, buf, sizeof(buf));
     check("empty: the wall clock in UTC", strstr(buf, "\"started_utc\":\"2026-12-01T10:00:00Z\"") &&
                                               strstr(buf, "\"stopped_utc\":\"2026-12-01T10:01:00Z\""));
     check("empty: no analysis says so, marks are null",
@@ -970,6 +980,11 @@ static void test_names(void)
               !ppc_record_name_ok(".capture-1.json.part") && !ppc_record_name_ok("capture-1.json/x") &&
               !ppc_record_name_ok("x.json") && !ppc_record_name_ok(NULL));
     check("names: no room, no name", ppc_record_name_of("capture-1.pcap", out, 5) != 0);
+    check("names: a pcapng capture's record is its stem with .json too (EVIDENCE OUT)",
+          ppc_record_name_of("capture-20261201-101500.pcapng", out, sizeof(out)) == 0 &&
+              strcmp(out, "capture-20261201-101500.json") == 0 &&
+              ppc_record_name_of("capture-0007.pcapng", out, sizeof(out)) == 0 && strcmp(out, "capture-0007.json") == 0 &&
+              ppc_record_name_of("capture-1.pcapng", out, 15) == 0 && ppc_record_name_of("capture-1.pcapng", out, 14) != 0);
     check("words: every evidence kind and every network event has a word",
           strcmp(ppc_report_kind_id(PPC_EV_AIR_LEAVE), "air_leave") == 0 &&
               strcmp(ppc_report_kind_id(PPC_EV_KINDS), "unknown") == 0 &&
@@ -992,14 +1007,14 @@ static void port_feed(struct ppc_port *p, uint64_t ns)
     ppc_port_frame(p, &r, PF.b, PF.n, pay, ++PSEQ);
 }
 
-static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, uint64_t at)
+static void port_lldp_on(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, const char *port, uint64_t at)
 {
     struct pf_lldp x;
 
     memset(&x, 0, sizeof(x));
     x.src = src;
     x.chassis = src;
-    x.port = "Gi1/0/14";
+    x.port = port;
     x.ttl = 120;
     x.name = name;
     x.port_desc = "desk 3.14 east";
@@ -1010,6 +1025,11 @@ static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16
     x.mgmt4 = 2;
     pf_lldp_frame(&PF, &x);
     port_feed(p, at);
+}
+
+static void port_lldp(struct ppc_port *p, unsigned src, const char *name, uint16_t caps, uint64_t at)
+{
+    port_lldp_on(p, src, name, caps, "Gi1/0/14", at);
 }
 
 static void test_port(void)
@@ -1036,7 +1056,7 @@ static void test_port(void)
     base_in(&in, &st);
     in.port = p;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("port: a record, JSON, schema 4", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":4,") != NULL);
+    check("port: a record, JSON, schema 5", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":5,") != NULL);
     check("port: the object and its groups", strstr(buf, "\"port\":{\"memberships_tried\":false,\"groups_joined\":[]") != NULL);
     check("port: an infrastructure neighbour is named (rule 44)",
           strstr(buf, "\"system_name\":\"sw-access-12.example.net\"") && strstr(buf, "\"port_id\":\"Gi1/0/14\"") &&
@@ -1057,6 +1077,22 @@ static void test_port(void)
           n > 0 && strstr(buf2, "desk-laptop-77.example.net") && strstr(buf2, "\"neighbour_names\":\"names\"") &&
               !strstr(buf2, "someone"));
 
+    in.keep = PPC_KEEP_HEADERS;
+    /* Rule 44 for the neighbour events: the switch moves to another port
+     * and the station's agent names another; only the switch's port ids are
+     * written under HEADERS. */
+    port_lldp_on(p, 10, "sw-access-12.example.net", PPC_CAP_BRIDGE | PPC_CAP_ROUTER, "Gi1/0/15", 5000000000ull);
+    port_lldp_on(p, 60, "desk-laptop-77.example.net", PPC_CAP_STATION, "eth-desk-77", 6000000000ull);
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("port: an infrastructure neighbour's change is written with its port ids (rule 44)",
+          n > 0 && json_ok(buf) && strstr(buf, "\"kind\":\"neighbour_changed\"") &&
+              strstr(buf, "\"a\":\"Gi1/0/15\",\"b\":\"Gi1/0/14\""));
+    check("port: a station's change is written with its port ids withheld (rule 44)",
+          !strstr(buf, "eth-desk-77") && !strstr(buf, "desk-laptop-77") &&
+              strstr(buf, "\"a\":\"withheld\",\"b\":\"withheld\""));
+    in.keep = PPC_KEEP_FULL;
+    n = ppc_report_write(&in, buf2, sizeof(buf2));
+    check("port: under FULL the station's change names its ports", n > 0 && strstr(buf2, "\"a\":\"eth-desk-77\""));
     in.keep = PPC_KEEP_HEADERS;
     in.air = 1;
     n = ppc_report_write(&in, buf, sizeof(buf));
@@ -1273,7 +1309,7 @@ static void test_flow(void)
     in.locate = locate;
     in.ctx = &l;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("flows: a record, JSON, schema 4", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":4,") != NULL);
+    check("flows: a record, JSON, schema 5", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":5,") != NULL);
     printf("     %d bytes\n", n);
     n2 = ppc_report_write(&in, buf2, sizeof(buf2));
     check("flows: the same tables give the same bytes", n == n2 && memcmp(buf, buf2, (size_t)n) == 0);

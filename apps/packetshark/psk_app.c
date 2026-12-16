@@ -305,6 +305,14 @@ static void send_view(struct psk_app *a)
     int rc;
 
     a->view_id++;
+    if (a->vx_clear_due) {
+        /* EVIDENCE OUT: an expression let go by a way to packets goes first,
+         * under the same view id, so the view never shows both */
+        a->vx_clear_due = false;
+        if (psk_session_vexpr(a->session, a->model, a->view_id, a->sort, "") != 0) {
+            LOG_DEBUG("packetshark: the expression could not be cleared");
+        }
+    }
     /* One flow's packets (protocol 12) is the view's ninth word; without
      * one the view is as it was before FLOW. */
     if (a->flowf) {
@@ -480,12 +488,20 @@ void psk_set_view_signals(struct psk_app *a, uint8_t classes, const char *host, 
 }
 
 /* The list's view, whole: every way to the list sets all of it. A flow
- * (protocol 12) is kept only by the ways that name one. */
+ * (protocol 12) is kept only by the ways that name one. The display
+ * filter's expression (protocol 13) is the filter sheet's: the sheet, the
+ * sort and FILTER BY keep it; a way to packets lets it go (keep_expr
+ * false), and Back from it puts it back (psk_nav_return). */
 static void set_view(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
-                     unsigned signals, unsigned diag, uint32_t flow, const char *flow_words)
+                     unsigned signals, unsigned diag, uint32_t flow, const char *flow_words, bool keep_expr)
 {
     char keep[PPC_HOST_TEXT];
     char words[sizeof(a->flowf_words)];
+
+    if (!keep_expr && a->vexpr[0]) {
+        a->vexpr[0] = '\0';
+        a->vx_clear_due = true;
+    }
 
     /* host and flow_words may be a->host and a->flowf_words themselves (the
      * sort changes nothing else). */
@@ -511,19 +527,19 @@ static void set_view(struct psk_app *a, uint8_t classes, const char *host, uint1
 void psk_set_view_diag(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
                        unsigned signals, unsigned diag)
 {
-    set_view(a, classes, host, port, pinned, signals, diag, 0, NULL);
+    set_view(a, classes, host, port, pinned, signals, diag, 0, NULL, false);
 }
 
 void psk_set_view_flow(struct psk_app *a, uint8_t classes, const char *host, uint16_t port, bool pinned,
                        unsigned signals, unsigned diag, uint32_t flow, const char *flow_words)
 {
-    set_view(a, classes, host, port, pinned, signals, diag, flow, flow_words);
+    set_view(a, classes, host, port, pinned, signals, diag, flow, flow_words, true);
 }
 
 void psk_set_sort(struct psk_app *a, unsigned sort)
 {
     a->sort = (uint8_t)(sort % 3u);
-    set_view(a, a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, a->flowf, a->flowf_words);
+    set_view(a, a->classes, a->host, a->port, a->pinned_only, a->sigmask, a->diagf, a->flowf, a->flowf_words, true);
 }
 
 void psk_set_follow(struct psk_app *a, bool on)
@@ -655,6 +671,7 @@ void psk_nav_from(struct psk_app *a)
     o->follow = a->follow;
     o->top_seq = a->top_seq;
     o->sel_seq = a->sel_seq;
+    snprintf(o->vexpr, sizeof(o->vexpr), "%s", a->vexpr);
 }
 
 /* A scroll put back once the page has been laid out at its size. */
@@ -677,7 +694,11 @@ bool psk_nav_return(struct psk_app *a)
     a->origin.set = false;
     /* The list as it was, held where it was when it was held. */
     a->sort = o.sort;
-    set_view(a, o.classes, o.host, o.port, o.pinned, o.sigmask, o.diagf, o.flowf, o.flowf_words);
+    set_view(a, o.classes, o.host, o.port, o.pinned, o.sigmask, o.diagf, o.flowf, o.flowf_words, true);
+    if (strcmp(o.vexpr, a->vexpr) != 0) {
+        /* the display filter's expression as it was (protocol 13) */
+        psk_vexpr_apply(a, o.vexpr);
+    }
     if (!o.follow && o.top_seq) {
         a->follow = false;
         a->top_seq = o.top_seq;
@@ -950,7 +971,7 @@ void psk_flow_packets(struct psk_app *a)
     psk_nav_from(a);
     psk_fw_show(a, false);
     psk_flow_filter_words(&a->fw_row, words, sizeof(words));
-    set_view(a, PPC_CLASSES_ALL, "", 0, false, 0, 0, a->fw_id, words);
+    set_view(a, PPC_CLASSES_ALL, "", 0, false, 0, 0, a->fw_id, words, false);
     psk_select_tab(a, PSK_TAB_PACKETS);
 }
 
@@ -1118,8 +1139,9 @@ void psk_filter_by(struct psk_app *a, const char *token)
     if (psk_filter_token(token, &classes, host, sizeof(host), &port) != 0) {
         return;
     }
-    /* The list shows what the field stands for, and only that. */
-    psk_set_view(a, classes, host, port, false);
+    /* The list shows what the field stands for, and only that, within the
+     * display filter's expression (protocol 13), which it keeps. */
+    set_view(a, classes, host, port, false, 0, 0, 0, NULL, true);
     psk_select_tab(a, PSK_TAB_PACKETS);
 }
 
@@ -1175,23 +1197,322 @@ static void keep_selected_in_view(struct psk_app *a)
     a->window_inflight = false;
 }
 
-/* ---- the saved captures (M8) --------------------------------------------------------------- */
+static void back_to_setup(struct psk_app *a);
+
+/* ---- the saved captures (M8), CAPTURES since EVIDENCE OUT -------------------------------------- */
 
 void psk_saves_refresh(struct psk_app *a)
 {
-    a->nsaves = psk_saves_list(a->saves, PSK_SAVES_ROWS, &a->saves_count, &a->saves_bytes);
+    a->nfiles = psk_files_list(a->files, PSK_CAP_ROWS, a->cap_show, &a->ftot);
+    if (!psk_xo_show_offered(&a->ftot) && a->cap_show != PSK_FILES_ALL) {
+        /* one kind left: the switch goes, and every file shows */
+        a->cap_show = PSK_FILES_ALL;
+        a->nfiles = psk_files_list(a->files, PSK_CAP_ROWS, a->cap_show, &a->ftot);
+    }
+    if (psk_cap_shown(a)) {
+        psk_cap_paint(a);
+    }
     if (psk_ssheet_shown(a)) {
         psk_ssheet_paint(a);
     }
 }
 
-void psk_saved_delete_ask(struct psk_app *a, int index)
+void psk_file_delete_ask(struct psk_app *a, const struct psk_file *f)
 {
-    if (index < 0 || index >= a->nsaves) {
+    if (!f || psk_file_of(f->name, NULL) != 0) {
         return;
     }
-    snprintf(a->del_name, sizeof(a->del_name), "%s", a->saves[index].name);
+    snprintf(a->del_name, sizeof(a->del_name), "%s", f->name);
     psk_sheet_show(a, PSK_SHEET_DELETE);
+}
+
+/* ---- EVIDENCE OUT (protocol 13; docs/apps/packetshark/EVIDENCE.md, DS §59.16) ------------------- *
+ *
+ * CAPTURES, LIVE's face that lists the folder; the EXPORT sheet, opened
+ * from each page with its scope set and only for a stopped or reopened
+ * capture (ADR-016 amendment 9, rule 53: never while capturing, never from
+ * a companion or a key alone); and the display filter's expression. The
+ * helper counts (`xcount`), writes (`export`) and compiles (`vexpr`): the
+ * shell sends a spec and text, and shows what it answers. */
+
+void psk_cap_show(struct psk_app *a, bool on)
+{
+    if (on) {
+        enum psk_view v = a->view;
+
+        /* a face of setup and of a stopped capture, not of one that runs */
+        if (v == PSK_VIEW_ERROR || (v == PSK_VIEW_LIVE && psk_capture_present(a) &&
+                                    a->model->state != PPC_STATE_STOPPED && a->model->state != PPC_STATE_SAVING &&
+                                    !psk_reopened(a))) {
+            return;
+        }
+        psk_fsheet_hide(a);
+        psk_dsheet_hide(a);
+        psk_fw_show(a, false);
+        a->ev_view = false;
+        a->cap_view = true;
+        a->cur = PSK_TAB_LIVE;
+        psk_saves_refresh(a);
+        lv_obj_scroll_to_y(a->cap.page, 0, LV_ANIM_OFF);
+    } else {
+        a->cap_view = false;
+        psk_ssheet_hide(a);
+    }
+    psk_paint_tabs(a);
+    psk_cap_paint(a);
+    psk_live_paint(a, PSK_CHANGED_STATE);
+}
+
+void psk_cap_switch(struct psk_app *a, unsigned show)
+{
+    if (show >= PSK_FILES_SHOWS) {
+        return;
+    }
+    a->cap_show = (uint8_t)show;
+    psk_saves_refresh(a);
+    psk_cap_paint(a);
+}
+
+unsigned psk_file_open_state(const struct psk_app *a, const struct psk_file *f)
+{
+    const char *open = a->model->reopened ? a->model->ro.name : a->reopen_name;
+
+    if (f && psk_reopened(a) && strcmp(open, f->name) == 0) {
+        return PSK_XO_OPEN_IS_OPEN;
+    }
+    if (a->starting || (psk_capture_present(a) && !psk_reopened(a))) {
+        return PSK_XO_OPEN_BUSY; /* a capture in memory: DISCARD or NEW CAPTURE first */
+    }
+    return PSK_XO_OPEN_CAN;
+}
+
+bool psk_export_offered(const struct psk_app *a)
+{
+    return psk_xo_available(a->model, psk_capture_present(a), psk_reopened(a));
+}
+
+/* What an export is asked: counted when the sheet opens and each time a
+ * choice changes the question. */
+static void export_count(struct psk_app *a)
+{
+    struct ppc_export_spec s;
+
+    if (!psk_xo_spec(&a->xs.x, &s)) {
+        a->xs.counted = false;
+        return;
+    }
+    if (a->xs.counted && memcmp(&s, &a->xs.spec, sizeof(s)) == 0) {
+        return;
+    }
+    if (psk_session_xcount(a->session, a->model, &s) == 0) {
+        a->xs.spec = s;
+        a->xs.counted = true;
+    }
+}
+
+void psk_export_open(struct psk_app *a, unsigned from, const struct psk_xo_scope *entry)
+{
+    const struct psk_model *m = a->model;
+    bool reopened = psk_reopened(a);
+    unsigned keep = reopened ? (m->reopened ? m->ro.keep : PPC_REOPEN_KEEP_UNKNOWN)
+                             : (a->run_full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS);
+
+    if (!psk_export_offered(a)) {
+        return;
+    }
+    psk_xo_open(&a->xs.x, from, entry, m->pins, m->air, keep, reopened ? m->ro.name : NULL);
+    /* a new sheet: the last export's outcome is not this one's */
+    a->model->want_export = 0;
+    a->model->xp_phase = PSK_XP_NONE;
+    a->xs.counted = false;
+    export_count(a);
+    psk_xsheet_show(a, true);
+}
+
+void psk_export_packets(struct psk_app *a)
+{
+    struct psk_xo_scope s;
+    struct psk_xo_view v;
+    char words[PSK_VIEW_WORDS];
+
+    memset(&v, 0, sizeof(v));
+    v.id = a->view_id;
+    v.filtered = psk_view_filtered(a);
+    v.words = psk_view_words(a, words, sizeof(words));
+    v.expr = a->vexpr;
+    psk_xo_scope_shown(&s, &v);
+    psk_export_open(a, PSK_XO_PACKETS, &s);
+}
+
+void psk_export_flow(struct psk_app *a)
+{
+    struct psk_xo_scope s;
+
+    if (!a->fw_id) {
+        return;
+    }
+    psk_xo_scope_flow(&s, &a->fw_row);
+    psk_export_open(a, PSK_XO_FLOW, &s);
+}
+
+void psk_export_mark(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    struct psk_xo_scope s;
+
+    if (!m->have_ev || !a->ev_fresh) {
+        return;
+    }
+    psk_xo_scope_mark(&s, m->ev.head.id, m->ev.head.at_ms);
+    psk_export_open(a, PSK_XO_MARK, &s);
+}
+
+void psk_export_pick(struct psk_app *a, unsigned pick)
+{
+    psk_xo_pick(&a->xs.x, pick);
+    export_count(a);
+    psk_xsheet_paint(a);
+}
+
+void psk_export_format(struct psk_app *a, unsigned format)
+{
+    psk_xo_format(&a->xs.x, format);
+    export_count(a);
+    psk_xsheet_paint(a);
+}
+
+void psk_export_table(struct psk_app *a, unsigned table)
+{
+    psk_xo_table(&a->xs.x, table);
+    export_count(a);
+    psk_xsheet_paint(a);
+}
+
+/* EXPORT: the helper writes the file into the captures folder; its
+ * progress, its name or its refusal come with the poll. A tap only. */
+void psk_export_go(struct psk_app *a)
+{
+    struct ppc_export_spec s;
+
+    if (!psk_export_offered(a) || !psk_xo_can_export(&a->xs.x, a->model) || !psk_xo_spec(&a->xs.x, &s)) {
+        return;
+    }
+    if (psk_session_export(a->session, a->model, &s) != 0) {
+        LOG_WARN("packetshark: the export could not be asked for");
+        return;
+    }
+    LOG_INFO("packetshark: an export was asked for (%s, %s)", ppc_export_scope_word(s.scope),
+             ppc_export_format_word(s.format));
+    psk_xsheet_paint(a);
+}
+
+/* The display filter's expression: the helper compiles it for the view and
+ * answers vexpr.ok with its canonical text or vexpr.bad with where and why
+ * (react). A new view id, so rows of the view before it are not taken for
+ * its own; the id becomes the list's when the helper takes it. */
+void psk_vexpr_apply(struct psk_app *a, const char *text)
+{
+    uint32_t id = a->view_id + 1u;
+
+    if (!psk_capture_present(a)) {
+        return;
+    }
+    a->vx_bad = false;
+    if (psk_session_vexpr(a->session, a->model, id, a->sort, text ? text : "") == 0) {
+        a->vx_wait = id;
+    } else {
+        /* a text the line cannot carry (a tab, past 255 bytes): said as
+         * the helper would */
+        a->vx_wait = 0;
+        a->vx_bad = true;
+        a->model->have_vexpr = true;
+        memset(&a->model->vx, 0, sizeof(a->model->vx));
+        snprintf(a->model->vx.text, sizeof(a->model->vx.text), "%s", psk_xo_expr_word(PSK_XO_E_UNSENT));
+    }
+}
+
+/* vexpr's answer (the model takes only the answer to the vexpr sent last). */
+static void vexpr_arrived(struct psk_app *a)
+{
+    const struct ppc_evt_vexpr *v = &a->model->vx;
+
+    a->vx_wait = 0;
+    if (v->ok) {
+        snprintf(a->vexpr, sizeof(a->vexpr), "%s", strcmp(v->text, "-") == 0 ? "" : v->text);
+        a->vx_bad = false;
+        if (v->view_id > a->view_id) {
+            /* the helper's view is this id now: its rows from here on */
+            a->view_id = v->view_id;
+            a->follow = a->sort != 2;
+            a->top_rank = 0;
+            a->top_seq = 0;
+            a->jump = a->follow ? PSK_JUMP_NONE : PSK_JUMP_RANK;
+            a->jump_at = 0;
+            a->window_due = true;
+            a->window_inflight = false;
+            a->marks_due = true;
+        }
+        if (psk_fsheet_shown(a)) {
+            lv_textarea_set_text(a->fs_expr, a->vexpr);
+            if (a->fs_close_on_ok) {
+                bool to_packets = a->fs_to_packets;
+
+                psk_fsheet_hide(a);
+                if (to_packets) {
+                    psk_select_tab(a, PSK_TAB_PACKETS);
+                }
+            }
+        }
+    } else {
+        a->vx_bad = true; /* the view stays as it was; the sheet says where */
+        a->fs_close_on_ok = false;
+    }
+    psk_fsheet_expr_paint(a);
+    psk_list_paint(a);
+}
+
+/* R5's reopen, by a file's name, from its sheet in CAPTURES. */
+void psk_reopen_file(struct psk_app *a, const char *name, bool export)
+{
+    struct psk_session_config cfg = { NULL, NULL };
+    char err[128];
+
+    if (!name || !ppc_save_name_ok(name) || a->starting) {
+        return;
+    }
+    if (psk_reopened(a) && psk_capture_present(a)) {
+        /* another saved capture on the screen: closed (its file stays) */
+        psk_session_discard(a->session);
+        a->discarding = psk_session_active(a->session);
+        back_to_setup(a);
+    }
+    if (psk_capture_present(a)) {
+        return; /* a capture in memory: DISCARD or NEW CAPTURE first */
+    }
+    psk_ssheet_hide(a);
+    a->cap_view = false;
+    a->notice[0] = '\0';
+    if (psk_session_active(a->session)) {
+        psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
+    }
+    if (psk_session_start(a->session, &cfg, psk_now(), err, sizeof(err)) != 0) {
+        LOG_WARN("packetshark: could not start the helper: %s", err);
+        snprintf(a->notice, sizeof(a->notice), "THE CAPTURE HELPER COULD NOT START");
+        psk_paint_tabs(a);
+        psk_live_paint(a, PSK_CHANGED_STATE);
+        return;
+    }
+    psk_model_helper_started(a->model, psk_now());
+    a->model->reopening = true;
+    snprintf(a->reopen_name, sizeof(a->reopen_name), "%s", name);
+    a->reopen_export = export;
+    a->keep = PPC_KEEP_HEADERS;
+    a->starting = true;
+    a->pending_start = true;
+    a->discarding = false;
+    LOG_INFO("packetshark: reopening a saved capture");
+    psk_paint_tabs(a);
+    psk_live_paint(a, PSK_CHANGED_STATE);
 }
 
 /* The network intelligence's lists (M12.1): asked for when the overview or
@@ -1455,9 +1776,30 @@ static void react(struct psk_app *a, unsigned changed)
     if (a->starting && m->had_capture && m->state != PPC_STATE_IDLE) {
         a->starting = false;
         LOG_INFO("packetshark: capturing on %s", m->iface);
-        /* A new helper knows no view: tell it the list's. */
+        /* A new helper knows no view: tell it the list's, and the display
+         * filter's expression (protocol 13), which the person keeps. */
         reset_list(a);
         send_view(a);
+        if (a->vexpr[0]) {
+            psk_vexpr_apply(a, a->vexpr);
+        }
+    }
+    if (changed & PSK_CHANGED_VEXPR) {
+        vexpr_arrived(a);
+    }
+    if (changed & PSK_CHANGED_EXPORT) {
+        if (m->xp_phase == PSK_XP_DONE) {
+            LOG_INFO("packetshark: an export was written");
+            psk_saves_refresh(a);
+        } else if (m->xp_phase == PSK_XP_FAIL) {
+            LOG_WARN("packetshark: an export was not written (%s)", m->xp.name);
+        }
+        psk_xsheet_paint(a);
+    }
+    if (a->reopen_export && psk_export_offered(a)) {
+        /* EXPORT… on a capture in CAPTURES: reopened and read, the sheet */
+        a->reopen_export = false;
+        psk_export_open(a, PSK_XO_CAPTURES, NULL);
     }
     if ((changed & PSK_CHANGED_ERROR) && !a->starting && a->reopen_name[0] && strcmp(m->err_code, "badfile") == 0) {
         /* R5: the file was cut short or damaged part of the way: rejected,
@@ -1634,6 +1976,9 @@ static void react(struct psk_app *a, unsigned changed)
         bool bad = m->exit != PSK_EXIT_NORMAL;
 
         reset_list(a);
+        /* an export is of the capture that went with the helper */
+        psk_xsheet_show(a, false);
+        a->reopen_export = false;
 
         a->discarding = false;
 
@@ -1949,6 +2294,13 @@ static void on_poll(lv_timer_t *t)
     if (psk_flows_shown(a) && a->fl.line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
         psk_flows_paint(a); /* a new text size: the map's labels are placed again */
     }
+    /* EVIDENCE OUT: lines broken between words for the room they had */
+    if (psk_cap_shown(a) && a->cap.line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
+        psk_cap_paint(a);
+    }
+    if (psk_xsheet_shown(a) && a->xs.line_h != pocketui_role_line_height(POS_STYLE_VALUE)) {
+        psk_xsheet_paint(a);
+    }
     t0 = now_us() - t0;
     if (t0 > a->worst_poll_us) {
         a->worst_poll_us = t0;
@@ -1977,6 +2329,7 @@ void psk_select_tab(struct psk_app *a, enum psk_tab t)
     }
     if (t == PSK_TAB_LIVE && a->cur == PSK_TAB_LIVE) {
         a->ev_view = false; /* LIVE tapped on LIVE: its first face */
+        a->cap_view = false;
     }
     if (t != a->cur && psk_fw_shown(a)) {
         psk_fw_show(a, false); /* a flow sheet belongs to the page it was opened over */
@@ -2100,36 +2453,6 @@ static void close_reopened(struct psk_app *a)
     back_to_setup(a);
 }
 
-void psk_reopen(struct psk_app *a, int index)
-{
-    struct psk_session_config cfg = { NULL, NULL };
-    char err[128];
-
-    if (index < 0 || index >= a->nsaves || !ppc_save_name_ok(a->saves[index].name) || a->starting ||
-        psk_capture_present(a)) {
-        return;
-    }
-    psk_ssheet_hide(a);
-    a->notice[0] = '\0';
-    if (psk_session_active(a->session)) {
-        psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
-    }
-    if (psk_session_start(a->session, &cfg, psk_now(), err, sizeof(err)) != 0) {
-        LOG_WARN("packetshark: could not start the helper: %s", err);
-        snprintf(a->notice, sizeof(a->notice), "THE CAPTURE HELPER COULD NOT START");
-        psk_live_paint(a, PSK_CHANGED_STATE);
-        return;
-    }
-    psk_model_helper_started(a->model, psk_now());
-    a->model->reopening = true;
-    snprintf(a->reopen_name, sizeof(a->reopen_name), "%s", a->saves[index].name);
-    a->keep = PPC_KEEP_HEADERS;
-    a->starting = true;
-    a->pending_start = true;
-    LOG_INFO("packetshark: reopening a saved capture");
-    psk_live_paint(a, PSK_CHANGED_STATE);
-}
-
 bool psk_action_offered(const struct psk_app *a, enum psk_action act)
 {
     enum ppc_state s = a->model->state;
@@ -2224,6 +2547,9 @@ void psk_do(struct psk_app *a, enum psk_action act)
         if (a->model->have_pkt && a->insp_field >= 0 && (uint32_t)a->insp_field < a->model->pkt.nfields) {
             psk_filter_by(a, a->model->pkt.field[a->insp_field].filter);
         }
+        return;
+    case PSK_ACT_EXPORT:
+        psk_export_packets(a); /* EVIDENCE OUT: the packets shown */
         return;
     case PSK_ACT_SAVE:
         if (a->model->state == PPC_STATE_STOPPED && a->model->save != PSK_SAVE_RUNNING && !psk_reopened(a)) {
@@ -2339,17 +2665,21 @@ void psk_sheet_answer(struct psk_app *a, bool go)
         }
         break;
     case PSK_SHEET_SAVE:
-        /* The helper writes the file; the poll brings its progress. */
-        if (psk_session_save(a->session) != 0) {
+        /* The helper writes the file, in the format the sheet chose
+         * (protocol 13: pcapng, or classic pcap); the poll brings its
+         * progress. */
+        if (psk_session_save_format(a->session, a->save_format) != 0) {
             LOG_WARN("packetshark: the save could not be asked for");
         }
         psk_live_paint(a, PSK_CHANGED_STATE);
         break;
     case PSK_SHEET_DELETE:
-        if (psk_saves_delete(a->del_name) != 0) {
-            LOG_WARN("packetshark: a saved capture could not be deleted");
+        /* A capture with its record, an export alone (EVIDENCE OUT). */
+        if (psk_files_delete(a->del_name) != 0) {
+            LOG_WARN("packetshark: a saved file could not be deleted");
         } else {
-            LOG_INFO("packetshark: a saved capture was deleted");
+            LOG_INFO("packetshark: a saved file was deleted");
+            psk_ssheet_hide(a);
         }
         a->del_name[0] = '\0';
         psk_saves_refresh(a);
@@ -2525,7 +2855,7 @@ bool psk_key(struct psk_app *a, uint32_t key)
     bool capture = psk_capture_present(a);
     bool running = capture && (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD);
     bool sheet = a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
-                 psk_fw_shown(a);
+                 psk_fw_shown(a) || psk_xsheet_shown(a);
 
     if (key == LV_KEY_ESC) {
         a->back_pending = true; /* handled by the poll, outside this event */
@@ -2700,6 +3030,7 @@ static void *psk_create(lv_obj_t *root)
     psk_ssheet_build(a);
     psk_dsheet_build(a);
     psk_fw_build(a);
+    psk_xsheet_build(a); /* EVIDENCE OUT: off the active screen until they show */
     psk_saves_refresh(a);
     read_ifaces(a);
     psk_paint_tabs(a);
@@ -2785,6 +3116,14 @@ static void psk_destroy(void *priv)
     psk_evp_destroy(a);
     psk_port_destroy(a);
     psk_flows_destroy(a);
+    /* EVIDENCE OUT's screens: CAPTURES, a file's sheet, the EXPORT sheet,
+     * the filter sheet */
+    psk_cap_destroy(a);
+    psk_xsheet_destroy(a);
+    if (a->fs_park) {
+        lv_obj_delete(a->fs_park);
+        a->fs_park = NULL;
+    }
     free(a->session);
     free(a->model);
     free(a);
@@ -2811,8 +3150,16 @@ static int psk_back(void *priv)
         psk_fsheet_hide(a);
         return 1;
     }
+    if (psk_xsheet_shown(a)) {
+        psk_xsheet_show(a, false); /* EVIDENCE OUT: the page under it */
+        return 1;
+    }
     if (psk_ssheet_shown(a)) {
         psk_ssheet_hide(a);
+        return 1;
+    }
+    if (psk_cap_shown(a)) {
+        psk_cap_show(a, false); /* CAPTURES: back to LIVE */
         return 1;
     }
     if (psk_dsheet_shown(a)) {
@@ -2969,8 +3316,78 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
     if (strcmp(name, "saves") == 0) {
         return a->saves_row;
     }
-    if (strncmp(name, "save", 4) == 0 && (i = name[4] - '0') >= 0 && i < PSK_SAVES_ROWS) {
-        return a->ss_row[i];
+    if (strncmp(name, "save", 4) == 0 && name[4] >= '0' && name[4] <= '9' && (i = atoi(name + 4)) < PSK_CAP_ROWS) {
+        return a->cap.row[i]; /* CAPTURES' rows (EVIDENCE OUT) */
+    }
+    /* EVIDENCE OUT: CAPTURES, a file's sheet, the EXPORT sheet, the ways to
+     * it, the filter's EXPRESSION */
+    {
+        static const struct {
+            const char *name;
+            size_t off;
+        } one[] = {
+            { "cappage", offsetof(struct psk_app, cap.page) },      { "capclose", offsetof(struct psk_app, cap.close) },
+            { "caphead", offsetof(struct psk_app, cap.head) },      { "capfree", offsetof(struct psk_app, cap.free) },
+            { "capshows", offsetof(struct psk_app, cap.shows) },    { "capnote", offsetof(struct psk_app, cap.note) },
+            { "capnone", offsetof(struct psk_app, cap.none) },      { "capmore", offsetof(struct psk_app, cap.more) },
+            { "ssheet", offsetof(struct psk_app, cap.sheet) },      { "sstitle", offsetof(struct psk_app, cap.s_title) },
+            { "ssname", offsetof(struct psk_app, cap.s_name) },     { "sswhen", offsetof(struct psk_app, cap.s_when) },
+            { "sswhat", offsetof(struct psk_app, cap.s_what) },     { "ssopens", offsetof(struct psk_app, cap.s_opens) },
+            { "ssleaves", offsetof(struct psk_app, cap.s_leaves) }, { "ssnote", offsetof(struct psk_app, cap.s_note) },
+            { "ssopen", offsetof(struct psk_app, cap.s_open) },     { "ssexport", offsetof(struct psk_app, cap.s_export) },
+            { "ssdelete", offsetof(struct psk_app, cap.s_delete) }, { "ssclose", offsetof(struct psk_app, cap.s_close) },
+            { "xsheet", offsetof(struct psk_app, xs.sheet) },       { "xshead", offsetof(struct psk_app, xs.head) },
+            { "xsdetail", offsetof(struct psk_app, xs.detail) },    { "xswarn", offsetof(struct psk_app, xs.warn) },
+            { "xsnote", offsetof(struct psk_app, xs.note) },        { "xsscopes", offsetof(struct psk_app, xs.scopes) },
+            { "xsfmtsub", offsetof(struct psk_app, xs.fmt_sub) },   { "xstables", offsetof(struct psk_app, xs.tables) },
+            { "xstablesub", offsetof(struct psk_app, xs.table_sub) }, { "xsoutcome", offsetof(struct psk_app, xs.outcome) },
+            { "xstocaps", offsetof(struct psk_app, xs.to_caps) },   { "xsclose", offsetof(struct psk_app, xs.close) },
+            { "xsgo", offsetof(struct psk_app, xs.go) },            { "sumways", offsetof(struct psk_app, sum_ways) },
+            { "sumexport", offsetof(struct psk_app, sum_export) },  { "sumfiles", offsetof(struct psk_app, sum_files) },
+            { "flowexport", offsetof(struct psk_app, fl.s_export) }, { "portexport", offsetof(struct psk_app, pt_export) },
+            { "evexport", offsetof(struct psk_app, ev_export) },    { "fsexpr", offsetof(struct psk_app, fs_expr) },
+            { "fsapply", offsetof(struct psk_app, fs_apply) },      { "fseclear", offsetof(struct psk_app, fs_eclear) },
+            { "fsenote", offsetof(struct psk_app, fs_enote) },      { "fsterms", offsetof(struct psk_app, fs_terms) },
+            { "fshelp", offsetof(struct psk_app, fs_help) },        { "fsfilters", offsetof(struct psk_app, fs_filters) },
+            { "fsheet", offsetof(struct psk_app, fsheet) },         { "savefmts", offsetof(struct psk_app, sheet_fmts) },
+            { "savefmtsub", offsetof(struct psk_app, sheet_fmt_sub) },
+        };
+        static const struct {
+            const char *prefix;
+            size_t off;
+            int count;
+        } many[] = {
+            { "capshow", offsetof(struct psk_app, cap.show), PSK_FILES_SHOWS },
+            { "capwhen", offsetof(struct psk_app, cap.row_when), PSK_CAP_ROWS },
+            { "capwhat", offsetof(struct psk_app, cap.row_what), PSK_CAP_ROWS },
+            { "xsscope", offsetof(struct psk_app, xs.scope), PSK_XO_SCOPES },
+            { "xsfmt", offsetof(struct psk_app, xs.fmt), PPC_XF_COUNT },
+            { "xstable", offsetof(struct psk_app, xs.table), PPC_XT_COUNT },
+            { "xshold", offsetof(struct psk_app, xs.holds), PSK_XS_HOLDS },
+            { "xspriv", offsetof(struct psk_app, xs.priv), PSK_XS_PRIV },
+            { "xswhere", offsetof(struct psk_app, xs.where), PSK_XS_WHERE },
+            { "xsout", offsetof(struct psk_app, xs.out), PSK_XS_OUT },
+            { "fsterm", offsetof(struct psk_app, fs_term), PSK_FS_TERMS },
+            { "fsfkey", offsetof(struct psk_app, fs_fkey), PSK_FS_FILTERS },
+            { "fsfval", offsetof(struct psk_app, fs_fval), PSK_FS_FILTERS },
+            { "savefmt", offsetof(struct psk_app, sheet_fmt), 2 },
+        };
+        size_t k;
+
+        for (k = 0; k < sizeof(one) / sizeof(one[0]); k++) {
+            if (strcmp(name, one[k].name) == 0) {
+                return *(lv_obj_t **)((char *)a + one[k].off);
+            }
+        }
+        for (k = 0; k < sizeof(many) / sizeof(many[0]); k++) {
+            size_t n = strlen(many[k].prefix);
+
+            if (strncmp(name, many[k].prefix, n) == 0 && name[n] >= '0' && name[n] <= '9' &&
+                (name[n + 1] == '\0' || (name[n + 1] >= '0' && name[n + 1] <= '9' && name[n + 2] == '\0')) &&
+                (i = atoi(name + n)) < many[k].count) {
+                return ((lv_obj_t **)((char *)a + many[k].off))[i];
+            }
+        }
     }
     if (strcmp(name, "top") == 0) {
         return a->top;
@@ -3325,7 +3742,7 @@ static int psk_ipc_read(const struct psk_app *a, cJSON **result, const char **me
 static bool sheet_up(const struct psk_app *a)
 {
     return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
-           psk_fw_shown(a);
+           psk_fw_shown(a) || psk_xsheet_shown(a);
 }
 
 /* capture.hold {on} and capture.stop: what the button of the same name does,

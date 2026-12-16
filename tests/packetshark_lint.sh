@@ -71,8 +71,8 @@ check "PORT: the memberships are made in the source's open, on wired Ethernet on
                       END { exit n == 1 ? 0 : 1 }' &&
        code $P | grep -qE 'if \(!ps->air && pcap_datalink\(ps->p\) == DLT_EN10MB && !iface_wireless\(o->iface\)\)' &&
        [ -n "$open_at" ] && [ -n "$drop_at" ] && [ "$open_at" -lt "$drop_at" ] && echo 1 || echo 0)"
-check "protocol 12 (FLOW): flow, flows.*, flow.*, talk.*, svc.* and the view's flow (11 brought PORT)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 12 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 13 (EVIDENCE OUT): vexpr, xcount, export and save's format (12 brought FLOW)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 13 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -164,10 +164,14 @@ check "the helper creates files in two places: its lock, and SAVE's files, new a
 [ "$(echo "$hits" | grep -c .)" != "2" ] && echo "$hits" | head -5
 # R1.0: SAVE makes two files through that one place, the capture and its
 # session record, both under a part name, renamed when whole; the record is
-# made by nothing but SAVE's last step.
-hits=$(code $H | grep -nE '\bsave_create\(h, ' | grep -vE 'save_create\(h, h->(save_part|rec_part)\)')
-check "SAVE creates the capture and its record, and nothing else (R1.0)" \
+# made by nothing but SAVE's last step. EVIDENCE OUT (ADR-016 amendment 9,
+# proposed, rule 53): an export is the one other file, made through the same
+# place under its own part name, by the export command alone.
+hits=$(code $H | grep -nE '\bsave_create\(h, ' | grep -vE 'save_create\(h, h->(save_part|rec_part|xp_part)\)')
+check "SAVE creates the capture and its record, an export its file, and nothing else (R1.0, amendment 9)" \
     "$([ -z "$hits" ] && [ "$(code $H | grep -cE 'save_create\(h, h->save_part\)')" = "1" ] &&
+       [ "$(code $H | grep -cE 'save_create\(h, h->xp_part\)')" = "1" ] &&
+       sed -n -E '/^static void cmd_export\(/,/^}/p' $H | grep -q 'h->xp_fd = save_create(h, h->xp_part);' &&
        code $H | grep -q 'openat(h->cap_dirfd, part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)' &&
        [ "$(code $H | grep -cE '\brec_write\(h, ')" = "1" ] &&
        sed -n -E '/^static void save_step\(/,/^}/p' $H | grep -q 'rec_write(h, &rec_code)' && echo 1 || echo 0)"
@@ -178,7 +182,7 @@ hits=$(code $H | grep -nE 'ppc_pcap_write_(header|record)\(' | grep -vE 'save_fd
 check "packets are written to SAVE's file and nowhere else" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(code $H | grep -cE 'case PPC_CMD_SAVE:')
 check "only the save command starts a save" \
-    "$([ "$hits" = "1" ] && [ "$(code $H | grep -cE '\bcmd_save\(h\)')" = "1" ] && echo 1 || echo 0)"
+    "$([ "$hits" = "1" ] && [ "$(code $H | grep -cE '\bcmd_save\(h, &c\)')" = "1" ] && echo 1 || echo 0)"
 hits=$(code $C/ppc_decode.c $C/ppc_signals.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf)\(')
 check "the findings allocate once, at init, and format nothing (M7)" \
     "$([ "$(echo "$hits" | grep -c .)" = "1" ] && echo "$hits" | grep -q 'calloc(flows' && echo 1 || echo 0)"
@@ -482,9 +486,10 @@ check "SAVE writes, renames and removes only through the captures folder's descr
 check "SAVE syncs the capture, the record and then the folder, and only through save_sync (R3)" \
     "$(code $H | grep -q 'save_sync(h->save_fd, \"capture\")' && code $H | grep -q 'save_sync(fd, \"record\")' &&
        code $H | grep -q 'save_sync(h->cap_dirfd, \"folder\")' && ! code $H | grep -qE '\bfsync\(h->save_fd\)' &&
+       code $H | grep -q 'save_sync(h->xp_fd, \"export\")' && ! code $H | grep -qE '\bfsync\(h->xp_fd\)' &&
        echo 1 || echo 0)"
-check "the sync and disk-full switches are in the test build alone (R3)" \
-    "$(for v in POS_CAPTURE_TEST_SYNC_FAIL POS_CAPTURE_TEST_CAPTURE_FAIL; do
+check "the sync and disk-full switches are in the test build alone (R3; the exports' too)" \
+    "$(for v in POS_CAPTURE_TEST_SYNC_FAIL POS_CAPTURE_TEST_CAPTURE_FAIL POS_CAPTURE_TEST_EXPORT_FAIL POS_CAPTURE_TEST_EXPORT_BATCH; do
            [ "$(code $H | grep -c "$v")" = "$(sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | code /dev/stdin | grep -c "$v")" ] || exit 0
        done; echo 1)"
 check "abandoned parts are removed through the folder's descriptor, never through a link (R3)" \
@@ -783,6 +788,76 @@ check "one method opens PacketShark, the start request, and only capture.status 
     "$(code $A/psk_app.c | grep -q 'psk_ipc_opens\[\] = { "capture.request_start", NULL };' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -c 'psk_ipc_opens')" = "2" ] &&
        code $A/psk_app.c | grep -q 'psk_ipc_status\[\] = { "capture.status", NULL };' && echo 1 || echo 0)"
+
+# ---- EVIDENCE OUT's filter expressions (protocol 13, EVIDENCE.md §2) --------------
+# The compiler and matcher allocate nothing, read no clock, open nothing and
+# loop only within the text and the program; the helper compiles, the shell
+# only sends the text (it links ppc_proto.c alone, checked above).
+X=$C/ppc_expr.c
+hits=$(code $X | grep -nE '\b(malloc|calloc|realloc|free|fopen|open|openat|socket|clock_gettime|gettimeofday|time)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(sys/socket|netinet|unistd|time|fcntl|stdlib)')
+check "the filter expressions allocate nothing, read no clock, open nothing, and have no unbounded loop or goto" \
+    "$([ -f $X ] && [ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(grep -lE 'ppc_expr_(compile|match)\(' $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
+check "expressions are compiled and matched in the helper alone: the app sends the text ($hits)" \
+    "$([ -z "$hits" ] && code $H | grep -q 'ppc_expr_compile(c->expr, &f.expr, &pos, why, sizeof(why))' && echo 1 || echo 0)"
+check "the record is 96 bytes: the filter's MACs, outer VLAN and direction (EVIDENCE OUT)" \
+    "$(grep -q 'sizeof(struct ppc_record) == 96' $C/ppc_record.h && echo 1 || echo 0)"
+
+# ---- EVIDENCE OUT's exports (EVIDENCE.md §3; ADR-016 amendment 9) -------------
+# The engine allocates nothing, opens, renames, syncs and removes nothing,
+# reads no clock and writes only to the descriptor it is given, in one
+# place; it reads no name a DNS answer gave (a flow's, a talker's), no DHCP
+# host name and nothing of EAP but counts, a PORT neighbour's names only
+# where rule 44 lets them be written, a network name only for its pseudonym
+# or as a FULL file has it; only the helper runs it. The helper makes an
+# export only as SAVE makes its files: of a stopped capture, through the
+# folder's descriptor, synced, renamed without replacing, the folder synced,
+# removed when cut short, its part swept as SAVE's are.
+XE=$C/ppc_export.c
+hits=$(code $XE | grep -nE '\b(malloc|calloc|realloc|free|fopen|open|openat|creat|rename|renameat2?|unlink|unlinkat|fsync|fdatasync|mkdir|socket|clock_gettime|gettimeofday|time|localtime|gmtime|getenv|system)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto|#include <(sys/socket|netinet|time|fcntl|stdlib)')
+check "exports: the engine allocates nothing, makes, renames, syncs and removes no file, reads no clock, has no unbounded loop" \
+    "$([ -f $XE ] && [ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+check "exports: bytes leave the engine in one place, a write to its descriptor (classic pcap through ppc_pcapfile)" \
+    "$([ "$(code $XE | grep -cE '\bwrite\(')" = "1" ] && code $XE | grep -q 'w = write(x->out.fd, b, n);' &&
+       [ "$(code $XE | grep -cE 'ppc_pcap_write_(record|header_linktype)\(x->out\.fd, ')" = "2" ] && echo 1 || echo 0)"
+hits=$(code $XE | grep -nE '(->|\.)name\b|qname|ppc_dns_name|ppc_dissect|ppc_format_row|->data\b' | grep -vF 'named ? nb.name : ""' |
+       grep -vF 'ifc.name = v->live && plain(v->iface, 15) ? v->iface : NULL;')
+check "exports: no DNS name, no DHCP host name, no packet text but a neighbour's names where rule 44 lets them" \
+    "$([ -z "$hits" ] && sed -n -E '/^static int row_port\(/,/^}/p' $XE |
+         grep -q 'named = (nb.caps & PPC_CAP_INFRA) != 0 || x->v->keep == PPC_KEEP_FULL;' &&
+       sed -n -E '/^static void port_event_ab\(/,/^}/p' $XE |
+         grep -qF 'ppc_port_event_names(x->v->port, x->v->keep == PPC_KEEP_FULL, e, a, b);' &&
+       sed -n -E '/^static int mac_named\(/,/^}/p' $C/ppc_port.c | grep -qF 'if (!(nbr_caps(n) & PPC_CAP_INFRA)) {' &&
+       echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+# The session record writes a PORT neighbour event's a and b as the exports
+# do: through ppc_port_event_names (rule 44), never as the event holds them.
+check "the record: a neighbour event's port ids and names only where rule 44 lets them" \
+    "$(code $C/ppc_report.c | grep -qF '(void)ppc_port_event_names(in->port, in->keep == PPC_KEEP_FULL, &ev, &ea, &eb);' &&
+       ! code $C/ppc_report.c | grep -qE 'k_text\(w, "(a|b)", ev\.(a|b)\)' && echo 1 || echo 0)"
+hits=$(code $XE | grep -nE -- '->ssid\b' | grep -vF 'ppc_air_ssid_pseudonym(x->v->airt->key, (const uint8_t *)b->ssid, b->ssid_len, (uint8_t *)name);' |
+       grep -vF 'snprintf(name, sizeof(name), "%s", b->ssid);')
+check "exports: a network name read only for its pseudonym, or written as a FULL file has it (amendment 5, rule 33)" \
+    "$([ -z "$hits" ] && sed -n -E '/^static void ap_cells\(/,/^}/p' $XE | grep -q 'if (x->v->keep != PPC_KEEP_FULL) {' &&
+       sed -n -E '/^static void dev_build\(/,/^}/p' $XE | grep -q 'if (!ppc_air_is_pseudo(v->airt->sta\[i\].mac)) {' &&
+       echo 1 || echo 0)"
+hits=$(grep -lE 'ppc_export_(begin|step|count|finish)\(' $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
+check "exports are made in the helper alone: the app asks with protocol 13's lines ($hits)" \
+    "$([ -z "$hits" ] && [ "$(code $H | grep -cE 'case PPC_CMD_EXPORT:')" = "1" ] && [ "$(code $H | grep -cE '\bcmd_export\(h, &c\)')" = "1" ] &&
+       echo 1 || echo 0)"
+check "exports: of a stopped capture only, never during SAVE, one at a time; no SAVE during one" \
+    "$(hbody export_state_ok | grep -q 'return h->state == PPC_STATE_STOPPED && h->store_ready && h->save_fd < 0 && !h->xp_active;' &&
+       hbody cmd_export | grep -q 'if (!export_state_ok(h)) {' && hbody cmd_xcount | grep -q 'if (!export_state_ok(h)) {' &&
+       hbody cmd_save | grep -q 'h->save_fd >= 0 || h->xp_active' && echo 1 || echo 0)"
+check "exports: SAVE's durability - synced, renamed without replacing, the folder synced - and cut short, removed" \
+    "$(hbody export_step | grep -n 'save_sync(h->xp_fd, \"export\")\|save_publish(h->cap_dirfd, h->xp_part, h->xp_name)\|save_sync(h->cap_dirfd, \"folder\")' |
+         cut -d: -f2- | tr '\n' ' ' |
+         grep -q 'save_sync(h->xp_fd, "export").*save_publish(h->cap_dirfd, h->xp_part, h->xp_name).*save_sync(h->cap_dirfd, "folder")' &&
+       hbody export_abort | grep -q 'unlinkat(h->cap_dirfd, h->xp_part, 0);' &&
+       hbody run_session | grep -q 'export_abort(&h, NULL);' && hbody part_name_ok | grep -q '|| ppc_export_name_ok(inner)' &&
+       hbody export_pick_name | grep -q 'return ppc_export_name_ok(h->xp_name) ? 0 : -1;' && echo 1 || echo 0)"
 
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \
