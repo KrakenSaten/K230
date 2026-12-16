@@ -107,6 +107,7 @@ struct tape {
     uint64_t bytes;
     uint32_t refused;    /* packets the sink did not take */
     uint32_t written;
+    uint64_t journal;    /* bytes of records taken */
     struct ppc_rj_seg segs[64]; /* as their SEG_CLOSE had them, by number */
 };
 
@@ -115,7 +116,11 @@ static inline int tape_rec(struct tape *t, const struct ppc_rj_rec *r)
     uint8_t b[PPC_RJ_REC_MAX];
     int n = ppc_rj_put(b, sizeof(b), r);
 
-    return n > 0 ? t->k.journal(t->k.ctx, b, (uint32_t)n) : -1;
+    if (n <= 0 || t->k.journal(t->k.ctx, b, (uint32_t)n) != 0) {
+        return -1;
+    }
+    t->journal += (uint32_t)n;
+    return 0;
 }
 
 static inline int tape_session(struct tape *t)

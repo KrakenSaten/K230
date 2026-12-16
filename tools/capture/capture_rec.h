@@ -87,7 +87,9 @@ struct capture_rec *capture_rec_start(int cap_dirfd, char name[PPC_REC_NAME], co
 
 /* The recorder's sink, over the queue. After data() was refused it is
  * refused until the queue is half empty: one long gap, not a thousand
- * short ones. A piece may be as long as CAPTURE_REC_ROOM, data() longer. */
+ * short ones. The first data() after an open() is taken from the room kept
+ * for the journal, so a file never lacks the blocks it begins with. A piece
+ * may be as long as CAPTURE_REC_ROOM, data() longer. */
 void capture_rec_sink(struct capture_rec *cr, struct ppc_rec_sink *out);
 
 /* For the helper's poll(): the status pipe, and whether the queue waits for
@@ -129,7 +131,10 @@ int capture_rec_open_dir(int cap_dirfd, const char *name, const char **why);
  *     last whole block, synced and given its name; one with no whole packet
  *     is removed;
  *   - RECOVERED and the END (PPC_REC_END_INTERRUPTED) are appended.
- *   - a segment that has its name but no SEG_CLOSE record gets one.
+ *   - a segment that has its name but no SEG_CLOSE record gets one;
+ *   - a segment closed and not removed whose file is not there gets a
+ *     SEG_GONE, as its close had it, so nothing says it is kept. One opened
+ *     and never closed needs none: only a close says a file is kept.
  * It adds no packet, no time and no count that is not in the files. Run
  * twice it does nothing the second time. A journal damaged before a whole
  * END is not a torn one: nothing is changed and what stands before the

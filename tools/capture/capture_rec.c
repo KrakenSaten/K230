@@ -508,8 +508,7 @@ static uint32_t in_session(const struct tally *t, uint64_t ms)
  * of the journal's buckets and of the files: at least so much was seen. A
  * packet a bucket counted as written and no file holds was not written.
  * What was lost after the last bucket is not known, so neither is the sum. */
-static void tally_end(const struct tally *t, unsigned why, uint32_t missing, uint64_t missing_bytes,
-                      struct ppc_rj_end *e)
+static void tally_end(const struct tally *t, unsigned why, struct ppc_rj_end *e)
 {
     uint64_t sent = t->written > t->seg_packets ? t->written : t->seg_packets;
 
@@ -525,9 +524,9 @@ static void tally_end(const struct tally *t, unsigned why, uint32_t missing, uin
     e->kdrop = t->kdrop;
     e->ifdrop = t->ifdrop;
     e->removed = t->gone_packets;
-    e->segments = (uint32_t)less(less(t->closed, t->gone), missing);
+    e->segments = (uint32_t)less(t->closed, t->gone);
     e->segments_gone = t->gone;
-    e->bytes_kept = less(less(t->seg_bytes, t->gone_bytes), missing_bytes);
+    e->bytes_kept = less(t->seg_bytes, t->gone_bytes);
     e->bytes_written = t->seg_bytes;
 }
 
@@ -1053,7 +1052,7 @@ static int write_on(struct writer *w)
 
         memset(&r, 0, sizeof(r));
         r.type = PPC_RJ_END;
-        tally_end(&w->t, PPC_REC_END_HELPER, 0, 0, &r.u.end);
+        tally_end(&w->t, PPC_REC_END_HELPER, &r.u.end);
         journal_own(w, &r);
     }
     sync_all(w);
@@ -1253,6 +1252,7 @@ struct capture_rec {
     uint32_t high;
     uint64_t refused;
     uint8_t behind;      /* data was refused: none is taken until the queue is half empty */
+    uint8_t opening;     /* a segment was opened and has nothing in it yet */
     uint8_t blocked;     /* the pipe took no more */
     uint8_t finishing;
     int8_t done;
@@ -1333,21 +1333,26 @@ static int s_open(void *ctx, uint32_t n)
         return -1;
     }
     queue_put(cr, M_OPEN, n, NULL, 0);
+    cr->opening = 1;
     return 0;
 }
 
 static int s_data(void *ctx, const uint8_t *p, uint32_t len)
 {
     struct capture_rec *cr = ctx;
+    int first = cr->opening && len <= CAPTURE_REC_ROOM / 2u;
 
     if (cr->behind && waiting(cr) <= CAPTURE_REC_QUEUE / 2u) {
         cr->behind = 0;
     }
-    if (cr->behind || !room(cr, len, CAPTURE_REC_ROOM)) {
+    /* what a segment begins with belongs to its opening: without its first
+     * blocks the file is none, whatever comes into it later */
+    if (first ? !room(cr, len, 0) : cr->behind || !room(cr, len, CAPTURE_REC_ROOM)) {
         cr->behind = 1;
         cr->refused++;
         return -1;
     }
+    cr->opening = cr->opening && len == 0;
     while (len > MSG_MAX) {
         queue_put(cr, M_DATA, 0, p, MSG_MAX);
         p += MSG_MAX;
@@ -1367,6 +1372,7 @@ static int s_close(void *ctx, uint32_t n, const uint8_t *p, uint32_t len)
         return -1;
     }
     queue_put(cr, M_CLOSE, n, p, len);
+    cr->opening = 0;
     return 0;
 }
 
@@ -1396,6 +1402,7 @@ static int s_journal(void *ctx, const uint8_t *p, uint32_t len)
 
 void capture_rec_sink(struct capture_rec *cr, struct ppc_rec_sink *out)
 {
+    memset(out, 0, sizeof(*out));
     out->ctx = cr;
     out->open = s_open;
     out->data = s_data;
@@ -1867,6 +1874,18 @@ int capture_rec_seg_fd(int dirfd, uint32_t n, uint64_t *bytes)
     return fd;
 }
 
+#define SEG_BITS (1000000u / 8u + 1u) /* a bit for each number a segment can have */
+
+static int bit(const uint8_t *map, uint32_t n)
+{
+    return (map[n / 8u] >> (n % 8u)) & 1;
+}
+
+static void bit_set(uint8_t *map, uint32_t n, int on)
+{
+    map[n / 8u] = (uint8_t)((map[n / 8u] & ~(1u << (n % 8u))) | ((on ? 1u : 0u) << (n % 8u)));
+}
+
 /* The records of a journal from its head on: how many bytes stand, and
  * their sums. named, when given, gets a bit for each segment closed and not
  * gone. */
@@ -1882,9 +1901,9 @@ static size_t journal_read(const uint8_t *b, size_t n, struct tally *t, uint8_t 
 
         tally_add(t, &r);
         if (named && first) {
-            named[r.u.seg.n / 8u] |= (uint8_t)(1u << (r.u.seg.n % 8u));
+            bit_set(named, r.u.seg.n, 1);
         } else if (named && r.type == PPC_RJ_SEG_GONE) {
-            named[r.u.seg.n / 8u] &= (uint8_t)~(1u << (r.u.seg.n % 8u));
+            bit_set(named, r.u.seg.n, 0);
         }
         at += (size_t)k;
     }
@@ -1907,10 +1926,10 @@ static int end_behind(const uint8_t *b, size_t from, size_t n)
     return 0;
 }
 
-#define RECOVERY_MAX 65536u
+#define RECOVERY_MAX (256u * 1024u)
 
 struct recovery {
-    uint8_t *rec; /* the records to add: RECOVERY_MAX bytes, a thousand segments' */
+    uint8_t *rec; /* the records to add: RECOVERY_MAX bytes, more than any recording has segments for */
     size_t n;
     struct tally *t;
     uint32_t cut;
@@ -1987,6 +2006,52 @@ static int recover_seg(int dirfd, uint32_t n, uint8_t *b, struct recovery *v)
     return recovery_add(v, &r) == 0 ? 1 : -1;
 }
 
+/* Each segment the journal says is kept (its bit in named) and whose file is
+ * not there gets a SEG_GONE, as its close had it: its time is then counted
+ * and not kept, for every reader alike. How many, or -1. */
+static int recover_gone(int dirfd, const uint8_t *j, size_t stand, uint8_t *named, struct recovery *v)
+{
+    uint8_t *marked = calloc(1, SEG_BITS); /* kept for a mark, by whichever of its closes said so */
+    struct ppc_rj_rec r;
+    size_t at;
+    int missing = 0;
+    int pass;
+    int k;
+
+    for (pass = 0; marked && pass < 2; pass++) {
+        for (at = PPC_RJ_HEAD_LEN; missing >= 0 && (k = ppc_rj_get(j + at, stand - at, &r)) > 0; at += (size_t)k) {
+            char name[PPC_REC_SEG_NAME];
+            struct stat sb;
+
+            if (r.type != PPC_RJ_SEG_CLOSE) {
+                continue;
+            }
+            if (pass == 0) {
+                if (r.u.seg.flags & PPC_RJS_PROTECTED) {
+                    bit_set(marked, r.u.seg.n, 1);
+                }
+                continue;
+            }
+            if (!bit(named, r.u.seg.n)) {
+                continue;
+            }
+            bit_set(named, r.u.seg.n, 0); /* once */
+            ppc_rec_seg_name(r.u.seg.n, name, sizeof(name));
+            if (fstatat(dirfd, name, &sb, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(sb.st_mode)) {
+                continue;
+            }
+            r.type = PPC_RJ_SEG_GONE;
+            r.u.seg.flags |= bit(marked, r.u.seg.n) ? PPC_RJS_PROTECTED : 0;
+            missing = recovery_add(v, &r) == 0 ? missing + 1 : -1;
+        }
+    }
+    if (!marked) {
+        return -1;
+    }
+    free(marked);
+    return missing;
+}
+
 /* An interrupted recording is closed (rule 68): its files first, then the
  * journal's records of it, so a power cut in the middle leaves one that can
  * be closed again. The records to add are in v. 0 or -1. */
@@ -1995,9 +2060,8 @@ static int recover(int dirfd, const uint8_t *j, size_t stand, size_t size, struc
     struct ppc_rj_rec r;
     struct tally *t = v->t;
     uint8_t *b = malloc(WALK_MAX);
-    uint8_t *named = calloc(1, 1000000u / 8u + 1u);
-    uint32_t missing = 0;
-    uint64_t missing_bytes = 0;
+    uint8_t *named = calloc(1, SEG_BITS);
+    int missing = 0;
     uint32_t n;
     int rc = -1;
 
@@ -2016,25 +2080,9 @@ static int recover(int dirfd, const uint8_t *j, size_t stand, size_t size, struc
             break;
         }
     }
+    missing = rc >= 0 ? recover_gone(dirfd, j, stand, named, v) : -1;
+    rc = missing < 0 ? -1 : rc;
     if (rc >= 0) {
-        /* files the journal says are kept and that are not there */
-        size_t at = PPC_RJ_HEAD_LEN;
-        int k;
-
-        while ((k = ppc_rj_get(j + at, stand - at, &r)) > 0) {
-            at += (size_t)k;
-            if (r.type == PPC_RJ_SEG_CLOSE && (named[r.u.seg.n / 8u] >> (r.u.seg.n % 8u)) & 1u) {
-                char name[PPC_REC_SEG_NAME];
-                struct stat sb;
-
-                named[r.u.seg.n / 8u] &= (uint8_t)~(1u << (r.u.seg.n % 8u)); /* once */
-                ppc_rec_seg_name(r.u.seg.n, name, sizeof(name));
-                if (fstatat(dirfd, name, &sb, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(sb.st_mode)) {
-                    missing++;
-                    missing_bytes += r.u.seg.bytes;
-                }
-            }
-        }
         memset(&r, 0, sizeof(r));
         r.type = PPC_RJ_RECOVERED;
         r.u.recovered.t_ms = in_session(t, t->last_ms);
@@ -2042,11 +2090,11 @@ static int recover(int dirfd, const uint8_t *j, size_t stand, size_t size, struc
         r.u.recovered.salvaged_packets = t->salvaged_packets;
         r.u.recovered.cut_bytes = v->cut;
         r.u.recovered.journal_cut = clip32(size - stand);
-        r.u.recovered.missing = missing;
+        r.u.recovered.missing = (uint32_t)missing;
         rc = recovery_add(v, &r);
         memset(&r, 0, sizeof(r));
         r.type = PPC_RJ_END;
-        tally_end(t, PPC_REC_END_INTERRUPTED, missing, missing_bytes, &r.u.end);
+        tally_end(t, PPC_REC_END_INTERRUPTED, &r.u.end);
         rc = rc == 0 ? recovery_add(v, &r) : -1;
     }
     free(b);
