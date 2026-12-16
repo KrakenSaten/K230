@@ -9698,6 +9698,15 @@ static unsigned r_state_at(uint32_t ms)
     return w && ms >= h->head.from_ms && ms < h->head.to_ms ? h->col[(ms - h->head.from_ms) / w].state : PPC_HS_COUNT;
 }
 
+/* Packets of that moment that never reached the card. */
+static uint32_t r_unwritten_at(uint32_t ms)
+{
+    const struct psk_hist *h = &app()->model->hist;
+    uint32_t w = h->head.cols ? (h->head.to_ms - h->head.from_ms) / h->head.cols : 0;
+
+    return w && ms >= h->head.from_ms && ms < h->head.to_ms ? h->col[(ms - h->head.from_ms) / w].unwritten : 0;
+}
+
 static void recorder_setup(void)
 {
     struct psk_app *a = app();
@@ -10162,15 +10171,17 @@ static void recorder_ends(const char *night)
     snprintf(path, sizeof(path), "%s/%s/%s", captures_dir, gone, seg);
     ok = ok && unlink(path) == 0 && r_open(gone);
     {
-        /* the one hole in what is kept since the hold */
+        /* the hole it left: not the one of the minutes the card took
+         * nothing of, whose packets were never written */
         uint32_t at;
 
-        for (at = 14400000u; ok && at < 28800000u && r_state_at(at) != PPC_HS_SUMMARY; at += 10000u) {
+        for (at = 14400000u; ok && at < 28800000u && (r_state_at(at) != PPC_HS_SUMMARY || r_unwritten_at(at)); at += 10000u) {
         }
         at += 120000u; /* its middle, for a finger */
         CHECK("a file somebody removed: said how many, and its ten minutes are summary only",
               ok && m->ri.missing == 1 && x_says("tlnote0", "! 1 FILE IT NAMES IS NOT IN ITS FOLDER") && x_says("tlnote0", "ITS TIME IS SUMMARY ONLY") &&
-                  r_state_at(at) == PPC_HS_SUMMARY && r_state_at(at + 900000u) == PPC_HS_KEPT && r_state_at(at - 900000u) == PPC_HS_KEPT);
+                  r_state_at(at) == PPC_HS_SUMMARY && r_unwritten_at(at) == 0 && r_state_at(at + 900000u) == PPC_HS_KEPT &&
+                  r_state_at(at - 900000u) == PPC_HS_KEPT);
         CHECK("and how many events are not on it, so a gap among them is no quiet",
               m->ri.events_lost == 0 || x_says("tlnote2", "NOT LISTED FOR WANT OF ROOM"));
         r_drag(at, at, true);
