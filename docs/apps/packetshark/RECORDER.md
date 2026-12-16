@@ -1,9 +1,11 @@
 # PacketShark RECORDER: hours on the card, and the minute that mattered
 
-Status: **in development** on branch `feature/packetshark-recorder` (protocol
-14). It needs ADR-016 amendment 10 (**proposed**,
-[../../decisions/ADR-016-amendment-10-recorder.md](../../decisions/ADR-016-amendment-10-recorder.md)),
-so it is not merged before the owner decides. No unit has run any of it.
+Status: **implemented, host-tested only**, on branch
+`feature/packetshark-recorder` (protocol 14). It needs ADR-016 amendment 10
+(**proposed**,
+[../../decisions/ADR-016-amendment-10-recorder.md](../../decisions/ADR-016-amendment-10-recorder.md))
+and DS §59.17 (**proposed**), so it is not merged before the owner decides. No
+unit has run any of it.
 
 A capture is a recent window: the buffer turns in seconds to minutes
 ([R2_VANTAGE_TRUST.md](R2_VANTAGE_TRUST.md)). RECORDER is for the fault that
@@ -413,6 +415,23 @@ nothing of drops on a live interface.
 
 A journal of four synthetic hours at 20 packets a second was 268 KB.
 
+**An hour on the wall's clock** (the same host, 2026-12-16, the shipped helper,
+the synthetic source at 1,000 packets a second, KEEP THE NEWEST in 96 MiB, a
+mark every five minutes):
+
+| | |
+| --- | --- |
+| Packets | 3,600,000 seen, stored and written; none lost, none not written |
+| Files | 55 made, 45 of its own removed, 10 kept (5 of them for marks) |
+| Written | 400.6 MB; 72.5 MB kept, as the `rec` line said to the byte |
+| Helper | 23.9 s of processor (0.7 %); 30.6 MB at most, flat from the fifth minute, when the buffer was full |
+| Writer | 2.1 s of processor (0.06 %); 2.1 MB throughout |
+
+With the helper's 27.0 MiB at its fullest before RECORDER (EVIDENCE.md §2), the
+history and as much of the queue as is used, both processes together are some
+31 MiB, and 33 MiB were the queue ever full: at the edge of ADR-016 rule 8's 32.
+The unit decides the final bound.
+
 ### The history
 
 `ppc_hist_bytes()` is 1,818,456 bytes (1.73 MiB), allocated once, whatever the
@@ -489,11 +508,14 @@ code with PacketShark and by the host's tcpdump. Four hours pass in seconds on
 the synthetic source's own clock (a test build's switch). The writer is stopped
 with SIGSTOP to be a card that stands still; its steps are made to fail one kind
 at a time (a write, a sync, the journal, a removal), and it is killed. The
-helper is told to leave, loses its shell, gets SIGTERM and is killed. As
+helper is told to leave, loses its shell, gets SIGTERM and is killed. The 128
+pcapng files of one run were also read by `pcapng_strict.py`, written from the
+specification for EVIDENCE OUT: no violation; tcpdump 4.99.1 read them all. As
 root (`wsl -u root`) the same test also holds the writer's identity, its
 network and its descriptors. Not tested: a live interface, with or without
 drops; a card that is really full, or filled from elsewhere (the recorder's rule
-for it is, with the card in memory); hours of wall clock; anything on a unit.
+for it is, with the card in memory); more than an hour of wall clock; anything
+on a unit; Wireshark's reading of the files.
 
 **The history** (`tests/ppc_hist_test`, `tests/ppc_export_test`,
 `tests/ppc_fuzz`): recordings are made second by second, and the history, which

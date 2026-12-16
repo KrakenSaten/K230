@@ -6417,8 +6417,8 @@ from across a room, a live interface and a real card are not known.
 9. opening a stretch over the recording's own session asking first, though its
    packets are on the card: what goes is the tables of the whole session;
 10. MARK from the timeline staying on it, instead of opening the mark's page;
-11. a companion's HOLD refused while a recording runs, as rule 71 already says
-    of its STOP (`docs/api/shell.md` does not say either yet);
+11. a companion's HOLD and STOP refused while a recording runs (amendment 10's
+    question 5; `docs/api/shell.md` says so);
 12. the 130 bytes a packet that the sheet's estimate rests on: a round figure
     over the 124 and 112 of two host measurements (RECORDER.md §7), to be
     looked at again with what a unit writes;
