@@ -20,6 +20,8 @@
  *   - the queue full: data refused, the journal and a close never, one gap;
  *   - START refused (no folder, no room, no privilege): nothing left;
  *   - the helper gone without an end, at every step of a recording;
+ *   - a segment's close said again for a mark: not counted again, by the
+ *     writer's end or by recovery's;
  *   - the writer ended at every durable step, also with a write half done,
  *     and killed at any moment: recovery, then recovery again;
  *   - every durable step failing, with ENOSPC and EIO, once and for good;
@@ -355,6 +357,8 @@ struct verdict {
     struct ppc_rj_recovered rec;
     uint32_t kept, salvaged, recovered, ends;
     uint32_t packets;   /* in the kept files */
+    uint32_t repeats;   /* closes said again */
+    uint64_t bytes;     /* the kept files' */
     uint32_t last;      /* the highest packet kept */
 };
 
@@ -382,6 +386,16 @@ static int read_journal(int dirfd, struct verdict *v, struct ppc_rj_seg *segs, u
             uint32_t s = r.u.seg.n;
             unsigned want = r.type == PPC_RJ_SEG_OPEN ? 0u : r.type == PPC_RJ_SEG_CLOSE ? 1u : 2u;
 
+            if (s < SEGS && state[s] == 2u && r.type == PPC_RJ_SEG_CLOSE) {
+                /* said again: the flag, and nothing else */
+                struct ppc_rj_seg was = segs[s];
+
+                was.flags = r.u.seg.flags;
+                v->repeats++;
+                ok = (memcmp(&was, &r.u.seg, sizeof(was)) == 0 && (was.flags & PPC_RJS_PROTECTED)) ||
+                     bad("segment %u: its close said again says something else", (unsigned)s);
+                continue;
+            }
             if (s >= SEGS || state[s] != want) {
                 ok = bad("segment %u: a record of type %u out of its order", (unsigned)s, (unsigned)r.type);
                 break;
@@ -453,6 +467,7 @@ static int examine(int dirfd, struct verdict *v)
         after = f.last;
         v->kept++;
         v->packets += f.packets;
+        v->bytes += f.bytes;
         v->last = f.last;
     }
     if (absent != v->rec.missing) {
@@ -478,8 +493,12 @@ static int examine(int dirfd, struct verdict *v)
     if (ok && (v->end.why == PPC_REC_END_HELPER || v->end.why == PPC_REC_END_INTERRUPTED) &&
         (v->end.seen != v->end.stored + v->end.shed + v->end.held || v->end.stored != v->end.written + v->end.unwritten ||
          v->end.segments != v->kept || v->end.losses_known || v->end.removed > v->end.written ||
-         v->end.written < v->packets)) {
-        ok = bad("the end's sums do not hold");
+         v->end.bytes_kept != v->bytes || v->end.bytes_kept > v->end.bytes_written ||
+         (absent ? v->end.written - v->end.removed < v->packets : v->end.written - v->end.removed != v->packets))) {
+        ok = bad("the end's sums are not the files': %u files of %llu B, %llu packets written and %llu removed, against "
+                 "%u files of %llu B, %u packets",
+                 (unsigned)v->end.segments, (unsigned long long)v->end.bytes_kept, (unsigned long long)v->end.written,
+                 (unsigned long long)v->end.removed, (unsigned)v->kept, (unsigned long long)v->bytes, (unsigned)v->packets);
     }
     return ok;
 }
@@ -1334,6 +1353,76 @@ static void helper_gone(void)
     check(what, ok && steps == STORY_STEPS);
 }
 
+/* Marks come to keep files that are closed already: each close is said
+ * again, some twice, one of a file that is removed all the same. Then the
+ * helper goes without an end (the writer writes it), or the writer is
+ * killed (recovery does). */
+static void close_repeated(void)
+{
+    char what[240];
+    int killed;
+
+    for (killed = 0; killed < 2; killed++) {
+        struct capture_rec *cr;
+        struct verdict v;
+        struct tape t;
+        const char *why = "";
+        char name[PPC_REC_NAME];
+        char text[128];
+        uint32_t left;
+        uint64_t t0;
+        int cap = captures("repeat");
+        int dir;
+        int ok;
+
+        capture_rec_test_quick(1, 0);
+        cr = capture_rec_start(cap, name, &why, text, sizeof(text));
+        if (!cr) {
+            check("a writer for closes said again", 0);
+            return;
+        }
+        memset(&v, 0, sizeof(v));
+        memset(&t, 0, sizeof(t));
+        capture_rec_sink(cr, &t.k);
+        ok = tape_session(&t) == 0 && tape_open(&t, 1) == 0 && dozen(&t, 1) == 0 && tape_close(&t) == 0;
+        ok &= tape_open(&t, 101) == 0 && dozen(&t, 101) == 0 && dozen(&t, 120) == 0 && tape_close(&t) == 0;
+        ok &= tape_protect(&t, 1) == 0 && tape_protect(&t, 2) == 0; /* with no file open */
+        ok &= tape_open(&t, 201) == 0 && dozen(&t, 201) == 0 && tape_close(&t) == 0;
+        ok &= tape_open(&t, 301) == 0 && dozen(&t, 301) == 0;
+        ok &= tape_protect(&t, 1) == 0 && tape_protect(&t, 3) == 0; /* while the fourth is */
+        ok &= tape_drop(&t, 2) == 0;
+        ok &= tape_bucket(&t, 0, DOZEN * 5u, 0) == 0;
+        /* the writer has all of it, and has put it in its files */
+        ok &= pump_until(cr, 0, 5000);
+        dir = capture_rec_open_dir(cap, name, &why);
+        for (t0 = now_ms(); dir >= 0 && is_there(dir, "seg-000002.pcapng", NULL) && now_ms() - t0 < 5000;) {
+            nap(2);
+        }
+        nap(50);
+        if (killed) {
+            kill(capture_rec_test_pid(cr), SIGKILL);
+        }
+        capture_rec_queue(cr, &left, NULL, NULL);
+        capture_rec_free(cr); /* its pipe ends, as when the helper goes */
+        ok = ok && left == 0 && dir >= 0 && wait_unlocked(dir) && (killed || examine(dir, &v)) && open_twice(dir, &v, &why) == 1;
+        ok = ok && (v.end.why == (killed ? PPC_REC_END_INTERRUPTED : PPC_REC_END_HELPER) ||
+                    bad("the end says %s", ppc_rec_end_name(v.end.why)));
+        ok = ok && ((v.repeats == 4 && v.kept == 3 && v.packets == DOZEN * 3u && v.end.written == DOZEN * 5u &&
+                     v.end.removed == DOZEN * 2u && v.end.segments_gone == 1 && v.end.unwritten == 0) ||
+                    bad("%u said again, %u files, %u packets; %llu written, %llu removed", (unsigned)v.repeats,
+                        (unsigned)v.kept, (unsigned)v.packets, (unsigned long long)v.end.written,
+                        (unsigned long long)v.end.removed));
+        snprintf(what, sizeof(what),
+                 "closes said again for a mark, %s: the end counts each file once (%u files, %llu packets written, %llu removed)",
+                 killed ? "then the writer killed and the recording recovered" : "then the helper gone and the writer ending it",
+                 (unsigned)v.end.segments, (unsigned long long)v.end.written, (unsigned long long)v.end.removed);
+        check(what, ok);
+        close(dir);
+        close(cap);
+        reap();
+    }
+}
+
 /* One run with a fault, beside a saved capture and another recording, and
  * what is left: judged. *was gets how the helper ended. */
 static int fault_run(const struct capture_rec_fault *f, int *was)
@@ -2163,7 +2252,8 @@ int main(int argc, char **argv)
     } parts[] = {
         { "life", normal_life },     { "letgo", lets_go },
         { "full", queue_full },      { "refused", start_refused },
-        { "gone", helper_gone },     { "steps", ended_at_every_step },
+        { "gone", helper_gone },     { "repeat", close_repeated },
+        { "steps", ended_at_every_step },
         { "fails", every_step_fails }, { "said", failure_said },
         { "killed", killed_any_time }, { "torn", torn },
         { "lost", journal_lost },    { "damaged", damaged },

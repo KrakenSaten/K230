@@ -224,6 +224,18 @@ static inline int tape_drop(struct tape *t, uint32_t n)
     return rc | t->k.drop(t->k.ctx, n);
 }
 
+/* A mark came to keep segment n: its close said again, with the flag. */
+static inline int tape_protect(struct tape *t, uint32_t n)
+{
+    struct ppc_rj_rec r;
+
+    memset(&r, 0, sizeof(r));
+    r.type = PPC_RJ_SEG_CLOSE;
+    r.u.seg = t->segs[n];
+    r.u.seg.flags |= PPC_RJS_PROTECTED;
+    return tape_rec(t, &r);
+}
+
 static inline int tape_end(struct tape *t, unsigned why, uint32_t t_ms)
 {
     struct ppc_rj_rec r;

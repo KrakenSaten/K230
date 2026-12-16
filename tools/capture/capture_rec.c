@@ -399,6 +399,7 @@ struct tally {
     struct ppc_rj_seg open; /* the latest segment opened and not closed; n 0 none */
     uint32_t last_ms;       /* the last moment a record knows of */
     uint32_t max_n;         /* the highest segment named */
+    uint32_t last_closed;   /* the highest one closed: a close at or below it is a repeat */
     uint32_t salvaged_n;
     uint32_t salvaged_packets;
     uint32_t closed;        /* segments */
@@ -414,6 +415,15 @@ struct tally {
 static void later(struct tally *t, uint32_t ms)
 {
     t->last_ms = ms > t->last_ms ? ms : t->last_ms;
+}
+
+/* A segment's first SEG_CLOSE. Segments close by rising number, so one
+ * that is not above the last is said again, to set PPC_RJS_PROTECTED
+ * (ppc_rjournal.h): its packets and bytes are counted already, and so is
+ * its removal if it has gone. */
+static int first_close(const struct tally *t, const struct ppc_rj_rec *r)
+{
+    return r->type == PPC_RJ_SEG_CLOSE && r->u.seg.n > t->last_closed;
 }
 
 static void tally_add(struct tally *t, const struct ppc_rj_rec *r)
@@ -454,7 +464,11 @@ static void tally_add(struct tally *t, const struct ppc_rj_rec *r)
         t->max_n = r->u.seg.n > t->max_n ? r->u.seg.n : t->max_n;
         break;
     case PPC_RJ_SEG_CLOSE:
+        if (!first_close(t, r)) {
+            break;
+        }
         later(t, r->u.seg.t1_ms);
+        t->last_closed = r->u.seg.n;
         t->closed++;
         t->seg_packets += r->u.seg.packets;
         t->seg_bytes += r->u.seg.bytes;
@@ -1858,8 +1872,10 @@ static size_t journal_read(const uint8_t *b, size_t n, struct tally *t, uint8_t 
 
     memset(t, 0, sizeof(*t));
     while (!t->have_end && (k = ppc_rj_get(b + at, n - at, &r)) > 0) {
+        int first = first_close(t, &r);
+
         tally_add(t, &r);
-        if (named && r.type == PPC_RJ_SEG_CLOSE) {
+        if (named && first) {
             named[r.u.seg.n / 8u] |= (uint8_t)(1u << (r.u.seg.n % 8u));
         } else if (named && r.type == PPC_RJ_SEG_GONE) {
             named[r.u.seg.n / 8u] &= (uint8_t)~(1u << (r.u.seg.n % 8u));

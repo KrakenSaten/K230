@@ -52,7 +52,9 @@ enum ppc_rj_type {
     PPC_RJ_FLOWS_T,     /* every PPC_RJ_FLOWS_MS */
     PPC_RJ_MARK,
     PPC_RJ_SEG_OPEN,    /* before the segment's file is made */
-    PPC_RJ_SEG_CLOSE,   /* once its file is whole, synced and named */
+    PPC_RJ_SEG_CLOSE,   /* once its file is whole, synced and named. Segments close by rising number; a
+                         * second one for a segment closed before only sets PPC_RJS_PROTECTED (a mark came to
+                         * keep it) and changes nothing else: it is not counted again */
     PPC_RJ_SEG_GONE,    /* before its file is removed (WHEN FULL: KEEP THE NEWEST) */
     PPC_RJ_NOTE,        /* something that happened to the recording itself */
     PPC_RJ_END,         /* last, once; a journal without one was interrupted */
