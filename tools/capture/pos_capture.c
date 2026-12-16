@@ -171,7 +171,7 @@
 /* RECORDER (protocol 14) */
 #define REC_LEAVE_MS 200   /* a helper that is leaving waits this long at most for its recording's end */
 #define REC_LEAVE_ASK_MS 150 /* ... and of it this long for the writer's word */
-#define REC_UNDO_MS 2000   /* a refused START: the writer's time to leave before its folder is removed */
+#define REC_START_FREE (PPC_REC_RESERVE + 2ull * PPC_REC_SEG_BYTES) /* a recording is not begun with less on the card */
 #define REC_SETTLE_MS 100  /* an ending recording is looked at this often */
 
 static volatile sig_atomic_t stop_flag;
@@ -1294,10 +1294,8 @@ static int rec_line(struct helper *h, char *line, size_t n)
         ppc_rec_status(h->rcd, &r);
         if (h->rcw) {
             uint32_t waiting = 0;
-            uint32_t high;
-            uint64_t refused;
 
-            capture_rec_queue(h->rcw, &waiting, &high, &refused);
+            capture_rec_queue(h->rcw, &waiting, NULL, NULL);
             r.behind = waiting >= CAPTURE_REC_QUEUE ? 1000u : (uint32_t)((uint64_t)waiting * 1000u / CAPTURE_REC_QUEUE);
         }
     }
@@ -1409,12 +1407,11 @@ static void rcd_turn(struct helper *h)
         done = capture_rec_done(h->rcw);
     }
     if (done != 0) {
-        uint32_t waiting;
         uint32_t high = 0;
         uint64_t refused = 0;
 
         h->rcd_phase = done > 0 && !h->rcd_failed ? PPC_RECP_DONE : PPC_RECP_FAILED;
-        capture_rec_queue(h->rcw, &waiting, &high, &refused);
+        capture_rec_queue(h->rcw, NULL, &high, &refused);
         capture_rec_free(h->rcw);
         h->rcw = NULL;
         LOG_INFO("capture: recording %s, queue at most %u B, refused %llu",
@@ -1498,14 +1495,20 @@ static void rcd_leave(struct helper *h)
         if (!h->rcd_told && gone >= REC_LEAVE_ASK_MS) {
             rcd_tell(h, ppc_rec_settle(h->rcd, NULL, 1)); /* behind the file's close, without the writer's word */
         }
+        if (h->rcd_told) {
+            int out = -1;
+
+            capture_rec_fd(h->rcw, &out, NULL);
+            if (out < 0) {
+                break; /* the writer has all of it, and finishes alone */
+            }
+        }
         rcd_wait(h, 10);
         rcd_turn(h);
         gone = real_ns(CLOCK_MONOTONIC) / 1000000u - t0;
     }
-    if (h->rcw) {
-        capture_rec_free(h->rcw);
-        h->rcw = NULL;
-    }
+    capture_rec_free(h->rcw);
+    h->rcw = NULL;
 }
 
 /* Before the drop: the recording's folder and its writer. 0, or -1 when the
@@ -1514,9 +1517,14 @@ static int rcd_prepare(struct helper *h)
 {
     const char *why = "io";
     char text[96] = "the recording could not be started";
+    struct statvfs vfs;
 
     if (h->cap_dirfd < 0) {
         say_error(h, "nodir", "the captures folder cannot be used");
+        return -1;
+    }
+    if (fstatvfs(h->cap_dirfd, &vfs) == 0 && (uint64_t)vfs.f_bavail * vfs.f_frsize < REC_START_FREE) {
+        say_error(h, "nospace", "not enough room on the card for a recording");
         return -1;
     }
     h->rcw = capture_rec_start(h->cap_dirfd, h->rcd_name, &why, text, sizeof(text));
@@ -1529,27 +1537,12 @@ static int rcd_prepare(struct helper *h)
     return 0;
 }
 
-/* A START refused, after the folder was made or before: the writer is told
- * to leave, and the folder goes with what little it holds. */
+/* A START refused, after the folder was made or before. Nothing was
+ * recorded, so the writer ends and its folder goes (capture_rec_free). */
 static void rcd_undo(struct helper *h)
 {
-    if (h->rcw) {
-        uint64_t until = mono_ms() + REC_UNDO_MS;
-        int dir;
-
-        capture_rec_finish(h->rcw);
-        for (capture_rec_pump(h->rcw); capture_rec_done(h->rcw) == 0 && mono_ms() < until; capture_rec_pump(h->rcw)) {
-            rcd_wait(h, 50);
-        }
-        capture_rec_free(h->rcw);
-        h->rcw = NULL;
-        dir = openat(h->cap_dirfd, h->rcd_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-        if (dir >= 0) {
-            unlinkat(dir, PPC_REC_JOURNAL_FILE, 0);
-            close(dir);
-        }
-        unlinkat(h->cap_dirfd, h->rcd_name, AT_REMOVEDIR);
-    }
+    capture_rec_free(h->rcw);
+    h->rcw = NULL;
     ppc_rec_free(h->rcd);
     h->rcd = NULL;
     ppc_hist_free(h->hist);
@@ -1573,25 +1566,28 @@ static int rcd_refuses(const struct helper *h)
 #endif
 }
 
-/* The recorder's sink: the writer's queue, and whether that has room. */
+/* The recorder's sink: the writer's queue, and whether that has room. Once
+ * it refused a packet the queue takes none until it is half empty, so one
+ * gap is a long one and not a thousand short ones. */
 static struct ppc_rec_sink rcd_queue;
+static int rcd_behind;
 
 static int rcd_room(void *ctx, uint32_t len)
 {
     struct helper *h = ctx;
     uint32_t waiting = 0;
-    uint32_t high;
-    uint64_t refused;
 
     if (rcd_refuses(h)) {
         return 0;
     }
-    if (rcd_queue.room) {
-        return rcd_queue.room(rcd_queue.ctx, len);
+    capture_rec_queue(h->rcw, &waiting, NULL, NULL);
+    if (rcd_behind && waiting > CAPTURE_REC_QUEUE / 2u) {
+        return 0;
     }
-    /* 64: more than the queue adds to a piece */
-    capture_rec_queue(h->rcw, &waiting, &high, &refused);
-    return (uint64_t)waiting + len + 64u + CAPTURE_REC_ROOM <= CAPTURE_REC_QUEUE;
+    /* 256: more than the queue adds to a file's begin and its first piece,
+     * the journal's record with them */
+    rcd_behind = (uint64_t)waiting + len + 256u + CAPTURE_REC_ROOM > CAPTURE_REC_QUEUE;
+    return !rcd_behind;
 }
 
 static int rcd_file(void *ctx, uint32_t n)
@@ -1602,7 +1598,8 @@ static int rcd_file(void *ctx, uint32_t n)
 
 static int rcd_data(void *ctx, const uint8_t *p, uint32_t len)
 {
-    return rcd_refuses(ctx) ? -1 : rcd_queue.data(rcd_queue.ctx, p, len);
+    rcd_behind = rcd_refuses(ctx) || rcd_queue.data(rcd_queue.ctx, p, len) != 0;
+    return rcd_behind ? -1 : 0;
 }
 
 static int rcd_close(void *ctx, uint32_t n, const uint8_t *p, uint32_t len)
@@ -1634,6 +1631,7 @@ static int rcd_begin(struct helper *h, const struct ppc_cmd *c)
     char appl[80];
 
     memset(&rcd_queue, 0, sizeof(rcd_queue));
+    rcd_behind = 0;
     capture_rec_sink(h->rcw, &rcd_queue);
     memset(&cfg, 0, sizeof(cfg));
     cfg.limit_s = c->limit_s;
@@ -1895,12 +1893,10 @@ static void test_clock_wait(struct helper *h)
 {
 #if POS_CAPTURE_TEST_HOOKS
     uint32_t waiting = 0;
-    uint32_t high;
-    uint64_t refused;
     int i;
 
     for (i = 0; test_clock.src && h->rcw && i < 500; i++) {
-        capture_rec_queue(h->rcw, &waiting, &high, &refused);
+        capture_rec_queue(h->rcw, &waiting, NULL, NULL);
         if (waiting < CAPTURE_REC_QUEUE / 4u) {
             break;
         }

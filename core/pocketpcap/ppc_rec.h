@@ -155,11 +155,12 @@ unsigned ppc_rec_ending(const struct ppc_rec *rc);
 void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec_end why);
 /* After ppc_rec_end(), with what the writer said since: 1 once the end's
  * record is journaled (and nothing more will come), 0 while a segment is
- * still being closed, -1 when the writer failed: there is no end's record
- * then, and recovery closes the recording when it is opened. hurry: do not
- * wait for the writer's word (the helper is leaving). The records go behind
- * the segment's close in the same order, so on the card they still come
- * after its name. */
+ * still being closed, -1 when the sink takes nothing any more: there is no
+ * end's record then, and recovery closes the recording when it is opened.
+ * hurry: do not wait for the writer's word (the helper is leaving). The
+ * records go behind the segment's close in the same order, so on the card
+ * they still come after its name. So they do when the card failed: the
+ * writer leaves out what did not become true, and the end says why. */
 int ppc_rec_settle(struct ppc_rec *rc, const struct ppc_rec_card *card, int hurry);
 
 /* For the `rec` line (its name, its phase and how far the queue is behind

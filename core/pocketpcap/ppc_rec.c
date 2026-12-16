@@ -105,7 +105,8 @@ struct ppc_rec {
     uint8_t begun;
     uint8_t ending;               /* ppc_rec_end() was called */
     uint8_t ended;                /* the end's record is journaled */
-    uint8_t broken;               /* the sink refused what it keeps room for */
+    uint8_t failed;               /* the card failed: nothing more is written but the end's records */
+    uint8_t broken;               /* the sink refused what it keeps room for: nothing at all */
     uint8_t must;                 /* enum ppc_rec_end: it has to end for this */
     uint32_t now_ms;              /* the newest time told */
     /* segments */
@@ -634,7 +635,7 @@ void ppc_rec_packet(struct ppc_rec *rc, const struct ppc_record *r, const uint8_
         rc->led = 1;
         say_note(rc, PPC_RJN_LEAD, t_ms, t_ms);
     }
-    n = rc->ending || rc->broken ? -1 : block_make(rc, r, bytes, len, wall_ns, t_ms);
+    n = rc->ending || rc->broken || rc->failed ? -1 : block_make(rc, r, bytes, len, wall_ns, t_ms);
     if (n < 0) {
         not_written(rc, t_ms);
         return;
@@ -1184,7 +1185,7 @@ int ppc_rec_begin(struct ppc_rec *rc, const struct ppc_rec_cfg *cfg, const struc
  * the recording ends. One file, then what the card says of it. */
 static void reserve_keep(struct ppc_rec *rc)
 {
-    if (rc->free_bytes == 0 || rc->free_bytes >= rc->cfg.reserve || rc->now_ms < rc->reserve_until_ms) {
+    if (rc->failed || rc->free_bytes == 0 || rc->free_bytes >= rc->cfg.reserve || rc->now_ms < rc->reserve_until_ms) {
         return;
     }
     if (rc->cfg.roll == PPC_REC_ROLL) {
@@ -1207,12 +1208,11 @@ static void card_says(struct ppc_rec *rc, const struct ppc_rec_card *card)
         return;
     }
     rc->free_bytes = card->free_bytes;
-    if (card->failed) {
-        rc->broken = 1;
-        rc->must = card->failed == PPC_REC_END_NOSPACE ? PPC_REC_END_NOSPACE : PPC_REC_END_IO;
-        return;
-    }
     confirm(rc, card->closed);
+    if (card->failed && !rc->failed) {
+        rc->failed = 1;
+        rc->must = card->failed == PPC_REC_END_NOSPACE ? PPC_REC_END_NOSPACE : PPC_REC_END_IO;
+    }
 }
 
 unsigned ppc_rec_tick(struct ppc_rec *rc, const struct ppc_rec_now *now)
@@ -1272,7 +1272,7 @@ void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec
     }
     seg_close(rc, 0);
     rc->ending = 1;
-    rc->must = (uint8_t)(rc->broken && rc->must ? rc->must : (unsigned)why);
+    rc->must = (uint8_t)((rc->broken || rc->failed) && rc->must ? rc->must : (unsigned)why);
     rc->end.t_ms = t.t_ms;
     rc->end.why = rc->must;
     rc->end.losses_known = !rc->loss_unknown;
@@ -1296,7 +1296,9 @@ int ppc_rec_settle(struct ppc_rec *rc, const struct ppc_rec_card *card, int hurr
         return 1;
     }
     card_says(rc, card);
-    if (hurry) {
+    if (hurry || rc->failed) {
+        /* no word of it will come, or not in time: the writer leaves out
+         * the record of a file that did not become whole */
         confirm(rc, UINT32_MAX);
     }
     if (rc->broken) {

@@ -1333,9 +1333,10 @@ static void test_end(void)
     ok &= status().packets_unwritten == 1;
     NOW.t_ms = 1200;
     ppc_rec_end(R, &NOW, PPC_REC_END_NOSPACE);
-    check("a card that failed ends it: what comes is not written, and no end is claimed",
-          ok && ppc_rec_settle(R, &CARD, 1) == -1 && C.records[PPC_RJ_END] == 0 && C.records[PPC_RJ_SEG_CLOSE] == 0 &&
-              status().why == PPC_REC_END_NOSPACE);
+    check("a card that failed ends it: what comes is not written, and the end says why (what did not become whole the writer "
+          "leaves out)",
+          ok && ppc_rec_settle(R, &CARD, 0) == 1 && jrec(PPC_RJ_END, 0, &r) && r.u.end.why == PPC_REC_END_NOSPACE &&
+              status().why == PPC_REC_END_NOSPACE && C.records[PPC_RJ_SEG_OPEN] == 1);
 
     begin(&c);
     packet(0, 60);
