@@ -26,8 +26,8 @@
  *   - events: when new, then at most once a minute, the rest at the end; the
  *     same event by the rules of NETWORK's and PORT's tables, going on when
  *     its table lost it; at most 32 a minute; a and b as rule 44 lets them;
- *   - the end: after the last file's name, or behind it when in a hurry;
- *     none when the card failed;
+ *   - the end: behind the last file's close and its record, once; it says
+ *     why when the card failed; none when the writer is gone;
  *   - a stretch read back (ppc_source_open_segs()): the files' packets of it
  *     and no other, to the millisecond, across files, a clock step and a
  *     file that is gone; ended before the buffer would turn, by packets and
@@ -363,12 +363,12 @@ static unsigned tick(uint32_t t_ms)
     return ppc_rec_tick(R, &NOW);
 }
 
+/* 1 when its end's record is the last thing in the journal. */
 static int finish(uint32_t t_ms, enum ppc_rec_end why)
 {
     NOW.t_ms = t_ms;
     ppc_rec_end(R, &NOW, why);
-    names();
-    return ppc_rec_settle(R, &CARD, 0);
+    return C.jlast.type == PPC_RJ_END && C.records[PPC_RJ_END] == 1;
 }
 
 static struct ppc_evt_rec status(void)
@@ -776,8 +776,9 @@ static void test_segments(void)
     check("the first packet's lead is noted", note_of(PPC_RJN_LEAD, 0, &n) == 1500 && n == 1500);
     check("a segment closes at its packets: ten, ten and five in the open one", C.last_n == 3 && C.f[2].state == F_NAMED &&
                                                                                      C.f[3].state == F_OPEN);
-    check("its SEG_CLOSE waits for the writer's word", C.records[PPC_RJ_SEG_CLOSE] == 0 && tick(2000) == 0 &&
-                                                            C.records[PPC_RJ_SEG_CLOSE] == 2 && sums_ok());
+    check("its SEG_CLOSE goes right behind it, before the next one's SEG_OPEN", C.records[PPC_RJ_SEG_CLOSE] == 2 &&
+                                                                                     C.jlast.type == PPC_RJ_SEG_OPEN && tick(2000) == 0 &&
+                                                                                     C.records[PPC_RJ_SEG_CLOSE] == 2 && sums_ok());
     check("SEG_CLOSE: the file as it is", jrec(PPC_RJ_SEG_CLOSE, 1, &r) && r.u.seg.n == 2 && r.u.seg.t0_ms == 1600 &&
                                               r.u.seg.t1_ms == 1690 && r.u.seg.first_seq == 11 && r.u.seg.last_seq == 20 &&
                                               r.u.seg.packets == 10 && r.u.seg.bytes == C.f[2].n && r.u.seg.flags == 0);
@@ -926,7 +927,8 @@ static void test_begin_refused(void)
     ppc_rec_mark(x, 1, 0);
     ppc_rec_note(x, PPC_RJN_HOLD_ON, 0, 0);
     NOW.t_ms = 0;
-    check("before begin nothing is taken", ppc_rec_tick(x, &NOW) == 0 && ppc_rec_settle(x, NULL, 1) == 0);
+    ppc_rec_end(x, &NOW, PPC_REC_END_USER);
+    check("before begin nothing is taken", ppc_rec_tick(x, &NOW) == 0 && ppc_rec_ending(x) == 0);
     ppc_rec_free(x);
 }
 
@@ -1189,7 +1191,7 @@ static void test_protect(void)
               closed_as(5, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) && closed_as(6, &r) && r.u.seg.flags == 0);
     check("a file that was closed before the mark is said again, kept by it: the history knows which",
           closed_as(1, &r) && r.u.seg.flags == 0 && closed_as(2, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) && closed_as(3, &r) &&
-              (r.u.seg.flags & PPC_RJS_PROTECTED) && C.records[PPC_RJ_SEG_CLOSE] == 7);
+              (r.u.seg.flags & PPC_RJS_PROTECTED) && C.records[PPC_RJ_SEG_CLOSE] == 8);
     check("kept since leaves a mark's files out", status().kept_from_ms == 38000);
 
     /* rolling over them: they stay */
@@ -1304,26 +1306,15 @@ static void test_end(void)
     tick(1000);
     NOW.t_ms = 2000;
     ppc_rec_end(R, &NOW, PPC_REC_END_LINK);
-    ok = C.f[1].state == F_NAMED && C.records[PPC_RJ_END] == 0 && C.records[PPC_RJ_SEG_CLOSE] == 0;
-    ok &= ppc_rec_settle(R, &CARD, 0) == 0 && C.records[PPC_RJ_END] == 0;
-    check("the end waits for the last file's name", ok);
+    check("the end: the last file closed, its record, then the end's, nothing waited for",
+          C.f[1].state == F_NAMED && C.records[PPC_RJ_SEG_CLOSE] == 1 && jrec(PPC_RJ_END, 0, &r) && C.jlast.type == PPC_RJ_END &&
+              r.u.end.why == PPC_REC_END_LINK && r.u.end.t_ms == 2000 && whole_ok());
     packet(2001, 60);
     ppc_rec_mark(R, 9, 2001);
     ppc_rec_note(R, PPC_RJN_HOLD_ON, 2001, 0);
     ppc_rec_end(R, &NOW, PPC_REC_END_USER);
     ok = C.records[PPC_RJ_MARK] == 0 && status().packets_unwritten == 1 && tick(3000) == PPC_REC_END_LINK;
-    check("after the end nothing more is taken, and the first reason stands", ok);
-    check("then its record and the end's, once", ppc_rec_settle(R, &CARD, 0) == 1 && C.records[PPC_RJ_SEG_CLOSE] == 1 &&
-                                                     C.records[PPC_RJ_END] == 1 && ppc_rec_settle(R, &CARD, 1) == 1 &&
-                                                     C.records[PPC_RJ_END] == 1 && jrec(PPC_RJ_END, 0, &r) &&
-                                                     r.u.end.why == PPC_REC_END_LINK && r.u.end.t_ms == 2000);
-
-    begin(&c);
-    packet(0, 60);
-    NOW.t_ms = 500;
-    ppc_rec_end(R, &NOW, PPC_REC_END_LEFT);
-    check("in a hurry the records go behind the file's close, in the same order",
-          ppc_rec_settle(R, NULL, 1) == 1 && C.jlast.type == PPC_RJ_END && whole_ok());
+    check("after the end nothing more is taken, and the first reason stands", ok && C.records[PPC_RJ_END] == 1 && !C.broken_rule);
 
     begin(&c);
     packet(0, 60);
@@ -1335,7 +1326,7 @@ static void test_end(void)
     ppc_rec_end(R, &NOW, PPC_REC_END_NOSPACE);
     check("a card that failed ends it: what comes is not written, and the end says why (what did not become whole the writer "
           "leaves out)",
-          ok && ppc_rec_settle(R, &CARD, 0) == 1 && jrec(PPC_RJ_END, 0, &r) && r.u.end.why == PPC_REC_END_NOSPACE &&
+          ok && jrec(PPC_RJ_END, 0, &r) && r.u.end.why == PPC_REC_END_NOSPACE &&
               status().why == PPC_REC_END_NOSPACE && C.records[PPC_RJ_SEG_OPEN] == 1);
 
     begin(&c);
@@ -1346,7 +1337,7 @@ static void test_end(void)
     NOW.t_ms = 12000;
     ppc_rec_end(R, &NOW, PPC_REC_END_USER);
     s = status();
-    check("and the end says so, whatever it was asked for", s.why == PPC_REC_END_IO && ppc_rec_settle(R, &CARD, 1) == -1);
+    check("and the end says so, whatever it was asked for", s.why == PPC_REC_END_IO && C.records[PPC_RJ_END] == 0);
 }
 
 /* ---- buckets and minutes --------------------------------------------------------------------------------------------- */
@@ -1955,13 +1946,6 @@ static int one_random(uint32_t seed, uint64_t *steps, uint32_t *gone, uint32_t *
     C.refuse = C.refuse && rnd(2);
     NOW.t_ms = t + rnd(3000);
     ppc_rec_end(R, &NOW, why ? (enum ppc_rec_end)why : PPC_REC_END_USER);
-    ok &= sums_ok();
-    if (rnd(4) == 0) {
-        ok &= ppc_rec_settle(R, rnd(2) ? &CARD : NULL, 1) == 1;
-    } else {
-        names();
-        ok &= ppc_rec_settle(R, &CARD, 0) == 1;
-    }
     ok &= sums_ok() && whole_ok();
     if (ok && !history_ok()) {
         printf("     the history:\n");

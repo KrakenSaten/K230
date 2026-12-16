@@ -23,7 +23,9 @@
  *     unprotected segment goes, journaled before it does). It names only
  *     segments it made in this session: nothing else can be asked for;
  *   - protects the packets around a mark (PPC_REC_PROTECT_MS either side)
- *     while protected segments take at most half the budget;
+ *     while protected segments take at most half of what the segments may
+ *     take. One that was closed before the mark has its SEG_CLOSE journaled
+ *     again, with its flag: the same file, kept from then on;
  *   - journals the session, a bucket every ten seconds, the busiest flows
  *     every minute, events, marks, segments, notes and the end, and feeds
  *     each record to the history as it does (ppc_hist_feed()).
@@ -150,18 +152,12 @@ unsigned ppc_rec_tick(struct ppc_rec *rc, const struct ppc_rec_now *now);
  * seconds. The packets that come meanwhile still have room. */
 unsigned ppc_rec_ending(const struct ppc_rec *rc);
 
-/* The end: the last bucket, the open segment closed. The segment's record
- * and the end's follow once the writer has named it: ppc_rec_settle(). */
+/* The end: the last bucket, the open segment closed, the end's record. They
+ * go to the writer in that order, and it writes the end only when every
+ * file has its name; so nothing is waited for here. When the card failed
+ * the end still says why. When the sink takes nothing any more there is no
+ * end's record, and recovery closes the recording when it is opened. */
 void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec_end why);
-/* After ppc_rec_end(), with what the writer said since: 1 once the end's
- * record is journaled (and nothing more will come), 0 while a segment is
- * still being closed, -1 when the sink takes nothing any more: there is no
- * end's record then, and recovery closes the recording when it is opened.
- * hurry: do not wait for the writer's word (the helper is leaving). The
- * records go behind the segment's close in the same order, so on the card
- * they still come after its name. So they do when the card failed: the
- * writer leaves out what did not become true, and the end says why. */
-int ppc_rec_settle(struct ppc_rec *rc, const struct ppc_rec_card *card, int hurry);
 
 /* For the `rec` line (its name, its phase and how far the queue is behind
  * are the caller's). */

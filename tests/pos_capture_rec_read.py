@@ -321,7 +321,7 @@ def check(folder):
     size += os.path.getsize(os.path.join(folder, 'journal.psj'))
     say('size', size)
     say('inside_budget', int(size <= s['budget']))
-    if e and not rec:
+    if e:
         if kept != e['written'] - e['removed'] or len(have) != e['segments'] or len(gone) != e['gone']:
             bad.append('what is kept against the end')
         if sum(g['packets'] for g in gone.values()) != e['removed']:

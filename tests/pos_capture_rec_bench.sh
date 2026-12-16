@@ -2,7 +2,8 @@
 # What a recording costs the capture helper (RECORDER.md §7): the same
 # synthetic capture with and without `rec`, at a few rates; the processor
 # time and the peak memory of the helper and of the writer, what was dropped
-# and how full the queue got. HOST figures, never a K230's.
+# and how full the queue got. The helper's cost is the difference between two
+# lines of one rate. HOST figures, never a K230's.
 #
 #   tests/pos_capture_rec_bench.sh <pos-capture> [SECONDS]
 #
@@ -19,8 +20,7 @@ rm -rf "$SV"
 export POCKETOS_RUNTIME_DIR="$T/run" POCKETOS_LOG_DIR="$T/log" POCKETOS_LOG_STDERR=0 POCKETOS_CAPTURES_DIR="$SV"
 unset POCKETOS_CAPTURE_SOURCE
 mkdir -p "$T/run" "$T/log"
-hz=$(getconf CLK_TCK)
-cpu() { awk -v hz="$hz" '{ sub(/^.*\) /, ""); printf "%.2f", ($12 + $13) / hz }' "/proc/$1/stat"; }
+cpu() { awk '{ printf "%.3f", $1 / 1e9 }' "/proc/$1/schedstat"; } # its time on a processor, in ns
 peak() { awk '/^VmHWM:/ { printf "%.1f", $2 / 1024 }' "/proc/$1/status"; }
 
 echo "HOST figures ($(uname -m), $(nproc) processors), $S s of synthetic traffic each, HEADERS; NOT a K230's."

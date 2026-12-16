@@ -169,8 +169,7 @@
 #define TUNER_REAP_MS 3000 /* a refused tuner's time to put the adapter back and end */
 #define AIR_EVERY_MS 1000
 /* RECORDER (protocol 14) */
-#define REC_LEAVE_MS 200   /* a helper that is leaving waits this long at most for its recording's end */
-#define REC_LEAVE_ASK_MS 150 /* ... and of it this long for the writer's word */
+#define REC_LEAVE_MS 200   /* a helper that is leaving waits this long at most for its recording's end to go */
 #define REC_START_FREE (PPC_REC_RESERVE + 2ull * PPC_REC_SEG_BYTES) /* a recording is not begun with less on the card */
 #define REC_SETTLE_MS 100  /* an ending recording is looked at this often */
 
@@ -367,8 +366,6 @@ struct helper {
     struct capture_rec *rcw;  /* the queue to the writer process; NULL once it has left */
     char rcd_name[PPC_REC_NAME]; /* the recording's folder: being made, or opened */
     uint8_t rcd_phase;        /* enum ppc_rec_phase */
-    uint8_t rcd_told;         /* its end is with the writer, which was told that no more comes */
-    uint8_t rcd_failed;       /* ... but not all of it could be written */
     uint32_t rcd_sec;         /* the session's second the recorder was last told */
     struct ppc_hist *hist;    /* the recording's whole length: as it runs, or as it was read */
     /* a recording opened (hopen, hwindow): as a reopened capture, of the
@@ -1325,7 +1322,7 @@ static void rcd_now(struct helper *h, uint32_t t_ms, struct ppc_rec_now *now, st
     now->flow = h->flow;
     if (h->rcw) {
         capture_rec_card(h->rcw, card);
-        if (!card->failed && !h->rcd_told && capture_rec_done(h->rcw) != 0) {
+        if (!card->failed && capture_rec_done(h->rcw) != 0) {
             card->failed = PPC_REC_END_IO; /* the writer left without being told to */
         }
         now->card = card;
@@ -1369,56 +1366,29 @@ static int rcd_over(struct helper *h)
     return 1;
 }
 
-/* The end's record is with the writer, or cannot be: no more comes. */
-static void rcd_tell(struct helper *h, int settled)
-{
-    h->rcd_told = 1;
-    h->rcd_failed = settled < 0;
-    capture_rec_finish(h->rcw);
-    capture_rec_pump(h->rcw);
-}
-
-/* The writer's pipes, and an ending recording's next step. Never blocks. */
+/* The writer's pipes, and whether an ending recording has ended. Never
+ * blocks. */
 static void rcd_turn(struct helper *h)
 {
+    uint32_t high = 0;
+    uint64_t refused = 0;
     int done;
 
     if (!h->rcw) {
         return;
     }
     capture_rec_pump(h->rcw);
-    if (h->rcd_phase != PPC_RECP_ENDING) {
+    done = capture_rec_done(h->rcw);
+    if (h->rcd_phase != PPC_RECP_ENDING || done == 0) {
         return;
     }
-    done = capture_rec_done(h->rcw);
-    if (!h->rcd_told) {
-        struct ppc_rec_card card;
-        int settled;
-
-        capture_rec_card(h->rcw, &card);
-        if (!card.failed && done != 0) {
-            card.failed = PPC_REC_END_IO;
-        }
-        settled = ppc_rec_settle(h->rcd, &card, 0);
-        if (settled == 0) {
-            return;
-        }
-        rcd_tell(h, settled);
-        done = capture_rec_done(h->rcw);
-    }
-    if (done != 0) {
-        uint32_t high = 0;
-        uint64_t refused = 0;
-
-        h->rcd_phase = done > 0 && !h->rcd_failed ? PPC_RECP_DONE : PPC_RECP_FAILED;
-        capture_rec_queue(h->rcw, NULL, &high, &refused);
-        capture_rec_free(h->rcw);
-        h->rcw = NULL;
-        LOG_INFO("capture: recording %s, queue at most %u B, refused %llu",
-                 h->rcd_phase == PPC_RECP_DONE ? "whole on the card" : "not all on the card", (unsigned)high,
-                 (unsigned long long)refused);
-        say_rec(h);
-    }
+    h->rcd_phase = done > 0 ? PPC_RECP_DONE : PPC_RECP_FAILED;
+    capture_rec_queue(h->rcw, NULL, &high, &refused);
+    capture_rec_free(h->rcw);
+    h->rcw = NULL;
+    LOG_INFO("capture: recording %s, queue at most %u B, refused %llu", done > 0 ? "whole on the card" : "not all on the card",
+             (unsigned)high, (unsigned long long)refused);
+    say_rec(h);
 }
 
 /* The capture stops, and the recording with it. Called while the capture's
@@ -1457,6 +1427,7 @@ static void rcd_stop(struct helper *h, enum ppc_reason why)
     ppc_rec_end(h->rcd, &now, end);
     ppc_hist_now(h->hist, now.t_ms);
     h->rcd_phase = PPC_RECP_ENDING;
+    capture_rec_finish(h->rcw); /* no more comes: it closes, names, says the end, and leaves */
     ppc_rec_status(h->rcd, &r);
     LOG_INFO("capture: recording ended (%s) files=%u removed=%u written=%llu unwritten=%llu", ppc_rec_end_name(r.why),
              (unsigned)r.segs, (unsigned)r.segs_gone, (unsigned long long)r.packets_written,
@@ -1479,33 +1450,26 @@ static void rcd_wait(struct helper *h, int ms)
     poll(p, want ? 2 : 1, ms);
 }
 
-/* The helper is leaving (PacketShark left, the shell gone, a signal): the
- * recording's end is said if that takes no longer than REC_LEAVE_MS. The
- * writer closes what it has either way, and leaves by itself. */
+/* The helper is leaving (PacketShark left, the shell gone, a signal): what
+ * the recording still has to say goes to the writer if that takes no
+ * longer than REC_LEAVE_MS. The writer closes what it has either way, and
+ * finishes alone. */
 static void rcd_leave(struct helper *h)
 {
     uint64_t t0 = real_ns(CLOCK_MONOTONIC) / 1000000u;
-    uint64_t gone = 0;
+    int out = -1;
 
     if (recording(h)) {
         read_drops(h);
         rcd_stop(h, PPC_REASON_NONE);
     }
-    while (h->rcw && h->rcd_phase == PPC_RECP_ENDING && gone < REC_LEAVE_MS) {
-        if (!h->rcd_told && gone >= REC_LEAVE_ASK_MS) {
-            rcd_tell(h, ppc_rec_settle(h->rcd, NULL, 1)); /* behind the file's close, without the writer's word */
-        }
-        if (h->rcd_told) {
-            int out = -1;
-
-            capture_rec_fd(h->rcw, &out, NULL);
-            if (out < 0) {
-                break; /* the writer has all of it, and finishes alone */
-            }
+    while (h->rcw && real_ns(CLOCK_MONOTONIC) / 1000000u - t0 < REC_LEAVE_MS) {
+        capture_rec_fd(h->rcw, &out, NULL);
+        if (out < 0) {
+            break; /* it has all of it */
         }
         rcd_wait(h, 10);
-        rcd_turn(h);
-        gone = real_ns(CLOCK_MONOTONIC) / 1000000u - t0;
+        capture_rec_pump(h->rcw);
     }
     capture_rec_free(h->rcw);
     h->rcw = NULL;

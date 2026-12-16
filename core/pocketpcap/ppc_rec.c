@@ -17,8 +17,12 @@
  * and every bucket and minute it has left is journaled.
  *
  * A segment is OPEN, then CLOSING (its last blocks are with the writer),
- * then KEPT once the writer has named it, which is when its SEG_CLOSE is
- * journaled. Only a KEPT one can be removed.
+ * then KEPT once the writer says it has its name. Only a KEPT one can be
+ * removed. Its SEG_CLOSE goes to the writer right behind its last blocks:
+ * the writer takes one thing after the other, and writes the record of a
+ * file only once that has its name. So the journal never says a file is
+ * there that is not whole, and a helper that is gone the moment after
+ * leaves no whole file the journal does not name.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -47,8 +51,9 @@
 #define RESERVE_WAIT_MS 2000u     /* from removing a file to what the card says of it */
 #define SKIP_BUCKETS 512u         /* a replay's jump further than this leaves no empty buckets */
 /* Of the journal's share: what is left to the segments' records and the
- * end's, and to the buckets. Events, flows and notes stop first. */
-#define JOURNAL_LAST (64u * 1024u)
+ * end's, and to the buckets. Events, flows and notes stop first. The writer
+ * calls the last 512 KiB the card being full. */
+#define JOURNAL_LAST (640u * 1024u)
 #define JOURNAL_BUCKETS (2u * 1024u * 1024u)
 
 #define NS_PER_MS 1000000ull
@@ -104,7 +109,6 @@ struct ppc_rec {
     uint64_t share;               /* the budget without the journal's: the segments' */
     uint8_t begun;
     uint8_t ending;               /* ppc_rec_end() was called */
-    uint8_t ended;                /* the end's record is journaled */
     uint8_t failed;               /* the card failed: nothing more is written but the end's records */
     uint8_t broken;               /* the sink refused what it keeps room for: nothing at all */
     uint8_t must;                 /* enum ppc_rec_end: it has to end for this */
@@ -159,8 +163,6 @@ struct ppc_rec {
     uint32_t notes_said;
     /* the journal */
     uint64_t jbytes;
-    /* the end */
-    struct ppc_rj_end end;
     uint8_t jbuf[PPC_RJ_REC_MAX];
     uint8_t buf[HEAD_MAX + PPC_PCAPNG_BLOCK_MAX]; /* a packet's block at HEAD_MAX; a head right before it */
 };
@@ -516,25 +518,21 @@ static void seg_close(struct ppc_rec *rc, int before)
     g = &rc->segs[rc->nsegs < SEG_TABLE ? rc->nsegs++ : SEG_TABLE - 1u];
     g->s = o->s;
     g->state = SEG_CLOSING;
+    say_seg(rc, PPC_RJ_SEG_CLOSE, &g->s);
     rc->kept_bytes += o->s.bytes;
     rc->kept_packets += o->s.packets;
     rc->seg_bytes_ever += o->s.bytes;
     memset(o, 0, sizeof(*o));
 }
 
-/* The writer has named segments up to n: each one's record. */
+/* The writer has named segments up to n: they can be removed. */
 static void confirm(struct ppc_rec *rc, uint32_t n)
 {
     uint32_t i;
 
-    for (i = 0; i < rc->nsegs; i++) {
-        struct seg *g = &rc->segs[i];
-
-        if (g->state == SEG_CLOSING && g->s.n <= n) {
-            if (say_seg(rc, PPC_RJ_SEG_CLOSE, &g->s) != 0) {
-                return;
-            }
-            g->state = SEG_KEPT;
+    for (i = rc->nsegs; i > 0 && rc->segs[i - 1u].state == SEG_CLOSING; i--) {
+        if (rc->segs[i - 1u].s.n <= n) {
+            rc->segs[i - 1u].state = SEG_KEPT;
         }
     }
 }
@@ -713,10 +711,8 @@ void ppc_rec_mark(struct ppc_rec *rc, uint32_t id, uint32_t t_ms)
         rc->open.want = 1;
     }
     for (i = rc->nsegs; i > 0 && rc->segs[i - 1u].s.t1_ms >= from; i--) {
-        struct seg *g = &rc->segs[i - 1u];
-
-        if (protect(rc, &g->s) && g->state == SEG_KEPT) {
-            say_seg(rc, PPC_RJ_SEG_CLOSE, &g->s); /* again: the same file, a mark's from now on */
+        if (protect(rc, &rc->segs[i - 1u].s)) {
+            say_seg(rc, PPC_RJ_SEG_CLOSE, &rc->segs[i - 1u].s); /* again: the same file, a mark's from now on */
         }
     }
 }
@@ -1009,12 +1005,12 @@ static void event(struct ppc_rec *rc, const struct ev_in *e, uint32_t lead_ms, i
     uint32_t i;
 
     ev_key(e, key, sizeof(key));
-    for (i = 0; i < KNOWN && !k; i++) {
+    for (i = 0; i < KNOWN && !k && (!spare || spare->id); i++) { /* they are taken in order: none is past a free one */
         struct known *x = &rc->known[i];
 
         if (x->id && strcmp(x->key, key) == 0) {
             k = x;
-        } else if (!spare || (spare->id && (!x->id || x->said_ms < spare->said_ms))) {
+        } else if (!spare || !x->id || x->said_ms < spare->said_ms) {
             spare = x;
         }
     }
@@ -1250,6 +1246,7 @@ void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec
 {
     struct ppc_rec_now t = *now;
     const struct ppc_stats *st = now->st ? now->st : rc->st;
+    struct ppc_rj_rec r;
 
     if (!rc->begun || rc->ending) {
         return;
@@ -1273,43 +1270,17 @@ void ppc_rec_end(struct ppc_rec *rc, const struct ppc_rec_now *now, enum ppc_rec
     seg_close(rc, 0);
     rc->ending = 1;
     rc->must = (uint8_t)((rc->broken || rc->failed) && rc->must ? rc->must : (unsigned)why);
-    rc->end.t_ms = t.t_ms;
-    rc->end.why = rc->must;
-    rc->end.losses_known = !rc->loss_unknown;
-    rc->end.seen = st->seen;
-    rc->end.stored = st->stored;
-    rc->end.held = st->held;
-    rc->end.shed = st->shed;
-    rc->end.kdrop = st->kdrop;
-    rc->end.ifdrop = st->ifdrop;
-    (void)ppc_rec_settle(rc, t.card, 0);
-}
-
-int ppc_rec_settle(struct ppc_rec *rc, const struct ppc_rec_card *card, int hurry)
-{
-    struct ppc_rj_rec r;
-
-    if (!rc->ending) {
-        return 0;
-    }
-    if (rc->ended) {
-        return 1;
-    }
-    card_says(rc, card);
-    if (hurry || rc->failed) {
-        /* no word of it will come, or not in time: the writer leaves out
-         * the record of a file that did not become whole */
-        confirm(rc, UINT32_MAX);
-    }
-    if (rc->broken) {
-        return -1;
-    }
-    if (closing(rc)) {
-        return 0;
-    }
     memset(&r, 0, sizeof(r));
     r.type = PPC_RJ_END;
-    r.u.end = rc->end;
+    r.u.end.t_ms = t.t_ms;
+    r.u.end.why = rc->must;
+    r.u.end.losses_known = !rc->loss_unknown;
+    r.u.end.seen = st->seen;
+    r.u.end.stored = st->stored;
+    r.u.end.held = st->held;
+    r.u.end.shed = st->shed;
+    r.u.end.kdrop = st->kdrop;
+    r.u.end.ifdrop = st->ifdrop;
     r.u.end.written = rc->written;
     r.u.end.unwritten = rc->unwritten;
     r.u.end.removed = rc->removed;
@@ -1317,11 +1288,7 @@ int ppc_rec_settle(struct ppc_rec *rc, const struct ppc_rec_card *card, int hurr
     r.u.end.segments_gone = rc->gone;
     r.u.end.bytes_kept = rc->kept_bytes;
     r.u.end.bytes_written = rc->seg_bytes_ever;
-    if (say(rc, &r) != 0) {
-        return -1;
-    }
-    rc->ended = 1;
-    return 1;
+    say(rc, &r);
 }
 
 void ppc_rec_status(const struct ppc_rec *rc, struct ppc_evt_rec *out)

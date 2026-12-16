@@ -899,11 +899,12 @@ check "recorder: a PORT event's a and b only through ppc_port_event_names (rule 
     "$(rcbody events | grep -qF 'ppc_port_event_names(now->port, now->keep_full, &x, &e.say_a, &e.say_b);' &&
        rcbody event | grep -qF 'sizeof(r.u.event.a), "%s", e->say_a);' && rcbody event | grep -qF 'sizeof(r.u.event.b), "%s", e->say_b);' &&
        ! code $RC | grep -qE 'qname|ppc_dns_name|ppc_dissect|ppc_format_row|->ssid' && echo 1 || echo 0)"
-check "recorder: a file's removal is journaled before it is asked for, its close once the writer named it" \
+check "recorder: a file's removal is journaled before it is asked for, its close right behind its last blocks, only a named one goes" \
     "$(rcbody drop_oldest | grep -n 'PPC_RJ_SEG_GONE\|sink.drop(' | cut -d: -f2- | tr '\n' ' ' | grep -q 'PPC_RJ_SEG_GONE.*sink.drop(' &&
        [ "$(code $RC | grep -c 'sink\.drop(')" = "1" ] && [ "$(code $RC | grep -c 'PPC_RJ_SEG_CLOSE')" = "2" ] &&
-       rcbody confirm | grep -q 'PPC_RJ_SEG_CLOSE' &&
-       rcbody ppc_rec_mark | grep -q 'g->state == SEG_KEPT) {' && echo 1 || echo 0)"
+       rcbody seg_close | grep -n 'sink\.close(\|PPC_RJ_SEG_CLOSE' | cut -d: -f2- | tr '\n' ' ' | grep -q 'sink\.close(.*PPC_RJ_SEG_CLOSE' &&
+       rcbody drop_oldest | grep -q 'rc->segs\[i\].state == SEG_KEPT &&' && rcbody ppc_rec_mark | grep -q 'PPC_RJ_SEG_CLOSE' &&
+       echo 1 || echo 0)"
 hits=$(grep -lE 'ppc_rec_(new|begin|packet|mark|note|tick|end|settle|status)\(|ppc_hist_(new|feed|load)\(|capture_rec_' \
        $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
 check "recorder: in the helper alone, the app asks with protocol 14's lines ($hits)" "$([ -z "$hits" ] && echo 1 || echo 0)"

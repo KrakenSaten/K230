@@ -272,6 +272,21 @@ printf 'start synth0 headers 0 all 600 rec 64 roll\n' >&8
 sleep 1.5
 wp=$(pgrep -P "$hp" | head -1)
 pids="$hp $wp"
+st() { awk -v k="$1:" '$1 == k { print $2 }' "/proc/$wp/status"; }
+check "the writer is confined: a system call filter and no new privileges" \
+    "$([ "$(st Seccomp)" = "2" ] && [ "$(st NoNewPrivs)" = "1" ] && [ "$(st CapEff)" = "0000000000000000" ] && echo 1 || echo 0)"
+if [ "$(id -u)" = "0" ]; then
+    ls -l "/proc/$wp/fd" > "$T/fds"
+    check "started as root it is the capture identity, with no capability left and a network of its own" \
+        "$([ "$(st Uid)" = "65532" ] && [ "$(st Gid)" = "65532" ] && [ "$(st CapBnd)" = "0000000000000000" ] &&
+           [ "$(readlink "/proc/$wp/ns/net")" != "$(readlink /proc/self/ns/net)" ] &&
+           [ "$(stat -c %u:%g "$SV/$(rname "$T/r5")" "$SV/$(rname "$T/r5")/journal.psj" | sort -u)" = "65532:65532" ] && echo 1 || echo 0)"
+    check "it holds its two pipes, the folder, the journal and the open file, and nothing of the helper's" \
+        "$(! grep -- '->' "$T/fds" | grep -vqE -- '-> (pipe:\[|/$|.*/recording-[0-9-]+(/journal\.psj|/\.seg-[0-9]{6}\.pcapng\.part)?$)' &&
+           [ "$(grep -c 'pipe:' "$T/fds")" = "2" ] && echo 1 || echo 0)"
+else
+    echo "skip not root: the writer's identity, its network and its descriptors are not looked at"
+fi
 kill -STOP "$wp"
 sleep 3
 printf 'flows 9 0 0 0 0 0 - 0 24\n' >&8
@@ -300,11 +315,11 @@ check "what was not written is counted ($(field unwritten "$T/c5")), said on the
        [ "$(field noted_unwritten "$T/c5")" = "$(field unwritten "$T/c5")" ] && [ "$(field unwritten_buckets "$T/c5")" -ge 1 ] && echo 1 || echo 0)"
 
 # ---- ended in every way ----------------------------------------------------------------------------------------------
-ending() { # <out> <how>: a recording that runs for 1.5 s, then <how>
+ending() { # <out> <how> [helper]: a recording that runs for 1.5 s, then <how>
     local out=$1 how=$2
     rm -f "$T/in"
     mkfifo "$T/in"
-    "$HELPER" session --source synth:2000:1 < "$T/in" > "$out" 2>&1 &
+    "${3:-$HELPER}" session --source synth:2000:1 < "$T/in" > "$out" 2>&1 &
     hp=$!
     exec 8> "$T/in"
     printf 'start synth0 headers 0 all 600 rec 64 roll\n' >&8
@@ -317,6 +332,7 @@ ending() { # <out> <how>: a recording that runs for 1.5 s, then <how>
         term) kill -TERM "$hp" ;;
         kill) kill -9 "$hp" ;;
         both) kill -9 "$wp" "$hp" ;;
+        marked) printf 'mark\n' >&8; sleep 0.5; kill -9 "$hp" ;;
         card) kill -9 "$wp"; sleep 1.5; printf 'save\n' >&8; sleep 1.5; printf 'quit\n' >&8 ;;
     esac
     wait "$hp" 2> /dev/null
@@ -342,6 +358,12 @@ check "the helper killed: the writer closes what it has, says so and leaves ($(f
        ! kill -0 "$wp" 2> /dev/null && echo 1 || echo 0)"
 hread "$T/hk" "hopen $n"
 check "and it opens as it is" "$([ "$(lastrec "$T/hk" 5)" = "helper" ] && grep -qP '^rec\.info\t' "$T/hk" && echo 1 || echo 0)"
+POS_CAPTURE_TEST_REC_SEG=500,65536,600000 ending "$T/e" marked "$HOOKS"
+n=$(rname "$T/e")
+settled "$n"
+read_rec "$n" "$T/ce"
+check "killed after a mark that keeps files closed before it: each counted once ($(field protected "$T/ce") of $(field segments "$T/ce") files, $(field bad "$T/ce"))" \
+    "$(sound "$T/ce" && [ "$(field why "$T/ce")" = "helper" ] && [ "$(field protected "$T/ce")" -ge 4 ] && echo 1 || echo 0)"
 ending "$T/e" both
 n=$(rname "$T/e")
 read_rec "$n" "$T/ce"
