@@ -1252,6 +1252,7 @@ struct capture_rec {
     uint32_t high;
     uint64_t refused;
     uint8_t behind;      /* data was refused: none is taken until the queue is half empty */
+    uint8_t opening;     /* a segment was opened and has nothing in it yet */
     uint8_t blocked;     /* the pipe took no more */
     uint8_t finishing;
     int8_t done;
@@ -1332,21 +1333,26 @@ static int s_open(void *ctx, uint32_t n)
         return -1;
     }
     queue_put(cr, M_OPEN, n, NULL, 0);
+    cr->opening = 1;
     return 0;
 }
 
 static int s_data(void *ctx, const uint8_t *p, uint32_t len)
 {
     struct capture_rec *cr = ctx;
+    int first = cr->opening && len <= CAPTURE_REC_ROOM / 2u;
 
     if (cr->behind && waiting(cr) <= CAPTURE_REC_QUEUE / 2u) {
         cr->behind = 0;
     }
-    if (cr->behind || !room(cr, len, CAPTURE_REC_ROOM)) {
+    /* what a segment begins with belongs to its opening: without its first
+     * blocks the file is none, whatever comes into it later */
+    if (first ? !room(cr, len, 0) : cr->behind || !room(cr, len, CAPTURE_REC_ROOM)) {
         cr->behind = 1;
         cr->refused++;
         return -1;
     }
+    cr->opening = cr->opening && len == 0;
     while (len > MSG_MAX) {
         queue_put(cr, M_DATA, 0, p, MSG_MAX);
         p += MSG_MAX;
@@ -1366,6 +1372,7 @@ static int s_close(void *ctx, uint32_t n, const uint8_t *p, uint32_t len)
         return -1;
     }
     queue_put(cr, M_CLOSE, n, p, len);
+    cr->opening = 0;
     return 0;
 }
 
@@ -1395,6 +1402,7 @@ static int s_journal(void *ctx, const uint8_t *p, uint32_t len)
 
 void capture_rec_sink(struct capture_rec *cr, struct ppc_rec_sink *out)
 {
+    memset(out, 0, sizeof(*out));
     out->ctx = cr;
     out->open = s_open;
     out->data = s_data;

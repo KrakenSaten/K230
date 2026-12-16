@@ -1202,6 +1202,8 @@ static void queue_full(void)
     ok &= tape_close(&t) == 0;
     capture_rec_queue(cr, &waiting, NULL, NULL);
     check("the journal's records and the segment's close are taken all the same", ok && waiting > at_refusal + 100000u);
+    ok = tape_open(&t, ++seq) == 0 && tape_packet(&t, seq) == -1 && tape_packet(&t, seq) == -1;
+    check("so is what a new file begins with, and not a packet more", ok);
     check("a piece longer than the room that is kept is refused whole",
           t.k.journal(t.k.ctx, big, sizeof(big)) == -1 && t.k.close(t.k.ctx, 2, big, sizeof(big)) == -1);
     kill(capture_rec_test_pid(cr), SIGCONT);
@@ -1219,7 +1221,6 @@ static void queue_full(void)
         capture_rec_pump(cr);
     }
     check("once the card takes them again, packets are taken when half the queue is empty: one gap, not a thousand", ok);
-    tape_open(&t, ++seq);
     tape_packet(&t, seq);
     tape_close(&t);
     tape_end(&t, PPC_REC_END_USER, PKT_MS(seq));
@@ -1399,10 +1400,13 @@ static void close_repeated(void)
         /* the writer has all of it, and has put it in its files */
         ok &= pump_until(cr, 0, 5000);
         dir = capture_rec_open_dir(cap, name, &why);
-        for (t0 = now_ms(); dir >= 0 && is_there(dir, "seg-000002.pcapng", NULL) && now_ms() - t0 < 5000;) {
-            nap(2);
+        for (t0 = now_ms(); dir >= 0 && now_ms() - t0 < 10000; nap(2)) {
+            struct stat sb;
+
+            if (is_there(dir, PPC_REC_JOURNAL_FILE, &sb) && (uint64_t)sb.st_size == PPC_RJ_HEAD_LEN + t.journal) {
+                break; /* the bucket was the last thing given */
+            }
         }
-        nap(50);
         if (killed) {
             kill(capture_rec_test_pid(cr), SIGKILL);
         }

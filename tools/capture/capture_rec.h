@@ -87,7 +87,9 @@ struct capture_rec *capture_rec_start(int cap_dirfd, char name[PPC_REC_NAME], co
 
 /* The recorder's sink, over the queue. After data() was refused it is
  * refused until the queue is half empty: one long gap, not a thousand
- * short ones. A piece may be as long as CAPTURE_REC_ROOM, data() longer. */
+ * short ones. The first data() after an open() is taken from the room kept
+ * for the journal, so a file never lacks the blocks it begins with. A piece
+ * may be as long as CAPTURE_REC_ROOM, data() longer. */
 void capture_rec_sink(struct capture_rec *cr, struct ppc_rec_sink *out);
 
 /* For the helper's poll(): the status pipe, and whether the queue waits for
