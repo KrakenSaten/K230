@@ -573,6 +573,11 @@ static int seg_begin(struct ppc_rec *rc, const struct ppc_record *r, uint32_t n,
             return 0;
         }
     }
+    /* asked before the head is made: while the card is behind this is all
+     * there is for each packet */
+    if (rc->broken || (rc->sink.room && !rc->sink.room(rc->sink.ctx, HEAD_MAX + n))) {
+        return 0;
+    }
     h = head_make(rc, o->s.n ? o->s.n : rc->next_n + 1u, head, sizeof(head));
     if (h < 0) {
         return 0;
@@ -581,9 +586,6 @@ static int seg_begin(struct ppc_rec *rc, const struct ppc_record *r, uint32_t n,
         if (rc->cfg.roll == PPC_REC_STOP && !rc->must && (o->s.n ? o->limit : limit) < rc->cfg.seg_bytes) {
             rc->must = PPC_REC_END_BUDGET;
         }
-        return 0;
-    }
-    if (rc->broken || (rc->sink.room && !rc->sink.room(rc->sink.ctx, (uint32_t)h + n))) {
         return 0;
     }
     if (!o->s.n) {

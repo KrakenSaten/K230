@@ -925,7 +925,7 @@ check "it ends where its capture ends, before the source closes, and when the he
        grep -q 'rcd_stop(h, why);.*ppc_source_close(&h->src);' && hbody run_session | grep -q 'rcd_leave(&h);' && echo 1 || echo 0)"
 hits=$(code $H | grep -nE '\brcd_wait\(' | grep -v 'static void rcd_wait(' | grep -c .)
 check "the card is waited for in one place, a helper that leaves, 200 ms at most; a test's clock aside" \
-    "$([ "$hits" = "2" ] && hbody rcd_leave | grep -q 'gone < REC_LEAVE_MS' && hbody rcd_leave | grep -q 'rcd_wait(h, 10);' &&
+    "$([ "$hits" = "2" ] && hbody rcd_leave | grep -q 't0 < REC_LEAVE_MS) {' && hbody rcd_leave | grep -q 'rcd_wait(h, 10);' &&
        hbody test_clock_wait | grep -q 'rcd_wait(h, 10);' && grep -q '^#define REC_LEAVE_MS 200 ' $H && echo 1 || echo 0)"
 check "a recording is opened through its folder's descriptor, checked before the drop and read after it" \
     "$([ "$(code $H | grep -c 'capture_rec_open_dir(')" = "1" ] && [ "$(code $H | grep -c 'capture_rec_load(')" = "1" ] &&
