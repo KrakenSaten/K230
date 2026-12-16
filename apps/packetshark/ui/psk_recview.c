@@ -319,7 +319,7 @@ void psk_recsheet_shape(struct psk_app *a)
     }
     lv_obj_set_width(u->btns, w ? 420 : LV_PCT(100));
     lv_obj_set_style_margin_top(u->btns, w ? 0 : 10, 0);
-    lv_obj_set_style_pad_top(u->sheet, w ? 14 : PSK_TAB_H + 14, 0);
+    lv_obj_set_style_pad_top(u->sheet, w ? 14 : PSK_TOP_H + 14, 0);
     lv_obj_set_flex_flow(u->cols, w ? LV_FLEX_FLOW_ROW : LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(u->cols, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     lv_obj_set_style_pad_column(u->cols, 2 * PSK_PANEL_GAP, 0);

@@ -27,7 +27,7 @@
  *   - Back: closes a sheet, returns from PACKETS, asks before leaving a
  *     capture, and LEAVE goes home;
  *   - the capture bar's buttons are full targets inside the safe area in
- *     both orientations; the tabs are 56 px navigation rows;
+ *     both orientations; the tabs are 72 px navigation rows;
  *   - twenty opens and closes with a capture running leave no helper, no
  *     timer and no object behind (I4);
  *   - MARK and a mark's evidence (N1.0): n1(), alone with PACKETSHARK_ONLY=n1;
@@ -584,7 +584,7 @@ static bool wait_for(const char *prefix, int ms)
 
 static const char *shot_orientation = "portrait";
 
-static void shot(const char *name)
+static void shot_now(const char *name)
 {
 #if LV_USE_LODEPNG && LV_USE_SNAPSHOT
     const char *dir = getenv("PACKETSHARK_SHOTS");
@@ -596,7 +596,6 @@ static void shot(const char *name)
     if (!dir || !*dir) {
         return;
     }
-    pump(60);
     snap = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_RGB888);
     if (!snap) {
         return;
@@ -622,6 +621,14 @@ static void shot(const char *name)
 #else
     (void)name;
 #endif
+}
+
+static void shot(const char *name)
+{
+    if (getenv("PACKETSHARK_SHOTS") && *getenv("PACKETSHARK_SHOTS")) {
+        pump(60);
+    }
+    shot_now(name);
 }
 
 static bool no_child(void)
@@ -708,11 +715,11 @@ static bool landscape(void)
     return pocketui_display_geometry()->width > pocketui_display_geometry()->height;
 }
 
-/* The height a capture button must have: 64 px at the foot (DS §59.6), 56 in
- * the wide shape's top row, as mockup 08 draws it. */
+/* The height a capture button must have: 64 px at the foot (DS §59.6), 72 in
+ * the wide shape's top row (DS §59.7). */
 static int32_t button_h(void)
 {
-    return landscape() ? 56 : 64;
+    return landscape() ? PSK_TOP_H : 64;
 }
 
 static void app_start(void)
@@ -916,7 +923,7 @@ static void setup_screens(void)
 
         CHECK("START is a full target inside the safe area",
               target_ok(s ? lv_obj_get_parent(s) : NULL, button_h(), "START"));
-        CHECK("a tab is a 56 px navigation row", target_ok(l ? clickable_of(l) : NULL, 56, "LIVE tab"));
+        CHECK("a tab is a 72 px navigation row", target_ok(l ? clickable_of(l) : NULL, 72, "LIVE tab"));
     }
     shot("setup");
 
@@ -1930,7 +1937,7 @@ static void remote_request(void)
               containing_in(app_body, "Nothing is captured unless you tap START.") != NULL &&
               containing_in(app_body, "never packets, addresses or names") != NULL);
     CHECK("its two buttons are full targets, REFUSE first",
-          target_ok(a->sheet_safe, button_h(), "REFUSE") && target_ok(a->sheet_go, button_h(), "START") &&
+          target_ok(a->sheet_safe, 64, "REFUSE") && target_ok(a->sheet_go, 64, "START") &&
               strcmp(lv_label_get_text(lv_obj_get_child(a->sheet_safe, 0)), "REFUSE") == 0 &&
               strcmp(lv_label_get_text(lv_obj_get_child(a->sheet_go, 0)), "START") == 0);
     shot("h4-request");
@@ -2159,7 +2166,7 @@ static void request_shape(void)
     CHECK("names a companion when no name was given",
           containing_in(app_body, "A companion asks to capture on synth0 for 15 minutes") != NULL);
     CHECK("its buttons are full targets inside the screen",
-          target_ok(a->sheet_safe, button_h(), "REFUSE") && target_ok(a->sheet_go, button_h(), "START"));
+          target_ok(a->sheet_safe, 64, "REFUSE") && target_ok(a->sheet_go, 64, "START"));
     shot("h4-request");
     tap_obj(a->sheet_safe);
     pump(300);
@@ -2191,7 +2198,7 @@ static bool box_ok(const char *part, int32_t x, int32_t y, int32_t w, int32_t h)
 }
 
 /* The tall tab row (DS §59.1, §59.15): the tabs as the screen has them from
- * x 20 to 548, 8 px apart, 56 px high, at y; four or fewer in equal shares
+ * x 20 to 548, 8 px apart, 72 px high, at y; four or fewer in equal shares
  * (AIR's three, as ever), five sharing the row by their words' lengths, so
  * NETWORK and PACKETS stay whole at Large; each at least a finger wide. */
 static bool tabs_row_ok(int32_t y)
@@ -2215,7 +2222,7 @@ static bool tabs_row_ok(int32_t y)
         lv_obj_update_layout(a->tab[order[i]]);
         lv_obj_get_coords(a->tab[order[i]], &t);
         if (abs((int)(t.x1 - x)) > 3 || abs((int)(lv_area_get_width(&t) - want)) > 3 || t.y1 != y ||
-            lv_area_get_height(&t) != PSK_TAB_H || lv_area_get_width(&t) < POCKETUI_TOUCH_MIN) {
+            lv_area_get_height(&t) != PSK_TOP_H || lv_area_get_width(&t) < POCKETUI_TOUCH_MIN) {
             printf("     tab %s: %d,%d %dx%d, expected x %d width %d\n", lv_label_get_text(a->tab_label[order[i]]),
                    (int)t.x1, (int)t.y1, (int)lv_area_get_width(&t), (int)lv_area_get_height(&t), (int)x, (int)want);
             ok = false;
@@ -2360,12 +2367,13 @@ static void m4_live(bool portrait)
         /* PORT (protocol 11) made the tab row four equal tabs in mockup 01's
          * row; FLOW (DS §59.15) five, sharing it by their words (LIVE, PORT,
          * NETWORK, FLOWS, PACKETS, 8 px apart, from x 20 to 548);
+         * 72 px high since 2026-12-16, out of the room above them;
          * everything else keeps the mockup's boxes. */
         bool ok = box_ok("status", 20, 166, 528, 36) & box_ok("traffic", 20, 228, 528, 374) &
                   box_ok("graph", 40, 320, 418, 209) & box_ok("protocols", 20, 624, 528, 240) &
                   box_ok("proto0", 40, 642, 236, 52) & box_ok("proto1", 292, 642, 236, 52) &
                   box_ok("proto6", 40, 798, 236, 52) & box_ok("proto7", 292, 798, 236, 52) &
-                  box_ok("session", 20, 886, 528, 84) & tabs_row_ok(96) & box_ok("bar0", 20, 1138, 170, 64) &
+                  box_ok("session", 20, 886, 528, 84) & tabs_row_ok(80) & box_ok("bar0", 20, 1138, 170, 64) &
                   box_ok("bar2", 377, 1138, 171, 64);
 
         CHECK("LIVE matches the boxes of mockup 01 within 2 px (signals excepted; five tabs in its tab row, FLOW)", ok);
@@ -3211,7 +3219,7 @@ static void m7_m9(bool portrait)
         lv_obj_get_coords(psk_app_part(app_priv, "traffic"), &la);
         lv_obj_get_coords(psk_app_part(app_priv, "protocols"), &lb);
         CHECK("wide: a top row of its own with a back slab, LIVE, PORT, NETWORK and PACKETS, the state and the buttons",
-              a->wide && target_ok(psk_app_part(app_priv, "back"), 56, "back") && !shown("INSPECT") && shown("NETWORK") &&
+              a->wide && target_ok(psk_app_part(app_priv, "back"), PSK_TOP_H, "back") && !shown("INSPECT") && shown("NETWORK") &&
                   shown("PORT") &&
                   lv_obj_get_parent(a->bar) == a->top && lv_obj_get_parent(a->chip) != NULL &&
                   lv_obj_get_parent(lv_obj_get_parent(a->chip)) == a->top && shown("CAPTURING"));
@@ -3599,7 +3607,7 @@ static void m7_m9(bool portrait)
 /* ---- H6: the wide back slab's reach --------------------------------------------------------- *
  *
  * The finger test on Unit A (2026-11-26) found the wide shape's back slab,
- * drawn 72 x 56 against the display's top edge beside its rounded corner,
+ * drawn 72 x 56 then, 72 x 72 now, against the display's top edge beside its rounded corner,
  * hard to hit. An invisible target over it answers PSK_TOP_REACH around it:
  * into the gap before LIVE, toward the side and down over the page's top
  * padding. Pinned with real taps, on the reference panel and on Unit A's
@@ -3804,7 +3812,7 @@ static void back_reach_wide(const char *panel)
                (int)r.x1, (int)r.y1, (int)r.x2, (int)r.y2, (int)lv_area_get_width(&r), (int)lv_area_get_height(&r),
                (int)live.x1, (int)page_top);
 
-        /* Drawn as before: 72 x 56 at the display's top edge, clear of the corner. */
+        /* 72 wide and the row's height, at the display's top edge, clear of the corner. */
         if (!(a->wide && lv_area_get_width(&s) == 72 && lv_area_get_height(&s) == PSK_TOP_H && s.y1 == t.y1 &&
               t.y1 <= 0 && target_ok(a->back, PSK_TOP_H, "back"))) {
             bad_drawn++;
@@ -3854,7 +3862,7 @@ static void back_reach_wide(const char *panel)
     }
     pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
     pump(80);
-    snprintf(what, sizeof(what), "wide, %s, every text size: the back slab drawn 72 x 56 at the top edge, "
+    snprintf(what, sizeof(what), "wide, %s, every text size: the back slab drawn 72 x 72 at the top edge, "
              "clear of the corner", panel);
     CHECK(what, bad_drawn == 0);
     snprintf(what, sizeof(what), "wide, %s, every text size: its reach at least %d px each way, out of the "
@@ -3873,7 +3881,7 @@ static void back_reach_wide(const char *panel)
 }
 
 /* With a capture on the screen: what the pages show starts where it did
- * under the row's 56 px controls (LIVE, the network overview and a mark's
+ * under the row's controls (LIVE, the network overview and a mark's
  * evidence 8, PACKETS 12 as mockup 02, INSPECT 14), and the reach's far
  * corner, right of the slab and under it, is Back from PACKETS, from a
  * mark's evidence and on LIVE. */
@@ -4003,8 +4011,8 @@ static void back_reach(bool portrait)
         a = app();
         lv_obj_get_coords(a->back, &s);
         lv_obj_get_click_area(a->back, &c);
-        CHECK("tall, as before H6: a 56 px top row, no back slab and no target, the pages' 14, 12 and 14",
-              !a->wide && lv_obj_get_height(a->top) == PSK_TAB_H &&
+        CHECK("tall: a 72 px top row, no back slab and no target, the pages' 14, 12 and 14",
+              !a->wide && lv_obj_get_height(a->top) == PSK_TOP_H &&
                   lv_obj_get_style_pad_bottom(a->top, LV_PART_MAIN) == 0 &&
                   lv_obj_has_flag(a->back, LV_OBJ_FLAG_HIDDEN) && lv_area_get_width(&c) == lv_area_get_width(&s) &&
                   (!psk_app_part(app_priv, "back_reach") ||
@@ -5287,7 +5295,7 @@ static void n1(bool portrait)
         lv_obj_get_coords(part("mark"), &mk);
         lv_obj_get_coords(part("bar0"), &b0);
         CHECK("wide: MARK is in the top row, before the capture's buttons", mk.y1 == b0.y1 && mk.x2 < b0.x1 &&
-                                                                                lv_area_get_height(&mk) == 56);
+                                                                                lv_area_get_height(&mk) == PSK_TOP_H);
     }
     CHECK("FILTER, HOLD and STOP are there as before", shown("FILTER") && shown("HOLD") && shown("STOP") &&
                                                            target_ok(part("bar1"), button_h(), "HOLD") &&
@@ -6550,8 +6558,8 @@ static void port_part(bool portrait)
           part_shown("tab4") && t0.x2 < t1.x1 && t1.x2 < t2.x1 && t2.x2 < t3.x1 && t0.y1 == t1.y1 &&
               psk_screen_tabs(a, order) == 5 && order[1] == PSK_TAB_PORT && order[3] == PSK_TAB_FLOWS &&
               containing_in(part("tab4"), "PORT"));
-    CHECK("PORT: its tab is a 56 px navigation row inside the body",
-          target_ok(part("tab4"), PSK_TAB_H, "the PORT tab") && lv_area_get_height(&t1) == PSK_TAB_H);
+    CHECK("PORT: its tab is a 72 px navigation row inside the body",
+          target_ok(part("tab4"), PSK_TOP_H, "the PORT tab") && lv_area_get_height(&t1) == PSK_TOP_H);
     ok = psk_key(a, '2') && a->cur == PSK_TAB_PORT && tab_lit(PSK_TAB_PORT);
     ok = ok && psk_key(a, '3') && a->cur == PSK_TAB_NETWORK && psk_key(a, '5') && a->cur == PSK_TAB_PACKETS;
     ok = ok && psk_key(a, '1') && a->cur == PSK_TAB_LIVE && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_PORT;
@@ -7444,6 +7452,121 @@ static bool flows_page_is_models(void)
     return ok;
 }
 
+/* The map's addresses: each label ends as its address does (a longer one is
+ * cut at its front, never at its end), on the full screen whole; inside the
+ * map, none over another or over another's circle. */
+static int map_labels(const char *what)
+{
+    struct psk_app *a = app();
+    bool full = psk_fm_shown(a);
+    lv_area_t map;
+    int bad = 0;
+    unsigned i;
+    unsigned k;
+
+    lv_obj_update_layout(a->frame);
+    lv_obj_get_coords(a->fl.map, &map);
+    for (i = 0; i < PSK_MAP_NODES; i++) {
+        const char *t = lv_label_get_text(a->fl.node_label[i]);
+        const char *addr = a->fl.node_addr[i];
+        char flat[PPC_ADDR_TEXT + 8];
+        size_t n = 0;
+        lv_area_t x;
+        bool ok;
+
+        if (lv_obj_has_flag(a->fl.node[i], LV_OBJ_FLAG_HIDDEN)) {
+            continue;
+        }
+        for (; *t && n + 1 < sizeof(flat); t++) {
+            if (*t != '\n') {
+                flat[n++] = *t;
+            }
+        }
+        flat[n] = '\0';
+        ok = strcmp(flat, addr) == 0;
+        if (!ok && !full && strncmp(flat, "...", 3) == 0 && strlen(flat) > 5 && strlen(addr) > n - 3) {
+            ok = strcmp(flat + 3, addr + strlen(addr) - (n - 3)) == 0;
+        }
+        lv_obj_get_coords(a->fl.node_label[i], &x);
+        if (!ok || x.x1 < map.x1 || x.x2 > map.x2 || x.y1 < map.y1 || x.y2 > map.y2) {
+            printf("     %s: node %u, '%s' shown as '%s' at %d,%d-%d,%d\n", what, i, addr, flat, (int)x.x1, (int)x.y1,
+                   (int)x.x2, (int)x.y2);
+            bad++;
+        }
+        for (k = 0; k < PSK_MAP_NODES; k++) {
+            lv_area_t y;
+            int32_t cx;
+            int32_t cy;
+            int32_t r;
+
+            if (k == i || lv_obj_has_flag(a->fl.node[k], LV_OBJ_FLAG_HIDDEN)) {
+                continue;
+            }
+            lv_obj_get_coords(a->fl.node_label[k], &y);
+            psk_flowmap_node_at(a->fl.map, k, &cx, &cy, &r);
+            cx += map.x1;
+            cy += map.y1;
+            if ((x.x1 <= y.x2 && y.x1 <= x.x2 && x.y1 <= y.y2 && y.y1 <= x.y2) ||
+                (x.x1 <= cx + r && cx - r <= x.x2 && x.y1 <= cy + r && cy - r <= x.y2)) {
+                printf("     %s: node %u's address lies over node %u\n", what, i, k);
+                bad++;
+            }
+        }
+    }
+    return bad;
+}
+
+/* The map of the page with its ring's addresses as long as they come (15
+ * characters of IPv4, 39 of IPv6), in the panel and on the full screen. */
+static int map_long(bool v6)
+{
+    struct psk_app *a = app();
+    struct psk_flow_page *p = &a->model->flows;
+    struct psk_flow_page was = *p;
+    char from[PSK_MAP_NODES][PPC_ADDR_TEXT];
+    int bad = 0;
+    unsigned i;
+    unsigned k;
+
+    memcpy(from, a->fl.node_addr, sizeof(from));
+    for (i = 0; i < p->nrows; i++) {
+        for (k = 1; k < PSK_MAP_NODES; k++) {
+            char to[PPC_ADDR_TEXT];
+
+            if (v6) {
+                snprintf(to, sizeof(to), "2001:db8:1234:5678:9abc:def0:1234:567%u", k);
+            } else {
+                snprintf(to, sizeof(to), "192.168.100.17%u", k);
+            }
+            if (from[k][0] && strcmp(p->row[i].a, from[k]) == 0) {
+                snprintf(p->row[i].a, sizeof(p->row[i].a), "%s", to);
+            } else if (from[k][0] && strcmp(p->row[i].b, from[k]) == 0) {
+                snprintf(p->row[i].b, sizeof(p->row[i].b), "%s", to);
+            }
+        }
+    }
+    for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+        char what[64];
+
+        pos_theme_select_text_size((enum pos_text_size)k);
+        psk_flows_paint(a);
+        snprintf(what, sizeof(what), "%s, %s, %s", v6 ? "IPv6" : "IPv4", psk_fm_shown(a) ? "full screen" : "panel",
+                 pos_text_size_name((enum pos_text_size)k));
+        bad += map_labels(what);
+        if (k == POS_TEXT_SIZE_LARGE) {
+            char s[64];
+
+            snprintf(s, sizeof(s), "flows-long-%s-%s", v6 ? "v6" : "v4", psk_fm_shown(a) ? "full" : "panel");
+            lv_refr_now(NULL);
+            shot_now(s);
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    *p = was;
+    psk_flows_paint(a);
+    return bad;
+}
+
 /* Every FLOWS target a finger's (POCKETUI_TOUCH_MIN each way; the segments
  * PSK_FL_SEG_H high), inside the body and clear of the corners; the map's
  * node targets never overlap. */
@@ -7668,7 +7791,7 @@ static int top_row_fits(const char *what)
         snprintf(where, sizeof(where), "the wide top row %s, %s", what, pos_text_size_name((enum pos_text_size)k));
         bad += cut_labels(a->top, a->frame, where) + dots_wrapped(a->top) + dotted(a->top);
         for (i = 0; i < PSK_TAB_COUNT; i++) {
-            if (!lv_obj_has_flag(a->tab[i], LV_OBJ_FLAG_HIDDEN) && !target_ok(a->tab[i], PSK_TAB_H, "a tab")) {
+            if (!lv_obj_has_flag(a->tab[i], LV_OBJ_FLAG_HIDDEN) && !target_ok(a->tab[i], PSK_TOP_H, "a tab")) {
                 bad++;
             }
         }
@@ -7713,10 +7836,20 @@ static void flows_part(bool portrait)
               containing_in(part("tab5"), "FLOWS"));
     ok = 1;
     for (i = 0; i < 5; i++) {
-        ok = ok && lv_area_get_height(&t[i]) == PSK_TAB_H && lv_area_get_width(&t[i]) >= POCKETUI_TOUCH_MIN;
+        ok = ok && lv_area_get_height(&t[i]) == PSK_TOP_H && lv_area_get_width(&t[i]) >= POCKETUI_TOUCH_MIN;
     }
-    CHECK("FLOWS: every tab a 56 px navigation row, a finger wide, inside the body",
-          ok && target_ok(part("tab5"), PSK_TAB_H, "the FLOWS tab") && (!portrait || tabs_row_ok(t[0].y1)));
+    CHECK("FLOWS: every tab a 72 px navigation row, a finger wide, inside the body",
+          ok && target_ok(part("tab5"), PSK_TOP_H, "the FLOWS tab") && (!portrait || tabs_row_ok(t[0].y1)));
+    ok = 1;
+    for (i = 0; i + 1 < 5; i++) {
+        lv_area_t l;
+        lv_area_t r;
+
+        lv_obj_get_click_area(a->tab[order[i]], &l);
+        lv_obj_get_click_area(a->tab[order[i + 1]], &r);
+        ok = ok && l.x2 + 1 >= r.x1 && l.x2 < t[i + 1].x1 && r.x1 > t[i].x2;
+    }
+    CHECK("FLOWS: no dead strip between two tabs, and neither answers on the other", ok);
     ok = psk_key(a, '4') && a->cur == PSK_TAB_FLOWS && tab_lit(PSK_TAB_FLOWS);
     ok = ok && psk_key(a, '5') && a->cur == PSK_TAB_PACKETS && psk_key(a, '3') && a->cur == PSK_TAB_NETWORK;
     ok = ok && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_FLOWS && psk_key(a, LV_KEY_NEXT) && a->cur == PSK_TAB_PACKETS;
@@ -7804,6 +7937,72 @@ static void flows_part(bool portrait)
     CHECK("no verdict word on FLOWS", port_verdicts(part("flowpage")) == 0);
     CHECK("every FLOWS target a finger's, inside the body; the map's nodes apart", flows_targets() == 0);
     shot("flows-map");
+    CHECK("the map's addresses end as they are, the longest too; none over another",
+          map_labels("the page") + map_long(false) + map_long(true) == 0);
+
+    /* the full screen: the same map, larger, every address whole */
+    fpump(60);
+    CHECK("EXPAND is a finger's, on the screen without scrolling",
+          target_ok(part("flowfullbtn"), POCKETUI_TOUCH_MIN, "EXPAND"));
+    tap_obj(part("flowfullbtn"));
+    fpump(120);
+    {
+        int32_t page_h = a->wide ? PSK_FL_MAP_H_WIDE : PSK_FL_MAP_H;
+        int bad = 0;
+
+        CHECK("EXPAND opens the map over the whole body, larger, the capture's state on it",
+              psk_fm_shown(a) && part_shown("flowfull") && lv_obj_get_height(a->fl.map) > page_h &&
+                  lv_obj_get_width(a->fl.map) >= 500 && containing_in(part("flowfullline"), "CAPTURING") &&
+                  part_shown("flowfullclose"));
+        for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+            int n = 0;
+
+            pos_theme_select_text_size((enum pos_text_size)k);
+            fpump(150);
+            psk_flows_paint(a);
+            fpump(60);
+            lv_obj_update_layout(app_body);
+            pocketui_audit(a->fl.full, audit_issue, &n, NULL);
+            n += map_labels("the full screen") + cut_labels(a->fl.full, a->frame, "the full screen");
+            n += !target_ok(a->fl.full_close, POCKETUI_TOUCH_MIN, "CLOSE");
+            for (i = 0; i < PSK_MAP_NODES; i++) {
+                if (!lv_obj_has_flag(a->fl.node[i], LV_OBJ_FLAG_HIDDEN)) {
+                    n += !target_ok(a->fl.node[i], POCKETUI_TOUCH_MIN, "a node");
+                }
+            }
+            bad += n;
+            shot(k == POS_TEXT_SIZE_LARGE ? "flows-full-large" : "flows-full");
+        }
+        pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+        fpump(150);
+        CHECK("the full screen at every text size: every address whole, nothing cut or overlapping, every target a "
+              "finger's", bad == 0);
+        CHECK("and with the longest IPv4 and IPv6 addresses", map_long(false) + map_long(true) == 0);
+        CHECK("no key acts under it but Back", !psk_key(a, '1') && psk_fm_shown(a));
+        CHECK("Back closes it: FLOWS as it was", app_packetshark.back(app_priv) == 1 && !psk_fm_shown(a) &&
+              psk_flows_shown(a));
+        fpump(60);
+        CHECK("the map is in its panel again", lv_obj_get_height(a->fl.map) == page_h &&
+              !part_shown("flowfullclose") && map_labels("the panel again") == 0);
+        tap_obj(in_view(part("flowfullbtn")));
+        fpump(60);
+        ok = psk_fm_shown(a);
+        tap_obj(part("flowfullclose"));
+        fpump(60);
+        CHECK("CLOSE closes it", ok && !psk_fm_shown(a));
+        tap_obj(in_view(part("flowfullbtn")));
+        fpump(60);
+        w = m->want_flows;
+        ok = psk_fm_shown(a);
+        tap_obj(part("flownode1"));
+        CHECK("a node tapped there closes it and holds the list to that address",
+              ok && !psk_fm_shown(a) && a->fl_host[0] && wait_page(w, 1500) && part_shown("flowonly"));
+        w = m->want_flows;
+        tap_obj(in_view(part("flowonly")));
+        wait_page(w, 1500);
+        lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);
+        fpump(60);
+    }
     in_view(a->fl.row[0]);
     shot("flows-conversations");
     lv_obj_scroll_to_y(a->page[PSK_TAB_FLOWS], 0, LV_ANIM_OFF);

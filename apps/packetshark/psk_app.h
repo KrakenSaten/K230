@@ -43,7 +43,7 @@
 #define PSK_TURN_NOW_MS 1000
 #define PSK_IFACE_POLL_MS 2000
 #define PSK_IFACES 6
-#define PSK_TAB_H 56
+#define PSK_TAB_H 56 /* small navigation buttons inside a page (DS §59.6) */
 #define PSK_BAR_H 64
 #define PSK_GAP 8
 #define PSK_PANEL_GAP 22
@@ -59,7 +59,15 @@
  * and the inspector side by side, list rows of one line. Chosen from the
  * room, not from the orientation. */
 #define PSK_WIDE_MIN_W 900
-#define PSK_TOP_H 56
+/* The top row in both shapes: the tabs, and wide also the back slab, MARK
+ * and the capture's buttons. As high as the shell's own header: at 56 px
+ * (4 to 5 mm on the panel) the owner's fingers missed on Unit A
+ * (2026-12-16). Tall, what it has over PSK_TAB_H comes from the room above
+ * it (layout()), so the pages stay where they were. */
+#define PSK_TOP_H 72
+/* Half the gap between two controls of the top row: each answers that far
+ * beside itself, so the gap between two tabs is no dead strip. */
+#define PSK_TOP_SIDE (PSK_GAP / 2)
 /* The wide back slab, and how far around it a tap is Back (H6, the finger
  * test on Unit A, 2026-11-26): its target, at least POCKETUI_TOUCH_MIN each
  * way. No more than PSK_GAP, so it never lies over the LIVE tab, and no
@@ -308,7 +316,13 @@ struct psk_flowui {
     lv_obj_t *press_obj;
     char press_addr[PPC_ADDR_TEXT];
     struct ppc_evt_flow_row press_row;
+    lv_obj_t *mapbox;    /* the map and its foot: in the panel, or on the full screen */
     lv_obj_t *map_cap;
+    lv_obj_t *full_btn;  /* EXPAND: the map on the full screen */
+    lv_obj_t *full_close;
+    lv_obj_t *full;      /* the full screen: over the whole frame, as a sheet */
+    lv_obj_t *full_head;
+    lv_obj_t *full_line; /* the capture's state (ADR-016 rule 13) and the headline */
     lv_obj_t *legend;
     lv_obj_t *legend_word[PPC_CLASS_COUNT];
     /* the segments */
@@ -1270,7 +1284,8 @@ struct psk_app {
  * "flowline" and "flowlinetext" (LIVE's), "itsflow" (INSPECT's), "fsflow"
  * (the filter sheet's flow), "flowpage", "flowempty", "flowhero",
  * "flowactive", "flowrate", "flowheadline", "flowmap", "flowmapcap",
- * "flowlegend", "flownode0".."flownode8", "flowsegs", "flowseg0".."flowseg2",
+ * "flowlegend", "flowfull" (the full screen), "flowfullbtn", "flowfullclose",
+ * "flowfullline", "flownode0".."flownode8", "flowsegs", "flowseg0".."flowseg2",
  * "flowconv", "flowsorts", "flowsort0".."flowsort3", "flowfilts",
  * "flowfilt0".."flowfilt4", "flowonly", "flownone", "flowrow0".."flowrow23",
  * "flowtitle0".., "flowfig0".., "flowpager", "flowprev", "flownext",
@@ -1532,6 +1547,9 @@ void psk_flows_place(struct psk_app *a);
 void psk_flows_destroy(struct psk_app *a);
 void psk_flows_paint(struct psk_app *a);
 bool psk_flows_shown(const struct psk_app *a);
+/* The traffic map on the full screen: the map itself, moved, not another. */
+void psk_fm_show(struct psk_app *a, bool on);
+bool psk_fm_shown(const struct psk_app *a);
 void psk_fw_build(struct psk_app *a);
 void psk_fw_paint(struct psk_app *a);
 void psk_fw_show(struct psk_app *a, bool on);
@@ -1544,6 +1562,9 @@ void psk_fw_place(struct psk_app *a);
 lv_obj_t *psk_flowmap_create(lv_obj_t *parent);
 /* The map to draw; returns whether it differs from the one drawn. */
 bool psk_flowmap_set(lv_obj_t *map, const struct psk_flow_map *mp, int selected);
+/* The full screen's slots and larger marks, or the page's; label_h: there,
+ * the height of the tallest address. Returns whether anything changed. */
+bool psk_flowmap_full(lv_obj_t *map, bool full, int32_t label_h);
 /* Where node i's circle is, in the map's own coordinates, and its radius. */
 void psk_flowmap_node_at(lv_obj_t *map, unsigned i, int32_t *x, int32_t *y, int32_t *r);
 lv_obj_t *psk_spark_create(lv_obj_t *parent);

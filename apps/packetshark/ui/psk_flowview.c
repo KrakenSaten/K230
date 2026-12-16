@@ -8,7 +8,9 @@
  *                  totals, the map (ui/psk_flowmap.c): up to eight of the
  *                  busiest addresses around this device, each a finger's
  *                  target that filters the list to it; what the map shows
- *                  in words, and the protocols its lines are drawn in
+ *                  in words, and the protocols its lines are drawn in;
+ *                  EXPAND, the same map over the whole body, every
+ *                  address whole
  *   segments       CONVERSATIONS | TALKERS | SERVICES, 56 px each
  *   CONVERSATIONS  sort and filter chips, the address the list is held
  *                  to, a row per flow (64 px, its protocol's bar, its two
@@ -39,7 +41,13 @@
 
 #define DOT " \xc2\xb7 "
 #define TARGET POCKETUI_TOUCH_MIN
-#define LABEL_MAX_W 160 /* a map label's widest: an IPv6 address is cut with dots past it */
+/* A map label's widest in the panel, beside a circle and on the map's axis,
+ * where nothing is beside it. A longer address is cut at its front: its end
+ * is what tells two hosts of one network apart. */
+#define LABEL_MAX_W 200
+#define LABEL_MAX_AXIS_W 240
+#define FULL_LINE 20 /* the full screen: characters of an address on one line, whole groups */
+#define FULL_LINES 3
 
 static lv_obj_t *column(lv_obj_t *parent, int32_t gap)
 {
@@ -282,10 +290,23 @@ static void on_node(lv_event_t *e)
     t = pressed_here(a, e) ? a->fl.press_addr : a->fl.node_addr[i];
     if (t[0]) {
         char host[PPC_ADDR_TEXT];
+        bool full = psk_fm_shown(a);
 
         snprintf(host, sizeof(host), "%s", t);
+        psk_fm_show(a, false); /* from the full screen: to the list it is held to */
         psk_flows_host(a, host);
+        if (full && a->fl_host[0]) {
+            lv_obj_update_layout(a->page[PSK_TAB_FLOWS]);
+            lv_obj_scroll_to_view_recursive(a->fl.only, LV_ANIM_OFF);
+        }
     }
+}
+
+static void on_full(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+
+    psk_fm_show(a, !psk_fm_shown(a));
 }
 
 static void on_seg(lv_event_t *e)
@@ -360,6 +381,7 @@ static void build_hero(struct psk_app *a, lv_obj_t *parent)
     lv_obj_t *p = panel(parent, "TRAFFIC MAP");
     lv_obj_t *head;
     lv_obj_t *cell;
+    lv_obj_t *foot;
     unsigned i;
 
     f->hero = p;
@@ -376,9 +398,17 @@ static void build_hero(struct psk_app *a, lv_obj_t *parent)
     lv_obj_set_flex_align(cell, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     f->rate = pocketui_label(cell, "", POS_STYLE_TITLE);
     f->rate_cap = pocketui_label(cell, "", POS_STYLE_CAPTION);
-    f->line = wrapping(p, POS_STYLE_CAPTION);
+    foot = row(p, 12);
+    f->line = wrapping(foot, POS_STYLE_CAPTION);
+    lv_obj_set_width(f->line, 1);
+    lv_obj_set_flex_grow(f->line, 1);
+    f->full_btn = psk_button(foot, "EXPAND", false, on_full, a);
+    lv_obj_set_size(f->full_btn, LV_SIZE_CONTENT, TARGET);
+    lv_obj_set_style_min_width(f->full_btn, 96, 0);
+    lv_obj_set_style_pad_hor(f->full_btn, 14, 0);
     /* The map, and its nodes' targets and labels laid over it. */
-    f->map = psk_flowmap_create(p);
+    f->mapbox = column(p, 8);
+    f->map = psk_flowmap_create(f->mapbox);
     lv_obj_set_size(f->map, LV_PCT(100), PSK_FL_MAP_H);
     for (i = 0; i < PSK_MAP_NODES; i++) {
         lv_obj_t *n = psk_box(f->map);
@@ -398,14 +428,22 @@ static void build_hero(struct psk_app *a, lv_obj_t *parent)
          * panel's title on its hairline). */
         pos_style_add(lb, POS_STYLE_CAPTION, 0);
         lv_obj_set_style_pad_hor(lb, 4, 0);
-        lv_label_set_long_mode(lb, LV_LABEL_LONG_DOT);
+        lv_label_set_long_mode(lb, LV_LABEL_LONG_CLIP);
+        lv_obj_set_style_text_align(lb, LV_TEXT_ALIGN_CENTER, 0);
         f->node[i] = n;
         f->node_label[i] = lb;
         lv_obj_add_flag(n, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(lb, LV_OBJ_FLAG_HIDDEN);
     }
-    f->map_cap = wrapping(p, POS_STYLE_CAPTION);
-    f->legend = row(p, 14);
+    foot = row(f->mapbox, 12);
+    cell = column(foot, 8);
+    lv_obj_set_width(cell, 1);
+    lv_obj_set_flex_grow(cell, 1);
+    f->map_cap = wrapping(cell, POS_STYLE_CAPTION);
+    f->full_close = psk_button(foot, "CLOSE", false, on_full, a);
+    lv_obj_set_size(f->full_close, 120, TARGET);
+    lv_obj_add_flag(f->full_close, LV_OBJ_FLAG_HIDDEN);
+    f->legend = row(cell, 14);
     lv_obj_set_flex_flow(f->legend, LV_FLEX_FLOW_ROW_WRAP);
     for (i = 0; i < PPC_CLASS_COUNT; i++) {
         int hue = psk_class_hue(i);
@@ -627,6 +665,71 @@ void psk_flows_build(struct psk_app *a, lv_obj_t *page)
     lv_obj_set_parent(page, f->park);
 }
 
+/* Where the map is: in its panel, or filling the full screen over its foot. */
+static void fm_place(struct psk_app *a)
+{
+    struct psk_flowui *f = &a->fl;
+    bool on = psk_fm_shown(a);
+    bool w = a->wide;
+
+    if (f->full) {
+        /* Wide, at the display's top edge: clear of its corners, as the top row. */
+        lv_obj_set_style_pad_left(f->full_head, w ? a->top_inset_l : 0, 0);
+        lv_obj_set_style_pad_right(f->full_head, w ? a->top_inset_r : 0, 0);
+        lv_obj_set_flex_flow(f->full_head, w ? LV_FLEX_FLOW_ROW : LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(f->full_head, LV_FLEX_ALIGN_START, w ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START,
+                              LV_FLEX_ALIGN_START);
+        lv_obj_set_width(f->full_line, w ? 1 : LV_PCT(100));
+        lv_obj_set_flex_grow(f->full_line, w ? 1 : 0);
+    }
+    lv_obj_set_flex_grow(f->mapbox, on ? 1 : 0);
+    lv_obj_set_height(f->mapbox, on ? 1 : LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(f->map, on ? 1 : 0);
+    lv_obj_set_height(f->map, on ? 1 : w ? PSK_FL_MAP_H_WIDE : PSK_FL_MAP_H);
+    f->line_h = -1; /* the labels are placed again */
+}
+
+bool psk_fm_shown(const struct psk_app *a)
+{
+    return a->fl.full && !lv_obj_has_flag(a->fl.full, LV_OBJ_FLAG_HIDDEN);
+}
+
+void psk_fm_show(struct psk_app *a, bool on)
+{
+    struct psk_flowui *f = &a->fl;
+
+    if (!f->full || on == psk_fm_shown(a) || (on && (!psk_flows_shown(a) || !psk_capture_present(a)))) {
+        return;
+    }
+    f->press_obj = NULL;
+    lv_obj_set_parent(f->mapbox, on ? f->full : f->hero);
+    psk_set_hidden(f->full, !on);
+    psk_set_hidden(f->full_close, !on);
+    fm_place(a);
+    if (on) {
+        lv_obj_move_foreground(f->full);
+    }
+    psk_flows_paint(a);
+}
+
+static void build_full(struct psk_app *a)
+{
+    struct psk_flowui *f = &a->fl;
+
+    f->full = psk_box(a->frame);
+    lv_obj_add_flag(f->full, LV_OBJ_FLAG_FLOATING);
+    lv_obj_add_flag(f->full, LV_OBJ_FLAG_CLICKABLE); /* takes taps meant for what is under it */
+    pos_style_add(f->full, POS_STYLE_SCREEN, 0);
+    lv_obj_set_size(f->full, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_flex_flow(f->full, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_top(f->full, 8, 0);
+    lv_obj_set_style_pad_row(f->full, 8, 0);
+    f->full_head = row(f->full, 16);
+    pocketui_label(f->full_head, "Traffic map", POS_STYLE_TITLE);
+    f->full_line = wrapping(f->full_head, POS_STYLE_CAPTION);
+    lv_obj_add_flag(f->full, LV_OBJ_FLAG_HIDDEN);
+}
+
 /* Tall: one column. Wide: the map and the segments beside the list. The
  * same objects, moved (M9). */
 void psk_flows_shape(struct psk_app *a)
@@ -649,7 +752,7 @@ void psk_flows_shape(struct psk_app *a)
         lv_obj_set_width(f->l, LV_PCT(100));
         lv_obj_set_width(f->r, LV_PCT(100));
     }
-    lv_obj_set_height(f->map, w ? PSK_FL_MAP_H_WIDE : PSK_FL_MAP_H);
+    fm_place(a);
     lv_obj_set_style_pad_top(page, w ? 8 : 14, 0);
     f->line_h = -1; /* the map's labels are placed again */
     psk_fw_place(a);
@@ -709,6 +812,76 @@ static void paint_hero(struct psk_app *a)
     psk_text(f->rate_cap, cap_rate);
     psk_flow_headline_parts(a->model, &ps);
     fit_parts(f->line, &ps);
+    if (psk_fm_shown(a)) {
+        /* The capture's state stays on the screen (ADR-016 rule 13). */
+        memset(&ps, 0, sizeof(ps));
+        snprintf(ps.sep, sizeof(ps.sep), "%s", DOT);
+        ps.n = 3;
+        snprintf(ps.p[0], sizeof(ps.p[0]), "%s", lv_label_get_text(a->chip));
+        snprintf(ps.p[1], sizeof(ps.p[1]), "%s %s", active, cap_active);
+        snprintf(ps.p[2], sizeof(ps.p[2]), "%s %s", rate, cap_rate);
+        fit_parts(f->full_line, &ps);
+    }
+}
+
+/* The address as the panel's map has room for it: whole, or its end after
+ * dots, from a whole group on ("...100.10": half a group would read as
+ * another number). */
+static void addr_tail(lv_obj_t *lb, const char *addr, int32_t room, char *b, size_t n)
+{
+    const char *p = addr;
+
+    snprintf(b, n, "%s", addr);
+    while (pocketui_text_width(lb, b) > room && (p = strpbrk(p, ".:")) != NULL) {
+        p += strspn(p, ".:");
+        snprintf(b, n, "...%s", p);
+    }
+}
+
+/* The address whole on lines of at most FULL_LINE characters, broken only
+ * after a colon: an IPv4 address on one, an IPv6 address on up to three. */
+static unsigned addr_lines(const char *addr, char *b, size_t n)
+{
+    unsigned lines = 1;
+    size_t o = 0;
+
+    b[0] = '\0';
+    while (*addr && o + 2 < n) {
+        size_t take = strlen(addr);
+        int k;
+
+        if (take > FULL_LINE && lines < FULL_LINES) {
+            for (take = FULL_LINE; take > 1 && addr[take - 1] != ':'; take--) {
+            }
+            take = take > 1 ? take : FULL_LINE;
+        }
+        k = snprintf(b + o, n - o, "%s%.*s", o ? "\n" : "", (int)take, addr);
+        if (k < 0 || (size_t)k >= n - o) {
+            break;
+        }
+        lines += o ? 1u : 0u;
+        o += (size_t)k;
+        addr += take;
+    }
+    return lines;
+}
+
+/* The widest of a text's lines. */
+static int32_t lines_width(lv_obj_t *lb, const char *t)
+{
+    char one[PPC_ADDR_TEXT + 8];
+    int32_t w = 0;
+
+    while (*t) {
+        size_t n = strcspn(t, "\n");
+        int32_t x;
+
+        snprintf(one, sizeof(one), "%.*s", (int)n, t);
+        x = pocketui_text_width(lb, one);
+        w = x > w ? x : w;
+        t += n + (t[n] == '\n');
+    }
+    return w;
 }
 
 /* The page the map is drawn from: its own when the list asks another
@@ -731,14 +904,23 @@ static void paint_map(struct psk_app *a, bool relabel)
     char cap[256];
     bool lit[PPC_CLASS_COUNT];
     int sel = -1;
+    bool full = psk_fm_shown(a);
+    unsigned tall = 1;
     unsigned i;
 
-    psk_flow_map(map_page(a), m->have_talk ? &m->talk : NULL, a->wide ? PSK_MAP_RING_WIDE : PSK_MAP_RING, &mp);
+    psk_flow_map(map_page(a), m->have_talk ? &m->talk : NULL, a->wide && !full ? PSK_MAP_RING_WIDE : PSK_MAP_RING, &mp);
     for (i = 0; i < mp.nn; i++) {
         if (a->fl_host[0] && strcmp(mp.node[i].addr, a->fl_host) == 0) {
             sel = (int)i;
         }
     }
+    for (i = 0; full && i < mp.nn; i++) {
+        char t[PPC_ADDR_TEXT + 8];
+        unsigned n = addr_lines(mp.node[i].addr, t, sizeof(t));
+
+        tall = n > tall ? n : tall;
+    }
+    relabel = psk_flowmap_full(f->map, full, (int32_t)tall * pocketui_role_line_height(POS_STYLE_CAPTION)) || relabel;
     psk_set_hidden(f->map, mp.nn == 0);
     if (psk_flowmap_set(f->map, &mp, sel) || relabel) {
         int32_t w;
@@ -749,7 +931,6 @@ static void paint_map(struct psk_app *a, bool relabel)
         lv_obj_update_layout(f->map);
         w = lv_obj_get_width(f->map);
         psk_flowmap_node_at(f->map, 0, &x0, &y0, &r0);
-        (void)x0;
         (void)r0;
         for (i = 0; i < PSK_MAP_NODES; i++) {
             bool on = i < mp.nn;
@@ -758,6 +939,9 @@ static void paint_map(struct psk_app *a, bool relabel)
             int32_t r;
             int32_t lw;
             int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
+            int32_t lo = 0;  /* the label keeps within these */
+            int32_t hi = w;
+            char t[PPC_ADDR_TEXT + 8];
 
             psk_set_hidden(f->node[i], !on);
             psk_set_hidden(f->node_label[i], !on);
@@ -767,28 +951,42 @@ static void paint_map(struct psk_app *a, bool relabel)
             }
             snprintf(f->node_addr[i], sizeof(f->node_addr[i]), "%s", mp.node[i].addr);
             psk_flowmap_node_at(f->map, i, &x, &y, &r);
-            lv_obj_set_pos(f->node[i], x - TARGET / 2, y - TARGET / 2);
-            /* (set whole each time: a dotted label's own text is cut) */
-            lv_label_set_text(f->node_label[i], mp.node[i].addr);
-            /* One line, as wide as the address (with room for the face's
-             * last advance) and no wider than LABEL_MAX_W; a longer one is
-             * cut with dots. */
-            lw = pocketui_text_width(f->node_label[i], mp.node[i].addr) + 8 + 8;
-            if (lw > LABEL_MAX_W) {
-                lw = LABEL_MAX_W;
+            {
+                int32_t d = 2 * r > TARGET ? 2 * r : TARGET; /* the whole circle, a finger's at least */
+
+                lv_obj_set_size(f->node[i], d, d);
+                lv_obj_set_pos(f->node[i], x - d / 2, y - d / 2);
             }
+            /* As wide as its text, with 2 px for the face's last advance. */
+            if (full) {
+                lh *= (int32_t)addr_lines(mp.node[i].addr, t, sizeof(t));
+                if (i && !a->wide) { /* two columns: half the width each */
+                    lo = x < x0 ? 0 : w / 2 + 2;
+                    hi = x < x0 ? w / 2 - 2 : w;
+                }
+            } else {
+                if (x != x0) { /* clear of the target over or under the centre */
+                    lo = x < x0 ? 0 : x0 + TARGET / 2 + 1;
+                    hi = x < x0 ? x0 - TARGET / 2 - 1 : w;
+                }
+                addr_tail(f->node_label[i], mp.node[i].addr, (x == x0 ? LABEL_MAX_AXIS_W : LABEL_MAX_W) - 10, t,
+                          sizeof(t));
+            }
+            psk_text(f->node_label[i], t);
+            lw = lines_width(f->node_label[i], t) + 10;
             lv_obj_set_size(f->node_label[i], lw, lh);
             x -= lw / 2;
-            if (x < 0) {
-                x = 0;
+            if (x + lw > hi) {
+                x = hi - lw;
             }
-            if (x + lw > w) {
-                x = w - lw;
+            if (x < lo) {
+                x = lo;
             }
             /* On the node's outer side, clear of its lines and its target:
-             * over a circle in the upper half, under the others. */
+             * over a circle in the upper half and at the sides, so the
+             * centre's own has its row alone; under the others. */
             r = r > TARGET / 2 - 4 ? r : TARGET / 2 - 4;
-            lv_obj_set_pos(f->node_label[i], x, i && y < y0 ? y - r - 4 - lh : y + r + 4);
+            lv_obj_set_pos(f->node_label[i], x, i && y <= y0 ? y - r - (y == y0 ? 2 : 4) - lh : y + r + 4);
         }
     }
     psk_text(f->map_cap, psk_flow_map_caption(m, &mp, cap, sizeof(cap)));
@@ -946,6 +1144,7 @@ void psk_flows_paint(struct psk_app *a)
     psk_set_hidden(f->empty, present);
     psk_set_hidden(f->cols, !present);
     if (!present) {
+        psk_fm_show(a, false);
         return;
     }
     paint_hero(a);
@@ -1021,6 +1220,7 @@ void psk_fw_build(struct psk_app *a)
     lv_obj_t *left;
     unsigned i;
 
+    build_full(a);
     f->sheet = psk_box(a->frame);
     lv_obj_add_flag(f->sheet, LV_OBJ_FLAG_FLOATING);
     lv_obj_add_flag(f->sheet, LV_OBJ_FLAG_CLICKABLE);
@@ -1315,7 +1515,7 @@ void psk_fw_place(struct psk_app *a)
     } else {
         lv_obj_set_pos(f->sheet, 0, 0);
         lv_obj_set_size(f->sheet, LV_PCT(100), LV_PCT(100));
-        lv_obj_set_style_pad_top(f->sheet, PSK_TAB_H + 14, 0);
+        lv_obj_set_style_pad_top(f->sheet, PSK_TOP_H + 14, 0);
     }
 }
 

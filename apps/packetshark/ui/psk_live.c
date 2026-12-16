@@ -811,7 +811,7 @@ static void build_tabs(struct psk_app *a)
      * itself lies over the row, in its target (build_back_reach); the row
      * keeps its place. */
     a->top = row(a->frame, PSK_GAP);
-    lv_obj_set_height(a->top, PSK_TAB_H);
+    lv_obj_set_height(a->top, PSK_TOP_H);
     a->back_space = psk_box(a->top);
     lv_obj_set_size(a->back_space, PSK_BACK_W, PSK_TOP_H);
     lv_obj_add_flag(a->back_space, LV_OBJ_FLAG_HIDDEN);
@@ -819,19 +819,20 @@ static void build_tabs(struct psk_app *a)
      * every grow item, the only one in a row included. */
     strip = row(a->top, PSK_GAP);
     a->tabs = strip;
-    lv_obj_set_height(strip, PSK_TAB_H);
+    lv_obj_set_height(strip, PSK_TOP_H);
     for (int k = 0; k < PSK_TAB_COUNT; k++) {
         lv_obj_t *t = psk_box(strip);
 
         i = (int)tab_order[k];
         grow(t);
-        lv_obj_set_height(t, PSK_TAB_H);
+        lv_obj_set_height(t, PSK_TOP_H);
+        lv_obj_set_ext_click_area(t, PSK_TOP_SIDE);
         pos_style_add(t, POS_STYLE_BUTTON_SECONDARY, 0);
         pos_style_add(t, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
         lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
         lv_obj_set_flex_align(t, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_set_style_pad_all(t, 0, 0);
-        lv_obj_set_style_pad_bottom(t, 8, 0);
+        lv_obj_set_style_pad_bottom(t, 14, 0); /* the word in the row's middle */
         lv_obj_set_style_pad_row(t, 6, 0);
         lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_set_user_data(t, (void *)(intptr_t)i);
@@ -850,11 +851,11 @@ static void build_tabs(struct psk_app *a)
 
 /* The back slab and its target (H6, the finger test on Unit A, 2026-11-26).
  * Wide, the slab sits against the display's top edge beside its rounded
- * corner, where a finger missed it at 72 x 56. It is drawn as before and
+ * corner, where a finger missed it at 72 x 56. It is as high as the row and
  * answers PSK_TOP_REACH around it (its extended click area): into the gap
  * before LIVE, toward the side and down over the page's top padding, where
  * no control is. LVGL finds a tapped object inside its parent's area only,
- * so the slab cannot be the 56 px row's: it lies in a holder of the frame,
+ * so the slab cannot be the row's: it lies in a holder of the frame,
  * as large as that target, laid over the pages and under the sheets, and a
  * spacer keeps its place in the row (build_tabs). The holder is neither
  * drawn nor tapped itself, so the pages and their panel titles, which reach
@@ -1899,6 +1900,15 @@ void psk_shape(struct psk_app *a)
     psk_set_hidden(a->back, !w);
     lv_obj_set_ext_click_area(a->back, w ? PSK_TOP_REACH : 0);
     psk_back_reach_place(a);
+    {
+        /* The sheets over the app: their cards stay where they were. Tall,
+         * the frame starts higher by what the top row grew (layout()). */
+        lv_obj_t *sheet[] = { a->sheet, a->fsheet, a->dsheet, a->cap.sheet, a->xs.sheet };
+
+        for (i = 0; i < (int)(sizeof(sheet) / sizeof(sheet[0])); i++) {
+            lv_obj_set_style_pad_top(sheet[i], (w ? PSK_TAB_H : PSK_TOP_H) + 14, 0);
+        }
+    }
     psk_set_hidden(a->tab[PSK_TAB_INSPECT], true); /* PACKETS' second page (R4) */
     /* Wide: each tab as wide as its word (four now, PORT), so the state's
      * line keeps its room in the top row; tall: equal shares. PORT's tab
@@ -1944,6 +1954,8 @@ void psk_shape(struct psk_app *a)
     lv_obj_set_width(a->mark_strip, w ? LV_SIZE_CONTENT : LV_PCT(100));
     lv_obj_set_height(a->mark_btn, w ? PSK_TOP_H : PSK_MARK_H);
     lv_obj_set_height(a->marks_btn, w ? PSK_TOP_H : PSK_MARK_H);
+    lv_obj_set_ext_click_area(a->mark_btn, PSK_TOP_SIDE);
+    lv_obj_set_ext_click_area(a->marks_btn, PSK_TOP_SIDE);
     if (w) {
         lv_obj_set_width(a->mark_btn, LV_SIZE_CONTENT);
         lv_obj_set_style_min_width(a->mark_btn, 88, 0);
@@ -1965,6 +1977,7 @@ void psk_shape(struct psk_app *a)
     lv_obj_set_width(a->bar, w ? LV_SIZE_CONTENT : LV_PCT(100));
     for (i = 0; i < 3; i++) {
         lv_obj_set_height(a->btn[i], w ? PSK_TOP_H : PSK_BAR_H);
+        lv_obj_set_ext_click_area(a->btn[i], PSK_TOP_SIDE);
         if (w) {
             lv_obj_set_flex_grow(a->btn[i], 0);
             lv_obj_set_width(a->btn[i], LV_SIZE_CONTENT);

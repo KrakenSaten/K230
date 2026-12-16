@@ -5501,7 +5501,8 @@ column. Milestone M4.
 ### 59.6 Dense rows
 
 Packet rows of two Mono 14 lines in 56 px; inspector field rows of 36 px.
-Every control that triggers something stays at 56 px or more (tabs) and 64 px
+Every control that triggers something stays at 56 px or more (the tabs 72 px
+since 2026-12-16, §59.11) and 64 px
 (buttons, interface rows of 72 px); a field row only selects. Below §7's
 64 px minimum, hence an amendment.
 
@@ -5511,7 +5512,7 @@ Tall: 528 × 1116 under the shell's header, the capture bar at the foot of every
 tab, 30 px clear of the bottom corners. Wide: a top row of its own and list and
 inspector side by side (milestone M9, built: the top row at the display's
 top edge with a back slab, LIVE and PACKETS, the state and the capture's
-buttons, all 56 px as mockup 08 draws them; list rows of one 40 px line;
+buttons, all 56 px as mockup 08 draws them, 72 px since 2026-12-16, §59.11; list rows of one 40 px line;
 docs/apps/PACKETSHARK.md §7a).
 
 ### 59.8 Launcher place and icon
@@ -5557,13 +5558,15 @@ rendering on Unit A is added here when it is made.
 | Error panel border | 2 px `status_error` | the field-error border role (1.5 px `status_error`) | the existing role; no new style |
 | LIVE while capturing | graph, protocols, signals | M4: rate, throughput, graph, readout, protocols, session counters, a line saying what is not built yet; no signals panel | the signals panel is M7 and stays hidden until then (owner, 2026-11-16) |
 | Session panel | four cells with hairline separators between them | four cells, no separators | no divider-between-cells part in pocketui; the cells keep the mockup's places |
+| FLOWS: the map's addresses, and EXPAND (2026-12-16) | §59.15: one line, cut with dots past 160 px | an address is never cut at its end. In the panel a label has up to 200 px (240 on the map's axis), so every IPv4 address is whole; a longer IPv6 address loses its front, from a whole group on (`...def0:5678`). The side nodes' labels lie over their circles, so the centre's has its row alone. `EXPAND` (64 px, beside the totals) puts the same map over the whole body, as a sheet: eight addresses in both shapes, larger circles (16 to 44 px) and lines (to 18 px), every address whole, an IPv6 address on up to three lines broken after a colon; `Traffic map`, the capture's state and the headline over it (ADR-016 rule 13), the caption, the protocols and CLOSE under it. Back closes it; a node closes it and holds the list to its address | the owner on Unit A: the end of an address is the part that matters, and the map should be larger, behind a button. Accepted by the owner on 2026-12-16, after trying it on Unit A |
 | Graph readout during HOLD | `HOLD 9 S · 9 204 COUNTED, NOT STORED` | `mm:ss · HELD · n PASSED` for the selected or newest second; the HOLD banner above the panel keeps the running total | the readout always names one second, as it does when capturing |
 | Protocol rates during HOLD | per-class rates continue | `0/s` per class; the shares keep the session's stored packets | held packets are counted, not classified (the `bin` line carries one held total); per-class held counts would change the protocol, left for later |
 | Throughput unit | `9.6 Mb/s` | `9.6 MBIT/S` | the unit spelling of the rest of PacketShark (caption case, BIT not b) |
 | Graph and scale in landscape | (no landscape LIVE mockup) | the 418 px graph and its scale keep their portrait size and stay together at the panel's left | DS §59.5 fixes the column width; a wider landscape graph is M9 |
 | Stopped bar | SAVE primary | as the mockup since M8; `SAVING`, then `SAVED`, disabled once the file is written | resolved in M8 |
 | Landscape | own top row, list and inspector side by side | as mockup 08 since M9 (§59.7). The top row also carries the first bar button (FILTER, LIVE, FILTER BY, SAVE), which the mockup leaves out, and the list keeps its filter bar above the rows | resolved in M9; the controls have no other place in the wide shape |
-| Wide top row, buttons | (mockup 08: 56 px) | 56 px, not §59.6's 64 | as mockup 08 draws them; the row is one height |
+| Wide top row, buttons | (mockup 08: 56 px) | 56 px, not §59.6's 64; 72 px since the top row grew (next line) | as mockup 08 draws them; the row is one height |
+| Top row, both shapes (2026-12-16) | (mockups 01, 08: 56 px) | 72 px (`PSK_TOP_H`), the shell's header's height: the tabs, and wide also the back slab (its target 88 × 80 px), MARK and the capture's buttons. Each answers 4 px beside itself, so a gap is no dead strip. Tall, the 16 px come from the room above the tabs and nothing below moves; wide, the pages are 16 px lower. Small buttons inside a page keep 56 px | the owner's fingers on Unit A found the top row a little small and hard to hit. Accepted by the owner on 2026-12-16, after trying it on Unit A |
 | Wide top row, back slab (H6, 2026-11-26) | (mockup 08: a 56 px slab at the row's left end) | drawn as before, 72 × 56; it answers taps 8 px around it (`PSK_TOP_REACH`, its extended click area): into the gap before LIVE, toward the side, and down over the page's top padding, a target of 88 × 64 px that stops short of LIVE and of what the pages show. Nothing new is drawn: every page and panel title looks as before. Tall shape unchanged | touch accuracy on Unit A: the owner's finger missed the slab against the top edge beside the rounded corner and used the BOOT key (finding H6). §7's 64 px each way for the target, §7's 72 × 56 slab kept. LVGL looks for a tapped object inside its parent's area only, so the slab lies in an invisible holder of the app's frame, over the pages and under the sheets, with a spacer in its place in the row; taking the 8 px from the pages' padding instead cut LIVE's panel titles on Unit A (`5920f5a4`, docs/apps/PACKETSHARK.md §7a, §9.15) |
 | Wide list rows | (mockup 08: one line) | 40 px, one line, the gap left out | as mockup 08; below §59.6's 56 px, in the wide shape only |
 | SIGNALS | four cells in a line: DNS FAIL, TCP RST, RETRANS, UNREACH | six since M11.1: DNS FAIL, NO DNS REPLY, UNREACH over TCP RST, RETRANS, NO ANSWER (the unanswered SYN, `NO REPLY` until M11.1), three to a row in portrait; where a word does not fit its cell at the text size in force (`NO DNS REPLY` at Large), every word may wrap to two lines and all six cells take the tallest word's height; in the wide column six in a line without chevrons, each as wide as its word and spread over the line (larger text sizes wrap to a second line) | M7 had five findings, M11.1 six; equal cells would cut `NO DNS REPLY` in the wide column, and on Unit B at Large it read `NO DNS ...` in portrait (§46.5: wrap or grow, never cut a word) |

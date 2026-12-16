@@ -14,7 +14,8 @@
  * and dashed to a broadcast or multicast address, whose circle is hollow:
  * many may hear it. The node the list is filtered to has the focus ring.
  * Slots are at least POCKETUI_TOUCH_MIN apart each way, so the node
- * targets laid over them never overlap.
+ * targets laid over them never overlap. On the full screen the slots are
+ * two columns (tall) or two rows (wide), each with room for a whole address.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -29,12 +30,19 @@
 #define NODE_R_MAX 28
 #define EDGE_W_MIN 2
 #define EDGE_W_MAX 12
+/* On the full screen. */
+#define FULL_R0 44
+#define FULL_R_MIN 16
+#define FULL_R_MAX 36
+#define FULL_EDGE_MAX 18
 #define SLOT_GAP (POCKETUI_TOUCH_MIN + 2) /* least distance between two slots, each way */
 
 struct map_state {
     struct psk_flow_map mp;
     int selected;          /* the node the list is filtered to, -1 none */
     bool have;
+    bool full;             /* on the full screen: its own slots, larger marks */
+    int32_t label_h;       /* there: the height of the tallest label */
     int32_t w;             /* the size the slots were placed for */
     int32_t h;
     int32_t x[PSK_MAP_NODES];
@@ -55,6 +63,38 @@ static lv_color_t class_color(unsigned cls)
  * label is on its outer side, clear of its lines: ui/psk_flowview.c); its
  * vertical radius keeps the diagonal slots a finger's target from the side
  * ones (0.7 of it). */
+static void place_full(struct map_state *s, int32_t w, int32_t h)
+{
+    /* Clockwise from the top, none beside or straight over or under the
+     * centre, whose own address has that room. Four rows of two, or two
+     * arcs of four: two neighbours' labels never meet (half the width each
+     * in the tall shape, ui/psk_flowview.c). */
+    static const int8_t tall[PSK_MAP_RING][2] = { { 5, -10 }, { 7, -4 }, { 7, 4 }, { 5, 10 },
+                                                  { -5, 10 }, { -7, 4 }, { -7, -4 }, { -5, -10 } };
+    static const int8_t wide[PSK_MAP_RING][2] = { { 3, -10 }, { 8, -6 }, { 8, 6 }, { 3, 10 },
+                                                  { -3, 10 }, { -8, 6 }, { -8, -6 }, { -3, -10 } };
+    const int8_t(*slot)[2] = w > h ? wide : tall;
+    int32_t ry = h / 2 - FULL_R_MAX - 4 - s->label_h;
+    uint64_t ring = 0;
+    unsigned i;
+
+    s->w = w;
+    s->h = h;
+    s->x[0] = w / 2;
+    s->y[0] = h / 2;
+    for (i = 0; i < PSK_MAP_RING; i++) {
+        s->x[i + 1] = w / 2 + w / 2 * slot[i][0] / 10;
+        s->y[i + 1] = h / 2 + ry * slot[i][1] / 10;
+    }
+    for (i = 1; i < s->mp.nn; i++) {
+        ring = s->mp.node[i].bytes > ring ? s->mp.node[i].bytes : ring;
+    }
+    s->r[0] = w > h ? FULL_R_MAX : FULL_R0;
+    for (i = 1; i < PSK_MAP_NODES; i++) {
+        s->r[i] = i < s->mp.nn ? psk_flow_map_scale(s->mp.node[i].bytes, ring, FULL_R_MIN, FULL_R_MAX - 4) : FULL_R_MIN;
+    }
+}
+
 static void place(struct map_state *s, int32_t w, int32_t h)
 {
     /* Eight around (an octagon), or six (a hexagon, top and bottom on its
@@ -70,6 +110,10 @@ static void place(struct map_state *s, int32_t w, int32_t h)
     int32_t ry = h / 2 - (six ? 60 : 56);
     unsigned i;
 
+    if (s->full) {
+        place_full(s, w, h);
+        return;
+    }
     if (!six && ry * 7 / 10 < SLOT_GAP) {
         ry = SLOT_GAP * 10 / 7 + 1;
     }
@@ -155,7 +199,7 @@ static void map_draw(lv_event_t *e)
 
         lv_draw_line_dsc_init(&d);
         d.color = class_color(ed->cls);
-        d.width = psk_flow_map_scale(ed->bytes, s->mp.edge_max, EDGE_W_MIN, EDGE_W_MAX);
+        d.width = psk_flow_map_scale(ed->bytes, s->mp.edge_max, EDGE_W_MIN, s->full ? FULL_EDGE_MAX : EDGE_W_MAX);
         d.opa = LV_OPA_COVER;
         d.round_start = 1;
         d.round_end = 1;
@@ -226,6 +270,20 @@ bool psk_flowmap_set(lv_obj_t *map, const struct psk_flow_map *mp, int selected)
     s->selected = selected;
     lv_obj_get_coords(map, &area);
     place(s, lv_area_get_width(&area), lv_area_get_height(&area));
+    lv_obj_invalidate(map);
+    return true;
+}
+
+bool psk_flowmap_full(lv_obj_t *map, bool full, int32_t label_h)
+{
+    struct map_state *s = map ? lv_obj_get_user_data(map) : NULL;
+
+    if (!s || (s->full == full && (!full || s->label_h == label_h))) {
+        return false;
+    }
+    s->full = full;
+    s->label_h = label_h;
+    s->w = -1; /* placed again */
     lv_obj_invalidate(map);
     return true;
 }
