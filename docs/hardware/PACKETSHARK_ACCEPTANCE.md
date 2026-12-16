@@ -1,10 +1,10 @@
 # PacketShark: the hardware acceptance plan
 
-**Status: PENDING. A plan, nothing in it has been run.** All hardware work for
-PacketShark is deferred by the product owner (2026-12-15, again 2026-12-16)
-until the owner asks for it. Until then no unit is flashed, installed or
-changed, no SD card is prepared, no live capture is started and promiscuous
-mode is not used. This page is documentation.
+**Status: PARTLY RUN, on Unit A, 2026-12-16, on the owner's authorization.**
+Part A and most of B are done, and the part of C that needs no power cut;
+results and what is left are in §10. Not run: eight hours and battery, power
+cuts, a pulled cable, fingers, a managed switch (D) and SPAN (E, not
+authorized).
 
 It puts every check that waits for PORT, FLOW, EVIDENCE OUT, RECORDER and
 MIRROR in one order, each done once. Where a gate page defines a check already,
@@ -200,4 +200,74 @@ Unit B on 2026-12-02 and is not repeated. H-IMG belongs to a release.
 
 ## 10. Results
 
-None. Nothing has been run.
+### 10.1 Unit A, 2026-12-16
+
+**What ran.** The shell, `pos-capture` and `liblvgl` of the development image of
+master `6c1d8287` (image gate PASS; `.img.gz` sha256 `e3f0c528a21e…190ce5`;
+doors-shell `9bdc4105…`, pos-capture `a3625bc5…`, protocol 14). **The image was
+not flashed**: its binaries ran from a folder of their own beside the installed
+Doors (0.6.0, `d48b8758`, kernel 6.6.36), which had the panel back afterwards
+with its hashes, its settings and its data unchanged. So §2's spare card was
+not used, and the image has not booted. The unit's root was already expanded
+(13.5 GB free). `eth0` at 100 Mbit/s on the owner's LAN, not promiscuous.
+
+Every figure is VERIFIED for this unit, these binaries and this card only.
+Processor figures are the processes' own run time; `/proc/stat` on this kernel
+was lower than the helper alone in several runs and was not used.
+
+| Check | Result |
+| --- | --- |
+| **H-WSK-1**, host files | **PASS**, but for a merge of several segments, which H-WSK-2 has. Wireshark 4.6.10: 18 files with no warning, counts and times PacketShark's, comments shown. SHOWN under seven expressions is packet for packet what Wireshark's own filter gives on the whole capture |
+| **H-WSK-2**, the unit's files | **PASS.** The same. A recording of 27 segments at 40,000 packets a second: 1,715,626 packets, and the packet IDs miss 83,620, the number PacketShark said it did not write |
+| **P1** | **PASS.** The six groups, flags `0x1003`; the note says `bf` |
+| **P2** | **PASS but for the cable.** STOP 5, DISCARD 5, LEAVE 5, `kill -9` 5, and 2 with a recording; beside them end of input 3, SIGTERM 3, STOP of a recording 2, writer killed 1, both killed 1: no group, flag or process left. **The pulled cable is not run** |
+| **P3** | **PASS**, helper and writer: 65532, five capability sets 0, `NoNewPrivs 1`, `Seccomp 2`, own network namespace; no socket among the writer's descriptors |
+| **P9, P11** | **PASS.** No switch there speaks LLDP or CDP: PORT says it listens and what silence may mean. Nothing joined on `wlan0` |
+| **P10** | The helper reports the filter and captures under it; the words on the screen were not looked at |
+| **P8**, in passing | The LAN's one router, its prefix and flags shown. Not compared with the router's configuration |
+| **FLOW**, known transfers | **PASS.** Three HTTP transfers (5,672 B and twice 4,251,356 B): bytes and packets each way equal an independent count of the saved file, the client named as the one who began. No SSH session was tried |
+| **H-REC-1** | **PASS.** 1,000 a second for 10 minutes: 600,000 packets, none unwritten, queue at most 29,604 B. 8,000 for an hour: 28,799,920 packets, **none unwritten**, queue at most 1,252,308 B of 2 MiB (a stall of about 1.4 s), 3.2 GB written, 296 files given back. **111.3 bytes a packet** (the sheet's estimate: 130) |
+| **H-REC-2** | **PASS.** Recording: 31,508 KiB (30.8 MiB) at most for both processes, +128 KiB from the fifth minute to the last; independent 28,012 KiB. Ordinary FULL at 8,000: 27,136 KiB (26.5 MiB), flat |
+| **H-REC-3** | **PASS.** The reader finds no difference (`bad=none`); the files beside it unchanged. The hour opens in 0.05 s, a stretch in 0.6 to 0.8 s; a mark's minutes are kept; a removed minute opens nothing. A minute at 1,000 a second opened with the 60,000 promised |
+| **H-REC-4** | **PASS, on an ext4 of 700 MB in a file**, not by filling the card. 70 MiB free: refused (`nospace`). With another file growing: ten files of its own given back, then NO ROOM, the journal sound. The other file went on under 64 MiB |
+| **H-REC-7** | **PASS** (one or two of each): helper killed, closed and said (`helper`); writer killed, `failed io` and the capture stops; both killed, `interrupted` when opened, the second opening changes no file |
+| **H-UI-1** | The shell's state and the notices, by an injected power key: an ordinary capture keeps the screen on and says why; a recording goes on and says so first on waking. **The panel was not seen dark by anyone**, no alarm, no on-hold case. Leaving PacketShark ends the recording |
+| **H-UI-2** | Injected taps and screenshots only, both shapes at Large. Three small defects, below. **Fingers and Small not run** |
+| **P12** to **P16**, **H-REC-5, -6, -8, H-ETH, H-UI-3, H-PROMISC, H-SPAN** | **Not run** |
+
+**How fast.** The synthetic source, 45 s each (recordings 60 s):
+
+| Packets/s | Helper, HEADERS / FULL | Not stored | Recording: helper + writer | Not written | Queue at most |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 1.2 % / 1.4 % | 0 | 1.6 + 0.1 % | 0 | 25 KiB |
+| 8,000 | 3.6 % / 3.8 % | 0 | 4.8 + 0.7 % | 0 | 659 KiB |
+| 20,000 | 7.0 % / 7.2 % | 0 | 9.8 + 1.5 % | 0 | 1,720 KiB |
+| 40,000 | 12.9 % / 13.4 % | 0 | 18.5 + 2.8 % | 129,750 of 2,400,450 | full |
+| 80,000 | 23.5 % / 25.5 % | 0 / 58,096 of 3,602,528 | | | |
+
+**The kernel's path**, UDP over a veth pair on the unit, sender on the same
+hart, 30 s each: at 1,000, 8,000, 30,000, 60,000 and 100,000 frames of 64
+bytes, and 8,000 of 1,514, **sent = seen and no kernel drop**, with and without
+a recording. Not written: 0 at 8,000, 6,705 at 30,000, 143,864 at 60,000. A
+recording at 100,000 also shed 332,836, counted. This says nothing of the
+Ethernet adapter, its driver or USB: H-ETH-1 and H-REC-8 stand.
+
+**The screen** at 8,000 a second, portrait: the shell takes 4 to 5 % on LIVE,
+PORT, NETWORK and FLOWS, 13 % on PACKETS. Its loop answers IPC in 11 ms
+(median), 23 ms (95th), 56 ms at most.
+
+**Defects**, corrected in pull request #236 and seen right on the unit: Esc
+typed an invisible character into the filter's EXPRESSION instead of closing
+the sheet; SHOW's refusal was said off screen; LIVE kept setup's scroll, so a
+new recording's panel was out of view.
+
+**A limit to know.** An opened stretch holds 65,536 packets: at 8,000 a second
+that is the first 8.2 s of a minute. It says it was cut.
+
+### 10.2 What it decides, for the owner
+
+- **36 MiB** holds with 5 MiB to spare on synthetic traffic; **64 MiB** held.
+  Both stay provisional until the owner says otherwise.
+- A recording is whole up to 20,000 packets a second in a minute's run, with
+  the queue nearly full there. **8,000 is what an hour has shown.**
+- PORT's rule 42 needs the cable pulled, five times, beside the above.

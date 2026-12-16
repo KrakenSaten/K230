@@ -4,6 +4,11 @@
 gathers what the other pages say; where they differ, they are right and this is
 old. No new phase has been started.
 
+**Later the same day Unit A ran most of parts A and B** (synthetic traffic, and
+the owner's LAN): results and what is left are in
+[PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §10. Where
+this page says "not run" or that no figure is the K230's, that section is right.
+
 ## 1. In short
 
 - **Everything planned through RECORDER is on master**: the capture, the
