@@ -47,6 +47,39 @@ VERIFIED); the kernel's ring is 4 MiB, and a helper silent for five seconds is
 killed by the app. The helper may not start a process or a thread after its
 drop, so the writer is started before it, as AIR's tuner is.
 
+**How it runs.** A recording is an ordinary HEADERS capture with one thing
+more: what the buffer took is also handed to the recorder, the same bytes.
+Nothing of the capture waits for it.
+
+- **START.** The folder and the writer are made first, then the helper's
+  tables, then the source is opened, then the helper leaves root and confines
+  itself. So the writer never had the capture's socket, and shares none of the
+  tables. When any of it fails START is refused and nothing is left: it was a
+  recording that was asked for.
+- **A second.** The recorder is told each second of the session's clock at its
+  edge: by the first frame after it, before that frame is counted, or by the
+  loop when nothing comes. So a bucket holds its ten seconds exactly, also in a
+  replayed file whose hours pass in seconds.
+- **A packet.** Its block is made first, so its size is known. The open file is
+  closed when it does not fit. With no file open, room is made in the budget
+  and the queue is asked whether it takes the packet; only then is a file
+  begun. So a file always begins with its first packet, and no file is begun
+  for a packet that cannot go into it.
+- **A file's record.** The recorder hands the writer a file's last blocks and
+  its close right behind them. The writer takes one thing after the other and
+  writes the close only once the file has its name (§2), so a helper that is
+  killed the moment after leaves no whole file the journal does not know.
+- **The end.** The recording ends where its capture does, and says why. Its
+  last blocks, its close and the end go to the writer the same way, and the
+  writer leaves when they are on the card (`ending`, then `done`, or `failed`).
+  Meanwhile the stopped capture answers as always: SAVE and EXPORT of the
+  buffer work. A helper that is told to leave gives its queue 200 ms to go;
+  the writer does the rest by itself.
+- **A finding that comes later.** SAVE writes a finding on its packet. The
+  recorder writes a packet when it comes, so one that is decided seconds later
+  (a SYN or a DNS query nobody answered) is in the history's counts and not on
+  the packet. Opening a stretch finds it again.
+
 ## 2. A recording on the card
 
 `/root/Captures/recording-20261216-081500/` (0700, the capture identity's):
@@ -71,13 +104,27 @@ Its blocks are SAVE's ([EVIDENCE.md](EVIDENCE.md) §1), and:
 protocol, the busiest second, losses, findings, flows), the eight busiest flows
 of every minute, NETWORK's and PORT's events (each when it is new, then at most
 once a minute while it goes on), marks, segments, notes and the end. A day is at
-most about 10 MB of it, and typically 2. It is cut never, and torn only at its
-end.
+most about 10 MB of it, and typically 2. Nothing in it is ever rewritten, so a
+power cut can tear its end and nothing else. A recording whose journal comes
+near 16 MiB, the most that is read again, ends (NO ROOM) while its last records
+still fit.
 
-**Order on the card.** A segment's close is journaled after its file has its
-name; its removal is journaled before its file goes. So the journal never says
-a file is there that is not whole, and a file that is there without its record
-is found by its name.
+Its bytes: a 16-byte head, then records of a type, a length, a CRC-32 and their
+fields, little-endian (`ppc_rjournal.h`). A reader stops at the first one that
+is short or wrong. A segment has an opening and a closing record, and one more
+if it is removed; its close may be said again, only to mark it as kept for a
+mark.
+
+**Order on the card.**
+1. A segment's opening is synced in the journal before its file is made.
+2. Its file is synced, given its name without replacing anything, and the
+   folder synced, before its close is journaled.
+3. Its removal is synced in the journal before its file goes.
+
+So the journal never says a file is there that is not whole; a file that has
+its name and no close (a power cut between the two) is found by its number; and
+a file the journal says is gone can be left over after a power cut, where it
+takes room and is not shown.
 
 ## 3. Limits, and what happens at them
 
@@ -86,34 +133,60 @@ is found by its name.
 | Duration | 1, 4, 8 or 24 hours. 24 is the longest |
 | Budget | 64 MiB to 4 GiB, the journal's 16 MiB set aside inside it |
 | The card's reserve | 64 MiB always left free, **provisional**: the root file system is the system's too |
-| WHEN FULL: STOP | the recording ends and keeps what it has |
-| WHEN FULL: KEEP THE NEWEST | its own oldest file goes, then the new one opens. Its time stays on the timeline as SUMMARY ONLY |
-| A mark | protects the files with the packets a minute either side of it, while protected files take at most half the budget; after that a mark says it keeps no more |
-| The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back; with none left, or with STOP, the recording ends (NO ROOM) |
-| The card is slow | packets wait in the queue, then are not written: counted, named as a gap, the capture untouched |
-| The card fails | the recording ends (CARD); what was synced stands |
+| WHEN FULL: STOP | the recording ends and keeps what it has. It is told 512 KiB before the budget is reached, so the packets that come until the capture stops still have room |
+| WHEN FULL: KEEP THE NEWEST | its own oldest file goes, then the new one opens. Its time stays on the timeline as SUMMARY ONLY. Only a file the writer has named can go |
+| A mark | protects the files with a packet a minute either side of it, while protected files take at most half of what the files may take; after that a mark says once that it keeps no more |
+| The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back, one, then what the card says of it, a mark's files last; with none left, or with STOP, the recording ends (NO ROOM) |
+| The card is slow | packets wait in the queue, then are not written: counted, named as a gap on the next packet that is, noted at most every ten seconds, the capture untouched |
+| The card fails, or the writer is gone | the recording ends (NO ROOM when it was full, CARD when not); what was synced stands. The line and the history are then read again from what the card has, so neither says more than is there (`failed`; `done` when all of it is) |
+| The clock is set | a file ends there: its packets' times are of one clock. Opening a stretch tells them all by the clock as it was at the end, as SAVE does |
+| Somebody removed files of it | opening it finds them missing: their time is SUMMARY ONLY, they are counted, and nothing of a recording that has its end is changed by that |
+| A storm of events | at most 32 event records and 32 notes a minute; an event over that waits for the next minute. So the journal stays inside its 16 MiB whatever the network does |
 
 Only names the recorder makes, only in its own folder. It never touches a saved
 capture, an export or another recording.
 
-**The sums,** which the tests hold at every step:
+**The sums,** which `tests/ppc_rec_test.c` holds after every step of random
+recordings (refusals, removals, marks, HOLD, shedding, a card that fills):
 `seen = stored + counted only + held`; `stored = written + not written`;
-`written = kept + removed`.
+`written = kept + removed`. The same holds in every bucket, and at the end
+between the journal's records and the files, read without PacketShark's code
+(`tests/pos_capture_rec_read.py`).
 
 ## 4. Durability
 
-- Synced every five seconds or 4 MiB: a power cut takes at most that, and what
-  the card itself had not committed. H-PERSIST (PACKETSHARK.md §9.21) is the
-  unit's evidence for the same calls from SAVE; the recorder's own cadence has
-  **not** run on a unit.
+- Synced every five seconds or 4 MiB: a power cut takes at most that, what was
+  still in the queue (a little waits there 0.2 s for more), and what the card
+  itself had not committed. H-PERSIST (PACKETSHARK.md §9.21) is the unit's
+  evidence for the same calls from SAVE; the recorder's own cadence has **not**
+  run on a unit.
 - A segment is closed as SAVE closes a file: synced, renamed without replacing,
   the folder synced.
 - The helper going (a crash, the shell ending, PacketShark left) closes the
-  writer's pipe. The writer closes the segment, writes why, and ends.
-- Only a power cut or a kill of the writer itself leaves a recording without an
-  end. Opening it closes it (amendment 10, rule 68): torn tails are cut, the
-  open segment is named, and the journal says INTERRUPTED and until when. Run
-  again, it finds nothing to do.
+  writer's pipe. The writer closes the segment after its last whole block,
+  writes the end (HELPER) and ends. SIGTERM, as at a shutdown, does not end it
+  before that.
+- A card that fails (full, or an error) is said once and for good, and nothing
+  is made or removed after it. A segment the card took part of is closed after
+  its last whole block, with a record of what it holds, marked as salvaged. One
+  that could not be synced or named stays open, and the recording then gets no
+  end: what is really on the card is for the next opening to read. Such a
+  recording is said as INTERRUPTED there, not as NO ROOM or CARD.
+- A power cut, a kill of the writer itself, or such a failure leaves a recording
+  without an end. Opening it closes it (amendment 10, rule 68), in the confined
+  helper: torn bytes are cut from the file that was open and from the journal,
+  the file is synced and named (or removed when it holds no whole packet), a
+  file without its close gets one, a closed file that is not there is journaled
+  as gone (its time is then SUMMARY ONLY), and the journal says INTERRUPTED,
+  until when, what was cut and how many files were missing. Run again, it finds
+  nothing to do.
+- The counts of an end the recorder did not write (HELPER, INTERRUPTED) are
+  those of the journal's buckets and of the files, each at least true, and the
+  sums of §3 hold. What was lost is said to be not known.
+- A finished journal with a wrong byte in its middle is damaged, not torn:
+  nothing is cut, and what stands before the byte is read.
+- A file is only ever cut, named or removed when it is a plain file of one name,
+  the capture identity's, under a name the recorder makes.
 
 ## 5. The history
 
@@ -296,7 +369,36 @@ START, and their first lines say what a summary is and is not.
 
 ## 7. Cost
 
-*(Measured on the build host when the parts are in; no figure is the K230's.)*
+*(Measured on the build host. No figure is the K230's.)*
+
+### Capture and analysis
+
+What a recording adds to the helper's memory, all of it allocated at START:
+the recorder 216 KiB, the history 1.70 MiB, the queue 2 MiB; FLOW's tables
+grow by 96 KiB for a minute's busiest flows, recording or not. The queue's
+pages are used only as far as it fills. Figures of the code.
+
+Host figures (the build machine under WSL, `make packetshark-rec-helper-bench`
+with 8 s a run, 2026-12-16), never the K230's: synthetic HEADERS traffic, the
+lowest processor time of three runs, the host doing other work too.
+
+| Packets a second | Recording | Helper, s of processor | Helper, peak MiB | Writer, s | Writer, peak MiB | Queue at most |
+| --- | --- | --- | --- | --- | --- | --- |
+| 100 | no | 0.038 | 4.1 | | | |
+| 100 | yes | 0.051 | 4.5 | 0.004 | 2.1 | 3 KiB |
+| 1,000 | no | 0.057 | 6.1 | | | |
+| 1,000 | yes | 0.065 | 7.3 | 0.005 | 2.1 | 25 KiB |
+| 8,000 | no | 0.077 | 15.4 | | | |
+| 8,000 | yes | 0.091 | 17.6 | 0.013 | 2.1 | 40 KiB |
+| 20,000 | no | 0.111 | 21.8 | | | |
+| 20,000 | yes | 0.167 | 24.1 | 0.034 | 2.1 | 46 KiB |
+
+In none of them was a packet only counted or not written. The recorder alone
+takes 0.12 µs a packet there; the rest of the difference is the queue, the
+pipe and cold memory. The generator has no kernel ring, so these runs say
+nothing of drops on a live interface.
+
+A journal of four synthetic hours at 20 packets a second was 268 KB.
 
 ### The history
 
@@ -316,9 +418,57 @@ never the K230's; the host was doing other work too:
 | `hflows`, twelve of a day | 0.4 to 0.5 ms |
 | A journal of 16 MiB made to be slow | at most 0.55 s |
 
+### What it writes
+
+**Host figures** (2026-12-16, i7-1265U, WSL 2, ext4 on a virtual disk, other
+builds running beside it): `make packetshark-rec-bench`, the real writer
+process fed as the recorder feeds it, packets of 42 to 94 stored bytes as
+HEADERS keeps them, the files with their own blocks and the journal's records
+counted. Four runs of 20 s at each rate:
+
+| Packets/s | Bytes/s | An hour (worked out) | write() calls/s | Syncs in 20 s | Not written | Queue, most in use | Writer, of a CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 12,400 | 45 MB | 5 | 12 | 0 | 2.8 KiB | 0.1% |
+| 1,000 | 124,000 | 446 MB | 5 | 15 | 0 | 28 KiB | 0.1% |
+| 8,000 | 992,000 | 3.6 GB | 25 | 24 | 0 | 49 KiB | 0.3% |
+| 50,000 | 6,200,000 | 22 GB | 104 | 91 | 0 | 95 to 186 KiB | 1.0 to 1.5% |
+
+- A fifth run, while other builds kept the same disk busy, did not keep up at
+  50,000: 119,316 of 1,249,534 packets were not written, with the queue full.
+  That is what the queue does when syncs take longer than it lasts. The lower
+  rates lost nothing in that run either.
+- How long the queue lasts is arithmetic: 1.86 MiB for packets, 124 bytes a
+  packet. 157 s at 100 packets/s, 16 s at 1,000, 2 s at 8,000, 0.3 s at 50,000.
+- `write()` is given 1.000 byte for each byte of the recording: nothing is
+  written twice. What the file system writes of its own (its journal, its
+  tables) is not in that, and was not measured.
+- Flat out, files closed and the oldest removed as it goes, the last sync
+  included: 1.6 to 3.1 million packets a second, 204 to 381 MB/s.
+- The writer's memory: 4.2 MB at most in the bench, whose own process is small.
+  A writer started from a helper shares that helper's pages until one of them
+  changes one; that cost is not measured here.
+
+What these writes and syncs do to a card, or to its life, is not known and not
+claimed.
+
 ## 8. Validation
 
 *(Host only. What is not tested is listed here.)*
+
+### The recorder and the helper
+
+`tests/ppc_rec_test`, `tests/pos_capture_rec_test.sh`: segments, WHEN FULL, protection, buckets,
+events and the sums with a card in memory, 400 random recordings each run; then
+end to end through the helper's pipe, the files read by a reader that shares no
+code with PacketShark and by the host's tcpdump. Four hours pass in seconds on
+the synthetic source's own clock (a test build's switch). The writer is stopped
+with SIGSTOP to be a card that stands still; its steps are made to fail one kind
+at a time (a write, a sync, the journal, a removal), and it is killed. The
+helper is told to leave, loses its shell, gets SIGTERM and is killed. As
+root (`wsl -u root`) the same test also holds the writer's identity, its
+network and its descriptors. Not tested: a live interface, with or without
+drops; a card that is really full, or filled from elsewhere (the recorder's rule
+for it is, with the card in memory); hours of wall clock; anything on a unit.
 
 **The history** (`tests/ppc_hist_test`, `tests/ppc_export_test`,
 `tests/ppc_fuzz`): recordings are made second by second, and the history, which
@@ -327,6 +477,25 @@ one that keeps the newest, an interrupted one, quiet hours, and 150 at random
 in each run (20,000 in one run on 2026-12-16, `PPC_HIST_ROUNDS`). Fed live and loaded from the
 journal's bytes it gives the same answers. Not tested: the journal of a
 recording made on a unit.
+
+### The store: the journal, the writer, recovery
+
+`tests/ppc_rjournal_test`, `tests/capture_rec_test` (a real writer process on a
+folder under `out/`), the writer's filter in `tests/capture_priv_test`, the
+journal's reader in `tests/ppc_fuzz`, and the block "RECORDER store" in
+`tests/packetshark_lint.sh`. The journal's test, the writer's and the fuzz
+target also run under the address and undefined-behaviour sanitizers; the
+writer's and the filter's were also run as root, where the identity changes.
+
+Not tested:
+- **a power cut.** What one may leave was laid out by hand: a part file and a
+  journal cut at every byte, with and without zeros behind;
+- **a card**: its sync latency, its errors. ENOSPC and EIO are made at the call,
+  in the test build;
+- **a capture socket's ring** beside the writer: a shared memory file stands for
+  it;
+- **riscv64**: it compiles with the SDK's compiler, and the C library's calls
+  were compared with the writer's filter; it has not run there.
 
 ## 9. Hardware work this adds, all pending
 

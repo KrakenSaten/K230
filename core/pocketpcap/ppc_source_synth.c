@@ -21,12 +21,14 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/eventfd.h>
 #include <sys/timerfd.h>
 #include <time.h>
 #include <unistd.h>
 
 #define TICK_NS 10000000L
 #define SYNTH_PPS_MAX 1000000u
+#define OWN_STEP_NS 50000000ull /* what its own clock moves on by, each time it is read */
 
 struct synth_src {
     int fd;
@@ -41,6 +43,8 @@ struct synth_src {
     uint64_t start_mono;
     uint64_t start_wall;
     uint64_t made;
+    int own;               /* its clock is its own (a test's option): */
+    uint64_t own_ns;       /* how far it has come since the start */
     int air;               /* synthair: radiotap 802.11 frames (protocol 8) */
     int mirror;            /* FLOW's MIRROR fixture (flow_frame()): Ethernet only */
     uint8_t buf[1600];
@@ -1571,7 +1575,7 @@ static int synth_fd(struct ppc_source *s)
 static uint64_t synth_wall(struct ppc_source *s)
 {
     struct synth_src *g = s->impl;
-    uint64_t w = clock_ns(CLOCK_REALTIME);
+    uint64_t w = g->own ? g->start_wall + g->own_ns : clock_ns(CLOCK_REALTIME);
 
     if (g->step_after && g->made >= g->step_after) {
         w = (uint64_t)((int64_t)w + g->step_ns);
@@ -1583,10 +1587,16 @@ static int synth_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *
 {
     struct synth_src *g = s->impl;
     uint64_t tick;
-    uint64_t due = (clock_ns(CLOCK_MONOTONIC) - g->start_mono) * g->pps / 1000000000u;
+    uint64_t gone = g->own ? g->own_ns : clock_ns(CLOCK_MONOTONIC) - g->start_mono;
+    uint64_t due = gone / 1000000000u * g->pps + gone % 1000000000u * g->pps / 1000000000u;
     int n = 0;
 
-    if (read(g->fd, &tick, sizeof(tick)) < 0 && errno != EAGAIN) {
+    if (g->own && g->made >= due) {
+        /* everything due has been given: its clock moves on */
+        g->own_ns += OWN_STEP_NS;
+        due = g->own_ns / 1000000000u * g->pps + g->own_ns % 1000000000u * g->pps / 1000000000u;
+    }
+    if (!g->own && read(g->fd, &tick, sizeof(tick)) < 0 && errno != EAGAIN) {
         /* the next tick reads it */
     }
     /* The test asked for a burst: frames that all arrive at one moment, so
@@ -1611,7 +1621,7 @@ static int synth_dispatch(struct ppc_source *s, int max, ppc_frame_fn fn, void *
     }
     while (g->made < due && n < max) {
         struct ppc_frame f;
-        uint64_t ts = g->start_wall + g->made * 1000000000u / g->pps;
+        uint64_t ts = g->start_wall + g->made / g->pps * 1000000000u + g->made % g->pps * 1000000000u / g->pps;
 
         if (g->crash_after && g->made >= g->crash_after) {
             /* The test asked for a crash: a real one, so the helper's crash
@@ -1672,9 +1682,18 @@ static const struct ppc_source_ops synth_ops = {
     .close = synth_close,
 };
 
-/* synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>][:mirror]
- * mirror: FLOW's fixture of what a mirror port delivers (flow_frame()); a
- * test's option, which nothing in the app offers. */
+uint64_t ppc_synth_own_ns(const struct ppc_source *s)
+{
+    const struct synth_src *g = s && s->ops == &synth_ops ? s->impl : NULL;
+
+    return g && g->own ? g->own_ns : 0;
+}
+
+/* synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>][:mirror][:own]
+ * mirror: FLOW's fixture of what a mirror port delivers (flow_frame()).
+ * own: its clock is its own and moves on as it is read, so hours pass in
+ * seconds (RECORDER's tests; only a test build of the helper follows it).
+ * Both are a test's options, which nothing in the app offers. */
 enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
 {
     char buf[128];
@@ -1719,6 +1738,9 @@ enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
         } else if (strcmp(tok, "mirror") == 0 && i > 0) {
             g->mirror = 1;
             end = tok + 6;
+        } else if (strcmp(tok, "own") == 0 && i > 0) {
+            g->own = 1;
+            end = tok + 3;
         } else if (i == 0) {
             g->pps = (uint32_t)strtoul(tok, &end, 10);
         } else if (i == 1) {
@@ -1737,13 +1759,16 @@ enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
         free(g);
         return PPC_OPEN_BADARG;
     }
-    g->fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    /* its own clock: always readable, as a replay is */
+    g->fd = g->own ? eventfd(1, EFD_NONBLOCK | EFD_CLOEXEC) : timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (g->fd < 0) {
         snprintf(s->err, sizeof(s->err), "timer: %s", strerror(errno));
         free(g);
         return PPC_OPEN_OTHER;
     }
-    timerfd_settime(g->fd, 0, &it, NULL);
+    if (!g->own) {
+        timerfd_settime(g->fd, 0, &it, NULL);
+    }
     g->start_mono = clock_ns(CLOCK_MONOTONIC);
     g->start_wall = clock_ns(CLOCK_REALTIME);
     s->ops = &synth_ops;
