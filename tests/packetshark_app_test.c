@@ -9037,6 +9037,38 @@ static void evidence_part(bool portrait)
                   psk_fsheet_shown(a));
     }
     shot("evidence-filter-bad");
+    /* SHOW at the sheet's foot, the reason at its head (Unit A, 2026-12-16) */
+    (void)in_view(find_last_in(app_body, "SHOW"));
+    pump(60);
+    {
+        int32_t foot = lv_obj_get_scroll_y(a->fsheet);
+
+        tap_last("SHOW");
+        {
+            int64_t end = mono_ms() + 2000;
+
+            while (mono_ms() < end && a->vx_wait) {
+                pump(20);
+            }
+        }
+        pump(60);
+        CHECK("SHOW with a bad expression: the sheet stays, and the field and why are on screen",
+              (foot > 0 || !a->wide) && psk_fsheet_shown(a) && a->vx_bad && lv_obj_get_scroll_y(a->fsheet) == 0);
+    }
+    {
+        /* Esc as a keyboard gives it: to the field, which has the keys */
+        uint32_t esc = LV_KEY_ESC;
+
+        tap_obj(part("fsexpr"));
+        lv_textarea_set_text(part("fsexpr"), "udp");
+        lv_obj_send_event(part("fsexpr"), LV_EVENT_KEY, &esc);
+        CHECK("Esc in the field: no character of it", strcmp(lv_textarea_get_text(part("fsexpr")), "udp") == 0);
+        pump(100);
+        CHECK("and the sheet closes, the view as it was",
+              !psk_fsheet_shown(a) && strcmp(a->vexpr, "tcp and port 443") == 0);
+        psk_do(a, PSK_ACT_FILTER);
+        pump(100);
+    }
     CHECK("the bad one: nothing cut or wrapped, Small to Large", x_sizes("filter-bad", a->fsheet, true) == 0);
     tap_obj(part("fseclear"));
     {
@@ -9542,6 +9574,7 @@ static bool r_record(int dur, int budget, bool stop)
         tap_obj(part("recfull0"));
     }
     tap_obj(part("recon"));
+    lv_obj_scroll_to_y(app()->page[PSK_TAB_LIVE], 120, LV_ANIM_OFF); /* as a person left it, at the options */
     tap("START RECORDING");
     return r_wait_rec(PPC_RECP_ON, 4000) || app()->model->have_rec;
 }
@@ -9883,6 +9916,8 @@ static void recorder_night(char *night, size_t n)
     a = app();
     m = a->model;
     ok = r_record(-1, 1, false); /* 250 MB, KEEP THE NEWEST */
+    CHECK("a recording begun from a scrolled setup: LIVE from its top, the RECORDING panel first",
+          lv_obj_get_scroll_y(a->page[PSK_TAB_LIVE]) == 0);
     tap_obj(part("recgo"));
     r_wait_hist(2000);
     r_until(2400000, 4000);

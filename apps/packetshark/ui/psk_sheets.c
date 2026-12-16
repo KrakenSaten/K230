@@ -546,6 +546,10 @@ static void on_fs_show(lv_event_t *e)
         a->fs_close_on_ok = true;
         psk_vexpr_apply(a, x);
         psk_fsheet_expr_paint(a);
+        if (a->vx_bad) { /* it could not even be sent */
+            a->fs_close_on_ok = false;
+            psk_fsheet_expr_reveal(a);
+        }
         return;
     }
     psk_fsheet_hide(a);
@@ -619,6 +623,27 @@ static void on_fs_ready(lv_event_t *e)
     psk_fsheet_expr_paint(a);
 }
 
+/* Esc while the field has the keys: one level back, as everywhere else in the
+ * app. The text area's own handler runs first and puts the key in the text
+ * (rift_focus.c has the same), where it is a character nobody sees and no
+ * expression may hold: it is taken out again. */
+static void on_fs_key(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+
+    if (lv_event_get_key(e) == LV_KEY_ESC) {
+        lv_textarea_delete_char(a->fs_expr);
+        a->back_pending = true; /* handled by the poll, outside this event */
+    }
+}
+
+/* SHOW is at the sheet's foot and the field at its head: an expression that
+ * was refused is brought on screen with its reason, or SHOW seems dead. */
+void psk_fsheet_expr_reveal(struct psk_app *a)
+{
+    lv_obj_scroll_to_y(a->fsheet, 0, LV_ANIM_OFF);
+}
+
 /* A chip (DS §9, 36 px) in a holder that is its target: a quick term. */
 static lv_obj_t *term_chip(lv_obj_t *parent, lv_obj_t **word, struct psk_app *a, int index)
 {
@@ -659,6 +684,7 @@ static void build_expr(struct psk_app *a, lv_obj_t *card)
     lv_group_remove_obj(a->fs_expr);
     lv_obj_add_event_cb(a->fs_expr, on_fs_field, LV_EVENT_CLICKED, a);
     lv_obj_add_event_cb(a->fs_expr, on_fs_ready, LV_EVENT_READY, a);
+    lv_obj_add_event_cb(a->fs_expr, on_fs_key, LV_EVENT_KEY, a);
     a->fs_enote = pocketui_label(card, "", POS_STYLE_CAPTION);
     lv_label_set_long_mode(a->fs_enote, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(a->fs_enote, LV_PCT(100));

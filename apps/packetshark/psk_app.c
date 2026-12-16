@@ -1497,6 +1497,9 @@ static void vexpr_arrived(struct psk_app *a)
         }
     } else {
         a->vx_bad = true; /* the view stays as it was; the sheet says where */
+        if (a->fs_close_on_ok && psk_fsheet_shown(a)) {
+            psk_fsheet_expr_reveal(a);
+        }
         a->fs_close_on_ok = false;
     }
     psk_fsheet_expr_paint(a);
@@ -1818,6 +1821,9 @@ static void react(struct psk_app *a, uint64_t changed)
     if (a->starting && m->had_capture && m->state != PPC_STATE_IDLE) {
         a->starting = false;
         LOG_INFO("packetshark: capturing on %s", m->iface);
+        /* LIVE from its top: setup may have been scrolled to its options, and
+         * the first panel (a recording's) would start out of sight */
+        lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
         /* A new helper knows no view: tell it the list's, and the display
          * filter's expression (protocol 13), which the person keeps. */
         reset_list(a);
