@@ -194,9 +194,61 @@ Design: DS §59.17 (**proposed**).
 
 *(Measured on the build host when the parts are in; no figure is the K230's.)*
 
+### What it writes
+
+**Host figures** (2026-12-16, i7-1265U, WSL 2, ext4 on a virtual disk, other
+builds running beside it): `make packetshark-rec-bench`, the real writer
+process fed as the recorder feeds it, packets of 42 to 94 stored bytes as
+HEADERS keeps them, the files with their own blocks and the journal's records
+counted. Four runs of 20 s at each rate:
+
+| Packets/s | Bytes/s | An hour (worked out) | write() calls/s | Syncs in 20 s | Not written | Queue, most in use | Writer, of a CPU |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 100 | 12,400 | 45 MB | 5 | 12 | 0 | 2.8 KiB | 0.1% |
+| 1,000 | 124,000 | 446 MB | 5 | 15 | 0 | 28 KiB | 0.1% |
+| 8,000 | 992,000 | 3.6 GB | 25 | 24 | 0 | 49 KiB | 0.3% |
+| 50,000 | 6,200,000 | 22 GB | 104 | 91 | 0 | 95 to 186 KiB | 1.0 to 1.5% |
+
+- A fifth run, while other builds kept the same disk busy, did not keep up at
+  50,000: 119,316 of 1,249,534 packets were not written, with the queue full.
+  That is what the queue does when syncs take longer than it lasts. The lower
+  rates lost nothing in that run either.
+- How long the queue lasts is arithmetic: 1.86 MiB for packets, 124 bytes a
+  packet. 157 s at 100 packets/s, 16 s at 1,000, 2 s at 8,000, 0.3 s at 50,000.
+- `write()` is given 1.000 byte for each byte of the recording: nothing is
+  written twice. What the file system writes of its own (its journal, its
+  tables) is not in that, and was not measured.
+- Flat out, files closed and the oldest removed as it goes, the last sync
+  included: 1.6 to 3.1 million packets a second, 204 to 381 MB/s.
+- The writer's memory: 4.2 MB at most in the bench, whose own process is small.
+  A writer started from a helper shares that helper's pages until one of them
+  changes one; that cost is not measured here.
+
+What these writes and syncs do to a card, or to its life, is not known and not
+claimed.
+
 ## 8. Validation
 
 *(Host only. What is not tested is listed here.)*
+
+### The store: the journal, the writer, recovery
+
+`tests/ppc_rjournal_test`, `tests/capture_rec_test` (a real writer process on a
+folder under `out/`), the writer's filter in `tests/capture_priv_test`, the
+journal's reader in `tests/ppc_fuzz`, and the block "RECORDER store" in
+`tests/packetshark_lint.sh`. The journal's test, the writer's and the fuzz
+target also run under the address and undefined-behaviour sanitizers; the
+writer's and the filter's were also run as root, where the identity changes.
+
+Not tested:
+- **a power cut.** What one may leave was laid out by hand: a part file and a
+  journal cut at every byte, with and without zeros behind;
+- **a card**: its sync latency, its errors. ENOSPC and EIO are made at the call,
+  in the test build;
+- **a capture socket's ring** beside the writer: a shared memory file stands for
+  it;
+- **riscv64**: it compiles with the SDK's compiler, and the C library's calls
+  were compared with the writer's filter; it has not run there.
 
 ## 9. Hardware work this adds, all pending
 
