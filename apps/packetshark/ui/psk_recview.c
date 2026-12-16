@@ -1,6 +1,6 @@
 /*
  * PacketShark RECORDER on LIVE (docs/apps/packetshark/RECORDER.md §6; ADR-016
- * amendment 10, proposed; DS §59.17): setup's row Record to the card and its
+ * amendment 10; DS §59.17): setup's row Record to the card and its
  * sheet, and the RECORDING panel of a capture that records or has.
  *
  * The sheet holds everything that is decided before START and everything a

@@ -72,7 +72,7 @@ The rules that go with it:
 **What is shown**
 
 13. The app's header states the capture state on every one of its screens, and a state chip and the HOLD and STOP buttons are on every tab.
-14. The screen stays on while the app is in front, so a capture cannot continue behind a dark panel.
+14. The screen stays on while the app is in front, so a capture cannot continue behind a dark panel. *(Amendment 10, 2026-12-16: the power key holds this too. While a capture runs, is on hold or is starting, a short press leaves the screen on and says why. The one exception is a recording to the card that a person started, which goes on when the owner puts the screen out by hand with PacketShark in front: rule 64.)*
 15. The setup screen states, before START, where packets are kept and what the stored-bytes mode keeps.
 16. The save sheet states that files in `/root` are readable over SSH on this image until a device password exists.
 
@@ -181,6 +181,7 @@ Classes as in `AGENTS.md`. The hardware results of M0 to M3 are in `docs/apps/PA
 
 | Date | Decision | By |
 | --- | --- | --- |
+| 2026-12-16 | **Amendment 10 accepted, subject to clarifications** (`ADR-016-amendment-10-recorder.md`): recordings to the card (rules 58 to 71; rules 6, 8, 9, 10, 14 and 19 for a recording only). 36 MiB in all for a recording, provisional, 32 MiB for an ordinary capture as before; the dark-panel exception for a recording alone, and rule 14 now held by the power key for every other capture; `ftruncate` confined to closing interrupted recordings | Product owner |
 | 2026-12-16 | **Amendment 9 accepted** (`ADR-016-amendment-9-export.md`): exports beside SAVE (rules 53 to 57), pcapng as SAVE's default, no export wider than what it says. Rule 9 reads "only by SAVE or an export a person asks for" | Product owner |
 | 2026-11-28 | **Amendments 2 and 3 approved for merge.** Deleting a saved capture from the app is accepted as host-tested; its confirmation on hardware is a release checklist item (docs/apps/PACKETSHARK.md §5). The residual risks and hardware limitations above stand | Product owner |
 | 2026-11-28 | Independent security review of amendment 3: **GO WITH FIXES**, no P0. Fixed: the program is built without ever writing past its array; `tgkill` to the helper itself only; `time` allowed for x86-64 without a vDSO; the shell names a filter kill; more tests (argument words, `sendfile`, `splice`, `vmsplice`, `pwrite64`, `io_uring`, `pidfd_getfd`, `clone`, `linkat`, a free number below the socket's). Its P1, a run on the target, is the Unit A validation | AI engineering partner |

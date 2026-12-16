@@ -143,6 +143,22 @@ void pocketos_shell_go_home(void)
     g_home++;
 }
 
+/* The last notice an app posted, and how many. */
+static struct {
+    char title[64];
+    char body[160];
+    int n;
+    bool opens; /* a tap would open the app anew: it has no on_open of its own */
+} g_notice;
+
+void pocketos_shell_notify(const struct pocketos_notice *n)
+{
+    snprintf(g_notice.title, sizeof(g_notice.title), "%s", n->title ? n->title : "");
+    snprintf(g_notice.body, sizeof(g_notice.body), "%s", n->body ? n->body : "");
+    g_notice.opens = !n->on_open;
+    g_notice.n++;
+}
+
 /* The header's hint, the mark that a companion is reading aside (it is
  * there for five seconds after any capture.* request: remote_request()
  * holds when). */
@@ -10479,6 +10495,22 @@ static void recorder_part(bool portrait)
                   psk_model_recording(m));
         pump(PSK_READER_MS + 300); /* the header's mark of it goes */
     }
+    /* the owner puts the screen out over it: the one capture that goes on */
+    {
+        uint64_t seen;
+        int said = g_notice.n;
+
+        CHECK("the power key: a recording lets the screen go dark", app_packetshark.screen_off(app_priv) == NULL);
+        seen = m->c.seen;
+        pump(1500);
+        CHECK("and goes on under it", psk_model_recording(m) && m->c.seen > seen);
+        app_packetshark.screen_on(app_priv);
+        CHECK("back on: that it runs, for how long, and that leaving ends it; a tap opens nothing",
+              g_notice.n == said + 1 && strncmp(g_notice.title, "Recording \xc2\xb7 00:", 16) == 0 && strstr(g_notice.title, " OF 8 H") &&
+                  strstr(g_notice.body, "Leaving PacketShark ends it") && !g_notice.opens && hint_is("RECORDING \xc2\xb7 SYNTH0"));
+        app_packetshark.screen_on(app_priv);
+        CHECK("said once", g_notice.n == said + 1);
+    }
     /* a turn of the display is held off, and asks with a recording's words */
     turn_request();
     pump(200);
@@ -10578,6 +10610,8 @@ static void recorder_part(bool portrait)
     CHECK("STOP: ended by you, everything kept, and where",
           ok && m->rc.why == PPC_REC_END_USER && x_is("recline0", "ENDED BY YOU") && x_says("recline1", "ALL ") && x_says("recline2", m->rc.name) &&
               m->rc.packets_unwritten == 0 && m->rc.segs_protected > 0); /* its one file is the mark's too */
+    CHECK("with nothing running the screen may go dark, and nothing is said of it after",
+          app_packetshark.screen_off(app_priv) == NULL && (k = g_notice.n, app_packetshark.screen_on(app_priv), g_notice.n == k));
     app_stop();
     CHECK("RECORDER: closing leaves no helper", no_child());
     r_clear();
@@ -10587,6 +10621,37 @@ static void recorder_part(bool portrait)
 
     /* ---- what the pages are, what a running one costs the poll, and a
      * stretch of more packets than memory holds ---- */
+    /* ---- an ordinary capture never goes on behind a dark panel (rule 14) ---- */
+    r_source("synth:400:1", false);
+    app_start();
+    a = app();
+    m = a->model;
+    {
+        int said = g_notice.n;
+        const char *held;
+        const char *runs;
+
+        CHECK("setup: the power key puts the screen out", app_packetshark.screen_off(app_priv) == NULL);
+        psk_do(a, PSK_ACT_START);
+        runs = app_packetshark.screen_off(app_priv);
+        CHECK("a capture that is starting: the screen stays on", a->starting && runs != NULL);
+        ok = wait_state(PPC_STATE_CAPTURING, 3000);
+        runs = app_packetshark.screen_off(app_priv);
+        CHECK("one that runs: the screen stays on, and what to do about it",
+              ok && !psk_model_recording(m) && runs && strcmp(runs, "A capture is running. Stop it to turn the screen off.") == 0);
+        psk_do(a, PSK_ACT_HOLD);
+        ok = wait_state(PPC_STATE_HOLD, 2000);
+        held = app_packetshark.screen_off(app_priv);
+        CHECK("on hold it is still a capture", ok && held && strcmp(held, "A capture is on hold. Stop it to turn the screen off.") == 0);
+        psk_do(a, PSK_ACT_STOP);
+        ok = wait_state(PPC_STATE_STOPPED, 2000);
+        CHECK("stopped, its packets still in memory: the screen may go dark", ok && app_packetshark.screen_off(app_priv) == NULL);
+        app_packetshark.screen_on(app_priv);
+        CHECK("and nothing is said of a recording there was not", g_notice.n == said);
+    }
+    app_stop();
+    r_clear();
+
     r_source("synth:8000:1", false);
     app_start();
     a = app();

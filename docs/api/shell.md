@@ -477,7 +477,7 @@ bar does, through the same function, and nothing the bar does not offer:
 | When | Answer |
 | --- | --- |
 | PacketShark is not in front (closed, behind the lock, under an alarm) | error 3, "PacketShark is not open"; nothing is done |
-| The capture is being recorded to the card (RECORDER; ADR-016 amendment 10, rule 71, **proposed**, on its development branch) | error 3, "a recording runs on the unit"; nothing is done. A recording is the person's at the unit: a phone reads that the capture runs and changes nothing of it |
+| The capture is being recorded to the card (RECORDER; ADR-016 amendment 10, rule 71) | error 3, "a recording runs on the unit"; nothing is done. A recording is the person's at the unit: a phone reads that the capture runs and changes nothing of it |
 | No capture is running or held: setup, START tapped but not yet capturing, stopped, saving, ended, a discard on its way | error 3, "nothing is capturing" |
 | A sheet is up over the capture bar (a confirmation, the filter, the saved captures, a diagnosis): no finger or key reaches HOLD or STOP there | error 3, "a sheet is open on the unit" |
 | Capturing or held, and the request changes that | `{"state": <the state now>, "changing": true}`; the helper has been told |

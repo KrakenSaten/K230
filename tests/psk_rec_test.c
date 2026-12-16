@@ -391,6 +391,27 @@ static void test_panel(void)
     check("the header: RECORDING, where, and HOLD with it",
           is(psk_rec_hint(&M, "ETH0", b, sizeof(b)), "RECORDING" DOT "ETH0") &&
               (M.state = PPC_STATE_HOLD, is(psk_rec_hint(&M, "ETH0", b, sizeof(b)), "RECORDING" DOT "ETH0" DOT "HOLD")));
+    {
+        char title[64];
+
+        psk_rec_awake(&M, title, sizeof(title), b, sizeof(b));
+        check("the screen back on over it: HOLD, how long, and that leaving ends it",
+              is(title, "Recording on hold" DOT "1:12:33 OF 8 H") && has(b, "went on while the screen was off") &&
+                  has(b, "Leaving PacketShark ends it"));
+        M.state = PPC_STATE_CAPTURING;
+        psk_rec_awake(&M, title, sizeof(title), b, sizeof(b));
+        check("and recording", is(title, "Recording" DOT "1:12:33 OF 8 H"));
+        r.phase = PPC_RECP_DONE;
+        r.why = PPC_REC_END_NOSPACE;
+        rec_line(&r);
+        psk_rec_awake(&M, title, sizeof(title), b, sizeof(b));
+        check("one that ended under it: that it did, and why",
+              is(title, "The recording has ended") && is(b, "ENDED: THE CARD HAD NO ROOM LEFT FOR IT" DOT "WHILE THE SCREEN WAS OFF"));
+        r.phase = PPC_RECP_ON;
+        r.why = PPC_REC_END_NONE;
+        rec_line(&r);
+        M.state = PPC_STATE_HOLD;
+    }
     check("what leaving does", has(psk_rec_later(&M), "Leaving PacketShark ends the recording"));
     check("Back asks, and says it ends it and what stays",
           is(psk_rec_ask_title(PSK_REC_ASK_LEAVE, &M), "Leave and end the recording?") &&

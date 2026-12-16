@@ -1,6 +1,6 @@
 /*
  * RECORDER in the app (protocol 14; docs/apps/packetshark/RECORDER.md §6;
- * ADR-016 amendment 10, proposed; DS §59.17): what setup's choices, the
+ * ADR-016 amendment 10; DS §59.17): what setup's choices, the
  * timeline's parts and the poll do. What they show is ui/psk_recview.c's and
  * ui/psk_timeline.c's, every word psk_rec.c's.
  *

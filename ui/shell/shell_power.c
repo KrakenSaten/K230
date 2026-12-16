@@ -115,6 +115,9 @@ void shell_power_wake(const char *why)
     lv_obj_add_flag(pw.cover, LV_OBJ_FLAG_HIDDEN);
     lv_display_trigger_activity(NULL);
     LOG_INFO("power: screen on (%s)", why ? why : "wake");
+    if (pw.hooks.woke) {
+        pw.hooks.woke();
+    }
 }
 
 bool shell_power_screen_off(void)

@@ -73,9 +73,13 @@ int capture_drop(struct capture_priv *out);
  *   - any other system call, or another ABI's, ends the helper (killed by
  *     the kernel, which logs it).
  * capture_fd is the open capture socket (-1 without one); it must not be a
- * standard descriptor. Proved from /proc (Seccomp 2) and by a refused
- * socket(). 0, or -1 with p->why: the caller must refuse the capture. */
-int capture_confine(int capture_fd, struct capture_priv *p);
+ * standard descriptor. opens_recording: this helper opens a recording and
+ * captures nothing, and may also shorten a file (ftruncate), to close one
+ * that was interrupted (ADR-016 amendment 10, rule 68); for every other
+ * helper that call too is fatal. Proved from /proc (Seccomp 2) and by a
+ * refused socket(). 0, or -1 with p->why: the caller must refuse the
+ * capture. */
+int capture_confine(int capture_fd, int opens_recording, struct capture_priv *p);
 
 /* The same for the recording's writer (capture_rec.h; ADR-016 amendment 10,
  * rule 65), after its capture_drop(): a list of its own, shorter. It reads

@@ -1,11 +1,10 @@
 # PacketShark RECORDER: hours on the card, and the minute that mattered
 
-Status: **implemented, host-tested only**, on branch
-`feature/packetshark-recorder` (protocol 14). It needs ADR-016 amendment 10
-(**proposed**,
-[../../decisions/ADR-016-amendment-10-recorder.md](../../decisions/ADR-016-amendment-10-recorder.md))
-and DS §59.17 (**proposed**), so it is not merged before the owner decides. No
-unit has run any of it.
+Status: **implemented, host-tested only** (protocol 14, pull request #234).
+ADR-016 amendment 10
+([../../decisions/ADR-016-amendment-10-recorder.md](../../decisions/ADR-016-amendment-10-recorder.md))
+and DS §59.17 were **accepted** by the owner on 2026-12-16. No unit has run any
+of it (§9).
 
 A capture is a recent window: the buffer turns in seconds to minutes
 ([R2_VANTAGE_TRUST.md](R2_VANTAGE_TRUST.md)). RECORDER is for the fault that
@@ -145,6 +144,13 @@ takes room and is not shown.
 | Somebody removed files of it | opening it finds them missing: their time is SUMMARY ONLY, they are counted, and nothing of a recording that has its end is changed by that |
 | A storm of events | at most 32 event records and 32 notes a minute; an event over that waits for the next minute. So the journal stays inside its 16 MiB whatever the network does |
 
+**The card has to be expanded first.** The image's root file system is about
+600 MB whatever the card's size, and the units have had 80 to 160 MB free on it
+(docs/hardware gates). Beside the reserve that leaves no budget, or the
+smallest: setup then offers none and says why, and the first choice, 1 GB, does
+not fit. System > OVERVIEW > Expand storage grows it to the whole card, once
+and when the owner asks (docs/api/system.md; VERIFIED on Unit B, 2026-10-03).
+
 Only names the recorder makes, only in its own folder. It never touches a saved
 capture, an export or another recording.
 
@@ -189,6 +195,15 @@ between the journal's records and the files, read without PacketShark's code
   nothing is cut, and what stands before the byte is read.
 - A file is only ever cut, named or removed when it is a plain file of one name,
   the capture identity's, under a name the recorder makes.
+- A file is made shorter in one function, `rec_cut()`, and never longer. It
+  asks that the open file is the one that has the name in the recording's
+  folder at that moment, and that the name is the journal's or a part file's. A
+  segment with its final name, a saved capture, an export and a file of another
+  recording are refused (`tests/capture_rec_test cut`).
+- Only the helper that opens a recording has the system call for it. One that
+  captures, records, saves, exports or reopens a capture is ended by its filter
+  if it tries (`tests/capture_priv_test`). The writer has it in its own filter,
+  for a block or a record the card took only half of.
 
 ## 5. The history
 
@@ -294,7 +309,7 @@ place on the timeline.
 
 ## 6. The screens
 
-Design: DS §59.17 (**proposed**). As built; every word is in
+Design: DS §59.17 (accepted 2026-12-16). As built; every word is in
 `apps/packetshark/psk_rec.c` (tested by `tests/psk_rec_test.c`), what a tap
 does is in `psk_tl.c`, the screens are `ui/psk_recview.c` (setup's row, its
 sheet, LIVE's panel), `ui/psk_timeline.c` and `ui/psk_tlgraph.c` (the chart).
@@ -314,7 +329,10 @@ MB beside the reserve no budget is offered and the sheet says why; the helper's
 own floor (88 MiB free) is lower.
 
 **While it runs.** The state's chip and the header say RECORDING on every tab
-(rule 13), HOLD as well as it while it holds. LIVE's first panel has how long
+(rule 13), HOLD as well as it while it holds. The owner may put the screen out
+with the power key and the recording goes on; waking it says so first (rule 64,
+`psk_rec_awake()`). Over an ordinary capture the key leaves the screen on and a
+notice says why (rule 14). LIVE's first panel has how long
 of its duration, how much of its storage, since when packets are kept,
 whether the card keeps up (packets not written are counted there), what
 happens when it is full, and TIMELINE. STOP stops it; Back, NEW CAPTURE and a
@@ -390,8 +408,7 @@ START, and their first lines say what a summary is and is not.
 
 What a recording adds to the helper's memory, all of it allocated at START:
 the recorder 216 KiB, the history 1.73 MiB, the queue 2 MiB; FLOW's tables
-grow by 96 KiB for a minute's busiest flows, recording or not. The queue's
-pages are used only as far as it fills. Figures of the code.
+grow by 96 KiB for a minute's busiest flows, recording or not. Figures of the code.
 
 Host figures (the build machine under WSL, `make packetshark-rec-helper-bench`
 with 8 s a run, 2026-12-16), never the K230's: synthetic HEADERS traffic, the
@@ -427,10 +444,43 @@ mark every five minutes):
 | Helper | 23.9 s of processor (0.7 %); 30.6 MB at most, flat from the fifth minute, when the buffer was full |
 | Writer | 2.1 s of processor (0.06 %); 2.1 MB throughout |
 
-With the helper's 27.0 MiB at its fullest before RECORDER (EVIDENCE.md §2), the
-history and as much of the queue as is used, both processes together are some
-31 MiB, and 33 MiB were the queue ever full: at the edge of ADR-016 rule 8's 32.
-The unit decides the final bound.
+### Memory, and its budget
+
+A recording, all of it, has **36 MiB**, provisional (ADR-016 amendment 10,
+Consequences). An ordinary capture keeps rule 8's 32 MiB. The final figure is
+set from measurements on the K230.
+
+**How it is added up.** Two processes: the helper (the buffer, the analysis
+tables, the history, the queue) and the writer, forked from it before anything
+is captured. What is held to the budget is the resident memory (VmRSS) of both,
+summed. A page both have, such as a library's, counts twice, so the sum is
+never less than what is used. `/proc/<pid>/smaps_rollup` tells the two kinds
+apart: *independent* memory is the Private pages of each process; *shared* is
+the rest, program and library pages and what the writer still has from the
+fork. Both processes are closed to everyone but root, so the split needs root.
+
+`tests/pos_capture_rec_memory.py`, in `make packetshark-test`, holds the sum to
+36 MiB with the buffer gone round and the queue full (the writer stopped until
+packets were refused). On the build host, 2026-12-16, KiB, never the K230's:
+
+| | Independent | Shared | Resident |
+| --- | --- | --- | --- |
+| Helper | 27,540 | 2,772 | 30,312 |
+| Writer | 276 | 1,700 | 1,976 |
+| **Together** | 27,816 | | **32,288** (31.5 MiB) |
+
+With each shared page counted once (Pss) it is 28,588 KiB. Filling the queue
+added nothing: it is a ring, and its 2 MiB had been gone round already.
+
+That traffic is the synthetic source's, and a network with more hosts and flows
+uses more of the tables. All of them are allocated at START, so there is a
+bound: the helper's mappings hold 2,256 KiB that run never touched, and its
+static buffers some 1,200 KiB (without the 6,400 KiB of the bench mode, which a
+session never uses). Were every page of those used, the sum would be some
+35,700 KiB, 34.9 MiB: inside the budget.
+
+A helper that opens a recording, or a stretch of one, captures nothing and has
+no writer. It is outside this budget and its memory was not measured.
 
 ### The history
 
@@ -499,6 +549,12 @@ fails, with the test build on the synthetic source's own clock. It wants some
 tested: a live interface; a START refused for want of room through the app
 (the sheet that offers none is); a unit.
 
+`tests/capture_screen_shell_test.sh` presses the power key in the running shell
+over the shipped helper: an ordinary capture, running and on hold, keeps the
+screen on; a recording goes on under a dark one, is said first when it wakes,
+and ends when PacketShark is left. Not tested: a panel that is really dark, and
+what it saves.
+
 ### The recorder and the helper
 
 `tests/ppc_rec_test`, `tests/pos_capture_rec_test.sh`: segments, WHEN FULL, protection, buckets,
@@ -551,5 +607,8 @@ To be done in the consolidated session, after the owner asks for it:
   hour each; packets not written; the queue's high-water mark;
 - sync latency on the unit's card, and its effect on the socket's drops;
 - power cuts during a recording, as H-PERSIST did for SAVE;
-- memory and CPU of both processes over eight hours;
-- the panel's and the battery's cost of eight hours in the foreground.
+- memory of both processes over eight hours, against the provisional 36 MiB,
+  and their CPU;
+- the 64 MiB reserve;
+- the panel's and the battery's cost of eight hours in the foreground, lit and
+  with the screen put out, and what is seen when it wakes.

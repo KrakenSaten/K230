@@ -1,6 +1,6 @@
 /*
  * pocketpcap recorder (RECORDER; docs/apps/packetshark/RECORDER.md §2, §3;
- * ADR-016 amendment 10, proposed): turns a running capture into a recording.
+ * ADR-016 amendment 10): turns a running capture into a recording.
  *
  * It decides and counts; it writes nothing. What it wants written goes to a
  * sink (struct ppc_rec_sink), which in the helper is the queue to the writer

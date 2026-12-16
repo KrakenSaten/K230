@@ -1,12 +1,14 @@
 # ADR-016 amendment 10: RECORDER, recording sessions on the card
 
-Status: **Proposed**, 2026-12-16, for the product owner's decision. **Nothing
-in it is in force.** The code that needs it stays on
-`feature/packetshark-recorder` until it is decided.
+Status: **Accepted**, 2026-12-16, by the product owner, subject to four
+clarifications that are written into it here: the memory budget
+(Consequences), the dark panel (rule 14 in the table, rule 64), where files
+may be shortened (rule 68) and the four states (rule 66). Implemented by PR
+#234, host-tested only: no unit has run it.
 
-It is kept in its own file. It changes rules 6, 8, 9, 10 and 19 for a recording
-only, adds rules 58 to 71 and one system call to the helper's filter (rule 68),
-and leaves every other rule as it is.
+It is kept in its own file. It changes rules 6, 8, 9, 10, 14 and 19 for a
+recording only, adds rules 58 to 71 and one system call to the filter of the
+helper that opens a recording (rule 68), and leaves every other rule as it is.
 
 Design: [docs/apps/packetshark/RECORDER.md](../apps/packetshark/RECORDER.md).
 
@@ -43,6 +45,7 @@ memory of those hours, and the packets of the minute that mattered.
 | 8. Packets are held in memory, bounded (32 MiB), and are gone when the app is left | The buffer is as it was. The packets that pass it are also in the recording's files, which stay. The memory's bound: the helper's tables, the history and the queue, and the writer process, together at most what §Consequences gives |
 | 9. A file is written only by SAVE or an export a person asks for | **A recording a person started also writes, continuously, from START to its end**, in a folder of its own |
 | 19 (amendment 1). A paired companion may HOLD and STOP a running capture | Not a recording: both are refused while one runs (rule 71). An ordinary capture is as before |
+| 14. The screen stays on while the app is in front, so a capture cannot continue behind a dark panel | The screen still stays on by itself. **The owner may put it out by hand over a recording, and the recording goes on** (rule 64). Not over an ordinary capture: the power key then leaves the screen on and says why |
 | 10. The app lists saved captures and deletes them on request, with a confirmation | The same for recordings, whole. **While it runs, a recording may remove its own oldest packets** when the person chose KEEP THE NEWEST |
 
 ## The added rules
@@ -86,9 +89,20 @@ interface dropped is counted where it can be (R3), and said to be unknown
 where it cannot. A packet that was not written because the card was behind
 leaves a gap that the next packet, the history and the end all name.
 
-**64. In the foreground, to the end.** Rules 5, 13 and 14 hold. Leaving
-PacketShark, the shell ending, the link going, the duration, the budget or the
-card end the recording, and the recording says which. Where leaving asks first
+**64. In the foreground, to the end; the screen may be dark.** Rules 5 and 13
+hold. PacketShark stays the app in front for as long as a recording runs.
+Leaving PacketShark, the shell ending, the link going, the duration, the
+budget or the card end the recording, also under a dark screen, and the
+recording says which. A recording goes on when the owner puts the screen out
+by hand, with the power key, and only then: no timer darkens the screen over
+it. When the screen comes back on the first thing said is that the recording
+runs and for how long, or that it ended meanwhile and why, and the header and
+the chip say RECORDING on every tab as before. This is an exception to rule 14
+for a recording that a person started, and for nothing else. An ordinary
+capture never goes on behind a dark panel: while one runs, is on hold or is
+starting, the power key leaves the screen on and a notice says to stop it
+first. Nothing here allows a capture in the background, a recording that
+starts by itself or one started from elsewhere. Where leaving asks first
 today (Back), the question says that it ends the recording; Home ends it at
 once, as it ends a capture. Either way its files are closed whole.
 
@@ -101,10 +115,16 @@ and say why, and then ends. Closing files is not capturing.
 
 **What stays**
 
-**66. Three states, never mixed.** The history of a recording marks each
-moment as KEPT (its packets are on the card), SUMMARY ONLY (it was counted,
-its packets are gone or were never written) or NOT RECORDED. A summary is
-never shown as evidence, and evidence that is gone is never rebuilt.
+**66. Four states, never mixed.** The history of a recording marks each moment
+as one of:
+- KEPT: its packets are on the card;
+- PARTLY: some of its packets are, and what is missing is said;
+- SUMMARY ONLY: it was counted; its packets were removed or never written;
+- NOT RECORDED: nothing was kept of it and nothing is claimed.
+
+Packets that are kept are evidence. A summary is history, and is never shown
+as evidence or offered as packets. Evidence that is gone is never rebuilt, and
+a PARTLY moment never passes for a whole one.
 
 **67. What the history holds.** Counts, addresses, the ends of the busiest
 flows, events and marks: what HEADERS and the session record already hold, for
@@ -115,9 +135,21 @@ identity, a network name or a packet's text.
 the recording is listed as interrupted. When the person opens it, the helper
 cuts the torn bytes at the end of the last file and of the journal, gives the
 file its name, and writes that it did. It adds no packet, no time and no count.
-This is the one time a file is changed when a recording is opened. To cut them
-the helper's system call filter (rule 17, amendment 3) allows one call more,
-`ftruncate`, which can shorten only a file the helper has open for writing.
+This is the one time a file is changed when a recording is opened.
+
+To cut them the owner approved one system call more, `ftruncate`, confined so:
+- **Who.** The helper that opens a recording, and the recording's writer for a
+  block or a record the card took only half of. A helper that captures,
+  records, saves, exports or reopens a capture has no such call: its filter
+  (rule 17, amendment 3) ends it.
+- **What.** One function makes a file shorter. It asks first that the
+  descriptor is a plain file with one name, that this is the file that has
+  the name in the recording's own folder now, and that the name is the
+  journal's or that of a part file this code makes. A segment that has its
+  final name, a saved capture, an export, another recording and anything else
+  in the folder are refused.
+- **Which way.** Shorter only. A length past the end is refused, so nothing is
+  filled in and nothing that is missing is made up.
 
 **69. Opening one is read-only otherwise.** A stretch of a recording is read
 into the buffer as a reopened capture is (amendment 6, rules 36 to 41): by a
@@ -134,28 +166,25 @@ stop, extend, open or fetch a recording. For HOLD and STOP this is narrower
 than rule 19: hours of recording should not end by a tap on a phone in another
 room.
 
-## What has to be decided
+## What was decided
 
-1. Rules 58 to 71 as a whole: accept, change or reject.
-2. **WHEN FULL's first choice on the screen.** Proposed: KEEP THE NEWEST. A
-   fault that has not come yet is in the future, and the history of the
-   removed hours stays. STOP is the choice that never removes anything.
-3. **The reserve**: 64 MiB is provisional. The card is the system's too (the
-   root file system; there is no `/data`).
-4. **The dark panel.** Rule 14 says a capture cannot continue behind a dark
-   panel. The code does not hold that today: the idle timer is held off while
-   PacketShark is in front, but a short press of the power key darkens the
-   panel and the capture goes on (`ui/shell/shell.c`, read 2026-12-16; not
-   tried on a unit). This is so for every capture, not only a recording, and
-   this branch does not change it. Either the rule or the behaviour has to
-   change. For a recording of hours the proposal is to allow it: the panel
-   dark by the person's own key, the recording still PacketShark's in the
-   foreground, and said on the first screen after waking.
-5. **HOLD and STOP from a paired phone** (rule 71 against rule 19): refused
-   while a recording runs. The other choice is to keep rule 19 as it is.
-6. **One system call more for the helper** (rule 68): `ftruncate`, to cut the
-   torn end of an interrupted recording.
-7. **FULL and AIR recordings**: not proposed. Say so if they are wanted.
+By the product owner, 2026-12-16:
+
+1. **Rules 58 to 71** are accepted, with the clarifications below.
+2. **The first choices on the screen** are 8 hours, 1 GB and KEEP THE NEWEST.
+   A recording is turned on for one START only.
+3. **The reserve** of 64 MiB stays provisional until it is validated on a
+   unit. The card is the system's too (the root file system; there is no
+   `/data`).
+4. **The dark panel.** Rule 14 said that a capture cannot go on behind a dark
+   panel, and the code did not hold it: the idle timer was held off, but a
+   short press of the power key darkened the panel and any capture went on.
+   Both were made to agree. A recording may go on, under rule 64's conditions;
+   an ordinary capture may not, and the power key now says so.
+5. **HOLD and STOP from a paired phone** are refused while a recording runs
+   (rule 71).
+6. **`ftruncate`** is approved, confined as rule 68 says.
+7. **HEADERS only.** FULL and AIR recordings stay outside the scope.
 
 ## Consequences
 
@@ -164,9 +193,16 @@ room.
 - **Wear.** It writes for hours. What it writes is measured on the build host
   as bytes and syncs (RECORDER.md §7). What that does to a card is not known
   and not claimed.
-- **Memory.** The helper gains a history of fixed size and a queue, and there
-  is a second process. RECORDER.md §7 has the figures. Rule 8's 32 MiB was
-  for an ordinary capture; a recording's final bound is set from the unit.
+- **Memory.** Rule 8's 32 MiB stays the budget of an ordinary capture. A
+  recording has one of its own, **36 MiB for all of it: the helper, its
+  writer, the history and the queue together**. It is provisional: the final
+  figure for this hardware is set from measurements on the K230. How it is
+  added up: the resident memory of both processes, summed, so a page both have
+  counts twice and the sum is never too small. Memory that is one process's
+  own and memory that is shared are told apart beside it (RECORDER.md §7).
+  The history and the queue are part of the helper's. A helper that only
+  opens a recording captures nothing and has no writer; it is not part of
+  this budget.
 - **Privacy.** More is kept for longer: who talked to whom, at which minute,
   for up to a day. That is the point of it, and it is why it is off until
   asked for, HEADERS only, said before START and deleted whole.
@@ -183,3 +219,4 @@ wanted in FULL or for AIR, or a separate data partition exists.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-16 | Proposed with RECORDER | AI engineering partner |
+| 2026-12-16 | **Accepted**, subject to clarifications: 32 MiB stays the budget of an ordinary capture and a recording's is 36 MiB in all, provisional; a recording may go on when the owner puts the screen out, PacketShark in front, and nothing else may; `ftruncate` confined to shortening verified recording files and journals in their folder; rule 66 with KEPT, PARTLY, SUMMARY ONLY and NOT RECORDED. The first choices 8 hours, 1 GB, KEEP THE NEWEST; on for one START only; HEADERS only, FULL and AIR outside the scope; HOLD and STOP from a companion refused; the 64 MiB reserve provisional. Hardware validation stays pending | Product owner |

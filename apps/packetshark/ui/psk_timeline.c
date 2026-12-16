@@ -1,6 +1,6 @@
 /*
  * PacketShark's timeline of a recording (RECORDER, docs/apps/packetshark/
- * RECORDER.md §5 and §6; ADR-016 amendment 10, proposed; DS §59.17): its
+ * RECORDER.md §5 and §6; ADR-016 amendment 10; DS §59.17): its
  * whole length as traffic, what of it is kept, its events and marks on it; a
  * moment a finger chooses, what happened then, and its packets.
  *

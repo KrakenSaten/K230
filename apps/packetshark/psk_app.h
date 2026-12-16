@@ -948,12 +948,13 @@ struct psk_app {
     bool reopen_export;      /* EXPORT… on a capture: the EXPORT sheet once it is reopened */
     /* the EXPORT sheet (EVIDENCE OUT) */
     struct psk_xsui xs;
-    /* RECORDER (protocol 14; ADR-016 amendment 10, proposed): what the next
+    /* RECORDER (protocol 14; ADR-016 amendment 10): what the next
      * START records - off until chosen, for that START alone (rule 58) -
      * whether the capture that runs was asked to, its parts of LIVE, and the
      * timeline */
     struct psk_rec_setup rec;
     bool run_rec;
+    bool dark_rec;       /* the owner put the screen out over a recording; said when it is back */
     struct psk_recui ru;
     struct psk_tlui tl;
 

@@ -4199,6 +4199,51 @@ static int psk_ipc_request(void *priv, const char *method, const cJSON *params, 
 
 LV_IMAGE_DECLARE(pos_app_icon_packetshark);
 
+/* The power key while PacketShark is open (app.h screen_off; ADR-016 rule
+ * 14, and rule 64 of amendment 10). A capture never goes on behind a dark
+ * panel: the screen stays on and says how to put it out. The exception is a
+ * recording, which the owner started for hours and alone may darken the
+ * screen over; with no capture there is nothing to hide. */
+static const char *psk_screen_off(void *priv)
+{
+    struct psk_app *a = priv;
+    bool hold;
+
+    if (!a) {
+        return NULL;
+    }
+    a->dark_rec = psk_model_recording(a->model);
+    hold = a->model->running && a->model->state == PPC_STATE_HOLD;
+    if (a->dark_rec || (!a->starting && !hold && !(a->model->running && a->model->state == PPC_STATE_CAPTURING))) {
+        return NULL;
+    }
+    return hold ? "A capture is on hold. Stop it to turn the screen off." : "A capture is running. Stop it to turn the screen off.";
+}
+
+static void wake_read(void *user)
+{
+    (void)user;
+}
+
+/* Back on: a recording that ran under the cover is said, as running or as
+ * ended, before anything else is done. A tap puts the words away; it opens
+ * nothing, as opening PacketShark anew would end the recording. */
+static void psk_screen_on(void *priv)
+{
+    struct psk_app *a = priv;
+    char title[64];
+    char body[160];
+    struct pocketos_notice n = { .app_id = "packetshark", .source = "PACKETSHARK", .title = title, .body = body,
+                                 .accent = -1, .on_open = wake_read, .hold_ms = 6000 };
+
+    if (!a || !a->dark_rec) {
+        return;
+    }
+    a->dark_rec = false;
+    psk_rec_awake(a->model, title, sizeof(title), body, sizeof(body));
+    pocketos_shell_notify(&n);
+}
+
 const struct pocketos_app app_packetshark = {
     .id = "packetshark",
     .name = "PacketShark",
@@ -4223,4 +4268,6 @@ const struct pocketos_app app_packetshark = {
     .ipc_request = psk_ipc_request,
     .ipc_status = psk_ipc_status,
     .ipc_opens = psk_ipc_opens,
+    .screen_off = psk_screen_off,
+    .screen_on = psk_screen_on,
 };

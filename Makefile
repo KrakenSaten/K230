@@ -2652,7 +2652,8 @@ PACKETSHARK_TEST_RUN += && ./tests/ppc_rjournal_test && ./tests/capture_rec_test
 PACKETSHARK_TEST_RUN += && ./tests/ppc_hist_test
 # RECORDER's engine (RECORDER.md §1, §3): the recorder, and the helper with it.
 PACKETSHARK_TEST_RUN += && ./tests/ppc_rec_test && \
-    bash tests/pos_capture_rec_test.sh tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_mkfixtures
+    bash tests/pos_capture_rec_test.sh tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_mkfixtures && \
+    python3 tests/pos_capture_rec_memory.py tools/capture/pos-capture
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 

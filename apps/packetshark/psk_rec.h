@@ -1,6 +1,6 @@
 /*
  * PacketShark RECORDER in words (docs/apps/packetshark/RECORDER.md §6;
- * ADR-016 amendment 10, proposed; DS §59.17, proposed): every word, figure
+ * ADR-016 amendment 10; DS §59.17): every word, figure
  * and choice of the recording's screens, from the model and the folder's
  * listing alone.
  *
@@ -190,6 +190,10 @@ void psk_rec_panel(const struct psk_model *m, struct psk_rec_panel *p);
 const char *psk_rec_later(const struct psk_model *m);
 /* The error panel's sentence when the helper went while it recorded. */
 const char *psk_rec_error_text(void);
+/* What is said when the screen comes back on after the owner put it out over
+ * a recording (ADR-016 amendment 10, rule 64): that it runs and for how
+ * long, or that it ended meanwhile and why. */
+void psk_rec_awake(const struct psk_model *m, char *title, size_t tn, char *body, size_t bn);
 /* The header's hint: "RECORDING · ETH0" (the interface in upper case), HOLD
  * said with it; "" when this helper records nothing now. */
 const char *psk_rec_hint(const struct psk_model *m, const char *iface, char *buf, size_t buflen);
@@ -401,7 +405,7 @@ enum {
     PSK_RLEGENDS
 };
 const char *psk_rec_legend_word(unsigned l);
-/* Which of them a view holds (a bit each); the three states always when the
+/* Which of them a view holds (a bit each); its states of rule 66 always when the
  * recording has more than one. */
 unsigned psk_rec_legend(const struct psk_hist *h, uint32_t now);
 

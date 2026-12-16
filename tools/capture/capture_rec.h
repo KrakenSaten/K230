@@ -1,6 +1,6 @@
 /*
  * The recording's writer (RECORDER; docs/apps/packetshark/RECORDER.md §3;
- * ADR-016 amendment 10, proposed): a process of its own that puts a
+ * ADR-016 amendment 10): a process of its own that puts a
  * recording's segments and journal on the card, so a slow card never holds
  * the capture up.
  *
@@ -172,6 +172,8 @@ struct capture_rec_counts {
 };
 void capture_rec_test_counts(const struct capture_rec *cr, struct capture_rec_counts *out);
 pid_t capture_rec_test_pid(const struct capture_rec *cr);
+/* The one place a file is made shorter, asked directly. */
+int capture_rec_test_cut(int dirfd, const char *name, int fd, uint64_t len);
 #endif
 
 #endif

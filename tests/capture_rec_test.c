@@ -2091,7 +2091,7 @@ static int load_in_child(int dir, const struct capture_rec_fault *f, int confine
         size_t n = 0;
         uint8_t *b;
 
-        if (confined && (capture_drop(&p) != 0 || capture_confine(-1, &p) != 0)) {
+        if (confined && (capture_drop(&p) != 0 || capture_confine(-1, 1, &p) != 0)) {
             _exit(50);
         }
         capture_rec_test_fault(f);
@@ -2102,6 +2102,77 @@ static int load_in_child(int dir, const struct capture_rec_fault *f, int confine
         return 0xff;
     }
     return WIFEXITED(status) ? WEXITSTATUS(status) : 0x80 | WTERMSIG(status);
+}
+
+/* A file of bytes, new; its descriptor for writing. */
+static int cut_file(int dir, const char *name, const char *bytes)
+{
+    int fd = openat(dir, name, O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+
+    return fd >= 0 && write(fd, bytes, strlen(bytes)) == (ssize_t)strlen(bytes) ? fd : -1;
+}
+
+static int cut_refused(int dir, const char *name, int fd, uint64_t len)
+{
+    struct stat was;
+    struct stat is;
+    int rc;
+
+    if (fd < 0 || fstat(fd, &was) != 0) {
+        return 0;
+    }
+    errno = 0;
+    rc = capture_rec_test_cut(dir, name, fd, len);
+    return rc == -1 && errno != 0 && fstat(fd, &is) == 0 && is.st_size == was.st_size;
+}
+
+/* Rule 68: what may be made shorter, and nothing else. */
+static void cut_confined(void)
+{
+    int cap = captures("cut");
+    int dir;
+    int other;
+    int part;
+    int journal;
+    int named;
+    int save;
+    int moved;
+    struct stat sb;
+    char got[16] = "";
+
+    mkdirat(cap, "recording-1", 0700);
+    mkdirat(cap, "recording-2", 0700);
+    dir = openat(cap, "recording-1", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    other = openat(cap, "recording-2", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    part = cut_file(dir, ".seg-000002.pcapng.part", "0123456789");
+    journal = cut_file(dir, PPC_REC_JOURNAL_FILE, "0123456789");
+    named = cut_file(dir, "seg-000001.pcapng", "0123456789");
+    save = cut_file(cap, "capture-20261216-100000.pcapng", "0123456789");
+    check("a part file and the journal of the recording are made shorter, and what is left is what was there",
+          capture_rec_test_cut(dir, ".seg-000002.pcapng.part", part, 7) == 0 && fstat(part, &sb) == 0 && sb.st_size == 7 &&
+              pread(part, got, 10, 0) == 7 && strcmp(got, "0123456") == 0 &&
+              capture_rec_test_cut(dir, PPC_REC_JOURNAL_FILE, journal, 4) == 0 && fstat(journal, &sb) == 0 && sb.st_size == 4 &&
+              capture_rec_test_cut(dir, PPC_REC_JOURNAL_FILE, journal, 4) == 0);
+    check("never longer: nothing is filled in", cut_refused(dir, ".seg-000002.pcapng.part", part, 8) &&
+                                                    cut_refused(dir, PPC_REC_JOURNAL_FILE, journal, 5));
+    check("not a segment that has its name, not a saved capture, not a name that is no recording's",
+          cut_refused(dir, "seg-000001.pcapng", named, 3) && cut_refused(cap, "capture-20261216-100000.pcapng", save, 3) &&
+              cut_refused(dir, "notes.txt", part, 3) && cut_refused(dir, "../recording-2/journal.psj", journal, 3));
+    check("not another file under a right name: the descriptor has to be the file that has the name there",
+          cut_refused(dir, ".seg-000002.pcapng.part", save, 3) && cut_refused(dir, PPC_REC_JOURNAL_FILE, part, 3) &&
+              cut_refused(other, PPC_REC_JOURNAL_FILE, journal, 3));
+    moved = renameat(dir, PPC_REC_JOURNAL_FILE, dir, "elsewhere") == 0 && symlinkat("elsewhere", dir, PPC_REC_JOURNAL_FILE) == 0;
+    check("not through a link", moved && cut_refused(dir, PPC_REC_JOURNAL_FILE, journal, 3));
+    unlinkat(dir, PPC_REC_JOURNAL_FILE, 0);
+    moved = linkat(cap, "capture-20261216-100000.pcapng", dir, PPC_REC_JOURNAL_FILE, 0) == 0;
+    check("not a file that has a second name", moved && cut_refused(dir, PPC_REC_JOURNAL_FILE, save, 3));
+    close(part);
+    close(journal);
+    close(named);
+    close(save);
+    close(other);
+    close(dir);
+    close(cap);
 }
 
 static void recovery_itself(void)
@@ -2387,7 +2458,7 @@ int main(int argc, char **argv)
         { "killed", killed_any_time }, { "torn", torn },
         { "lost", journal_lost },    { "damaged", damaged },
         { "recovery", recovery_itself }, { "missing", files_missing },
-        { "foreign", not_ours },
+        { "foreign", not_ours },     { "cut", cut_confined },
         { "long", journal_long },    { "cadence", cadence },
     };
     const char *only = argc > 1 ? argv[1] : NULL;

@@ -281,11 +281,6 @@ static const int allow_plain[] = {
     SYS_renameat,
 #endif
     SYS_fsync, SYS_fdatasync, SYS_flock,
-    /* RECORDER: closing an interrupted recording (capture_rec_load()) cuts
-     * the torn bytes after the last whole block of its last file and after
-     * the last whole record of its journal (ADR-016 amendment 10, rule 68).
-     * It can shorten only a file the helper has open for writing. */
-    SYS_ftruncate,
     /* the capture socket's counters, the shell's socket; getsockname is
      * how libpcap tells an interface gone from one down after ENETDOWN
      * (device_still_exists): refused, it killed the helper when the AIR
@@ -348,7 +343,7 @@ static const int deny_quiet[] = {
 
 /* Build the filter into f (max instructions). Returns its length, or 0 if
  * it does not fit. */
-static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd, pid_t self)
+static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd, int opens_recording, pid_t self)
 {
     uint32_t cap = (uint32_t)capture_fd; /* -1 (no socket) matches no real descriptor */
     unsigned n = 0;
@@ -366,6 +361,15 @@ static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd
 #endif
     for (i = 0; i < ALLOW_N; i++) {
         EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)allow_plain[i], 0, 1));
+        EMIT(F_RET(SECCOMP_RET_ALLOW));
+    }
+    if (opens_recording) {
+        /* RECORDER, rule 68 (ADR-016 amendment 10): closing an interrupted
+         * recording shortens its last file and its journal to their last
+         * whole block and record. Only the helper that opens a recording has
+         * this call: one that captures, records, saves, exports or reopens a
+         * capture is ended by it. Which file is capture_rec.c's rec_cut(). */
+        EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_ftruncate, 0, 1));
         EMIT(F_RET(SECCOMP_RET_ALLOW));
     }
     for (i = 0; i < DENY_N; i++) {
@@ -518,7 +522,7 @@ static int install_filter(struct sock_filter *f, unsigned n, struct capture_priv
 }
 #endif
 
-int capture_confine(int capture_fd, struct capture_priv *p)
+int capture_confine(int capture_fd, int opens_recording, struct capture_priv *p)
 {
 #ifdef CONFINE_ARCH
     struct sock_filter f[PROG_MAX];
@@ -530,7 +534,7 @@ int capture_confine(int capture_fd, struct capture_priv *p)
          * cannot be one of them */
         return fail(p, "filter: the capture socket is a standard descriptor");
     }
-    if (install_filter(f, build_filter(f, PROG_MAX, capture_fd, getpid()), p) != 0) {
+    if (install_filter(f, build_filter(f, PROG_MAX, capture_fd, opens_recording, getpid()), p) != 0) {
         return -1;
     }
     p->seccomp_fd = capture_fd;
@@ -542,6 +546,7 @@ int capture_confine(int capture_fd, struct capture_priv *p)
     return 0;
 #else
     (void)capture_fd;
+    (void)opens_recording;
     errno = 0;
     return fail(p, "filter: no filter for this architecture");
 #endif

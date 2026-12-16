@@ -36,6 +36,9 @@ struct shell_power_hooks {
     /* Something that must be seen now (an alarm ringing): it wakes the
      * screen even when the screen was put out by hand. May be NULL. */
     bool (*urgent)(void);
+    /* The screen came back on, whatever woke it. Called with the cover gone,
+     * possibly inside the press that woke it. May be NULL. */
+    void (*woke)(void);
 };
 
 /* Read the stored timeouts (invalid values are logged and read as never)

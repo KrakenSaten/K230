@@ -1,6 +1,6 @@
 /*
  * pocketpcap recording journal (RECORDER; docs/apps/packetshark/RECORDER.md
- * §4; ADR-016 amendment 10, proposed).
+ * §4; ADR-016 amendment 10).
  *
  * A recording is a folder: packet segments (pcapng files) and one journal.
  * The journal is the recording's single source of truth for everything but

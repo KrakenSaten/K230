@@ -201,9 +201,30 @@ static int rec_sync(int fd, const char *what)
     return fsync(fd);
 }
 
-static int rec_cut(int fd, uint64_t len, const char *what)
+/* The one place a file is made shorter (ADR-016 amendment 10, rule 68): the
+ * journal, or the part file a segment is written as, in this recording's
+ * folder, which fd is open on and which still has that name there. Never a
+ * file with a second name or of another kind, never a segment that has its
+ * final name, and never longer: nothing is filled in. */
+static int rec_cut(int dirfd, const char *name, int fd, uint64_t len, const char *what)
 {
-    return step_fails(what) ? -1 : ftruncate(fd, (off_t)len);
+    struct stat held;
+    struct stat named;
+    int part = 0;
+
+    if (step_fails(what)) {
+        return -1;
+    }
+    if (fstatat(fd, "", &held, AT_EMPTY_PATH) != 0 || fstatat(dirfd, name, &named, AT_SYMLINK_NOFOLLOW) != 0) {
+        return -1;
+    }
+    if ((strcmp(name, PPC_REC_JOURNAL_FILE) != 0 && (ppc_rec_seg_of(name, &part) == 0 || !part)) ||
+        !S_ISREG(held.st_mode) || held.st_nlink != 1 || named.st_dev != held.st_dev || named.st_ino != held.st_ino ||
+        held.st_size < 0 || len > (uint64_t)held.st_size) {
+        errno = EPERM;
+        return -1;
+    }
+    return len == (uint64_t)held.st_size ? 0 : ftruncate(fd, (off_t)len);
 }
 
 static int rec_remove(int dirfd, const char *name)
@@ -586,7 +607,7 @@ static int salvage(int dirfd, int fd, uint32_t n, const struct tally *t, uint8_t
         *cut = clip32((uint64_t)size - w.good);
         return 0;
     }
-    if ((uint64_t)size > w.good && rec_cut(fd, w.good, "cut") != 0) {
+    if ((uint64_t)size > w.good && rec_cut(dirfd, part, fd, w.good, "cut") != 0) {
         return -1;
     }
     if (rec_sync(fd, "segment") != 0 || rec_publish(dirfd, part, name) != 0 || rec_sync(dirfd, "folder") != 0) {
@@ -696,7 +717,7 @@ static int journal_flush(struct writer *w)
     }
     if (rec_write(w->jfd, w->pend, w->npend, "jwrite") != 0) {
         failed(w, errno);
-        if (rec_cut(w->jfd, w->jlen, "jcut") != 0) {
+        if (rec_cut(w->dirfd, PPC_REC_JOURNAL_FILE, w->jfd, w->jlen, "jcut") != 0) {
             w->jdead = 1; /* half a record ends it: more behind it would not be read */
         }
         return -1;
@@ -1539,6 +1560,11 @@ int capture_rec_done(const struct capture_rec *cr)
 }
 
 #if POS_CAPTURE_TEST_HOOKS
+int capture_rec_test_cut(int dirfd, const char *name, int fd, uint64_t len)
+{
+    return rec_cut(dirfd, name, fd, len, "cut");
+}
+
 pid_t capture_rec_test_pid(const struct capture_rec *cr)
 {
     return cr->pid;
@@ -2205,11 +2231,11 @@ uint8_t *capture_rec_load(int dirfd, size_t *len, const char **why)
     }
     /* A card too full for these few records still lets the recording be
      * read: the journal is left whole, and the next opening does this again. */
-    if ((got > stand && rec_cut(fd, stand, "jcut") != 0) || lseek(fd, (off_t)stand, SEEK_SET) < 0) {
+    if ((got > stand && rec_cut(dirfd, PPC_REC_JOURNAL_FILE, fd, stand, "jcut") != 0) || lseek(fd, (off_t)stand, SEEK_SET) < 0) {
         return load_fails(fd, b, why, "io");
     }
     if (rec_write(fd, v.rec, v.n, "jwrite") != 0 || rec_sync(fd, "journal") != 0) {
-        rec_cut(fd, stand, "jcut");
+        rec_cut(dirfd, PPC_REC_JOURNAL_FILE, fd, stand, "jcut");
     }
     close(fd);
     *len = stand + v.n;

@@ -327,7 +327,7 @@ static int filter_child(const char *unused)
     (void)unused;
     path_of(path, sizeof(path), "f-captures");
     dfd = capture_captures_dir(path);
-    if (dfd < 0 || filter_setup(&capfd, &shell) != 0 || capture_drop(&p) != 0 || capture_confine(capfd, &p) != 0 ||
+    if (dfd < 0 || filter_setup(&capfd, &shell) != 0 || capture_drop(&p) != 0 || capture_confine(capfd, 0, &p) != 0 ||
         p.seccomp_mode != 2 || p.seccomp_fd != capfd) {
         return S_INSTALL;
     }
@@ -401,7 +401,7 @@ static int filter_child(const char *unused)
         poll(&pf, 1, 0) < 0 ||
         fcntl(capfd, F_GETFL) < 0 || fcntl(capfd, F_SETFL, O_NONBLOCK) != 0 ||
         clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || fd < 0 || write(fd, "x", 1) != 1 ||
-        ftruncate(fd, 0) != 0 /* cutting an interrupted recording's torn end (RECORDER) */ || fsync(fd) != 0 ||
+        fsync(fd) != 0 ||
         close(fd) != 0 || renameat(dfd, ".capture-1.pcap.part", dfd, "capture-1.pcap") != 0 ||
         fstatat(dfd, "capture-1.pcap", &sb, AT_SYMLINK_NOFOLLOW) != 0 || fstatvfs(dfd, &vfs) != 0 ||
         unlinkat(dfd, "capture-1.pcap", 0) != 0 || !malloc(8 << 20) || getppid() <= 0) {
@@ -425,9 +425,14 @@ static int killed_child(const char *which)
     struct capture_priv p;
     int capfd;
     int shell;
+    int opens = strcmp(which, "ftruncate, a recording") == 0;
+    int file = strncmp(which, "ftruncate", 9) == 0 ? memfd_create("cut", MFD_CLOEXEC) : -1;
 
-    if (filter_setup(&capfd, &shell) != 0 || capture_drop(&p) != 0 || capture_confine(capfd, &p) != 0) {
+    if (filter_setup(&capfd, &shell) != 0 || capture_drop(&p) != 0 || capture_confine(capfd, opens, &p) != 0) {
         return 1;
+    }
+    if (file >= 0) {
+        return write(file, "four", 4) == 4 && ftruncate(file, 2) == 0 ? 4 : 5;
     }
     if (strcmp(which, "prctl") == 0) {
         prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
@@ -488,7 +493,7 @@ static int standard_fd_child(const char *unused)
     struct capture_priv p;
 
     (void)unused;
-    return capture_drop(&p) == 0 && capture_confine(STDOUT_FILENO, &p) == -1 && strstr(p.why, "standard") ? 0 : 1;
+    return capture_drop(&p) == 0 && capture_confine(STDOUT_FILENO, 0, &p) == -1 && strstr(p.why, "standard") ? 0 : 1;
 }
 
 static int forced_filter_child(const char *unused)
@@ -499,7 +504,7 @@ static int forced_filter_child(const char *unused)
 
     (void)unused;
     capture_priv_test_fail(2);
-    return filter_setup(&capfd, &shell) == 0 && capture_drop(&p) == 0 && capture_confine(capfd, &p) == -1 &&
+    return filter_setup(&capfd, &shell) == 0 && capture_drop(&p) == 0 && capture_confine(capfd, 0, &p) == -1 &&
                    strstr(p.why, "forced")
                ? 0
                : 1;
@@ -543,6 +548,10 @@ static void the_filter(void)
 #if defined(__x86_64__)
     check("filter: the x32 ABI ends the process with SIGSYS", child_signal("x32") == 0);
 #endif
+    check("filter: shortening a file ends a helper that captures, records, saves or reopens a capture",
+          child_signal("ftruncate") == 0);
+    check("filter: the one that opens a recording may (ADR-016 amendment 10, rule 68)",
+          child_signal("ftruncate, a recording") == 5);
     {
         static const char *const more[] = { "sendfile", "splice", "vmsplice", "pwrite", "io_uring", "pidfd_getfd",
                                             "clone", "linkat" };

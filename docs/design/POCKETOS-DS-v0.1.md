@@ -5257,6 +5257,11 @@ is renumbered. Hardware: docs/hardware/K230_BUTTONS.md (SW2 "0", PMU INT0,
 - An alarm ringing: nothing. The alarm is stopped on its own panel (§18).
 - A screen put out with the key while Video, Camera, Vision or DeskBuddy is
   in front stays out; a hold that starts afterwards, or an alarm, wakes it.
+- An app whose work must not go on unseen may keep the screen on and say why
+  (2026-12-16, `app.h` `screen_off`): PacketShark does while an ordinary
+  capture runs or is on hold (ADR-016 rule 14, §59.17). The shell says it as
+  a notice, `The screen stays on`, once however often the key is pressed. The
+  hold, and the kernel's own 5 s hold, are not the app's to refuse.
 
 ### 56.2 Hold (about one second)
 
@@ -6184,11 +6189,12 @@ refusal left is a list that has changed. The questions were:
    putting it back;
 9. SAVE's PCAPNG and PCAP as two chips on its sheet, PCAPNG first.
 
-### 59.17 RECORDER [PROPOSED]
+### 59.17 RECORDER [ACCEPTED]
 
-**Proposed 2026-12-16** with PacketShark RECORDER (protocol 14,
+**Accepted by the owner on 2026-12-16** (proposed the same day), all thirteen
+questions, with PacketShark RECORDER (protocol 14,
 [../apps/packetshark/RECORDER.md](../apps/packetshark/RECORDER.md) §6; ADR-016
-amendment 10, **proposed**). No mockup was drawn: the app test's screenshots
+amendment 10, accepted). No mockup was drawn: the app test's screenshots
 (`PACKETSHARK_SHOTS`, part `recorder`: `recorder-setup-sheet`,
 `recorder-setup-stop`, `recorder-setup-no-room`, `recorder-setup-on`,
 `recorder-live`, `recorder-leave`, `recorder-ended`, `recorder-card-failed`,
@@ -6286,6 +6292,18 @@ display ask first, and say what ends or goes (the recording, what is only in
 memory) and what stays. A stretch that was opened has the chip `RECORDED` and
 its minutes beside it, in the header and in LIVE's banner with the recording
 it is from.
+
+**The screen put out over it** (§56.1; ADR-016 rules 14 and 64). The owner may
+put the screen out with the power key while a recording runs, and it goes on.
+The first thing on the screen when it wakes is a shell notice: `Recording ·
+3:12:05 OF 8 H`, with the sentence that it went on while the screen was off
+and that leaving PacketShark ends it; on hold, `Recording on hold`; ended
+meanwhile, `The recording has ended` and why. It stays six seconds. A tap puts
+it away and opens nothing: opening PacketShark anew would end the recording.
+The header and the chip say RECORDING under it, as on every tab. Over an
+ordinary capture the key leaves the screen on, and a notice says `The screen
+stays on` and `A capture is running. Stop it to turn the screen off.` A press
+while it is said does not say it again.
 
 **Layout, the timeline (tall, 528 px).** The title `Timeline` and BACK
 (56 px); which recording, how long, and whether it still runs or how it ended,
@@ -6399,7 +6417,9 @@ helper gone, left by Back and by Home, more packets than memory holds. No unit:
 hours in the foreground, a finger's precision on the chart, reading the panel
 from across a room, a live interface and a real card are not known.
 
-**For the owner.** Accept, change or reject:
+**Decided by the owner on 2026-12-16: all thirteen accepted as written.** The
+130 bytes a packet (12) stay a host's round figure until a unit has written
+recordings. The questions were:
 1. `Record to the card` as a row of CAPTURE OPTIONS with a sheet of its own
    behind it, on for one START alone, and START RECORDING on the bar;
 2. the first choices: 8 H, 1 GB, KEEP THE NEWEST (amendment 10's question 2);

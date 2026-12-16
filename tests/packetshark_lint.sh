@@ -460,9 +460,9 @@ check "the log keeps its descriptor across the drop" \
 # socket's number stays taken.
 cpbody() { sed -n -E "/^(static )?[a-z ]+\*?$1\(/,/^}/p" $P; }
 check "the system call filter is the drop's last step, after the parent-death signal and its check, and fails closed" \
-    "$(hbody drop_privileges | grep -n 'capture_drop(&p)\|prctl(PR_SET_PDEATHSIG, SIGTERM\|getppid() != h->parent\|capture_confine(sfd, &p)\|return 0;' |
+    "$(hbody drop_privileges | grep -n 'capture_drop(&p)\|prctl(PR_SET_PDEATHSIG, SIGTERM\|getppid() != h->parent\|capture_confine(sfd, h->hread != 0, &p)\|return 0;' |
        cut -d: -f2 | tr '\n' ' ' |
-       grep -q 'capture_drop(&p).*prctl(PR_SET_PDEATHSIG, SIGTERM.*getppid() != h->parent.*capture_confine(sfd, &p).*return 0;' &&
+       grep -q 'capture_drop(&p).*prctl(PR_SET_PDEATHSIG, SIGTERM.*getppid() != h->parent.*capture_confine(sfd, h->hread != 0, &p).*return 0;' &&
        [ "$(code $H | grep -c 'capture_confine(')" = "1" ] && echo 1 || echo 0)"
 check "the filter checks the architecture, ends whatever it does not list, and has no log, trace, trap or notify action" \
     "$(cpbody build_filter | grep -q 'offsetof(struct seccomp_data, arch)' &&
@@ -484,7 +484,7 @@ check "the plain allow list never names the network side, a descriptor copy, exe
 check "the filter is built only through EMIT, which never writes past its array; tgkill goes to the helper itself alone" \
     "$(! cpbody build_filter | code /dev/stdin | grep -q 'f\[n++\]' && code $P | grep -q 'if (n >= max) {' &&
        cpbody build_filter | grep -q 'SYS_tgkill, 0, 4' && cpbody build_filter | grep -q '(uint32_t)self, 0, 1' &&
-       code $P | grep -q 'build_filter(f, PROG_MAX, capture_fd, getpid())' && echo 1 || echo 0)"
+       code $P | grep -q 'build_filter(f, PROG_MAX, capture_fd, opens_recording, getpid())' && echo 1 || echo 0)"
 check "writes and sendto are refused on the capture socket, sendto to any address; after STOP its number stays taken" \
     "$(cpbody build_filter | grep -q 'SYS_write, 1, 0' && cpbody build_filter | grep -q 'SYS_sendto, 0, 8' &&
        cpbody build_filter | grep -q 'F_LD(ARG_LO(4))' &&
@@ -923,7 +923,7 @@ hits=$(code $A/ui/psk_timeline.c $A/ui/psk_recview.c $A/ui/psk_tlgraph.c $TL | g
        grep -iE '[a-z]{3,}' | grep -vxE '"(psk_app\.h|psk_graph\.h|pos_styles\.h|pocketlog/pocketlog\.h|100M|THE CAPTURE HELPER IS NOT INSTALLED|THE RECORDING WAS CLOSED: THE CAPTURE HELPER STOPPED|NOT OPENED: THE RECORDING COULD NOT BE READ|! NO PACKET OF THIS STRETCH IS ON THE CARD)"')
 check "RECORDER's screens add no sentence of their own: their words are psk_rec.c's" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -8
-check "RECORDER: the three states of rule 66 by word, beside whatever the chart draws of them" \
+check "RECORDER: the four states of rule 66 by word, beside whatever the chart draws of them" \
     "$(sed -n -E '/^const char \*psk_rec_state_word\(/,/^}/p' $A/psk_rec.c | grep -c 'return "\(KEPT\|SUMMARY ONLY\|NOT RECORDED\|PARTLY\)";' | grep -qx 4 &&
        code $A/ui/psk_timeline.c | grep -q 'psk_text(t->state, psk_rec_state_word(s.state));' && echo 1 || echo 0)"
 check "RECORDER: the timeline and the sheet are put on and taken off the active screen, and their screens go with the app" \
@@ -939,7 +939,7 @@ check "RECORDER: a capture in memory is let go for a stretch only by the answer 
     "$(tl_body ask_stretch | grep -q 'psk_sheet_show(a, PSK_SHEET_STRETCH);' && body psk_sheet_answer | grep -q 'psk_tl_stretch(a); /\* RECORDER \*/' &&
        [ "$(code $TL | grep -cE '\bread_stretch\(a\)')" = "2" ] && echo 1 || echo 0)"
 
-# ---- RECORDER engine (RECORDER.md §1, §3; ADR-016 amendment 10, proposed) ---------
+# ---- RECORDER engine (RECORDER.md §1, §3; ADR-016 amendment 10) ---------
 # The recorder decides and counts: one allocation, no file, no clock, no
 # process, nothing of a socket, every loop with a bound; a PORT event's a
 # and b only as rule 44 lets them, no name a packet gave. The helper alone
@@ -1017,6 +1017,7 @@ wbody() { sed -n -E "/^(static )?[a-z_ ]+\*?$1\([^;]*$/,/^}/p" $W; }
 hits=$(code $W | grep -nE '\b(openat|unlinkat|renameat2?|fstatat|mkdirat|linkat|symlinkat)\(' |
        grep -vE '(openat|unlinkat|fstatat|renameat2?)\((w->)?dirfd, (part|name|PPC_REC_JOURNAL_FILE),' |
        grep -vE '(mkdirat|openat|unlinkat)\((cr->)?cap_dirfd, (cr->)?name,' |
+       grep -vE 'fstatat\(fd, "", &held, AT_EMPTY_PATH\)' |
        grep -vE ': *: openat\((w->)?dirfd,( part, O_RDWR \| O_CREAT \| O_EXCL)?')
 check "the writer and recovery reach a file only through its folder's descriptor, and the folder through the captures folder's" \
     "$([ -f $W ] && [ -z "$hits" ] && echo 1 || echo 0)"
@@ -1047,6 +1048,17 @@ check "its own system call list never names the network, a new process, a copied
        ! echo "$wplain" | grep -qwE 'SYS_(socket|socketpair|bind|connect|listen|accept|accept4|getsockopt|setsockopt|getsockname|sendto|sendmsg|sendmmsg|recvfrom|recvmsg|recvmmsg|shutdown|pwrite64|writev|ioctl|dup|dup2|dup3|fcntl|flock|execve|execveat|prctl|ptrace|brk|mmap|mprotect|mremap|seccomp|process_vm_writev|splice|vmsplice|tee|sendfile|copy_file_range|io_uring_setup|io_submit|pidfd_getfd|pidfd_open|clone|clone3|fork|vfork|kill|tgkill|tkill|linkat|symlinkat|mknodat|mkdirat|fchmodat|fchownat|getdents64|setresuid|unshare|mount)' &&
        sed -n -E '/^static unsigned build_writer_filter\(/,/^}/p' tools/capture/capture_priv.c | code /dev/stdin | tail -3 | tr -d '\n ' |
          grep -q 'EMIT(F_RET(SECCOMP_RET_KILL_PROCESS));returnn;}' && echo 1 || echo 0)"
+# Rule 68's one call more: a file is made shorter in one place, which asks
+# what it is; and only the helper that opens a recording has the call.
+check "a file is made shorter in rec_cut() alone, which checks its name, its kind, its one name, the folder and that it gets no longer" \
+    "$([ "$(cat $W $H tools/capture/capture_tune.c $C/*.c | code /dev/stdin | grep -cE '\b(f?truncate|fallocate)\(')" = "1" ] &&
+       wbody rec_cut | tr -d '\n' | tr -s ' ' |
+         grep -q 'strcmp(name, PPC_REC_JOURNAL_FILE) != 0 && (ppc_rec_seg_of(name, &part) == 0 || !part).*!S_ISREG(held.st_mode) || held.st_nlink != 1 || named.st_dev != held.st_dev || named.st_ino != held.st_ino ||.*len > (uint64_t)held.st_size.*return -1;.*ftruncate(fd, (off_t)len);' &&
+       [ "$(code $W | grep -cE '\brec_cut\(((w->)?dirfd, (part|PPC_REC_JOURNAL_FILE)|dirfd, name), ')" = "$(code $W | grep -cE '\brec_cut\((w->)?dirfd')" ] && echo 1 || echo 0)"
+check "the helper's filter has ftruncate only when it opens a recording; a capture, a recording and a save do not" \
+    "$(! sed -n '/^static const int allow_plain\[\] = {$/,/^};$/p' $P | code /dev/stdin | grep -q 'ftruncate' &&
+       cpbody build_filter | code /dev/stdin | tr -d '\n' | tr -s ' ' |
+         grep -q 'if (opens_recording) { EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_ftruncate, 0, 1)); EMIT(F_RET(SECCOMP_RET_ALLOW)); }' && echo 1 || echo 0)"
 check "a segment is synced, named without replacing, its folder synced, and only then said to be closed" \
     "$(wbody do_close | tr -d '\n' | grep -q 'rec_sync(w->fd, "segment").*rec_publish(w->dirfd, part, name).*rec_sync(w->dirfd, "folder").*w->closed = n;' &&
        wbody rec_publish | grep -q 'renameat2(dirfd, part, dirfd, name, RENAME_NOREPLACE)' && echo 1 || echo 0)"

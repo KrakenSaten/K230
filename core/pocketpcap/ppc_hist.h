@@ -1,6 +1,6 @@
 /*
  * pocketpcap history (RECORDER; docs/apps/packetshark/RECORDER.md §5;
- * ADR-016 amendment 10, proposed): what a recording knows of its whole
+ * ADR-016 amendment 10): what a recording knows of its whole
  * length, in memory of a fixed size.
  *
  * One way in: ppc_hist_feed(), record by record, in the journal's order.

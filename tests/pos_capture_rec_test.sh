@@ -1,6 +1,6 @@
 #!/bin/bash
 # RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md; ADR-016
-# amendment 10, proposed) end to end through pos-capture, driven through a
+# amendment 10) end to end through pos-capture, driven through a
 # pipe, on the synthetic source and a replayed file: what `start ... rec`
 # puts in the captures folder, and what `hopen` and `hwindow` make of it.
 #

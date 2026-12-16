@@ -637,6 +637,22 @@ const char *psk_rec_error_text(void)
            "recording's own writer closes its files: it is in Captures on this device, up to the last few seconds.";
 }
 
+void psk_rec_awake(const struct psk_model *m, char *title, size_t tn, char *body, size_t bn)
+{
+    char a[96];
+    char b[32];
+
+    if (!psk_model_recording(m)) {
+        psk_rec_end_text(&m->rc, a, sizeof(a));
+        snprintf(title, tn, "The recording has ended");
+        snprintf(body, bn, "%s" DOT "WHILE THE SCREEN WAS OFF", a[0] ? a : "ENDED: THE CAPTURE HELPER STOPPED");
+        return;
+    }
+    snprintf(title, tn, "%s" DOT "%s OF %s", m->state == PPC_STATE_HOLD ? "Recording on hold" : "Recording",
+             elapsed(m->rc.elapsed_ms, a, sizeof(a)), psk_rec_span(m->rc.limit_s, b, sizeof(b)));
+    snprintf(body, bn, "It went on while the screen was off. Leaving PacketShark ends it.");
+}
+
 const char *psk_rec_hint(const struct psk_model *m, const char *iface, char *buf, size_t buflen)
 {
     if (!psk_model_recording(m) || (m->state != PPC_STATE_CAPTURING && m->state != PPC_STATE_HOLD)) {

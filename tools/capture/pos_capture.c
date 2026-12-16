@@ -21,7 +21,7 @@
  *       (ppc_source.h; mirror: FLOW's fixture of what a mirror port
  *       delivers; own: a clock of its own; both for tests).
  *       $POCKETOS_CAPTURE_SOURCE is the default for SPEC.
- *       RECORDER (protocol 14, ADR-016 amendment 10, proposed): `start ...
+ *       RECORDER (protocol 14, ADR-016 amendment 10): `start ...
  *       rec` also writes the stored packets to the card as they come, in a
  *       folder of the recording's own, through a process that does nothing
  *       else (capture_rec.h); `hopen` and `hwindow` read a recording back.
@@ -575,7 +575,7 @@ static int drop_privileges(struct helper *h, char *why, size_t whylen)
         snprintf(why, whylen, "the shell went away");
         return -1;
     }
-    if (capture_confine(sfd, &p) != 0) {
+    if (capture_confine(sfd, h->hread != 0, &p) != 0) {
         snprintf(why, whylen, "%s", p.why);
         LOG_ERROR("capture: system call filter failed (%s): capture refused", p.why);
         return -1;
@@ -1250,7 +1250,7 @@ static void on_said(void *ctx, const struct ppc_net_said *s)
     }
 }
 
-/* ---- RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md; ADR-016 amendment 10, proposed) ------ *
+/* ---- RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md; ADR-016 amendment 10) ------ *
  *
  * `start ... rec`: an ordinary HEADERS capture whose stored packets also go
  * to the card as they come. The recorder (ppc_rec.h) decides what is
