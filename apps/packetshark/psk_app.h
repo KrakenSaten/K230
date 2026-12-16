@@ -1595,6 +1595,8 @@ void psk_tlp_shape(struct psk_app *a);
 void psk_tlp_place(struct psk_app *a);
 void psk_tlp_destroy(struct psk_app *a);
 void psk_tlp_paint(struct psk_app *a);
+/* Its head alone: how long it is by now (each second of one that runs). */
+void psk_tlp_paint_head(struct psk_app *a);
 /* The moment alone: the cursor, its stretch and its figures (a finger moves). */
 void psk_tlp_paint_moment(struct psk_app *a);
 void psk_tlp_show(struct psk_app *a, bool on);

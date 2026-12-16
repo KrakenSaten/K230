@@ -702,14 +702,13 @@ static void test_events(void)
     snprintf(e.mac2, sizeof(e.mac2), "00:00:5e:00:53:01");
     psk_rec_evt_line(&e, START, &o);
     check("when, what, its addresses once, how often, and its state",
-          is(o.when, "02:12:40") && is(o.head, "02:12:40" DOT "! CHECK") && is(o.title, "THE NEIGHBOUR CHANGED") &&
+          is(o.when, "02:12:40") && is(o.head, "02:12:40" DOT "! CHECK" DOT "KEPT") && is(o.title, "THE NEIGHBOUR CHANGED") &&
               o.sev == PSK_SEV_WARN &&
-              is(o.sub, "Gi1/0/15" DOT "withheld" DOT "00:00:5e:00:53:01" DOT "SEEN 3 TIMES" DOT "KEPT"));
+              is(o.sub, "Gi1/0/15" DOT "withheld" DOT "00:00:5e:00:53:01" DOT "SEEN 3 TIMES"));
     e = an_evt(PPC_HW_MARK, 0, 0);
     e.state = PPC_HS_SUMMARY;
     psk_rec_evt_line(&e, 0, &o);
-    check("a mark, without a clock: how far into it", is(o.when, "4:57:40") && is(o.title, "MARK 2") && o.cls == 1 && is(o.head, "4:57:40" DOT "MARK") &&
-                                                          has(o.sub, "SUMMARY ONLY"));
+    check("a mark, without a clock: how far into it", is(o.when, "4:57:40") && is(o.title, "MARK 2") && o.cls == 1 && is(o.head, "4:57:40" DOT "MARK" DOT "SUMMARY ONLY"));
     ok = PPC_RJN_CLOCK_STEP == 1 && PPC_RJN_NOTES == 10;
     for (k = 1; k < PPC_RJN_NOTES; k++) {
         e = an_evt(PPC_HW_NOTE, 0, k);
@@ -1071,10 +1070,10 @@ static void test_folder(void)
           psk_rec_delete("recording-20261214-200000", NULL, now, foreign, sizeof(foreign)) == PSK_RDEL_LEFT &&
               exists("recording-20261214-200000/notes.txt") && !exists("recording-20261214-200000/journal.psj") &&
               !exists("recording-20261214-200000/seg-000001.pcapng") && access("/etc/passwd", F_OK) == 0 && foreign[0]);
-    check("said, with its name", has(psk_rec_deleted(PSK_RDEL_LEFT, foreign, b, sizeof(b)), foreign) &&
-                                     has(psk_rec_deleted(PSK_RDEL_WRITING, NULL, b, sizeof(b)), "STILL BEING WRITTEN") &&
-                                     has(psk_rec_deleted(PSK_RDEL_FAILED, NULL, b, sizeof(b)), "NOT ALL OF IT") &&
-                                     psk_rec_deleted(PSK_RDEL_GONE, NULL, b, sizeof(b))[0] == '\0');
+    check("said, with its name", has(psk_rec_deleted(PSK_RDEL_LEFT, NAME, foreign, b, sizeof(b)), foreign) && has(b, "THE FOLDER " NAME " STAYS") &&
+                                     has(psk_rec_deleted(PSK_RDEL_WRITING, NAME, NULL, b, sizeof(b)), "STILL BEING WRITTEN") &&
+                                     has(psk_rec_deleted(PSK_RDEL_FAILED, NAME, NULL, b, sizeof(b)), "NOT ALL OF IT") &&
+                                     psk_rec_deleted(PSK_RDEL_GONE, NAME, NULL, b, sizeof(b))[0] == '\0');
     n = psk_files_list(list, 16, PSK_FILES_RECORDINGS, &t);
     check("and what is left is no recording", n == 1 && strcmp(list[0].name, "recording-0007") == 0);
     check("never a file, a link, a path or another name",

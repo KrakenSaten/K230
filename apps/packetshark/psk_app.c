@@ -2781,7 +2781,7 @@ void psk_sheet_answer(struct psk_app *a, bool go)
             unsigned del = psk_rec_delete(a->del_file.name, psk_model_rec_alive(a->model) ? a->model->rc.name : "",
                                           (int64_t)time(NULL), foreign, sizeof(foreign));
 
-            psk_rec_deleted(del, foreign, a->cap_said, sizeof(a->cap_said));
+            psk_rec_deleted(del, a->del_file.name, foreign, a->cap_said, sizeof(a->cap_said));
             LOG_INFO("packetshark: a recording was asked to be deleted (%s)",
                      del == PSK_RDEL_GONE ? "gone" : del == PSK_RDEL_LEFT ? "its folder holds more" : "not deleted");
             if (del == PSK_RDEL_GONE || del == PSK_RDEL_LEFT) {
@@ -3979,6 +3979,12 @@ static int psk_ipc_command(struct psk_app *a, const char *method, const cJSON *p
         /* Setup, starting, stopped, saving, a helper that ended, a discard
          * on its way: there is no running capture to hold or stop. */
         *message = "nothing is capturing";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (a->run_rec || psk_model_rec_alive(a->model)) {
+        /* RECORDER: a recording is the person's own, hours of it: nobody
+         * elsewhere holds or stops one (ADR-016 amendment 10, rule 71). */
+        *message = "a recording runs on the unit";
         return POCKETIPC_ERR_POLICY;
     }
     if (sheet_up(a)) {

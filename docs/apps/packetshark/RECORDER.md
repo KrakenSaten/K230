@@ -140,21 +140,69 @@ place on the timeline.
 
 ## 6. The screens
 
-Design: DS §59.17 (**proposed**).
+Design: DS §59.17 (**proposed**). As built; every word is in
+`apps/packetshark/psk_rec.c` (tested by `tests/psk_rec_test.c`), what a tap
+does is in `psk_tl.c`, the screens are `ui/psk_recview.c` (setup's row, its
+sheet, LIVE's panel), `ui/psk_timeline.c` and `ui/psk_tlgraph.c` (the chart).
 
-- **Setup:** one row, `RECORD TO THE CARD`, OFF until chosen; its sheet has the
-  duration, the budget, WHEN FULL, what it holds, how long the budget lasts at
-  a few rates, and what recordings already take.
-- **While it runs:** LIVE as it is, with the recording's panel: elapsed of its
-  duration, kept of its budget, since when packets are kept, and whether the
-  card keeps up.
-- **The timeline:** a face of LIVE, as CAPTURES and a mark's evidence are. No
-  new tab. Traffic over the whole length, what is kept under it, events and
-  marks on it; a moment chosen with a finger; what happened then; the busiest
-  flows then; OPEN THESE PACKETS.
-- **CAPTURES** lists recordings beside captures and exports.
-- **EVIDENCE OUT** exports an opened stretch as any capture, and the history as
-  two CSV tables (HISTORY, EVENTS).
+**Setup.** `Record to the card` is a row of CAPTURE OPTIONS, OFF until chosen
+and for the next START alone. Its sheet has DURATION (1, 4, **8**, 24 H),
+STORAGE (the five largest of 100 MB to 4 GB that fit the free space less
+`PPC_REC_RESERVE`; **1 GB**), WHEN FULL (**KEEP THE NEWEST**, STOP), how long
+that lasts at 100, 1 000 and 8 000 packets a second, what it holds, where it
+goes, what recordings already take and what ends it. How long it lasts is an
+estimate and says so: `PSK_REC_PKT_BYTES`, 130 bytes a packet on the card,
+an assumption (headers of an Ethernet, IPv4 and TCP packet with pcapng's own
+bytes around them), not a measurement. The row, TURN ON, START RECORDING:
+three taps. FULL and AIR turn it off and say so; turning it on sets stored
+bytes back to HEADERS. A start the helper refused keeps the choice.
+
+**While it runs.** The state's chip and the header say RECORDING on every tab
+(rule 13), HOLD as well as it while it holds. LIVE's first panel has how long
+of its duration, how much of its storage, since when packets are kept,
+whether the card keeps up (packets not written are counted there), what
+happens when it is full, and TIMELINE. STOP stops it; Back, NEW CAPTURE and a
+turn of the display ask, and say that it ends. Once it has ended the panel
+says why, for each of `enum ppc_rec_end`, what is kept and where, and the
+bar's first step is TIMELINE instead of SAVE.
+
+**The timeline** is a face of LIVE, as CAPTURES and a mark's evidence are; no
+new tab. It opens from the panel, from the bar once a recording has ended,
+and from CAPTURES for a stored one. WHOLE, 2 H and 20 MIN; a finger chooses a
+moment, the steps either side move it; under the chart the chosen stretch:
+its state by word, its figures, its events and marks, its busiest flows
+(`THE EIGHT BUSIEST OF EACH MINUTE, ADDED UP`).
+- *While its recording runs* the timeline can be read and not opened from:
+  one helper holds one capture, and memory is the running one's. An event
+  whose packet memory still holds opens at once.
+- *OPEN THESE PACKETS* starts a new, confined helper that opens the recording
+  (`hopen`) and reads the stretch (`hwindow`). It is then a reopened capture:
+  every tab, the inspector and EXPORT work on it, and the header says
+  `RECORDED` and its minutes. An event's line opens its own packet in
+  INSPECT. Over a capture in memory it asks first. A stretch that is
+  refused, or cannot be read, leads back to the timeline with the reason.
+- *Back* returns to the timeline as it was, and from there to LIVE, or to
+  CAPTURES where a stored recording is closed.
+
+**CAPTURES** lists recordings beside captures and exports, with a chip for
+each kind that is there. The shell reads names, sizes and dates only, inside a
+real folder opened without following a link; it never opens a packet file or
+the journal. How long one is comes from its name and its newest file's date,
+`ABOUT`, and is left out where the dates do not tell it. Whether one was
+interrupted is the helper's to say, once it is opened. DELETE removes the
+recorder's own files by their names and then the folder; it refuses the one
+being written, and a folder that holds anything else keeps that and is said
+to.
+
+**A companion** (rule 71): its request never records, whatever setup had
+chosen, and its HOLD and STOP are refused while a recording runs (error 3, "a
+recording runs on the unit"). Reading is as before. A recording that its
+storage ended is reported with the reason `none`: the contract has no word
+for it yet.
+
+**EVIDENCE OUT** exports an opened stretch as any capture. The history's own
+two CSV tables, HISTORY and EVENTS, are **not offered yet**: the place for
+them is marked in `psk_xout.c`.
 
 ## 7. Cost
 

@@ -616,8 +616,13 @@ void psk_tl_late(struct psk_app *a, uint64_t changed)
     }
     s = (int64_t)(m->rc.elapsed_ms / 1000u);
     if ((changed & (PSK_CHANGED_HISTANY | PSK_CHANGED_STATE | PSK_CHANGED_RECWIN)) ||
-        ((changed & PSK_CHANGED_REC) && s != t->paint_s)) {
+        ((changed & PSK_CHANGED_REC) && m->rc.phase != PPC_RECP_ON)) {
         t->paint_s = s;
         psk_tlp_paint(a);
+    } else if ((changed & PSK_CHANGED_REC) && s != t->paint_s) {
+        t->paint_s = s;
+        psk_tlp_paint_head(a);
+    } else if ((changed & PSK_CHANGED_STATS) && t->opening) {
+        psk_tlp_paint_moment(a); /* how much of the stretch is read */
     }
 }

@@ -599,7 +599,6 @@ void psk_tlp_shape(struct psk_app *a)
     beside(t->r, w);
     as_wide(t->evt_panel, w, 1);
     as_wide(t->r2, w, 1);
-    lv_obj_set_style_margin_top(t->chart_box, w ? 4 : 12, 0);
     lv_obj_set_style_pad_top(t->page, w ? 4 : 14, 0);
 }
 
@@ -755,6 +754,13 @@ void psk_tlp_paint_moment(struct psk_app *a)
     say(t->open_note, b);
 }
 
+/* An arrow that leads somewhere, or not now: dimmed, as a tab's word is. */
+static void arrow_look(lv_obj_t *b, bool on)
+{
+    psk_button_look(b, false, on);
+    lv_obj_set_style_opa(lv_obj_get_child(b, 0), on ? LV_OPA_COVER : LV_OPA_40, 0);
+}
+
 static void paint_events(struct psk_app *a)
 {
     struct psk_tlui *t = &a->tl;
@@ -798,8 +804,8 @@ static void paint_events(struct psk_app *a)
         psk_fit_words(t->near_text, psk_rec_near_text(start, at, b, sizeof(b)));
     }
     psk_set_hidden(t->pager, total <= PSK_TL_EVTS);
-    psk_button_look(t->evt_prev, false, t->evt_first > 0);
-    psk_button_look(t->evt_next, false, t->evt_first + PSK_TL_EVTS < total);
+    arrow_look(t->evt_prev, t->evt_first > 0);
+    arrow_look(t->evt_next, t->evt_first + PSK_TL_EVTS < total);
 }
 
 static void paint_flows(struct psk_app *a)
@@ -828,25 +834,39 @@ static void paint_flows(struct psk_app *a)
     }
 }
 
-void psk_tlp_paint(struct psk_app *a)
+void psk_tlp_paint_head(struct psk_app *a)
 {
     struct psk_tlui *t = &a->tl;
     const struct psk_model *m = a->model;
-    unsigned zooms = psk_rec_zooms(psk_tl_dur(a));
     char text[PSK_TL_NOTES][PSK_REC_LINE];
     bool warn[PSK_TL_NOTES];
-    char b[PSK_REC_TEXT];
+    char b[PSK_REC_LINE];
     unsigned n;
+
+    if (!psk_tlp_shown(a)) {
+        return;
+    }
+    psk_fit_words(t->head, psk_rec_tl_head(m, t->name, (int64_t)time(NULL), b, sizeof(b)));
+    n = psk_rec_tl_notes(m, text, warn, PSK_TL_NOTES);
+    lines(t->note, PSK_TL_NOTES, text, n);
+    /* wide, the chart moves up where there is nothing to say over it */
+    if (lv_obj_get_style_margin_top(t->chart_box, LV_PART_MAIN) != (a->wide && n == 0 ? 4 : 12)) {
+        lv_obj_set_style_margin_top(t->chart_box, a->wide && n == 0 ? 4 : 12, 0);
+    }
+}
+
+void psk_tlp_paint(struct psk_app *a)
+{
+    struct psk_tlui *t = &a->tl;
+    unsigned zooms = psk_rec_zooms(psk_tl_dur(a));
+    char b[PSK_REC_TEXT];
     unsigned i;
 
     if (!psk_tlp_shown(a)) {
         return;
     }
     t->line_h = pocketui_role_line_height(POS_STYLE_VALUE);
-    psk_rec_tl_head(m, t->name, (int64_t)time(NULL), b, sizeof(b));
-    psk_fit_words(t->head, b);
-    n = psk_rec_tl_notes(m, text, warn, PSK_TL_NOTES);
-    lines(t->note, PSK_TL_NOTES, text, n);
+    psk_tlp_paint_head(a);
     for (i = 0; i < PSK_RZOOMS; i++) {
         psk_set_hidden(t->zoom[i], !(zooms & (1u << i)));
         chip_look(t->zoom_word[i], i == t->v.zoom);

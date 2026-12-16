@@ -9889,6 +9889,27 @@ static int r_sizes(const char *what, lv_obj_t *obj, lv_obj_t *page, bool sheet)
     return bad;
 }
 
+static int r_objects(lv_obj_t *obj)
+{
+    int n = 1;
+    uint32_t i;
+
+    for (i = 0; i < lv_obj_get_child_count(obj); i++) {
+        n += r_objects(lv_obj_get_child(obj, (int32_t)i));
+    }
+    return n;
+}
+
+static bool x_says_label(lv_obj_t *lb, const char *needle)
+{
+    char got[1200];
+    char want[300];
+
+    x_norm(lv_label_get_text(lb), got, sizeof(got));
+    x_norm(needle, want, sizeof(want));
+    return strstr(got, want) != NULL;
+}
+
 /* What the confirmation says, its line breaks aside. */
 static bool r_asks(const char *needle)
 {
@@ -10236,6 +10257,27 @@ static void recorder_part(bool portrait)
         CHECK("the wide top row with RECORDING: nothing past its end, no word cut", top_row_fits("recording") == 0);
     }
 
+    {
+        char said[96];
+        int changing;
+
+        CHECK("no companion holds or stops a recording, and reading it is as before (rule 71)",
+              remote_call("capture.stop", NULL, said, sizeof(said), &changing) == POCKETIPC_ERR_POLICY &&
+                  strcmp(said, "a recording runs on the unit") == 0 &&
+                  remote_call("capture.hold", "{\"on\":true}", said, sizeof(said), &changing) == POCKETIPC_ERR_POLICY &&
+                  remote_call("capture.status", NULL, said, sizeof(said), &changing) == 0 && strcmp(said, "capturing") == 0 &&
+                  psk_model_recording(m));
+        pump(PSK_READER_MS + 300); /* the header's mark of it goes */
+    }
+    /* a turn of the display is held off, and asks with a recording's words */
+    turn_request();
+    pump(200);
+    CHECK("a turn of the display waits, and says what turning would end",
+          a->sheet_kind == PSK_SHEET_TURN && r_asks("Turning the screen now ends it") && shown("KEEP RECORDING"));
+    tap_last("KEEP RECORDING");
+    turn_put_back();
+    pump(100);
+
     /* the timeline while it runs */
     tap_obj(part("recgo"));
     ok = r_wait_hist(4000);
@@ -10423,7 +10465,7 @@ static void recorder_part(bool portrait)
     in_view(a->tl.flow_panel);
     shot("recorder-timeline-flows");
     CHECK("the events and marks: a page of them, its packet kept said by word, paged",
-          m->hevts.total > PSK_TL_EVTS && x_says("tlevthead", "1 TO 8 OF") && part_shown("tlpager") && x_says("tlevtsub0", "KEPT"));
+          m->hevts.total > PSK_TL_EVTS && x_says("tlevthead", "1 TO 8 OF") && part_shown("tlpager") && containing_in(a->tl.evt[0], "\xc2\xb7 KEPT"));
     tap_obj(part("tlevtnext"));
     r_wait_hist(2000);
     CHECK("the next page", x_says("tlevthead", "9 TO") && a->tl.evt_first == PSK_TL_EVTS);
@@ -10563,9 +10605,51 @@ static void recorder_part(bool portrait)
     ok = r_wait_rec(PPC_RECP_FAILED, 6000);
     CHECK("the card could not be written: a warning, and what stands", ok && x_is("recline0", "! ENDED: THE CARD COULD NOT BE WRITTEN") &&
                                                                           x_says("recline1", "WHAT IS ON THE CARD STANDS"));
-    (void)helper;
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(60);
+    tap_last("CLOSE");
+    pump(700);
+    unsetenv("PSK_FAKE_ENDS");
+    r_start();
+    {
+        pid_t h = child_pid();
+
+        kill(h, SIGKILL);
+        wait_for("Capture ended unexpectedly", 3000);
+        CHECK("the helper went while it recorded: the panel says the recording is on the card",
+              h > 0 && x_says_label(a->err_text, "it is in Captures on this device") && strcmp(lv_label_get_text(a->last[3]), "CARD") == 0);
+        shot("recorder-helper-went");
+    }
     app_stop();
     CHECK("RECORDER: closing leaves no helper", no_child());
+    /* what the pages are, and what a running one costs the poll */
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:8000:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+    printf("     objects: the timeline %d, its sheet %d, LIVE's panel %d\n", r_objects(a->tl.page), r_objects(a->ru.sheet),
+           r_objects(a->ru.panel));
+    r_start();
+    {
+        int64_t poll_us = 0;
+        int64_t frame_us = 0;
+
+        pump(1500);
+        psk_app_cost(app_priv, NULL, NULL, 1);
+        pump(3000);
+        psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+        printf("     LIVE while it records at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us, (long long)frame_us);
+        CHECK("LIVE while it records at 8,000 pps: the poll's work stays under 4 ms", poll_us > 0 && poll_us < 4000);
+        tap_obj(part("recgo"));
+        r_wait_hist(4000);
+        psk_app_cost(app_priv, NULL, NULL, 1);
+        pump(12000); /* a refresh of the timeline in it */
+        psk_app_cost(app_priv, &poll_us, &frame_us, 0);
+        printf("     the timeline of a running recording at 8,000 pps: worst poll %lld us, worst frame %lld us\n", (long long)poll_us,
+               (long long)frame_us);
+        CHECK("the timeline showing at 8,000 pps, its refresh included: under 8 ms", poll_us > 0 && poll_us < 8000);
+    }
+    app_stop();
     r_env("0", "0");
     unsetenv("PSK_FAKE_RECORDER");
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);

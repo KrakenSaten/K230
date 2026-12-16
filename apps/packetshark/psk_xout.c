@@ -283,6 +283,15 @@ void psk_xo_scope_mark(struct psk_xo_scope *s, uint32_t id, uint64_t at_ms)
 #define TABLES_ALL ((1u << PPC_XT_FLOWS) | (1u << PPC_XT_TALKERS) | (1u << PPC_XT_DEVICES) | (1u << PPC_XT_FINDINGS) | \
                     (1u << PPC_XT_PORT))
 
+/* SEAM, RECORDER: a recording's own two tables, its ten seconds (HISTORY)
+ * and its events and marks (EVENTS), are the helper's PPC_XT_HISTORY and
+ * PPC_XT_EVENTS, which this branch's protocol has no name for yet. With them
+ * here: a bool beside `air` in struct psk_xo_sheet, set by psk_xo_open()'s
+ * caller where a recording is open (psk_rec_session() or a timeline's
+ * psk_tlui.src), adds their two bits to psk_xo_tables() for the whole
+ * capture's scope, and each gets its line in psk_xo_table_sub(). Their
+ * count's words are psk_xo_holds()'s. Nothing is offered until then. */
+
 bool psk_xo_summary_format(unsigned format)
 {
     return format == PPC_XF_CSV || format == PPC_XF_REPORT;

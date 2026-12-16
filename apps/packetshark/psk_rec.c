@@ -1353,11 +1353,12 @@ static void evt_words(const struct ppc_evt_hist_evt *e, int64_t start_wall, stru
 void psk_rec_evt_line(const struct ppc_evt_hist_evt *e, int64_t start_wall, struct psk_rec_evt *o)
 {
     evt_words(e, start_wall, o);
-    snprintf(o->head, sizeof(o->head), "%s" DOT "%s", o->when,
+    snprintf(o->head, sizeof(o->head), "%s" DOT "%s%s%s", o->when,
              o->cls == 1              ? "MARK"
              : o->sev == PSK_SEV_WARN ? "! CHECK"
              : o->cls == 2            ? "THE RECORDING"
-                                      : "NOTE");
+                                      : "NOTE",
+             o->cls == 2 ? "" : DOT, o->cls == 2 ? "" : psk_rec_state_word(e->state));
 }
 
 static void evt_words(const struct ppc_evt_hist_evt *e, int64_t start_wall, struct psk_rec_evt *o)
@@ -1378,7 +1379,6 @@ static void evt_words(const struct ppc_evt_hist_evt *e, int64_t start_wall, stru
         o->sev = PSK_SEV_OK;
         snprintf(o->title, sizeof(o->title), "MARK %u", (unsigned)e->id);
         part(o->sub, sizeof(o->sub), "YOU MARKED THIS MOMENT");
-        part(o->sub, sizeof(o->sub), "%s", psk_rec_state_word(e->state));
         return;
     }
     snprintf(o->title, sizeof(o->title), "%s", e->src == 2 ? psk_port_event_title(e->kind) : psk_net_event_title(e->kind));
@@ -1397,7 +1397,6 @@ static void evt_words(const struct ppc_evt_hist_evt *e, int64_t start_wall, stru
     if (e->count > 1) {
         part(o->sub, sizeof(o->sub), "SEEN %s", count_of(e->count, "TIME", "TIMES", a, sizeof(a)));
     }
-    part(o->sub, sizeof(o->sub), "%s", psk_rec_state_word(e->state));
 }
 
 unsigned psk_rec_evt_way(const struct psk_model *m, const struct ppc_evt_hist_evt *e, bool session, const char **why)
@@ -1721,12 +1720,12 @@ const char *psk_rec_delete_text(const struct psk_file *f, char *buf, size_t bufl
     return buf;
 }
 
-const char *psk_rec_deleted(unsigned del, const char *foreign, char *buf, size_t buflen)
+const char *psk_rec_deleted(unsigned del, const char *name, const char *foreign, char *buf, size_t buflen)
 {
     switch (del) {
     case PSK_RDEL_LEFT:
-        snprintf(buf, buflen, "! ITS OWN FILES ARE REMOVED" DOT "ITS FOLDER STAYS: IT HOLDS WHAT IS NOT A RECORDING'S%s%s",
-                 foreign && foreign[0] ? DOT : "", foreign ? foreign : "");
+        snprintf(buf, buflen, "! THE RECORDING'S FILES ARE REMOVED" DOT "THE FOLDER %s STAYS: IT ALSO HOLDS %s", name ? name : "",
+                 foreign && foreign[0] ? foreign : "SOMETHING ELSE");
         break;
     case PSK_RDEL_WRITING:
         snprintf(buf, buflen, "! NOT DELETED" DOT "IT IS STILL BEING WRITTEN");

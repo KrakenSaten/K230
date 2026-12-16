@@ -1646,14 +1646,16 @@ static void paint_summary(struct psk_app *a)
         /* A line with nothing to say is not shown: PORT's, for AIR. */
         psk_set_hidden(a->sum_row[i], !s.text[i][0]);
         psk_text(a->sum_cap[i], s.caption[i]);
+        psk_set_hidden(a->sum_chev[i], !leads);
         if (a->tl.src == PSK_TL_WINDOW || (i == PSK_SUM_RECORD && psk_rec_session(a))) {
-            /* RECORDER: a time is never broken at a colon, nor a name at a dash */
+            /* RECORDER: a time is never broken at a colon, nor a name at a dash.
+             * The caption and the chevron beside it take their room first. */
+            lv_obj_update_layout(a->sum_row[i]);
             psk_fit_words(a->sum_text[i], s.text[i]);
         } else {
             psk_text(a->sum_text[i], s.text[i]);
         }
         tone(a->sum_text[i], s.sev[i] == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
-        psk_set_hidden(a->sum_chev[i], !leads);
         if (leads != lv_obj_has_flag(a->sum_row[i], LV_OBJ_FLAG_CLICKABLE)) {
             if (leads) {
                 lv_obj_add_flag(a->sum_row[i], LV_OBJ_FLAG_CLICKABLE);

@@ -329,7 +329,7 @@ const char *psk_rec_open_note(unsigned open, const struct psk_rec_sum *s, char *
 /* A line of the events and marks: when, what, and the rest of it. */
 struct psk_rec_evt {
     char when[16];
-    char head[40];   /* "02:12:40 · ! CHECK", "· NOTE", "· MARK", "· THE RECORDING" */
+    char head[56];   /* "02:12:40 · ! CHECK · KEPT", "· NOTE · SUMMARY ONLY", "· MARK · ...", "· THE RECORDING" */
     char title[96];
     char sub[PSK_REC_LINE];
     uint8_t sev;     /* enum psk_sev */
@@ -407,6 +407,6 @@ const char *psk_rec_file_note(unsigned state, bool running);
 const char *psk_rec_delete_title(void);
 const char *psk_rec_delete_text(const struct psk_file *f, char *buf, size_t buflen);
 /* What became of a DELETE (enum psk_rec_del): "" when it is gone. */
-const char *psk_rec_deleted(unsigned del, const char *foreign, char *buf, size_t buflen);
+const char *psk_rec_deleted(unsigned del, const char *name, const char *foreign, char *buf, size_t buflen);
 
 #endif

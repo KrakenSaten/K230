@@ -878,6 +878,8 @@ hits=$(code $A/*.c $A/ui/*.c | grep -E 'rec\.on = ' | grep -vE 'rec\.on = false;
 check "RECORDER: it is turned on by its sheet's TURN ON alone, and never for AIR" \
     "$([ "$(echo "$hits" | grep -c .)" = "1" ] && tl_body psk_rec_turn | grep -q 'a->rec.on = on && !psk_rec_air(a);' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -cE 'psk_rec_turn\(lv_event_get_user_data\(e\), true\);')" = "1" ] && echo 1 || echo 0)"
+check "RECORDER: no companion holds or stops a recording (rule 71)" \
+    "$(body psk_ipc_command | grep -A5 'if (a->run_rec || psk_model_rec_alive(a->model)) {' | grep -q 'return POCKETIPC_ERR_POLICY;' && echo 1 || echo 0)"
 check "RECORDER: chosen for one START: off again with setup, with FULL, with AIR, and for a companion's request" \
     "$(body back_to_setup | grep -q 'psk_rec_setup_init(&a->rec);' && body request_answer | grep -q 'a->rec.on = false;' &&
        body psk_sheet_answer | grep -A4 'case PSK_SHEET_FULL:' | grep -q 'a->rec.on = false;' &&
