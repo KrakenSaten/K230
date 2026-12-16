@@ -911,10 +911,11 @@ check "recorder: in the helper alone, the app asks with protocol 14's lines ($hi
 check "a recording starts by a START that asks for it, HEADERS, not promiscuous, not AIR, with a limit" \
     "$(hbody cmd_start | grep -qF 'if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->promisc || c->air || !c->limit_s)) {' &&
        hbody cmd_start | grep -qF 'if (h->air && c->rec) {' && [ "$(code $H | grep -cE '\brcd_begin\(h, c\)')" = "1" ] && echo 1 || echo 0)"
-check "its folder and its writer are made after the source opened and before the drop, its first record after it" \
+check "its folder and its writer are made first, before a table or the source and before the drop; its first record after it" \
     "$([ "$(code $H | grep -c 'capture_rec_start(')" = "1" ] && hbody rcd_prepare | grep -q 'capture_rec_start(h->cap_dirfd, h->rcd_name,' &&
-       hbody cmd_start | grep -n 'h->src_open = 1;\|rcd_prepare(h) != 0\|drop_privileges(h, why, sizeof(why))\|rcd_begin(h, c)' | cut -d: -f2- |
-       tr '\n' ' ' | grep -q 'h->src_open = 1;.*rcd_prepare(h) != 0.*drop_privileges(h, why, sizeof(why)).*rcd_begin(h, c)' &&
+       hbody cmd_start | grep -n 'ppc_store_init(\|h->src_open = 1;\|rcd_prepare(h) != 0\|drop_privileges(h, why, sizeof(why))\|rcd_begin(h, c)' |
+       cut -d: -f2- | tr '\n' ' ' |
+       grep -q 'rcd_prepare(h) != 0.*ppc_store_init(.*h->src_open = 1;.*drop_privileges(h, why, sizeof(why)).*rcd_begin(h, c)' &&
        hbody start_undo | grep -q 'rcd_undo(h);' && echo 1 || echo 0)"
 check "it is fed what the buffer took, after it took it and the counters counted it" \
     "$([ "$(code $H | grep -c 'ppc_rec_packet(')" = "1" ] &&
@@ -928,14 +929,16 @@ check "the card is waited for in one place, a helper that leaves, 200 ms at most
     "$([ "$hits" = "2" ] && hbody rcd_leave | grep -q 't0 < REC_LEAVE_MS) {' && hbody rcd_leave | grep -q 'rcd_wait(h, 10);' &&
        hbody test_clock_wait | grep -q 'rcd_wait(h, 10);' && grep -q '^#define REC_LEAVE_MS 200 ' $H && echo 1 || echo 0)"
 check "a recording is opened through its folder's descriptor, checked before the drop and read after it" \
-    "$([ "$(code $H | grep -c 'capture_rec_open_dir(')" = "1" ] && [ "$(code $H | grep -c 'capture_rec_load(')" = "1" ] &&
+    "$([ "$(code $H | grep -c 'capture_rec_open_dir(')" = "2" ] && [ "$(code $H | grep -c 'capture_rec_load(')" = "1" ] &&
+       hbody rcd_as_written | grep -q 'capture_rec_open_dir(h->cap_dirfd, h->rcd_name, &code)' &&
+       hbody rcd_as_written | grep -q 'open_saved(h->hr_dirfd, PPC_REC_JOURNAL_FILE, PPC_REC_JOURNAL_MAX, &size, &code)' &&
        hbody cmd_hread | grep -q 'capture_rec_open_dir(h->cap_dirfd, c->rec_name, &code)' &&
        hbody cmd_start | grep -n 'drop_privileges(h, why, sizeof(why))\|hread_load(h) != 0' | cut -d: -f2- | tr '\n' ' ' |
        grep -q 'drop_privileges(h, why, sizeof(why)).*hread_load(h) != 0' && echo 1 || echo 0)"
 hits=$(code $H | awk '/LOG_[A-Z]+\(/ { on = 1 } on { print } on && /;$/ { on = 0 }' | grep -E 'rcd_name|rec_name|reopen_name|save_name|xp_name')
 check "no log line names a recording, a capture or its folder" "$([ -z "$hits" ] && echo 1 || echo 0)"
 check "the recorder's test switches are in the test build alone" \
-    "$(for v in POS_CAPTURE_TEST_CLOCK POS_CAPTURE_TEST_REC_BEHIND POS_CAPTURE_TEST_REC_SEG POS_CAPTURE_TEST_REC_SHARE test_clock.src; do
+    "$(for v in POS_CAPTURE_TEST_CLOCK POS_CAPTURE_TEST_REC_FAULT capture_rec_test_fault POS_CAPTURE_TEST_REC_BEHIND POS_CAPTURE_TEST_REC_SEG POS_CAPTURE_TEST_REC_SHARE test_clock.src; do
            [ "$(code $H | grep -c "$v")" = "$(sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#\(else\|endif\)$/p' $H | code /dev/stdin | grep -c "$v")" ] || exit 0
        done; echo 1)"
 # ---- RECORDER store (docs/apps/packetshark/RECORDER.md §2, §4; ADR-016 amendment 10) ---

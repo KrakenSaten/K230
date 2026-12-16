@@ -51,9 +51,11 @@ drop, so the writer is started before it, as AIR's tuner is.
 more: what the buffer took is also handed to the recorder, the same bytes.
 Nothing of the capture waits for it.
 
-- **START.** The source is opened, then the folder and the writer are made,
-  then the helper leaves root and confines itself. When any of it fails START
-  is refused and nothing is left: it was a recording that was asked for.
+- **START.** The folder and the writer are made first, then the helper's
+  tables, then the source is opened, then the helper leaves root and confines
+  itself. So the writer never had the capture's socket, and shares none of the
+  tables. When any of it fails START is refused and nothing is left: it was a
+  recording that was asked for.
 - **A second.** The recorder is told each second of the session's clock at its
   edge: by the first frame after it, before that frame is counted, or by the
   loop when nothing comes. So a bucket holds its ten seconds exactly, also in a
@@ -136,7 +138,7 @@ takes room and is not shown.
 | A mark | protects the files with a packet a minute either side of it, while protected files take at most half of what the files may take; after that a mark says once that it keeps no more |
 | The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back, one, then what the card says of it, a mark's files last; with none left, or with STOP, the recording ends (NO ROOM) |
 | The card is slow | packets wait in the queue, then are not written: counted, named as a gap on the next packet that is, noted at most every ten seconds, the capture untouched |
-| The card fails, or the writer is gone | the recording ends (CARD); what was synced stands, and opening it closes it |
+| The card fails, or the writer is gone | the recording ends (NO ROOM when it was full, CARD when not); what was synced stands. The line and the history are then read again from what the card has, so neither says more than is there (`failed`; `done` when all of it is) |
 | The clock is set | a file ends there: its packets' times are of one clock. Opening a stretch tells them all by the clock as it was at the end, as SAVE does |
 | Somebody removed files of it | opening it finds them missing: their time is SUMMARY ONLY, they are counted, and nothing of a recording that has its end is changed by that |
 | A storm of events | at most 32 event records and 32 notes a minute; an event over that waits for the next minute. So the journal stays inside its 16 MiB whatever the network does |

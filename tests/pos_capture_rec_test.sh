@@ -28,6 +28,9 @@
 #   - a card that stands still (the writer stopped with SIGSTOP): the
 #     capture's own counts and its answers go on, what was not written is
 #     counted and said;
+#   - a card that fails (the test build's faults): the recording ends, says
+#     why, and says no more of itself than the card has; the same again from
+#     one that opens it;
 #   - the end in every way: `quit`, the shell gone, SIGTERM, the helper
 #     killed, both killed, after which `hopen` closes it, once;
 #   - files somebody removed, from a recording that has its end and from one
@@ -403,6 +406,42 @@ hread "$T/hc" "hopen $n"
 read_rec "$n" "$T/ce"
 check "and it opens as one that was interrupted ($(field bad "$T/ce"))" \
     "$(sound "$T/ce" && [ "$(lastrec "$T/hc" 5)" = "interrupted" ] && [ "$(field packets "$T/ce")" -gt 1000 ] && echo 1 || echo 0)"
+
+# ---- a card that fails --------------------------------------------------------------------------------------------------
+faulty() { # <step>,<nth>,<errno>: a recording whose card fails there
+    POS_CAPTURE_TEST_REC_FAULT=$1 POS_CAPTURE_TEST_REC_SEG=2000,262144,600000 own "$T/f" '600 rec 64 roll' synth:200:2:own 20 'hist 1 0 600000 60'
+    n=$(rname "$T/f")
+    read_rec "$n" "$T/cf" # as the card has it, before anybody opens it
+    hread "$T/hf" "hopen $n" 'hist 1 0 600000 60'
+    python3 -I "$READ" hist "$T/f" > "$T/f1"
+    python3 -I "$READ" hist "$T/hf" > "$T/f2"
+}
+kept_of() { field packets "$T/cf"; }
+figures() { # the line adds up: stored = written + not written, written = kept + removed (none here)
+    [ "$(lastrec "$T/f" 16)" = "$(lastrec "$T/f" 15)" ] && [ "$(($(lastrec "$T/f" 16) + $(lastrec "$T/f" 17)))" = "$(stat_of "$T/f" 4)" ]
+}
+faulty write,40,28
+check "full in the middle of a file: NO ROOM, not all on the card, and the line says what is ($(lastrec "$T/f" 2) $(lastrec "$T/f" 5), $(kept_of) of $(stat_of "$T/f" 4) packets)" \
+    "$([ "$(state_of "$T/f")" = "stopped storage" ] && [ "$(lastrec "$T/f" 2)" = "failed" ] && [ "$(lastrec "$T/f" 5)" = "nospace" ] &&
+       [ "$(field why "$T/cf")" = "nospace" ] && [ "$(lastrec "$T/f" 15)" = "$(kept_of)" ] && [ "$(kept_of)" -gt 0 ] &&
+       [ "$(kept_of)" -lt "$(stat_of "$T/f" 4)" ] && figures && echo 1 || echo 0)"
+check "its history is what one that opens it finds ($(grep -c . "$T/f1") lines), the same reason, the same figures" \
+    "$([ "$(grep -c '^hist.col' "$T/f1")" = "60" ] && cmp -s "$T/f1" "$T/f2" && [ "$(lastrec "$T/hf" 5)" = "nospace" ] &&
+       [ "$(lastrec "$T/hf" 15-17)" = "$(lastrec "$T/f" 15-17)" ] && echo 1 || echo 0)"
+faulty segment,3,5
+check "a file that cannot be synced: CARD at once, only what has its name is said to be there ($(lastrec "$T/f" 2) $(lastrec "$T/f" 5), $(lastrec "$T/f" 12) files)" \
+    "$([ "$(lastrec "$T/f" 2)" = "failed" ] && [ "$(lastrec "$T/f" 5)" = "io" ] && [ "$(field ends "$T/cf")" = "0" ] &&
+       [ "$(lastrec "$T/f" 12)" = "$(ls "$SV/$n" 2> /dev/null | grep -c '^seg-' | awk '{ print $1 - 1 }')" ] && figures && echo 1 || echo 0)"
+check "opened, it is closed as one that was interrupted, with no less than was said ($(lastrec "$T/hf" 5), $(lastrec "$T/hf" 12) files)" \
+    "$([ "$(lastrec "$T/hf" 5)" = "interrupted" ] && [ "$(lastrec "$T/hf" 15)" -ge "$(lastrec "$T/f" 15)" ] && echo 1 || echo 0)"
+faulty jwrite,6,28
+check "a journal that takes no more: NO ROOM, and the history ends where it does ($(lastrec "$T/f" 2) $(lastrec "$T/f" 5))" \
+    "$([ "$(lastrec "$T/f" 2)" = "failed" ] && [ "$(lastrec "$T/f" 5)" = "nospace" ] && [ "$(lastrec "$T/f" 15)" -le "$(lastrec "$T/hf" 15)" ] &&
+       figures && echo 1 || echo 0)"
+POS_CAPTURE_TEST_REC_SHARE=1048576 faulty remove,1,5
+check "a file that could not be removed: the recording ends for it, and says the same of itself as one that opens it ($(lastrec "$T/f" 2) $(lastrec "$T/f" 5))" \
+    "$([ "$(state_of "$T/f")" = "stopped storage" ] && [ "$(lastrec "$T/f" 5)" = "io" ] && [ "$(lastrec "$T/hf" 5)" = "io" ] &&
+       [ "$(lastrec "$T/hf" 12-18)" = "$(lastrec "$T/f" 12-18)" ] && cmp -s "$T/f1" "$T/f2" && echo 1 || echo 0)"
 
 # ---- a stretch of it, in the buffer -------------------------------------------------------------------------------------
 stretch() { # <recording> <from> <to> <seq>: opened, exported, compared with the files

@@ -366,6 +366,7 @@ struct helper {
     struct capture_rec *rcw;  /* the queue to the writer process; NULL once it has left */
     char rcd_name[PPC_REC_NAME]; /* the recording's folder: being made, or opened */
     uint8_t rcd_phase;        /* enum ppc_rec_phase */
+    uint8_t rcd_card_failed;  /* the writer failed: hist is what the card has (rcd_as_written) */
     uint32_t rcd_sec;         /* the session's second the recorder was last told */
     struct ppc_hist *hist;    /* the recording's whole length: as it runs, or as it was read */
     /* a recording opened (hopen, hwindow): as a reopened capture, of the
@@ -373,7 +374,8 @@ struct helper {
     uint8_t hread;            /* enum hread */
     int hr_dirfd;             /* its folder; -1: none */
     uint32_t hr_journal;      /* its journal's bytes */
-    uint32_t hr_missing;      /* files the journal says are kept that are not there */
+    uint32_t hr_missing;      /* files the journal says are kept that are not there, and their packets */
+    uint64_t hr_missing_packets;
     struct ppc_seg_feed hr_feed; /* what the source reads */
     int lock_fd;
     int shed;
@@ -1271,6 +1273,7 @@ static void on_said(void *ctx, const struct ppc_net_said *s)
 enum hread { HREAD_NONE = 0, HREAD_OPEN, HREAD_WINDOW };
 
 static void hread_status(struct helper *h, struct ppc_evt_rec *r);
+static int rcd_as_written(struct helper *h);
 static int hread_load(struct helper *h);
 static void say_rec_info(struct helper *h);
 static void say_rec_window(struct helper *h);
@@ -1290,6 +1293,12 @@ static int rec_line(struct helper *h, char *line, size_t n)
         hread_status(h, &r);
     } else {
         ppc_rec_status(h->rcd, &r);
+        if (h->rcd_card_failed) {
+            uint8_t why = r.why;
+
+            hread_status(h, &r); /* what the card has of it, and not what was sent there */
+            r.why = why;
+        }
         if (h->rcw) {
             uint32_t waiting = 0;
 
@@ -1383,12 +1392,16 @@ static void rcd_turn(struct helper *h)
     if (h->rcd_phase != PPC_RECP_ENDING || done == 0) {
         return;
     }
-    h->rcd_phase = done > 0 ? PPC_RECP_DONE : PPC_RECP_FAILED;
     capture_rec_queue(h->rcw, NULL, &high, &refused);
     capture_rec_free(h->rcw);
     h->rcw = NULL;
-    LOG_INFO("capture: recording %s, queue at most %u B, refused %llu", done > 0 ? "whole on the card" : "not all on the card",
-             (unsigned)high, (unsigned long long)refused);
+    /* A card that failed has less than it was sent: from here on the line
+     * and the history are of what it has. All of it, when what failed cost
+     * nothing (a journal that came to its end: NO ROOM). */
+    h->rcd_phase = done > 0 || rcd_as_written(h) ? PPC_RECP_DONE : PPC_RECP_FAILED;
+    LOG_INFO("capture: recording %s, queue at most %u B, refused %llu",
+             h->rcd_phase == PPC_RECP_DONE ? "whole on the card" : "not all on the card", (unsigned)high,
+             (unsigned long long)refused);
     say_rec(h);
 }
 
@@ -1476,18 +1489,39 @@ static void rcd_leave(struct helper *h)
     h->rcw = NULL;
 }
 
-/* Before the drop: the recording's folder and its writer. 0, or -1 when the
- * START is refused (said why), and nothing is left. */
+/* First of a START: the recording's folder and its writer. 0, or -1 when it
+ * is refused (said why), and nothing is left. */
 static int rcd_prepare(struct helper *h)
 {
+    char dirbuf[POCKETOS_PATH_MAX];
     const char *why = "io";
     char text[96] = "the recording could not be started";
     struct statvfs vfs;
 
     if (h->cap_dirfd < 0) {
+        h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    }
+    if (h->cap_dirfd < 0) {
         say_error(h, "nodir", "the captures folder cannot be used");
         return -1;
     }
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_REC_FAULT=<step>,<nth>,<errno>: the writer's nth
+         * step of a kind (capture_rec.h) fails, and every later one */
+        const char *t = getenv("POS_CAPTURE_TEST_REC_FAULT");
+        static char step[24];
+        struct capture_rec_fault f;
+
+        memset(&f, 0, sizeof(f));
+        if (t && sscanf(t, "%23[a-z-],%u,%d", step, &f.nth, &f.err) == 3) {
+            f.what = step;
+            f.half = 1;
+            f.stays = 1;
+            capture_rec_test_fault(&f);
+        }
+    }
+#endif
     if (fstatvfs(h->cap_dirfd, &vfs) == 0 && (uint64_t)vfs.f_bavail * vfs.f_frsize < REC_START_FREE) {
         say_error(h, "nospace", "not enough room on the card for a recording");
         return -1;
@@ -2120,7 +2154,17 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         h->lock_fd = -1;
         return;
     }
+    /* RECORDER: the recording's folder and the process that writes to it,
+     * before anything else is made. It is a fork: what this helper's tables
+     * hold by then it would hold too, and it never has the capture's source.
+     * A START that cannot record is refused: it was a recording that was
+     * asked for. Whatever fails after this takes the folder away again. */
+    if (c->rec && rcd_prepare(h) != 0) {
+        release_lock(h);
+        return;
+    }
     if (ppc_store_init(&h->store, PPC_STORE_SUMMARIES, PPC_STORE_RING_BYTES) != 0) {
+        rcd_undo(h);
         release_lock(h);
         say_error(h, "nomem", "not enough memory for the capture buffer");
         return;
@@ -2129,6 +2173,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     if (ppc_view_init(&h->view, PPC_STORE_SUMMARIES) != 0) {
         ppc_store_free(&h->store);
         h->store_ready = 0;
+        rcd_undo(h);
         release_lock(h);
         say_error(h, "nomem", "not enough memory for the packet list");
         return;
@@ -2374,14 +2419,6 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     }
     if (h->cap_dirfd >= 0) {
         parts_sweep(h->cap_dirfd);
-    }
-    /* RECORDER: the recording's folder and the process that writes to it,
-     * while this helper may still make them. A START that cannot record is
-     * refused: it was a recording that was asked for. */
-    if (c->rec && rcd_prepare(h) != 0) {
-        start_undo(h);
-        h->used = 0;
-        return;
     }
     /* Least privilege before the first frame is read; fail closed. A
      * failed reduction may have left this process partly privileged, so it
@@ -3790,6 +3827,7 @@ static void hread_missing(struct helper *h)
     uint32_t i;
 
     h->hr_missing = 0;
+    h->hr_missing_packets = 0;
     for (i = 0; i < n && i < PPC_HIST_SEGS; i++) {
         int fd = hread_file(h, hr_segs[i].n);
         struct ppc_rj_rec r;
@@ -3803,10 +3841,89 @@ static void hread_missing(struct helper *h)
         r.u.seg = hr_segs[i];
         ppc_hist_feed(h->hist, &r);
         h->hr_missing++;
+        h->hr_missing_packets += hr_segs[i].packets;
     }
     if (h->hr_missing) {
         LOG_WARN("capture: %u file(s) of the recording are not there", (unsigned)h->hr_missing);
     }
+}
+
+/* The writer said that the card failed, or went without a word. What it was
+ * sent after that is not there, and it left the records of it out of the
+ * journal, or wrote its own of a file it had to cut. So the history is read
+ * again from the journal as it is, without recovery: that is for the one who
+ * opens it. When the journal has no end, this one's is told to the history
+ * alone. 1 when the card has all the recording had, whole and with its end;
+ * else 0. */
+static int rcd_as_written(struct helper *h)
+{
+    struct ppc_hist *now = ppc_hist_new();
+    struct ppc_evt_rec live;
+    struct ppc_hist_info info;
+    const char *code;
+    uint64_t size = 0;
+    size_t have = 0;
+    uint8_t *j = NULL;
+    int torn = 1;
+    int whole;
+    int fd = -1;
+
+    ppc_rec_status(h->rcd, &live);
+    h->hr_dirfd = capture_rec_open_dir(h->cap_dirfd, h->rcd_name, &code);
+    if (h->hr_dirfd >= 0) {
+        fd = open_saved(h->hr_dirfd, PPC_REC_JOURNAL_FILE, PPC_REC_JOURNAL_MAX, &size, &code);
+    }
+    j = fd >= 0 ? malloc((size_t)size + 1u) : NULL;
+    while (j && have < size) {
+        ssize_t k = read(fd, j + have, (size_t)size - have);
+
+        if (k < 0 && errno == EINTR) {
+            continue;
+        }
+        if (k <= 0) {
+            break;
+        }
+        have += (size_t)k;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    h->rcd_card_failed = 1;
+    if (!now || !j || ppc_hist_load(now, j, have, &torn) == 0) {
+        /* it cannot be read back either: nothing is said to be there */
+        ppc_hist_free(now);
+        now = NULL;
+    }
+    free(j);
+    if (now) {
+        ppc_hist_free(h->hist);
+        h->hist = now;
+    }
+    h->hr_journal = (uint32_t)have;
+    ppc_hist_info(h->hist, &info);
+    whole = now && info.have_end && !torn && info.packets_kept == live.packets_kept && info.segs == live.segs;
+    if (!info.have_end) {
+        struct ppc_rj_rec r;
+
+        memset(&r, 0, sizeof(r));
+        r.type = PPC_RJ_END;
+        r.u.end.t_ms = live.elapsed_ms;
+        r.u.end.why = live.why;
+        r.u.end.losses_known = !h->ev.failing;
+        r.u.end.seen = h->st.seen;
+        r.u.end.stored = h->st.stored;
+        r.u.end.held = h->st.held;
+        r.u.end.shed = h->st.shed;
+        r.u.end.kdrop = h->st.kdrop;
+        r.u.end.ifdrop = h->st.ifdrop;
+        r.u.end.written = live.packets_written;
+        r.u.end.unwritten = live.packets_unwritten;
+        r.u.end.removed = live.packets_written - live.packets_kept;
+        r.u.end.segments_gone = live.segs_gone;
+        ppc_hist_feed(h->hist, &r);
+    }
+    hread_missing(h);
+    return whole && h->hr_missing == 0;
 }
 
 /* After the drop: the journal into the history, and for a stretch which
@@ -3889,6 +4006,16 @@ static void hread_status(struct helper *h, struct ppc_evt_rec *r)
     r->packets_kept = info.packets_kept;
     r->packets_written = info.packets_written;
     r->packets_unwritten = info.packets_unwritten;
+    if (info.have_end) {
+        /* An end counts as written what was sent. When the card failed not
+         * all of that got there: what neither stands nor was removed. */
+        uint64_t there = info.packets_kept + info.end.removed + h->hr_missing_packets;
+
+        if (r->packets_written > there) {
+            r->packets_unwritten += r->packets_written - there;
+            r->packets_written = there;
+        }
+    }
     r->kept_from_ms = info.kept_from_ms;
 }
 
@@ -6296,6 +6423,10 @@ static int run_session(const char *source_spec)
     if (h.store_ready) {
         ppc_store_free(&h.store);
         h.store_ready = 0;
+    }
+    if (h.hr_dirfd >= 0) {
+        close(h.hr_dirfd);
+        h.hr_dirfd = -1;
     }
     ppc_rec_free(h.rcd);
     h.rcd = NULL;
