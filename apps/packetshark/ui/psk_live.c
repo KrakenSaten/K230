@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ---- small helpers -------------------------------------------------------------------- */
 
@@ -1005,6 +1006,7 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
         pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
         a->opt_row[i] = r;
     }
+    psk_recrow_build(a, opts); /* RECORDER: Record to the card, after Stop after */
     /* Promiscuous mode is not offered in this version: its restoration has
      * not been verified on the hardware (docs/apps/PACKETSHARK.md). */
     lv_obj_clear_flag(a->opt_row[3], LV_OBJ_FLAG_CLICKABLE);
@@ -1553,7 +1555,7 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
 bool psk_summary_shown(const struct psk_app *a)
 {
     return a->summary && !lv_obj_has_flag(a->summary, LV_OBJ_FLAG_HIDDEN) && a->view == PSK_VIEW_LIVE &&
-           a->cur == PSK_TAB_LIVE && !a->ev_view && !a->cap_view;
+           a->cur == PSK_TAB_LIVE && !a->ev_view && !a->cap_view && !a->tl.view;
 }
 
 /* Where a summary line leads (R4): SEEN and FINDINGS to NETWORK, PORT to
@@ -1574,7 +1576,7 @@ static bool sum_leads(const struct psk_app *a, unsigned line)
     case PSK_SUM_MARKS:
         return psk_ev_held(m) > 0;
     case PSK_SUM_RECORD:
-        return m->save == PSK_SAVE_DONE;
+        return m->save == PSK_SAVE_DONE || psk_rec_session(a); /* a recording lies in CAPTURES too */
     default:
         return false;
     }
@@ -1630,14 +1632,26 @@ static void paint_summary(struct psk_app *a)
     set.simulated = a->simulated;
     set.reopened = psk_reopened(a);
     set.ro = m->reopened ? &m->ro : NULL;
-    psk_summary(m, &set, &s);
+    if (a->tl.src == PSK_TL_WINDOW) {
+        psk_rec_window_summary(m, &s); /* RECORDER: a stretch of a recording */
+    } else {
+        psk_summary(m, &set, &s);
+        if (psk_rec_session(a)) {
+            psk_rec_sum_record(m, s.text[PSK_SUM_RECORD], sizeof(s.text[0]));
+        }
+    }
     for (i = 0; i < PSK_SUM_LINES; i++) {
         bool leads = sum_leads(a, i);
 
         /* A line with nothing to say is not shown: PORT's, for AIR. */
         psk_set_hidden(a->sum_row[i], !s.text[i][0]);
         psk_text(a->sum_cap[i], s.caption[i]);
-        psk_text(a->sum_text[i], s.text[i]);
+        if (a->tl.src == PSK_TL_WINDOW || (i == PSK_SUM_RECORD && psk_rec_session(a))) {
+            /* RECORDER: a time is never broken at a colon, nor a name at a dash */
+            psk_fit_words(a->sum_text[i], s.text[i]);
+        } else {
+            psk_text(a->sum_text[i], s.text[i]);
+        }
         tone(a->sum_text[i], s.sev[i] == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
         psk_set_hidden(a->sum_chev[i], !leads);
         if (leads != lv_obj_has_flag(a->sum_row[i], LV_OBJ_FLAG_CLICKABLE)) {
@@ -1662,6 +1676,7 @@ static void build_live(struct psk_app *a, lv_obj_t *p)
     let_titles_out(a->live);
     a->live_l = column(a->live, PSK_PANEL_GAP);
     a->live_r = column(a->live, PSK_PANEL_GAP);
+    psk_recpanel_build(a, a->live_l); /* RECORDER: first, while and after a capture records */
     build_summary(a, a->live_l);
     build_traffic(a, a->live_l);
     build_protocols(a, a->live_r);
@@ -1679,6 +1694,9 @@ static void build_live(struct psk_app *a, lv_obj_t *p)
     a->later = wrapping(a->live_r, "", POS_STYLE_TEXT_SECONDARY);
 }
 
+static const char err_memory[] = "The capture helper stopped while it was running. The packets it held in memory went "
+                                 "with it. Nothing was written to storage.";
+
 static void build_error(struct psk_app *a, lv_obj_t *p)
 {
     lv_obj_t *e;
@@ -1692,10 +1710,7 @@ static void build_error(struct psk_app *a, lv_obj_t *p)
     pos_style_add(e, POS_STYLE_FIELD_ERROR, 0);
     pos_style_add(t, POS_STYLE_STATUS_ERROR_TEXT, 0);
     wrapping(e, "Capture ended unexpectedly", POS_STYLE_TITLE);
-    wrapping(e,
-             "The capture helper stopped while it was running. The packets it held in memory went "
-             "with it. Nothing was written to storage.",
-             POS_STYLE_TEXT_SECONDARY);
+    a->err_text = wrapping(e, err_memory, POS_STYLE_TEXT_SECONDARY);
     a->err_reason = pocketui_kv_row(e, "Reason", "");
     a->err_iface = pocketui_kv_row(e, "Interface", "RELEASED");
     a->err_report = pocketui_kv_row(e, "Report", "LOGGED");
@@ -1787,6 +1802,7 @@ void psk_live_build(struct psk_app *a)
     psk_flows_build(a, a->page[PSK_TAB_FLOWS]); /* and FLOWS (protocol 12) */
     psk_evp_build(a, page(content));
     psk_cap_build(a, page(content)); /* CAPTURES (EVIDENCE OUT), off the active screen until it shows */
+    psk_tlp_build(a, page(content)); /* the timeline (RECORDER), likewise */
     build_mark(a);
     build_bar(a);
     lv_obj_set_style_margin_top(a->bar, 12, 0);
@@ -2020,6 +2036,8 @@ void psk_shape(struct psk_app *a)
     psk_flows_shape(a);
     psk_evp_shape(a);
     psk_cap_shape(a);
+    psk_tlp_shape(a);
+    psk_recsheet_shape(a);
     /* Wide: LIVE's three panels and the top row fit the body's height. */
     lv_obj_set_style_pad_row(a->live_r, w ? 12 : PSK_PANEL_GAP, 0);
     lv_obj_set_style_pad_top(a->page[PSK_TAB_LIVE], w ? 8 : 14, 0);
@@ -2083,7 +2101,7 @@ void psk_paint_tabs(struct psk_app *a)
                                                                                 : i == (int)a->cur;
 
         /* LIVE's other face, a mark's evidence, in LIVE's place. */
-        if (i == PSK_TAB_LIVE && (a->ev_view || a->cap_view)) {
+        if (i == PSK_TAB_LIVE && (a->ev_view || a->cap_view || a->tl.view)) {
             shown = false;
         }
 
@@ -2104,6 +2122,7 @@ void psk_paint_tabs(struct psk_app *a)
     psk_flows_place(a);
     psk_evp_place(a);
     psk_cap_place(a);
+    psk_tlp_place(a);
 }
 
 void psk_mark_fit(struct psk_app *a)
@@ -2248,7 +2267,9 @@ void psk_paint_options(struct psk_app *a)
 
     psk_text(a->opt_val[0], a->keep == PPC_KEEP_FULL ? "FULL" : "HEADERS");
     tone(a->opt_val[0], a->keep == PPC_KEEP_FULL ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
-    if (psk_limit_min[a->limit_idx]) {
+    if (a->rec.on && !psk_rec_air(a)) {
+        snprintf(lim, sizeof(lim), "%s", psk_rec_dur_word(a->rec.dur)); /* RECORDER: the recording's duration */
+    } else if (psk_limit_min[a->limit_idx]) {
         snprintf(lim, sizeof(lim), "%u MIN", (unsigned)psk_limit_min[a->limit_idx]);
     } else {
         snprintf(lim, sizeof(lim), "NO LIMIT");
@@ -2263,8 +2284,15 @@ void psk_paint_options(struct psk_app *a)
     } else {
         psk_text(a->opt_key[2], "Capture filter");
         psk_text(a->opt_val[2], psk_cfilter_label(a->cfilter));
-        psk_text(a->priv_text, priv_ether);
+        if (a->rec.on) {
+            char priv[PSK_REC_TEXT];
+
+            psk_text(a->priv_text, psk_rec_privacy(&a->rec, priv, sizeof(priv)));
+        } else {
+            psk_text(a->priv_text, priv_ether);
+        }
     }
+    psk_recrow_paint(a);
     psk_text(a->opt_val[3], "OFF");
 }
 
@@ -2273,8 +2301,8 @@ static enum psk_view view_of(const struct psk_app *a)
     if (a->failed_view) {
         return PSK_VIEW_ERROR;
     }
-    if (a->discarding) {
-        return PSK_VIEW_SETUP;
+    if (a->discarding || a->tl.src == PSK_TL_STORED) {
+        return PSK_VIEW_SETUP; /* a recording's timeline alone is over setup, as CAPTURES is (RECORDER) */
     }
     if (a->model->running && a->model->had_capture && a->model->state != PPC_STATE_IDLE) {
         return PSK_VIEW_LIVE;
@@ -2295,6 +2323,8 @@ static const char *reason_word(enum ppc_reason r)
         return "REPLAY ENDED";
     case PPC_REASON_ERROR:
         return "SOURCE FAILED";
+    case PPC_REASON_STORAGE:
+        return "STORAGE"; /* a recording's: its panel says which (RECORDER) */
     default:
         return "";
     }
@@ -2341,9 +2371,17 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
         static const bool en[] = { true };
 
         set_bar(a, 1, acts, words, en, 0);
+    } else if (psk_tlp_shown(a) && psk_reopened(a)) {
+        /* RECORDER: a stored recording's timeline: OPEN THESE PACKETS is the
+         * page's own primary; CLOSE leads back to CAPTURES */
+        static const enum psk_action acts[] = { PSK_ACT_NEW, PSK_ACT_DISCARD };
+        static const char *const words[] = { "NEW CAPTURE", "CLOSE" };
+        static const bool en[] = { true, true };
+
+        set_bar(a, 2, acts, words, en, -1);
     } else if (v == PSK_VIEW_SETUP) {
         static const enum psk_action acts[] = { PSK_ACT_START };
-        const char *words[] = { a->starting ? "STARTING..." : "START CAPTURE" };
+        const char *words[] = { a->starting ? "STARTING..." : psk_rec_start_word(&a->rec, psk_rec_air(a)) };
         bool en[] = { !a->starting && a->sel >= 0 };
 
         set_bar(a, 1, acts, words, en, 0);
@@ -2409,7 +2447,12 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
             /* R5: saved already, and never written: FILTER, as on a list */
             acts[0] = PSK_ACT_FILTER;
             words[0] = "FILTER";
-        } else if (a->cur == PSK_TAB_LIVE && stopped) {
+        } else if (a->cur == PSK_TAB_LIVE && stopped && psk_rec_session(a) && !a->tl.view) {
+            /* RECORDER: it is on the card already; the step forward is its
+             * timeline (SAVE would write only what memory still holds) */
+            acts[0] = PSK_ACT_TIMELINE;
+            words[0] = psk_rec_word(PSK_REC_W_TIMELINE);
+        } else if (a->cur == PSK_TAB_LIVE && stopped && !psk_rec_session(a)) {
             /* SAVE is the step forward of a stopped capture (M8): primary
              * until it has been saved. */
             acts[0] = PSK_ACT_SAVE;
@@ -2423,11 +2466,11 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
             acts[1] = PSK_ACT_NEW;
             words[1] = "NEW CAPTURE";
             acts[2] = PSK_ACT_DISCARD;
-            words[2] = psk_reopened(a) ? "CLOSE" : "DISCARD"; /* R5: the file stays */
+            words[2] = psk_reopened(a) || psk_rec_session(a) ? "CLOSE" : "DISCARD"; /* R5: the file stays; a recording too */
             /* The file is being written: nothing ends the helper from here. */
             en[1] = !saving;
             en[2] = !saving;
-            primary = (acts[0] == PSK_ACT_FILTER_BY || acts[0] == PSK_ACT_SAVE) && en[0] ? 0 : -1;
+            primary = (acts[0] == PSK_ACT_FILTER_BY || acts[0] == PSK_ACT_SAVE || acts[0] == PSK_ACT_TIMELINE) && en[0] ? 0 : -1;
         } else {
             acts[1] = hold ? PSK_ACT_RESUME : PSK_ACT_HOLD;
             words[1] = hold ? "RESUME" : "HOLD";
@@ -2449,6 +2492,10 @@ static void paint_hint(struct psk_app *a, enum psk_view v)
         snprintf(h, sizeof(h), "CAPTURE ENDED");
     } else if (v == PSK_VIEW_SETUP) {
         snprintf(h, sizeof(h), "%s", a->simulated ? "SIMULATED" : "NOT CAPTURING");
+    } else if (a->tl.src == PSK_TL_WINDOW) {
+        psk_rec_window_hint(a->model, h, sizeof(h)); /* RECORDER: which minutes of a recording */
+    } else if (psk_rec_session(a) && psk_rec_hint(a->model, iface, h, sizeof(h))[0]) {
+        /* RECORDER: it says so on every tab (rule 13) */
     } else if (psk_reopened(a)) {
         /* R5: what is on the screen is a file, not a capture running */
         snprintf(h, sizeof(h), "%s", a->model->reopened ? "REOPENED · SAVED CAPTURE" : "REOPENING · SAVED CAPTURE");
@@ -2492,9 +2539,9 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
     upper(iface);
     if (psk_reopened(a)) {
         /* R5: a file, not an interface (the helper calls its source "saved") */
-        snprintf(iface, sizeof(iface), "REOPENED");
+        snprintf(iface, sizeof(iface), a->tl.src == PSK_TL_WINDOW ? "RECORDED" : "REOPENED");
     }
-    psk_fmt_elapsed(m->c.elapsed_ms, el, sizeof(el));
+    psk_fmt_elapsed(m->have_rwin ? m->rw.to_ms - m->rw.from_ms : m->c.elapsed_ms, el, sizeof(el));
     if (v == PSK_VIEW_ERROR) {
         chip_set(a->chip, CHIP_ERROR, "STOPPED");
         snprintf(text, sizeof(text), "%s", iface);
@@ -2536,13 +2583,16 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
             chip_set(a->chip, CHIP_OFF, "HOLD");
             break;
         case PPC_STATE_STOPPED:
-            chip_set(a->chip, CHIP_OFF, "STOPPED");
+            chip_set(a->chip, CHIP_OFF, a->tl.src == PSK_TL_WINDOW ? psk_rec_word(PSK_REC_W_RECORDED) : "STOPPED");
             break;
         case PPC_STATE_SAVING:
             chip_set(a->chip, CHIP_OFF, "SAVING");
             break;
         default:
-            chip_set(a->chip, CHIP_ACTIVE, "CAPTURING");
+            /* RECORDER: a capture that records says so on every tab (rule 13) */
+            chip_set(a->chip, CHIP_ACTIVE, psk_model_recording(m)            ? psk_rec_word(PSK_REC_W_CHIP)
+                                           : a->tl.src == PSK_TL_WINDOW ? psk_rec_word(PSK_REC_W_READING)
+                                                                        : "CAPTURING");
             break;
         }
         top_fit_chip(a, fresh);
@@ -2578,8 +2628,12 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
                 }
             }
 
-            /* A stopped capture says why first, as the tall shape does. */
-            if (ended) {
+            /* A stopped capture says why first, as the tall shape does; a
+             * stretch of a recording which minutes it is (RECORDER). */
+            if (a->tl.src == PSK_TL_WINDOW) {
+                ended = false;
+                psk_rec_window_minutes(m, head, sizeof(head));
+            } else if (ended) {
                 snprintf(head, sizeof(head), "%s · %s · %s", iface, reason_word(m->reason), el);
             } else {
                 snprintf(head, sizeof(head), "%s · %s", iface, el);
@@ -2603,7 +2657,9 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
              * capture keeps where and why, then why alone; a running one
              * keeps how long it has run. */
             if (room > 0 && pocketui_text_width(a->status_text, text) > room) {
-                if (ended) {
+                if (a->tl.src == PSK_TL_WINDOW) {
+                    text[0] = '\0'; /* the chip says RECORDED; LIVE's banner the minutes */
+                } else if (ended) {
                     snprintf(text, sizeof(text), "%s \xc2\xb7 %s", iface, reason_word(m->reason));
                 } else {
                     snprintf(text, sizeof(text), "%s", el);
@@ -2618,6 +2674,8 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
             if (room > 0 && pocketui_text_width(a->status_text, text) > room) {
                 text[0] = '\0';
             }
+        } else if (a->tl.src == PSK_TL_WINDOW) {
+            psk_rec_window_minutes(m, text, sizeof(text));
         } else if (m->state == PPC_STATE_STOPPED || m->state == PPC_STATE_SAVING) {
             snprintf(text, sizeof(text), "%s · %s", iface, reason_word(m->reason));
         } else if (m->speed) {
@@ -2679,6 +2737,9 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
     if (v == PSK_VIEW_SETUP && a->notice[0]) {
         snprintf(text, sizeof(text), "! %s", a->notice);
         warn = true;
+    } else if (v == PSK_VIEW_LIVE && a->tl.src == PSK_TL_WINDOW) {
+        /* RECORDER: which recording, which minutes, and what of them is not here */
+        psk_rec_window_banner(m, (int64_t)time(NULL), a->tl.open_seq != 0, &warn, text, sizeof(text));
     } else if (v == PSK_VIEW_LIVE && psk_reopened(a)) {
         /* R5: which file, and - in the warning tone - when it holds more
          * than headers: FULL, or not known without its record */
@@ -2725,7 +2786,12 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
         snprintf(text, sizeof(text), "! NOT SAVED · %s", psk_save_fail_text(m->save_fail));
         warn = true;
     }
-    psk_text(a->banner_label, text);
+    if (v == PSK_VIEW_LIVE && a->tl.src == PSK_TL_WINDOW) {
+        psk_set_hidden(a->banner, false);
+        psk_fit_words(a->banner_label, text); /* RECORDER: its times are never broken at a colon */
+    } else {
+        psk_text(a->banner_label, text);
+    }
     tone(a->banner_label, warn ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
     psk_set_hidden(a->banner, text[0] == '\0');
 }
@@ -2814,7 +2880,8 @@ static void paint_counters(struct psk_app *a)
                              : sev == PSK_SEV_OK ? POS_STYLE_STATUS_OK_TEXT
                                                  : TONE_NONE);
     }
-    psk_text(a->later, m->save == PSK_SAVE_DONE
+    psk_text(a->later, psk_rec_session(a) ? psk_rec_later(m)
+                       : m->save == PSK_SAVE_DONE
                            ? "This capture is saved. Leaving PacketShark removes it from memory; the file stays."
                            : "Leaving PacketShark discards the capture unless it is saved first: STOP, then SAVE.");
 }
@@ -2856,20 +2923,28 @@ static void paint_error(struct psk_app *a)
     const struct psk_model *m = a->model;
     char b[PSK_EXIT_TEXT_MAX];
 
+    /* RECORDER: what was recorded is on the card, whatever went */
+    psk_text(a->err_text, m->have_rec ? psk_rec_error_text() : err_memory);
     psk_text(a->err_reason, psk_exit_text(m->exit, m->exit_value, b, sizeof(b)));
     psk_text(a->last[0], psk_fmt_count(m->c.seen, b, sizeof(b)));
     psk_text(a->last[1], psk_fmt_bytes(m->c.bytes, b, sizeof(b)));
     psk_text(a->last[2], psk_fmt_count(m->c.kdrop + m->c.ifdrop, b, sizeof(b)));
-    psk_text(a->last[3], m->save == PSK_SAVE_DONE ? "YES" : "NO");
-    tone(a->last[3], m->save == PSK_SAVE_DONE ? POS_STYLE_STATUS_OK_TEXT : POS_STYLE_STATUS_WARN_TEXT);
+    psk_text(a->last[3], m->save == PSK_SAVE_DONE ? "YES" : m->have_rec ? "CARD" : "NO");
+    tone(a->last[3], m->save == PSK_SAVE_DONE || m->have_rec ? POS_STYLE_STATUS_OK_TEXT : POS_STYLE_STATUS_WARN_TEXT);
 }
 
-void psk_live_paint(struct psk_app *a, unsigned changed)
+void psk_live_paint(struct psk_app *a, uint64_t changed)
 {
     enum psk_view v = view_of(a);
     bool fresh;
 
     a->view = v;
+    if (a->tl.view && (v == PSK_VIEW_ERROR || a->tl.src == PSK_TL_NONE ||
+                       (a->tl.src == PSK_TL_SESSION && !psk_capture_present(a)))) {
+        /* RECORDER: a timeline is of a recording that is here to be asked */
+        psk_tl_reset(a);
+        psk_paint_tabs(a);
+    }
     if (a->ev_view && (v != PSK_VIEW_LIVE || !psk_capture_present(a))) {
         /* A mark's evidence is of a capture: with none, LIVE is LIVE. */
         a->ev_view = false;
@@ -2904,6 +2979,7 @@ void psk_live_paint(struct psk_app *a, unsigned changed)
     paint_status(a, v, fresh);
     paint_hint(a, v);
     if (v == PSK_VIEW_LIVE) {
+        psk_recpanel_paint(a);
         paint_summary(a);
         paint_counters(a);
         paint_traffic(a);

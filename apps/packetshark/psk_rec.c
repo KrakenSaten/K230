@@ -248,7 +248,7 @@ void psk_rec_lasts_line(const struct psk_rec_setup *r, unsigned i, char *rate, s
     uint64_t s = psk_rec_lasts_s(psk_rec_budget_mib(r->budget), pps);
     char c[32];
 
-    snprintf(rate, rn, "%s PACKETS A SECOND", psk_fmt_count(pps, c, sizeof(c)));
+    snprintf(rate, rn, "%s PKT/S", psk_fmt_count(pps, c, sizeof(c)));
     if (s >= psk_rec_dur_s(r->dur)) {
         snprintf(lasts, ln, "ALL %s FIT", psk_rec_dur_word(r->dur));
     } else if (r->roll == PPC_REC_ROLL) {
@@ -335,9 +335,9 @@ const char *psk_rec_until(const struct psk_rec_setup *r, int64_t now, char *buf,
     int d = day_of(now + (int64_t)psk_rec_dur_s(r->dur), now, &t);
 
     if (now < CLOCK_SET_FROM || d == -2) {
-        snprintf(buf, buflen, "IT ENDS BY ITSELF AFTER %s, OR WHEN YOU STOP IT", psk_rec_dur_word(r->dur));
+        snprintf(buf, buflen, "ENDS AFTER %s, OR WHEN YOU STOP IT", psk_rec_dur_word(r->dur));
     } else {
-        snprintf(buf, buflen, "IT ENDS BY ITSELF AT %02d:%02d%s, OR WHEN YOU STOP IT", t.tm_hour, t.tm_min,
+        snprintf(buf, buflen, "ENDS AT %02d:%02d%s, OR WHEN YOU STOP IT", t.tm_hour, t.tm_min,
                  d == 0 ? "" : " TOMORROW");
     }
     return buf;
@@ -346,23 +346,22 @@ const char *psk_rec_until(const struct psk_rec_setup *r, int64_t now, char *buf,
 const char *psk_rec_room(uint64_t free_bytes, bool known, bool *warn, char *buf, size_t buflen)
 {
     char f[32];
-    char k[32];
+    char k[16];
 
     *warn = false;
+    snprintf(k, sizeof(k), "%u MB", (unsigned)(PPC_REC_RESERVE / 1000000u));
     if (!known) {
-        snprintf(buf, buflen, "THE CARD'S FREE SPACE IS NOT KNOWN" DOT "%s OF IT IS ALWAYS LEFT FREE",
-                 psk_fmt_bytes(PPC_REC_RESERVE, k, sizeof(k)));
+        snprintf(buf, buflen, "FREE SPACE NOT KNOWN" DOT "%s ALWAYS LEFT FREE", k);
         return buf;
     }
     if (psk_rec_budgets(free_bytes, true) == 0) {
         *warn = true;
         snprintf(buf, buflen, "! NO ROOM FOR A RECORDING" DOT "%s FREE ON THE CARD" DOT "IT NEEDS %s BESIDE THE %s "
                               "ALWAYS LEFT FREE",
-                 psk_fmt_bytes(free_bytes, f, sizeof(f)), budgets[0].word, psk_fmt_bytes(PPC_REC_RESERVE, k, sizeof(k)));
+                 psk_fmt_bytes(free_bytes, f, sizeof(f)), budgets[0].word, k);
         return buf;
     }
-    snprintf(buf, buflen, "%s FREE ON THE CARD" DOT "%s OF IT IS ALWAYS LEFT FREE", psk_fmt_bytes(free_bytes, f, sizeof(f)),
-             psk_fmt_bytes(PPC_REC_RESERVE, k, sizeof(k)));
+    snprintf(buf, buflen, "%s FREE ON THE CARD" DOT "%s ALWAYS LEFT FREE", psk_fmt_bytes(free_bytes, f, sizeof(f)), k);
     return buf;
 }
 
@@ -389,7 +388,7 @@ unsigned psk_rec_holds(bool full, char lines[][PSK_REC_LINE], bool *warn, unsign
     warn[0] = warn[1] = warn[2] = false;
     snprintf(lines[n++], PSK_REC_LINE, "HEADERS AND NETWORK PLUMBING ONLY, NO PAYLOAD");
     snprintf(lines[n++], PSK_REC_LINE,
-             "ITS WHOLE LENGTH IN COUNTS, ADDRESSES, EVENTS AND MARKS" DOT "NO NAME A DNS ANSWER GAVE");
+             "ITS WHOLE LENGTH IN COUNTS, ADDRESSES, EVENTS AND MARKS" DOT "NO DNS NAMES");
     if (full) {
         warn[n] = true;
         snprintf(lines[n++], PSK_REC_LINE, "! STORED BYTES IS FULL NOW" DOT "TURN ON SETS IT BACK TO HEADERS");
@@ -403,7 +402,7 @@ unsigned psk_rec_where(char lines[][PSK_REC_LINE], unsigned max)
         return 0;
     }
     snprintf(lines[0], PSK_REC_LINE, "A FOLDER OF ITS OWN IN CAPTURES ON THIS DEVICE" DOT "NOTHING IS SENT");
-    snprintf(lines[1], PSK_REC_LINE, "FILES WIRESHARK OPENS" DOT "READABLE OVER SSH UNTIL A DEVICE PASSWORD IS SET");
+    snprintf(lines[1], PSK_REC_LINE, "FILES WIRESHARK OPENS" DOT "READABLE OVER SSH ON THIS IMAGE");
     return 2;
 }
 
@@ -446,6 +445,8 @@ const char *psk_rec_word(unsigned w)
         "OPEN TIMELINE",
         "RECORDING",
         "RECORDING IS TURNED OFF" DOT "AIR IS NOT RECORDED",
+        "RECORDED",
+        "READING",
     };
 
     return w < PSK_REC_WORDS ? words[w] : "";
@@ -536,7 +537,7 @@ static void kept_line(const struct psk_model *m, struct psk_rec_panel *p, bool e
     if (r->kept_from_ms == UINT32_MAX || r->packets_kept == 0) {
         panel_line(p, false, ended ? "NO PACKET WAS KEPT" : "NO PACKET KEPT YET");
     } else if (r->segs_gone == 0) {
-        panel_line(p, false, "ALL OF ITS PACKETS ARE KEPT" DOT "%s", count_of(r->packets_kept, "PACKET", "PACKETS", a, sizeof(a)));
+        panel_line(p, false, "ALL %s KEPT", count_of(r->packets_kept, "PACKET", "PACKETS", a, sizeof(a)));
     } else {
         uint32_t len = r->elapsed_ms > r->kept_from_ms ? r->elapsed_ms - r->kept_from_ms : 0;
 
@@ -609,6 +610,12 @@ const char *psk_rec_later(const struct psk_model *m)
                ? "Leaving PacketShark ends the recording. What it has by then stays in Captures on this device."
                : "The recording is in Captures on this device. Leaving PacketShark removes what is in memory; the "
                  "recording stays.";
+}
+
+const char *psk_rec_error_text(void)
+{
+    return "The capture helper stopped while it was recording. The packets it held in memory went with it. The "
+           "recording's own writer closes its files: it is in Captures on this device, up to the last few seconds.";
 }
 
 const char *psk_rec_hint(const struct psk_model *m, const char *iface, char *buf, size_t buflen)
@@ -853,6 +860,24 @@ uint32_t psk_rec_first_at(const struct psk_hist *h)
         }
     }
     return held(h->head.dur_ms, UINT32_MAX);
+}
+
+uint32_t psk_rec_anchor(const struct psk_hist_evts *v, uint32_t from_ms, uint32_t to_ms, uint32_t at_ms)
+{
+    uint32_t best = at_ms;
+    int rank = 0;
+    uint32_t i;
+
+    for (i = 0; i < v->n && i < PPC_HIST_EVT_PAGE; i++) {
+        const struct ppc_evt_hist_evt *e = &v->e[i];
+        int r = e->what == PPC_HW_MARK ? 2 : e->what == PPC_HW_EVENT ? (e->sev == PPC_NS_WARN ? 3 : 1) : 0;
+
+        if (e->t_ms >= from_ms && e->t_ms < to_ms && r > rank) {
+            rank = r;
+            best = e->t_ms;
+        }
+    }
+    return best;
 }
 
 uint32_t psk_rec_near(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms)
@@ -1102,7 +1127,7 @@ const char *psk_rec_tl_head(const struct psk_model *m, const char *name, int64_t
     if (dur) {
         part(buf, buflen, "%s LONG", psk_rec_clock(0, dur, true, a, sizeof(a)));
     }
-    if (m->have_rec) {
+    if (m->have_rec && !(m->have_rinfo && m->ri.recovered)) { /* an interruption: the notes under it */
         if (psk_model_recording(m)) {
             part(buf, buflen, "STILL RECORDING");
         } else if (psk_rec_end_text(&m->rc, a, sizeof(a))[0]) {
@@ -1139,16 +1164,15 @@ unsigned psk_rec_tl_notes(const struct psk_model *m, char lines[][PSK_REC_LINE],
     char b[48];
 
     if (m->have_rinfo && i->recovered) {
-        n = note(lines, warn, n, max, true,
-                 "INTERRUPTED BEFORE ITS END WAS WRITTEN" DOT "CLOSED WHEN IT WAS OPENED" DOT "THE LAST SECONDS MAY NOT BE HERE");
+        n = note(lines, warn, n, max, true, "INTERRUPTED" DOT "NO END WAS WRITTEN" DOT "ITS LAST SECONDS MAY NOT BE HERE");
         if (i->salvaged_packets || i->cut_bytes) {
-            n = note(lines, warn, n, max, false, "ITS OPEN FILE KEPT %s" DOT "%s CUT OFF ITS TORN END",
+            n = note(lines, warn, n, max, false, "ITS OPEN FILE WAS CLOSED WITH %s, %s CUT OFF ITS TORN END",
                      count_of(i->salvaged_packets, "PACKET", "PACKETS", a, sizeof(a)),
                      psk_fmt_bytes(i->cut_bytes, b, sizeof(b)));
         }
     }
     if (m->have_rinfo && i->missing) {
-        n = note(lines, warn, n, max, true, "%s IT NAMES %s NOT IN ITS FOLDER" DOT "SUMMARY ONLY THERE",
+        n = note(lines, warn, n, max, true, "%s IT NAMES %s NOT IN ITS FOLDER",
                  count_of(i->missing, "FILE", "FILES", a, sizeof(a)), i->missing == 1 ? "IS" : "ARE");
     }
     if (m->have_rec && m->rc.packets_unwritten) {
@@ -1316,7 +1340,27 @@ static void note_words(const struct ppc_evt_hist_evt *e, struct psk_rec_evt *o)
     }
 }
 
+const char *psk_rec_reading(uint64_t packets, char *buf, size_t buflen)
+{
+    char a[48];
+
+    snprintf(buf, buflen, "%s READ FROM THE CARD", count_of(packets, "PACKET", "PACKETS", a, sizeof(a)));
+    return buf;
+}
+
+static void evt_words(const struct ppc_evt_hist_evt *e, int64_t start_wall, struct psk_rec_evt *o);
+
 void psk_rec_evt_line(const struct ppc_evt_hist_evt *e, int64_t start_wall, struct psk_rec_evt *o)
+{
+    evt_words(e, start_wall, o);
+    snprintf(o->head, sizeof(o->head), "%s" DOT "%s", o->when,
+             o->cls == 1              ? "MARK"
+             : o->sev == PSK_SEV_WARN ? "! CHECK"
+             : o->cls == 2            ? "THE RECORDING"
+                                      : "NOTE");
+}
+
+static void evt_words(const struct ppc_evt_hist_evt *e, int64_t start_wall, struct psk_rec_evt *o)
 {
     char a[48];
 
@@ -1351,7 +1395,7 @@ void psk_rec_evt_line(const struct ppc_evt_hist_evt *e, int64_t start_wall, stru
         part(o->sub, sizeof(o->sub), "%s", e->mac2);
     }
     if (e->count > 1) {
-        part(o->sub, sizeof(o->sub), "SEEN %s SO FAR", count_of(e->count, "TIME", "TIMES", a, sizeof(a)));
+        part(o->sub, sizeof(o->sub), "SEEN %s", count_of(e->count, "TIME", "TIMES", a, sizeof(a)));
     }
     part(o->sub, sizeof(o->sub), "%s", psk_rec_state_word(e->state));
 }
@@ -1511,16 +1555,20 @@ unsigned psk_rec_legend(const struct psk_hist *h)
 
 /* ---- a stretch opened ------------------------------------------------------------------------- */
 
+const char *psk_rec_window_minutes(const struct psk_model *m, char *buf, size_t buflen)
+{
+    if (!m->have_rwin) {
+        snprintf(buf, buflen, "%s", "");
+        return buf;
+    }
+    return psk_rec_stretch(psk_rec_start_wall(m, m->rc.name), m->rw.from_ms, m->rw.to_ms, buf, buflen);
+}
+
 const char *psk_rec_window_hint(const struct psk_model *m, char *buf, size_t buflen)
 {
     char a[40];
 
-    if (!m->have_rwin) {
-        snprintf(buf, buflen, "RECORDED" DOT "READING");
-    } else {
-        snprintf(buf, buflen, "RECORDED" DOT "%s",
-                 psk_rec_stretch(psk_rec_start_wall(m, m->rc.name), m->rw.from_ms, m->rw.to_ms, a, sizeof(a)));
-    }
+    snprintf(buf, buflen, "RECORDED" DOT "%s", m->have_rwin ? psk_rec_window_minutes(m, a, sizeof(a)) : "READING");
     return buf;
 }
 
@@ -1617,7 +1665,7 @@ const char *psk_rec_file_what(const struct psk_file *f, char *buf, size_t buflen
         part(buf, buflen, "ABOUT %s", psk_rec_span(f->dur_s, a, sizeof(a)));
     }
     part(buf, buflen, "%s", psk_fmt_bytes(f->bytes, a, sizeof(a)));
-    part(buf, buflen, "%s", count_of(f->segs, "PACKET FILE", "PACKET FILES", a, sizeof(a)));
+    part(buf, buflen, "%s", count_of(f->segs, "FILE", "FILES", a, sizeof(a)));
     return buf;
 }
 

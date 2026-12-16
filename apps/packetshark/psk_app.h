@@ -27,6 +27,7 @@
 #include "psk_model.h"
 #include "psk_net.h"
 #include "psk_port.h"
+#include "psk_rec.h"
 #include "psk_remote.h"
 #include "psk_saves.h"
 #include "psk_session.h"
@@ -123,6 +124,18 @@
 #define PSK_XS_WHERE 2
 #define PSK_XS_OUT 3
 #define PSK_FS_TERMS PSK_XO_TERMS
+/* RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md §6, DS §59.17):
+ * the timeline's lists a page at a time, its notes and figures; how often a
+ * running recording's is asked for again while it shows, and how long an
+ * answer is waited for. */
+#define PSK_TL_EVTS 8
+#define PSK_TL_FLOWS 6
+#define PSK_TL_NOTES 4
+#define PSK_TL_THEN 4
+#define PSK_TL_REFRESH_MS 10000
+#define PSK_TL_WAIT_MS 1000
+#define PSK_TL_CHART_COLS PPC_HIST_COLS
+#define PSK_RS_LINES 3
 #define PSK_FS_FILTERS 3
 
 /* The pages (R4, PORT, FLOW): LIVE, PORT, NETWORK, FLOWS and PACKETS have a
@@ -242,6 +255,7 @@ struct psk_capui {
     lv_obj_t *r;
     lv_obj_t *head;
     lv_obj_t *free;
+    lv_obj_t *said;           /* what a DELETE could not do (RECORDER) */
     lv_obj_t *shows;
     lv_obj_t *show[PSK_FILES_SHOWS];
     lv_obj_t *show_word[PSK_FILES_SHOWS];
@@ -393,6 +407,160 @@ struct psk_flowui {
     struct psk_flow_sheet words; /* what the sheet shows now */
 };
 
+/* RECORDER on LIVE (ui/psk_recview.c): setup's row, its sheet - on a screen
+ * of its own while it does not show - and the RECORDING panel. */
+struct psk_recui {
+    lv_obj_t *row;            /* setup: Record to the card */
+    lv_obj_t *row_key;
+    lv_obj_t *row_val;
+    lv_obj_t *row_chev;
+    /* the sheet */
+    lv_obj_t *park;
+    lv_obj_t *sheet;
+    lv_obj_t *card;
+    lv_obj_t *headrow;        /* the title, and when wide the two buttons */
+    lv_obj_t *btns;
+    lv_obj_t *cols;
+    lv_obj_t *l;              /* what is chosen */
+    lv_obj_t *r;              /* what that means */
+    lv_obj_t *until;
+    lv_obj_t *dur[PSK_REC_DURS];
+    lv_obj_t *dur_word[PSK_REC_DURS];
+    lv_obj_t *bud[PSK_REC_BUDGETS];
+    lv_obj_t *bud_word[PSK_REC_BUDGETS];
+    lv_obj_t *room;
+    lv_obj_t *taken;
+    lv_obj_t *full[PPC_REC_FULLS];
+    lv_obj_t *full_word[PPC_REC_FULLS];
+    lv_obj_t *full_sub;
+    lv_obj_t *rate[PSK_REC_RATES];
+    lv_obj_t *lasts[PSK_REC_RATES];
+    lv_obj_t *lasts_note;
+    lv_obj_t *holds[PSK_RS_LINES];
+    lv_obj_t *where[PSK_RS_LINES];
+    lv_obj_t *runs;
+    lv_obj_t *off;            /* KEEP OFF, TURN OFF */
+    lv_obj_t *on;             /* TURN ON, DONE: the primary */
+    int32_t line_h;
+    uint64_t free_bytes;      /* the card's, read when the sheet opens */
+    bool free_known;
+    /* LIVE's panel */
+    lv_obj_t *panel;
+    lv_obj_t *figures;
+    lv_obj_t *hero;
+    lv_obj_t *hero_cap;
+    lv_obj_t *size;
+    lv_obj_t *size_cap;
+    lv_obj_t *track;          /* how far into its duration: a bar of the accent on its track */
+    lv_obj_t *fill;
+    lv_obj_t *line[PSK_REC_PANEL_LINES];
+    lv_obj_t *go;             /* the way to the timeline, a finger's slab */
+    lv_obj_t *go_sub;
+    int32_t panel_line_h;
+};
+
+/* The timeline (ui/psk_timeline.c), a face of LIVE, kept on a screen of its
+ * own while it does not show; what it shows, and what it is of. */
+enum psk_tl_src {
+    PSK_TL_NONE = 0,
+    PSK_TL_SESSION, /* the recording this helper makes, or has just ended */
+    PSK_TL_STORED,  /* a recording from CAPTURES: a helper that opened it, no packet */
+    PSK_TL_WINDOW   /* the same, with a stretch of it in the buffer */
+};
+struct psk_tlui {
+    lv_obj_t *park;
+    lv_obj_t *page;
+    lv_obj_t *headrow;
+    lv_obj_t *title;
+    lv_obj_t *close;
+    lv_obj_t *head;
+    lv_obj_t *note[PSK_TL_NOTES];
+    lv_obj_t *chart_box;
+    lv_obj_t *chart_panel;
+    lv_obj_t *zooms;
+    lv_obj_t *zoom[PSK_RZOOMS];
+    lv_obj_t *zoom_word[PSK_RZOOMS];
+    lv_obj_t *chart_row;
+    lv_obj_t *chart;          /* ui/psk_tlgraph.c, a custom-draw object */
+    lv_obj_t *scale[3];
+    lv_obj_t *axis;
+    lv_obj_t *tick[PSK_REC_TICKS];
+    lv_obj_t *classes;        /* the protocols in view, each in its hue */
+    lv_obj_t *legend;
+    lv_obj_t *leg[PSK_RLEGENDS];
+    lv_obj_t *leg_word[PSK_RLEGENDS];
+    lv_obj_t *cls_word[PPC_CLASS_COUNT];
+    lv_obj_t *cols;
+    lv_obj_t *l;              /* the moment */
+    lv_obj_t *r;              /* its lists */
+    lv_obj_t *r2;             /* the flows, beside the events when wide */
+    lv_obj_t *cursor_row;
+    lv_obj_t *prev;
+    lv_obj_t *next;
+    lv_obj_t *when;
+    lv_obj_t *into;
+    lv_obj_t *then_panel;
+    lv_obj_t *facts;          /* the state, the figures, the losses */
+    lv_obj_t *act;            /* OPEN THESE PACKETS and its note: under them, or beside them when wide */
+    lv_obj_t *state;
+    lv_obj_t *state_text;
+    lv_obj_t *then[PSK_TL_THEN];
+    lv_obj_t *open;
+    lv_obj_t *open_note;
+    lv_obj_t *evt_panel;
+    lv_obj_t *evt_head;
+    lv_obj_t *evt[PSK_TL_EVTS];
+    lv_obj_t *evt_when[PSK_TL_EVTS];
+    lv_obj_t *evt_title[PSK_TL_EVTS];
+    lv_obj_t *evt_sub[PSK_TL_EVTS];
+    lv_obj_t *evt_chev[PSK_TL_EVTS];
+    lv_obj_t *near;           /* none in the stretch: a slab to the nearest */
+    lv_obj_t *near_text;
+    lv_obj_t *pager;
+    lv_obj_t *evt_prev;
+    lv_obj_t *evt_next;
+    lv_obj_t *flow_panel;
+    lv_obj_t *flow_note;
+    lv_obj_t *flow[PSK_TL_FLOWS];
+    lv_obj_t *flow_bar[PSK_TL_FLOWS];
+    lv_obj_t *flow_l1[PSK_TL_FLOWS];
+    lv_obj_t *flow_l2[PSK_TL_FLOWS];
+    lv_obj_t *limits;
+    int32_t line_h;
+    int64_t paint_s;          /* the recording's second the head was last painted for */
+
+    /* what it is of */
+    bool view;                /* the timeline is what LIVE shows */
+    uint8_t src;              /* enum psk_tl_src */
+    char name[PPC_REC_NAME];
+    /* what it shows: kept while a stretch is open, so Back returns to it */
+    struct psk_rec_view v;
+    uint32_t at_ms;           /* the cursor */
+    bool placed;              /* the cursor has its first place */
+    uint32_t from_ms;         /* the stretch it chooses */
+    uint32_t to_ms;
+    uint32_t evt_first;       /* the events' page */
+    struct ppc_evt_hist_evt press; /* the line under the finger when it went down */
+    uint32_t drag_was;        /* the cursor before a finger moved it */
+    bool dragging;
+    /* what is asked of the helper, and when */
+    bool ready;               /* the helper has the recording: the timeline can be asked for */
+    bool hist_due;
+    bool hist_asked;
+    int64_t hist_ms;
+    bool detail_due;
+    bool detail_asked;
+    int64_t detail_ms;
+    /* opening: a helper that is to be told `hopen` or `hwindow` once it has
+     * said hello, and the stretch it reads */
+    bool pending;
+    bool opening;             /* a stretch is being read */
+    uint32_t open_from;
+    uint32_t open_to;
+    uint32_t open_seq;        /* the event's packet to find again, 0 none */
+    char note_text[PSK_REC_LINE]; /* why a stretch was not opened */
+};
+
 /* What LIVE shows. */
 enum psk_view { PSK_VIEW_SETUP = 0, PSK_VIEW_LIVE, PSK_VIEW_ERROR };
 
@@ -408,6 +576,7 @@ enum psk_sheet {
     PSK_SHEET_DELETE,   /* delete one saved capture (ADR-016 rule 10) */
     PSK_SHEET_REQUEST,  /* a companion asks for a capture: START or REFUSE (ADR-016 rule 1a) */
     PSK_SHEET_TURN,     /* the display is asked to turn while packets are in memory: KEEP CAPTURE or TURN NOW */
+    PSK_SHEET_STRETCH,  /* RECORDER: a stretch of the recording in place of the capture in memory */
 };
 
 /* What a window was last asked to be anchored at, so its answer can put the
@@ -428,6 +597,7 @@ enum psk_action {
     PSK_ACT_LIVE,       /* PACKETS: back to the newest packets (FOLLOW on) */
     PSK_ACT_FILTER_BY,  /* INSPECT: filter on the selected field */
     PSK_ACT_EXPORT,     /* PACKETS of a stopped capture: EXPORT… the packets shown (EVIDENCE OUT) */
+    PSK_ACT_TIMELINE,   /* LIVE once a recording has ended: its timeline (RECORDER) */
 };
 
 /* Stop-after choices, minutes; 0 is no limit. */
@@ -598,6 +768,7 @@ struct psk_app {
 
     /* LIVE: the helper stopped */
     lv_obj_t *error;
+    lv_obj_t *err_text;
     lv_obj_t *err_reason;
     lv_obj_t *err_iface;
     lv_obj_t *err_report;
@@ -769,12 +940,21 @@ struct psk_app {
     int nfiles;
     struct psk_files_totals ftot;
     struct psk_capui cap;
-    char del_name[PPC_EXPORT_NAME]; /* the file DELETE asks about */
+    struct psk_file del_file;       /* the file DELETE asks about, "" none */
+    char cap_said[PSK_REC_LINE];    /* what a recording's DELETE could not do */
     /* R5: the saved capture this helper reopens, "" when it captures */
     char reopen_name[PPC_SAVE_NAME];
     bool reopen_export;      /* EXPORT… on a capture: the EXPORT sheet once it is reopened */
     /* the EXPORT sheet (EVIDENCE OUT) */
     struct psk_xsui xs;
+    /* RECORDER (protocol 14; ADR-016 amendment 10, proposed): what the next
+     * START records - off until chosen, for that START alone (rule 58) -
+     * whether the capture that runs was asked to, its parts of LIVE, and the
+     * timeline */
+    struct psk_rec_setup rec;
+    bool run_rec;
+    struct psk_recui ru;
+    struct psk_tlui tl;
 
     /* the diagnosis sheet (M11.1): DNS or TCP, its lines, each a way to the
      * packets it counts or the packet it names */
@@ -1208,6 +1388,49 @@ void psk_export_go(struct psk_app *a);
 /* CAPTURES on LIVE, or LIVE again; and the switch. */
 void psk_cap_show(struct psk_app *a, bool on);
 void psk_cap_switch(struct psk_app *a, unsigned show);
+/* RECORDER (docs/apps/packetshark/RECORDER.md §6, DS §59.17), psk_tl.c.
+ * Setup: the sheet of Record to the card, its choices, and on or off for the
+ * next START. */
+void psk_rec_open(struct psk_app *a);
+enum psk_rec_choice { PSK_RC_DUR = 0, PSK_RC_BUDGET, PSK_RC_FULL };
+void psk_rec_choose(struct psk_app *a, unsigned what, unsigned i);
+void psk_rec_turn(struct psk_app *a, bool on);
+/* The chosen interface is AIR, which is not recorded (rule 59). */
+bool psk_rec_air(const struct psk_app *a);
+/* A capture on the screen that is, or was, recorded by this helper. */
+bool psk_rec_session(const struct psk_app *a);
+/* The timeline: of this session's recording (LIVE's panel, the bar), or of a
+ * stored one (CAPTURES: a new helper opens it). Back leaves it: to LIVE, or
+ * to CAPTURES, the recording closed. */
+void psk_tl_open(struct psk_app *a);
+void psk_tl_open_file(struct psk_app *a, const struct psk_file *f);
+void psk_tl_leave(struct psk_app *a);
+/* The recording that is open is closed; setup. */
+void psk_tl_close(struct psk_app *a);
+/* Forget what a timeline was of: a new capture, or none. */
+void psk_tl_reset(struct psk_app *a);
+/* Its cursor (final: the finger has lifted), a step of it, a zoom, the
+ * nearest event, a page of the events, an event's line, OPEN THESE PACKETS -
+ * and the answer to its question when a capture is in memory. */
+void psk_tl_cursor(struct psk_app *a, uint32_t at_ms, bool final);
+void psk_tl_step(struct psk_app *a, int dir);
+void psk_tl_zoom(struct psk_app *a, unsigned zoom);
+void psk_tl_near(struct psk_app *a);
+void psk_tl_page(struct psk_app *a, int dir);
+void psk_tl_event(struct psk_app *a, const struct ppc_evt_hist_evt *e);
+void psk_tl_packets(struct psk_app *a);
+void psk_tl_stretch(struct psk_app *a);
+uint32_t psk_tl_dur(const struct psk_app *a);
+/* The poll: what it asks while the timeline shows; what a helper said,
+ * before the app's own (true: the recording could not be opened, and setup
+ * says why) and after it. */
+void psk_tl_poll(struct psk_app *a);
+bool psk_tl_early(struct psk_app *a, uint64_t changed);
+void psk_tl_late(struct psk_app *a, uint64_t changed);
+/* psk_app.c's, for it: setup as it was before a capture; a new helper in
+ * place of the one there (false: none could be started, and setup says so). */
+void psk_back_to_setup(struct psk_app *a);
+bool psk_new_helper(struct psk_app *a);
 /* The display filter's expression (protocol 13): sent as the view's
  * (`vexpr`), its answer taken in the poll. "" clears it. */
 void psk_vexpr_apply(struct psk_app *a, const char *text);
@@ -1237,7 +1460,7 @@ void psk_ev_packets(struct psk_app *a);
 
 /* ui/psk_live.c */
 void psk_live_build(struct psk_app *a);
-void psk_live_paint(struct psk_app *a, unsigned changed);
+void psk_live_paint(struct psk_app *a, uint64_t changed);
 /* Gives the figures the shape they fit in at the text size in force: four
  * SESSION figures in a line or two by two, a class's rate beside its word or
  * under it (DS §46.5). Lays out first if a part has not been yet, so it is
@@ -1355,6 +1578,38 @@ void psk_ssheet_show(struct psk_app *a, const struct psk_file *f);
 void psk_ssheet_hide(struct psk_app *a);
 bool psk_ssheet_shown(const struct psk_app *a);
 void psk_ssheet_paint(struct psk_app *a);
+/* ui/psk_recview.c: RECORDER on LIVE - setup's row, the sheet, the panel. */
+void psk_recrow_build(struct psk_app *a, lv_obj_t *opts);
+void psk_recrow_paint(struct psk_app *a);
+void psk_recsheet_build(struct psk_app *a);
+void psk_recsheet_shape(struct psk_app *a);
+void psk_recsheet_show(struct psk_app *a, bool on);
+bool psk_recsheet_shown(const struct psk_app *a);
+void psk_recsheet_paint(struct psk_app *a);
+void psk_recsheet_destroy(struct psk_app *a);
+void psk_recpanel_build(struct psk_app *a, lv_obj_t *parent);
+void psk_recpanel_paint(struct psk_app *a);
+/* ui/psk_timeline.c: the timeline, LIVE's face, placed as CAPTURES is. */
+void psk_tlp_build(struct psk_app *a, lv_obj_t *page);
+void psk_tlp_shape(struct psk_app *a);
+void psk_tlp_place(struct psk_app *a);
+void psk_tlp_destroy(struct psk_app *a);
+void psk_tlp_paint(struct psk_app *a);
+/* The moment alone: the cursor, its stretch and its figures (a finger moves). */
+void psk_tlp_paint_moment(struct psk_app *a);
+void psk_tlp_show(struct psk_app *a, bool on);
+bool psk_tlp_shown(const struct psk_app *a);
+/* ui/psk_tlgraph.c: the timeline's chart, and a mark of its legend. */
+lv_obj_t *psk_tlgraph_create(lv_obj_t *parent);
+void psk_tlgraph_size(lv_obj_t *chart, int32_t col_w, int32_t band);
+int32_t psk_tlgraph_height(int32_t band);
+int32_t psk_tlgraph_rule_y(int32_t band, uint64_t bps);
+/* The columns to draw, NULL for none; redrawn only when they differ. */
+void psk_tlgraph_set(lv_obj_t *chart, const struct psk_hist *h);
+void psk_tlgraph_select(lv_obj_t *chart, uint32_t from_ms, uint32_t to_ms);
+/* The moment under screen x. */
+uint32_t psk_tlgraph_at(lv_obj_t *chart, int32_t x);
+lv_obj_t *psk_tlgraph_mark(lv_obj_t *parent, unsigned legend);
 /* ui/psk_xsheet.c: the EXPORT sheet (EVIDENCE OUT), over the app as the
  * other sheets, its objects off the active screen while it does not show. */
 void psk_xsheet_build(struct psk_app *a);

@@ -47,7 +47,11 @@
  *     for HEADERS and FULL, the helper's own count and export (a file
  *     written, its refusals), the filter's
  *     EXPRESSION on the helper's vexpr, SAVE's format (evidence_part(),
- *     alone with PACKETSHARK_ONLY=evidence).
+ *     alone with PACKETSHARK_ONLY=evidence);
+ *   - RECORDER (protocol 14): setup's choice, a recording that runs and how
+ *     it ended, the timeline, a stretch opened, recordings in CAPTURES
+ *     (recorder_part(), alone with PACKETSHARK_ONLY=recorder), against a
+ *     fake recorder until the helper has one (the FAKE block).
  * PACKETSHARK_SHOTS=<dir> keeps a picture of each state (mockups 04, 05, 07).
  *
  * Needs: PACKETSHARK_HELPER, the path of tools/capture/pos-capture.
@@ -80,11 +84,14 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <malloc.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -9246,11 +9253,1334 @@ static void evidence_part(bool portrait)
     x_clear();
 }
 
-int main(void)
+/* ==== FAKE: a helper that records (protocol 14) ================================================== *
+ *
+ * The helper's side of RECORDER is built beside this branch (recorder/store,
+ * recorder/history, recorder/engine). Until it is here, this stands for it:
+ * the app test runs itself as the capture helper (main(), `session` with
+ * PSK_FAKE_RECORDER set), passes every line between the app and the real
+ * helper, and answers protocol 14's own lines - `start ... rec`, `hopen`,
+ * `hwindow`, `hist`, `hevents`, `hflows` - as RECORDER.md says such a helper
+ * does, through ppc_proto.c's own formatters and the app's real session. A
+ * stretch is the real helper's synthetic capture, stopped after a moment.
+ *
+ * TO THROW AWAY: delete this block and the three lines of main() that call
+ * it, and leave POCKETOS_CAPTURE_HELPER at the real helper in
+ * recorder_part(); what PSK_FAKE_* say is then the real helper's to do. The
+ * app has no line of any of this.
+ *
+ *   PSK_FAKE_AT      how far into it a recording that starts is, ms
+ *   PSK_FAKE_KEPT    since when its packets are kept, ms
+ *   PSK_FAKE_ENDS    "budget", "io", "link": it ends by itself for this
+ *   PSK_FAKE_LEN     how long a stored one is, ms (FR_DUR otherwise)
+ *   PSK_FAKE_REFUSE  an error code start ... rec, hopen or hwindow is answered with
+ *   PSK_FAKE_CUT     hwindow: memory was full before the stretch's end
+ *   PSK_FAKE_INTERRUPTED  hopen: it was interrupted, and what that cost */
+#define FR_NAME "recording-20261214-221500" /* what a stored one is called here */
+#define FR_DUR 22360000u                    /* 6:12:40 */
+#define FR_EVTS 40
+
+static struct {
+    int real;             /* the real helper's socket */
+    pid_t pid;
+    bool rec;             /* this helper records */
+    bool over;
+    uint8_t why;
+    int64_t t0;           /* when it started, and the last rec line */
+    int64_t said;
+    int64_t done_at;      /* when its last file is closed */
+    uint32_t base;
+    uint32_t kept;
+    char name[PPC_REC_NAME];
+    uint32_t limit_s;
+    uint64_t budget;
+    uint8_t roll;
+    uint32_t marks;
+    uint32_t mark_at[8];
+    bool hold;
+    bool window;          /* hwindow: the stretch being read */
+    uint32_t w_from;
+    uint32_t w_to;
+    uint32_t w_seq;
+    int64_t w_stop;
+    uint64_t w_seen;
+} FR;
+
+static void fr_say(const char *l)
+{
+    if (write(1, l, strlen(l)) < 0) {
+        _exit(0);
+    }
+}
+
+static void fr_tell(const char *l)
+{
+    if (write(FR.real, l, strlen(l)) < 0) {
+        _exit(0);
+    }
+}
+
+static uint32_t fr_dur(void)
+{
+    const char *len = getenv("PSK_FAKE_LEN"); /* a stored one's, when it is not FR_NAME's night */
+
+    return FR.rec ? FR.base + (uint32_t)((FR.over ? FR.done_at : mono_ms()) - FR.t0) : len ? (uint32_t)atoi(len) : FR_DUR;
+}
+
+static void fr_rec(void)
+{
+    struct ppc_evt_rec r;
+    char l[PPC_LINE_MAX];
+    uint32_t dur = fr_dur();
+    uint32_t len = dur > FR.kept ? dur - FR.kept : 0;
+
+    memset(&r, 0, sizeof(r));
+    r.phase = !FR.rec ? PPC_RECP_READ : !FR.over ? PPC_RECP_ON : mono_ms() < FR.done_at + 700 ? PPC_RECP_ENDING
+                        : FR.why == PPC_REC_END_IO                                             ? PPC_RECP_FAILED
+                                                                                               : PPC_RECP_DONE;
+    r.roll = FR.roll;
+    r.why = FR.rec ? FR.why : getenv("PSK_FAKE_INTERRUPTED") ? PPC_REC_END_INTERRUPTED : PPC_REC_END_LIMIT;
+    snprintf(r.name, sizeof(r.name), "%s", FR.name);
+    r.elapsed_ms = dur;
+    r.limit_s = FR.limit_s;
+    r.budget = FR.budget;
+    r.bytes_kept = 5000000u + (uint64_t)len * 71u;
+    r.bytes_written = r.bytes_kept + (uint64_t)FR.kept * 71u;
+    r.free_bytes = 3400000000ull;
+    r.segs = 1u + len / 600000u;
+    r.segs_gone = FR.kept / 600000u;
+    r.segs_protected = FR.kept ? 1 : 0;
+    r.packets_kept = (uint64_t)len / 2u;
+    r.packets_written = (uint64_t)dur / 2u;
+    r.packets_unwritten = dur > 11400000u ? 1204 : 0;
+    r.kept_from_ms = FR.kept;
+    if (ppc_evt_format_rec(l, sizeof(l), &r) > 0) {
+        fr_say(l);
+    }
+    FR.said = mono_ms();
+}
+
+static void fr_info(void)
+{
+    struct ppc_evt_rec_info i;
+    char l[PPC_LINE_MAX];
+
+    memset(&i, 0, sizeof(i));
+    i.start_wall_s = (uint64_t)psk_rec_name_start(FR.name);
+    i.dur_ms = fr_dur();
+    snprintf(i.iface, sizeof(i.iface), "eth0");
+    i.live = 1;
+    i.losses_known = 1;
+    i.seen = 4800000;
+    i.lost = 312;
+    i.held = 2000;
+    i.marks = 2;
+    i.events = 31;
+    if (getenv("PSK_FAKE_INTERRUPTED")) {
+        i.recovered = 1;
+        i.salvaged_packets = 1204;
+        i.cut_bytes = 312;
+        i.missing = 2;
+    }
+    if (ppc_evt_format_rec_info(l, sizeof(l), &i) > 0) {
+        fr_say(l);
+    }
+}
+
+/* A bucket of the night: an office's port that quietens, a busy quarter of
+ * an hour at 3:00, a hold at 1:30, a card that was behind at 3:10, and the
+ * two minutes that mattered at 4:57. */
+static void fr_bucket(uint32_t b, struct ppc_evt_hist_col *c)
+{
+    uint32_t t = b * 10u; /* seconds */
+    uint32_t n = 30u + b * 37u % 23u + (t < 5400u ? 260u - t / 30u : 0);
+    uint32_t i;
+
+    if (t >= 5400u && t < 5760u) {
+        c->flags |= 0x04; /* HOLD: nothing recorded */
+        return;
+    }
+    if (t >= 10800u && t < 11700u) {
+        n = 4000u + b * 911u % 3000u;
+    }
+    if (t >= 17820u && t < 17940u) {
+        n = 4u + b % 3u;
+    }
+    c->frames += n;
+    c->bytes += (uint64_t)n * 420u;
+    for (i = 0; i < PPC_CLASS_COUNT; i++) {
+        static const uint8_t share[PPC_CLASS_COUNT] = { 52, 18, 9, 1, 5, 3, 8, 4 };
+
+        c->cls_bytes[i] += (uint64_t)n * 420u * ((share[i] + (b + i * 7u) % 9u)) / 135u;
+    }
+    if (n * 420u * 8u / 10u * 6u > c->peak_bps) {
+        c->peak_bps = n * 420u * 8u / 10u * (3u + b % 4u);
+    }
+    c->lost += t >= 17860u && t < 17880u ? 156u : 0;
+    if (t >= 11400u && t < 11420u) {
+        c->unwritten += 602u;
+        c->flags |= 0x08;
+    }
+}
+
+static unsigned fr_events(struct ppc_evt_hist_evt *e);
+
+static uint8_t fr_state(uint32_t t_ms)
+{
+    if (t_ms >= 5400000u && t_ms < 5760000u) {
+        return PPC_HS_NOT_RECORDED;
+    }
+    return t_ms >= FR.kept || (t_ms >= 2340000u && t_ms < 2460000u) ? PPC_HS_KEPT : PPC_HS_SUMMARY;
+}
+
+static void fr_hist(const struct ppc_cmd *c)
+{
+    struct ppc_evt_hist_head h = { c->req, c->h_from, c->h_to, c->h_n, fr_dur(), 10000u };
+    struct ppc_evt_hist_evt ev[FR_EVTS];
+    unsigned ne = fr_events(ev);
+    uint32_t w = (c->h_to - c->h_from) / c->h_n;
+    char l[PPC_LINE_MAX];
+    uint32_t i;
+
+    ppc_evt_format_hist_begin(l, sizeof(l), &h);
+    fr_say(l);
+    for (i = 0; i < c->h_n; i++) {
+        struct ppc_evt_hist_col col;
+        uint32_t a = c->h_from + i * w;
+        uint32_t b;
+        bool kept = false;
+        bool sum = false;
+        unsigned k;
+
+        memset(&col, 0, sizeof(col));
+        col.req = c->req;
+        col.i = i;
+        for (b = a / 10000u; b < (a + w) / 10000u && b * 10000u < h.dur_ms; b++) {
+            fr_bucket(b, &col);
+            kept |= fr_state(b * 10000u) == PPC_HS_KEPT;
+            sum |= fr_state(b * 10000u) == PPC_HS_SUMMARY;
+        }
+        col.state = kept && sum ? PPC_HS_PARTLY : kept ? PPC_HS_KEPT : sum ? PPC_HS_SUMMARY : PPC_HS_NOT_RECORDED;
+        for (k = 0; k < ne; k++) {
+            if (ev[k].t_ms >= a && ev[k].t_ms < a + w && ev[k].what != PPC_HW_NOTE) {
+                col.events++;
+                col.marks += ev[k].what == PPC_HW_MARK;
+                col.warns += ev[k].what == PPC_HW_EVENT && ev[k].sev == PPC_NS_WARN;
+            }
+        }
+        ppc_evt_format_hist_col(l, sizeof(l), &col);
+        fr_say(l);
+    }
+    ppc_evt_format_hist_end(l, sizeof(l), c->req);
+    fr_say(l);
+}
+
+static unsigned fr_add(struct ppc_evt_hist_evt *e, unsigned n, uint32_t t, unsigned what, unsigned src, unsigned kind,
+                       unsigned sev, uint32_t seq, const char *a, const char *mac)
+{
+    if (t >= fr_dur() || n >= FR_EVTS) {
+        return n;
+    }
+    memset(&e[n], 0, sizeof(e[n]));
+    e[n].what = (uint8_t)what;
+    e[n].src = (uint8_t)src;
+    e[n].kind = (uint8_t)kind;
+    e[n].sev = (uint8_t)sev;
+    e[n].state = fr_state(t);
+    e[n].id = n + 1u;
+    e[n].t_ms = e[n].first_ms = t;
+    e[n].count = 1u + n % 3u;
+    e[n].seq = seq;
+    snprintf(e[n].a, sizeof(e[n].a), "%s", a);
+    snprintf(e[n].mac, sizeof(e[n].mac), "%s", mac);
+    return n + 1u;
+}
+
+/* The night's events, oldest first. */
+static unsigned fr_events(struct ppc_evt_hist_evt *e)
+{
+    unsigned n = 0;
+    unsigned i;
+
+    n = fr_add(e, n, 800, PPC_HW_NOTE, 0, 8, 0, 0, "", ""); /* the first packet's lead */
+    e[0].value = 800;
+    n = fr_add(e, n, 720000, PPC_HW_EVENT, 2, PPC_PK_STP_TC, 0, 4000, "8000.02005e100001", "02:00:5e:10:00:01");
+    if (!FR.rec) {
+        n = fr_add(e, n, 2400000, PPC_HW_MARK, 0, 0, 0, 9100, "", "");
+        e[n - 1].id = 1;
+    } else if (FR.base > 30000u) {
+        /* one whose packet memory still holds */
+        n = fr_add(e, n, FR.base - 20000u, PPC_HW_EVENT, 1, PPC_NK_DHCP_NAK, 0, 5, "192.0.2.1", "02:00:5e:10:00:22");
+    }
+    for (i = 0; FR.rec && i < FR.marks; i++) {
+        n = fr_add(e, n, FR.mark_at[i], PPC_HW_MARK, 0, 0, 0, 6, "", "");
+        e[n - 1].id = i + 1u;
+    }
+    n = fr_add(e, n, 5400000, PPC_HW_NOTE, 0, 2, 0, 0, "", "");
+    n = fr_add(e, n, 5760000, PPC_HW_NOTE, 0, 3, 0, 0, "", "");
+    n = fr_add(e, n, 7815000, PPC_HW_EVENT, 1, PPC_NK_DHCP_SERVERS, 1, 52000, "192.0.2.1", "02:00:5e:10:00:07");
+    n = fr_add(e, n, 11400000, PPC_HW_NOTE, 0, 6, 0, 0, "", "");
+    if (n) {
+        e[n - 1].value = 1204;
+    }
+    n = fr_add(e, n, 17860000, PPC_HW_EVENT, 2, PPC_PK_NBR_LEFT, 1, 88000, "Gi1/0/14", "00:00:5e:00:53:01");
+    n = fr_add(e, n, 17872000, PPC_HW_EVENT, 2, PPC_PK_NBR_CHANGED, 1, 88104, "Gi1/0/15", "00:00:5e:00:53:01");
+    n = fr_add(e, n, 17874000, PPC_HW_EVENT, 1, PPC_NK_ARP_MOVED, 1, 88110, "192.0.2.1", "02:00:5e:10:00:99");
+    for (i = 0; i < 9; i++) {
+        char a[24];
+
+        snprintf(a, sizeof(a), "192.0.2.%u", 40u + i);
+        n = fr_add(e, n, 17876000u + i * 4000u, PPC_HW_EVENT, 1, PPC_NK_ARP_NO_REPLY, 0, 88200u + i, a, "02:00:5e:10:00:0a");
+    }
+    if (!FR.rec) {
+        n = fr_add(e, n, 17930000, PPC_HW_MARK, 0, 0, 0, 88300, "", "");
+        e[n - 1].id = 2;
+    }
+    return n;
+}
+
+static void fr_hevents(const struct ppc_cmd *c)
+{
+    struct ppc_evt_hist_evt ev[FR_EVTS];
+    unsigned ne = fr_events(ev);
+    char l[PPC_LINE_MAX];
+    uint32_t total = 0;
+    uint32_t sent = 0;
+    unsigned i;
+
+    for (i = 0; i < ne; i++) {
+        if (ev[i].t_ms < c->h_from || ev[i].t_ms >= c->h_to) {
+            continue;
+        }
+        if (total++ >= c->h_skip && sent < PPC_HIST_EVT_PAGE) {
+            ev[i].req = c->req;
+            ev[i].i = total - 1u;
+            if (ppc_evt_format_hist_evt(l, sizeof(l), &ev[i]) > 0) {
+                fr_say(l);
+                sent++;
+            }
+        }
+    }
+    ppc_evt_format_hist_evts_end(l, sizeof(l), c->req, total);
+    fr_say(l);
+}
+
+static void fr_hflows(const struct ppc_cmd *c)
+{
+    static const struct {
+        uint8_t l4;
+        uint8_t svc;
+        uint16_t port;
+        const char *b;
+    } f[7] = { { 6, PPC_SVC_HTTPS, 443, "198.51.100.7" }, { 17, PPC_SVC_QUIC, 443, "198.51.100.20" },
+               { 6, PPC_SVC_SSH, 22, "203.0.113.5" },      { 17, PPC_SVC_DNS, 53, "192.0.2.1" },
+               { 6, PPC_SVC_HTTP, 80, "203.0.113.80" },    { 17, PPC_SVC_NTP, 123, "198.51.100.123" },
+               { 6, PPC_SVC_HTTPS, 443, "2001:db8:0:1::443" } };
+    uint32_t minutes = (c->h_to - c->h_from + 59999u) / 60000u;
+    char l[PPC_LINE_MAX];
+    unsigned i;
+
+    for (i = 0; i < 7; i++) {
+        struct ppc_evt_hist_flow x;
+
+        memset(&x, 0, sizeof(x));
+        x.req = c->req;
+        x.id = i + 1u;
+        x.l4 = f[i].l4;
+        x.service = f[i].svc;
+        x.ipv6 = strchr(f[i].b, ':') != NULL;
+        snprintf(x.a, sizeof(x.a), "%s", x.ipv6 ? "2001:db8:0:1::10" : "192.0.2.10");
+        snprintf(x.b, sizeof(x.b), "%s", f[i].b);
+        x.a_port = (uint16_t)(51514u + i);
+        x.b_port = f[i].port;
+        x.bytes_ab = 900000u / (i + 1u);
+        x.bytes_ba = 4200000u / (i + 1u);
+        x.packets = 5200u / (i + 1u);
+        x.minutes = minutes > i / 2u ? minutes - i / 2u : 1u;
+        if (ppc_evt_format_hist_flow(l, sizeof(l), &x) > 0) {
+            fr_say(l);
+        }
+    }
+    ppc_evt_format_hist_flows_end(l, sizeof(l), c->req, minutes);
+    fr_say(l);
+}
+
+/* A line from the app. */
+static void fr_app(char *l)
+{
+    struct ppc_cmd c;
+    char b[PPC_LINE_MAX + 2];
+    const char *no = getenv("PSK_FAKE_REFUSE");
+
+    switch (ppc_cmd_parse(l, &c)) {
+    case PPC_CMD_START:
+        if (!c.rec) {
+            break;
+        }
+        if (no) {
+            snprintf(b, sizeof(b), "error\t%s\tnot recorded\n", no);
+            fr_say(b);
+            return;
+        }
+        {
+            time_t now = time(NULL) - FR.base / 1000u;
+            struct tm tm;
+
+            gmtime_r(&now, &tm);
+            strftime(FR.name, sizeof(FR.name), "recording-%Y%m%d-%H%M%S", &tm);
+        }
+        FR.rec = true;
+        FR.t0 = mono_ms();
+        FR.limit_s = c.limit_s;
+        FR.budget = (uint64_t)c.rec_budget_mib * 1024u * 1024u;
+        FR.roll = c.rec_roll;
+        snprintf(b, sizeof(b), "start\t%s\theaders\t0\t%s\t%u\n", c.iface, ppc_cfilter_id((enum ppc_cfilter)c.cfilter),
+                 (unsigned)c.limit_s);
+        fr_tell(b);
+        return;
+    case PPC_CMD_HOPEN:
+    case PPC_CMD_HWINDOW:
+        snprintf(FR.name, sizeof(FR.name), "%s", c.rec_name);
+        FR.limit_s = 28800;
+        FR.budget = 954ull * 1024u * 1024u;
+        FR.roll = PPC_REC_ROLL;
+        if (no && (c.kind == PPC_CMD_HOPEN) == (strcmp(no, "empty") != 0)) {
+            snprintf(b, sizeof(b), "error\t%s\tnot opened\n", no);
+            fr_say(b);
+            return;
+        }
+        fr_rec();
+        fr_info();
+        if (c.kind == PPC_CMD_HWINDOW) {
+            FR.window = true;
+            FR.w_from = c.h_from;
+            FR.w_to = c.h_to;
+            FR.w_seq = c.seq;
+            FR.w_stop = mono_ms() + 600;
+            fr_tell("start\tsynth0\theaders\t0\tall\t0\n");
+        }
+        return;
+    case PPC_CMD_HIST:
+        fr_hist(&c);
+        return;
+    case PPC_CMD_HEVENTS:
+        fr_hevents(&c);
+        return;
+    case PPC_CMD_HFLOWS:
+        fr_hflows(&c);
+        return;
+    case PPC_CMD_MARK:
+        if (FR.rec && FR.marks < 8) {
+            FR.mark_at[FR.marks++] = fr_dur();
+        }
+        break;
+    case PPC_CMD_STOP:
+        if (FR.rec && !FR.over) {
+            FR.why = PPC_REC_END_USER;
+        }
+        break;
+    default:
+        break;
+    }
+    snprintf(b, sizeof(b), "%s\n", l);
+    fr_tell(b);
+}
+
+/* A line from the real helper, on its way to the app. */
+static void fr_real(char *l)
+{
+    char b[PPC_LINE_MAX + 48];
+    char *rest = strchr(l, '\t');
+
+    if (FR.rec && strncmp(l, "stats\t", 6) == 0 && (rest = strchr(l + 6, '\t')) != NULL) {
+        snprintf(b, sizeof(b), "stats\t%u%s\n", (unsigned)(FR.base + (uint32_t)atoi(l + 6)), rest);
+        fr_say(b);
+        return;
+    }
+    if (FR.window && strncmp(l, "stats\t", 6) == 0) {
+        sscanf(l, "stats\t%*u\t%lu", (unsigned long *)&FR.w_seen);
+    }
+    if (FR.rec && !FR.over && strncmp(l, "state\tstopped\t", 14) == 0) {
+        FR.over = true;
+        FR.done_at = mono_ms();
+        rest = strchr(l + 14, '\t');
+        snprintf(b, sizeof(b), "state\tstopped\t%s%s\n",
+                 FR.why == PPC_REC_END_USER   ? "user"
+                 : FR.why == PPC_REC_END_LINK ? "link"
+                                              : "storage",
+                 rest ? rest : "");
+        fr_say(b);
+        fr_rec();
+        return;
+    }
+    snprintf(b, sizeof(b), "%s\n", l);
+    fr_say(b);
+    if (FR.window && strncmp(l, "state\tstopped\t", 14) == 0) {
+        struct ppc_evt_rec_window w;
+
+        memset(&w, 0, sizeof(w));
+        w.cut = getenv("PSK_FAKE_CUT") != NULL;
+        w.from_ms = FR.w_from;
+        w.to_ms = w.cut ? FR.w_from + (FR.w_to - FR.w_from) / 2u : FR.w_to;
+        w.packets = (uint32_t)FR.w_seen;
+        w.files = 1;
+        w.seq = FR.w_seq ? 7 : 0;
+        w.state = PPC_HS_KEPT;
+        ppc_evt_format_rec_window(b, sizeof(b), &w);
+        fr_say(b);
+    }
+}
+
+static void fr_lines(int fd, char *buf, size_t *len, void (*each)(char *))
+{
+    ssize_t n = read(fd, buf + *len, PPC_LINE_MAX * 8 - *len - 1);
+    char *nl;
+
+    if (n <= 0) {
+        kill(FR.pid, SIGTERM);
+        waitpid(FR.pid, NULL, 0);
+        _exit(0);
+    }
+    *len += (size_t)n;
+    buf[*len] = '\0';
+    while ((nl = strchr(buf, '\n')) != NULL) {
+        char l[PPC_LINE_MAX];
+
+        *nl = '\0';
+        snprintf(l, sizeof(l), "%s", buf);
+        *len -= (size_t)(nl + 1 - buf);
+        memmove(buf, nl + 1, *len + 1u);
+        each(l);
+    }
+}
+
+static int fake_recorder(int argc, char **argv)
+{
+    static char from_app[PPC_LINE_MAX * 8];
+    static char from_real[PPC_LINE_MAX * 8];
+    const char *at = getenv("PSK_FAKE_AT");
+    const char *kept = getenv("PSK_FAKE_KEPT");
+    const char *ends = getenv("PSK_FAKE_ENDS");
+    size_t na = 0;
+    size_t nr = 0;
+    int sv[2];
+
+    signal(SIGTERM, SIG_DFL);
+    FR.base = at ? (uint32_t)atoi(at) : 4353000u;
+    FR.kept = kept ? (uint32_t)atoi(kept) : 0;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
+        return 1;
+    }
+    FR.pid = fork();
+    if (FR.pid == 0) {
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        dup2(sv[1], 0);
+        dup2(sv[1], 1);
+        close(sv[0]);
+        close(sv[1]);
+        argv[0] = (char *)getenv("PACKETSHARK_HELPER");
+        (void)argc;
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    close(sv[1]);
+    FR.real = sv[0];
+    for (;;) {
+        struct pollfd p[2] = { { 0, POLLIN, 0 }, { FR.real, POLLIN, 0 } };
+
+        poll(p, 2, 50);
+        if (p[0].revents) {
+            fr_lines(0, from_app, &na, fr_app);
+        }
+        if (p[1].revents) {
+            fr_lines(FR.real, from_real, &nr, fr_real);
+        }
+        if (FR.rec && ends && !FR.over && FR.why == 0 && mono_ms() - FR.t0 > 1500) {
+            FR.why = strcmp(ends, "io") == 0 ? PPC_REC_END_IO : strcmp(ends, "link") == 0 ? PPC_REC_END_LINK : PPC_REC_END_BUDGET;
+            fr_tell("stop\n");
+        }
+        if (FR.window && FR.w_stop && mono_ms() >= FR.w_stop) {
+            FR.w_stop = 0;
+            fr_tell("stop\n");
+        }
+        if (FR.rec && mono_ms() - FR.said >= (FR.over ? 300 : 1000) && mono_ms() - FR.done_at < (FR.over ? 1500 : INT64_MAX)) {
+            fr_rec();
+        }
+    }
+}
+/* ==== end of FAKE ================================================================================ */
+
+/* ---- RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md §6, DS §59.17) --------------------- *
+ *
+ * Setup: OFF until chosen; its sheet, every choice a finger's, nothing cut at
+ * any text size; on, the row, Stop after, PRIVACY and START say so (rule 58);
+ * FULL and AIR against it; a companion's request never records. A recording
+ * that runs: RECORDING in the chip and the header on every tab, the panel,
+ * HOLD, MARK from the timeline, Back's question. The timeline: a finger on
+ * the chart, steps, zooms, what happened then, an event's packet in memory;
+ * ended, a stretch opened - PACKETS, the header and the banner with its
+ * minutes, the summary, an export of it - and Back to the same place. A
+ * stored one from CAPTURES: the list and its switch, its sheet, its notes,
+ * an event's own packet, DELETE. Refusals and every other end.
+ * Alone with PACKETSHARK_ONLY=recorder (PACKETSHARK_SHAPE as for n1). */
+
+static void r_paint(void)
+{
+    struct psk_app *a = app();
+
+    psk_recsheet_paint(a);
+    psk_recpanel_paint(a);
+    psk_tlp_paint(a);
+    psk_cap_paint(a);
+    psk_ssheet_paint(a);
+    if (a->sheet_kind != PSK_SHEET_NONE) {
+        psk_sheet_show(a, a->sheet_kind);
+    }
+}
+
+/* Nothing cut, overlapping, dotted or wrapping where it must not on obj -
+ * what RECORDER adds to page, LIVE's other lines being their own parts' -
+ * at every text size; a shot at Large. Ends at Small. */
+static int r_sizes(const char *what, lv_obj_t *obj, lv_obj_t *page, bool sheet)
+{
+    struct psk_app *a = app();
+    int bad = 0;
+    int k;
+
+    for (k = 0; k < POS_TEXT_SIZE_COUNT; k++) {
+        char where[96];
+        int n = 0;
+
+        pos_theme_select_text_size((enum pos_text_size)k);
+        pump(150);
+        r_paint();
+        pump(80);
+        r_paint();
+        lv_obj_scroll_to_y(page, 0, LV_ANIM_OFF);
+        pump(40);
+        snprintf(where, sizeof(where), "RECORDER %s, %s", what, pos_text_size_name((enum pos_text_size)k));
+        lv_obj_update_layout(app_body);
+        if (sheet) {
+            pocketui_audit(obj, audit_issue, &n, NULL);
+        } else {
+            n = audit_page();
+        }
+        n += dots_wrapped(obj) + dotted(obj) + cut_labels(obj, a->frame, where);
+        if (obj == a->ru.panel && summary_on()) {
+            n += dots_wrapped(a->summary) + dotted(a->summary) + dots_wrapped(a->banner) + dots_wrapped(a->status_row);
+        }
+        if (n) {
+            printf("     %s: %d issue(s)\n", where, n);
+        }
+        bad += n;
+        if (k == POS_TEXT_SIZE_LARGE) {
+            char s[64];
+
+            snprintf(s, sizeof(s), "recorder-%s-large", what);
+            shot(s);
+        }
+    }
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    pump(150);
+    r_paint();
+    pump(60);
+    lv_obj_scroll_to_y(page, 0, LV_ANIM_OFF);
+    pump(40);
+    return bad;
+}
+
+/* What the confirmation says, its line breaks aside. */
+static bool r_asks(const char *needle)
+{
+    char got[1200];
+    char want[300];
+
+    x_norm(lv_label_get_text(app()->sheet_text), got, sizeof(got));
+    x_norm(needle, want, sizeof(want));
+    if (!strstr(got, want)) {
+        printf("     the question says '%s', not '%s'\n", got, want);
+        return false;
+    }
+    return true;
+}
+
+static bool r_wait_hist(int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    while (mono_ms() < end && !(app()->model->have_hist && app()->model->have_hevts && app()->model->have_hflows && !app()->tl.hist_due &&
+                                !app()->tl.detail_due && !app()->tl.hist_asked && !app()->tl.detail_asked)) {
+        pump(20);
+    }
+    pump(60);
+    return app()->model->have_hist && app()->model->have_hevts && app()->model->have_hflows;
+}
+
+static bool r_wait_rec(unsigned phase, int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    while (mono_ms() < end && !(app()->model->have_rec && app()->model->rc.phase == phase)) {
+        pump(20);
+    }
+    pump(60);
+    return app()->model->have_rec && app()->model->rc.phase == phase;
+}
+
+static bool r_wait_window(int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    while (mono_ms() < end && !(app()->model->have_rwin && app()->cur != PSK_TAB_LIVE)) {
+        pump(20);
+    }
+    pump(200);
+    return app()->model->have_rwin && app()->cur != PSK_TAB_LIVE;
+}
+
+/* A finger down on the chart at a moment, moved to another, lifted. */
+static void r_drag(uint32_t from_ms, uint32_t to_ms, bool lift)
+{
+    struct psk_app *a = app();
+    const struct ppc_evt_hist_head *h = &a->model->hist.head;
+    lv_area_t c;
+    int i;
+
+    in_view(a->tl.chart);
+    lv_obj_get_coords(a->tl.chart, &c);
+    for (i = 0; i <= 4; i++) {
+        uint32_t at = (uint32_t)((int64_t)from_ms + ((int64_t)to_ms - (int64_t)from_ms) * i / 4);
+
+        finger_point.x = c.x1 + (int32_t)((uint64_t)(at - h->from_ms) * (uint64_t)lv_area_get_width(&c) / (h->to_ms - h->from_ms)) + 1;
+        finger_point.y = c.y1 + lv_area_get_height(&c) / 2;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(40);
+    }
+    if (lift) {
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(60);
+    }
+}
+
+static bool r_chose(uint32_t ms)
+{
+    const struct psk_tlui *t = &app()->tl;
+
+    if (!(t->from_ms <= ms && t->to_ms > ms)) {
+        printf("     chose %u to %u, not %u\n", (unsigned)t->from_ms, (unsigned)t->to_ms, (unsigned)ms);
+        return false;
+    }
+    return true;
+}
+
+/* Every shown, tappable part of the timeline a finger's. */
+static int r_tl_targets(void)
+{
+    struct psk_app *a = app();
+    struct psk_tlui *t = &a->tl;
+    lv_obj_t *o[PSK_RZOOMS + PSK_TL_EVTS + 8];
+    unsigned n = 0;
+    unsigned i;
+    int bad = 0;
+
+    for (i = 0; i < PSK_RZOOMS; i++) {
+        o[n++] = t->zoom[i];
+    }
+    for (i = 0; i < PSK_TL_EVTS; i++) {
+        o[n++] = t->evt[i];
+    }
+    o[n++] = t->chart;
+    o[n++] = t->prev;
+    o[n++] = t->next;
+    o[n++] = t->open;
+    o[n++] = t->near;
+    o[n++] = t->evt_prev;
+    o[n++] = t->evt_next;
+    for (i = 0; i < n; i++) {
+        if (shown_in_frame(o[i])) {
+            bad += !target_ok(in_view(o[i]), POCKETUI_TOUCH_MIN, "a target of the timeline");
+        }
+    }
+    bad += !target_ok(in_view(t->close), PSK_TAB_H, "BACK");
+    lv_obj_scroll_to_y(t->page, 0, LV_ANIM_OFF);
+    pump(40);
+    return bad;
+}
+
+/* A stored recording in the folder: a file each ten minutes, as the recorder
+ * closes them, and its journal. */
+static void r_stored(const char *name, unsigned files, int64_t start, bool open)
+{
+    char path[800];
+    unsigned i;
+
+    snprintf(path, sizeof(path), "%s/%s", captures_dir, name);
+    mkdir(path, 0700);
+    for (i = 0; i <= files; i++) {
+        struct timespec ts[2];
+        char seg[PPC_REC_SEG_NAME];
+        FILE *f;
+
+        snprintf(path, sizeof(path), "%s/%s/%s%s%s", captures_dir, name, open && i == files ? "." : "",
+                 i == files && !open ? PPC_REC_JOURNAL_FILE : ppc_rec_seg_name(i + 1u, seg, sizeof(seg)),
+                 open && i == files ? ".part" : "");
+        f = fopen(path, "w");
+        if (f) {
+            unsigned k;
+
+            for (k = 0; k < 400; k++) {
+                fputs("a packet file: its bytes are the helper's, never read here\n", f);
+            }
+            fclose(f);
+        }
+        ts[0].tv_sec = start + 600 * (int64_t)(i < files ? i + 1u : files);
+        ts[0].tv_nsec = 0;
+        ts[1] = ts[0];
+        utimensat(AT_FDCWD, path, ts, 0);
+    }
+}
+
+static void r_clear(void)
+{
+    char cmd[800];
+
+    x_clear();
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'/recording-*", captures_dir);
+    if (system(cmd) != 0) {
+        printf("note: could not clear the recordings\n");
+    }
+}
+
+static void r_env(const char *at, const char *kept)
+{
+    setenv("PSK_FAKE_AT", at, 1);
+    setenv("PSK_FAKE_KEPT", kept, 1);
+    unsetenv("PSK_FAKE_ENDS");
+    unsetenv("PSK_FAKE_REFUSE");
+    unsetenv("PSK_FAKE_CUT");
+    unsetenv("PSK_FAKE_INTERRUPTED");
+    unsetenv("PSK_FAKE_LEN");
+}
+
+/* Setup's choice and START RECORDING, by the taps a person makes. */
+static void r_start(void)
+{
+    tap_obj(part("recrow"));
+    tap_obj(part("recon"));
+    tap("START RECORDING");
+    wait_for("RECORDING", 3500);
+    r_wait_rec(PPC_RECP_ON, 3000);
+    pump(1100);
+}
+
+static void recorder_setup(void)
+{
+    struct psk_app *a = app();
+    unsigned i;
+    int bad;
+    int ok;
+
+    CHECK("RECORDER: OFF until it is chosen; START is START CAPTURE",
+          part_shown("recrow") && x_is("recrowval", "OFF") && !a->rec.on && shown("START CAPTURE") &&
+              target_ok(in_view(part("recrow")), POCKETUI_TOUCH_MIN, "Record to the card"));
+    tap_obj(part("recrow"));
+    CHECK("its sheet: 8 H, 1 GB, KEEP THE NEWEST, and nothing on yet",
+          psk_recsheet_shown(a) && !a->rec.on && a->rec.dur == PSK_REC_DUR_FIRST && a->rec.budget == PSK_REC_BUDGET_FIRST &&
+              a->rec.roll == PPC_REC_ROLL && shown("KEEP OFF") && shown("TURN ON"));
+    CHECK("rule 58, before START: how long, how much, when full, what, where, and what ends it",
+          x_says("recuntil", "ENDS AT") && x_says("recroom", "ALWAYS LEFT FREE") && x_says("recfullsub", "OLDEST PACKETS ARE REMOVED") &&
+              x_says("recholds0", "NO PAYLOAD") && x_says("recwhere0", "A FOLDER OF ITS OWN IN CAPTURES") &&
+              x_says("recruns", "LEAVING IT") && x_is("reclasts0", "ALL 8 H FIT") && x_is("reclasts1", "THE NEWEST 2 H 6 MIN") &&
+              x_says("reclastsnote", "AN ESTIMATE"));
+    CHECK("what recordings already take", x_says("rectaken", "3 RECORDINGS TAKE"));
+    shot("recorder-setup-sheet");
+    bad = 0;
+    for (i = 0; i < PSK_REC_DURS; i++) {
+        bad += !target_ok(in_view(a->ru.dur[i]), POCKETUI_TOUCH_MIN, "a duration");
+    }
+    for (i = 0; i < PSK_REC_BUDGETS; i++) {
+        bad += shown_in_frame(a->ru.bud[i]) && !target_ok(in_view(a->ru.bud[i]), POCKETUI_TOUCH_MIN, "a budget");
+    }
+    bad += !target_ok(in_view(part("recfull0")), POCKETUI_TOUCH_MIN, "STOP") + !target_ok(in_view(part("recfull1")), POCKETUI_TOUCH_MIN, "KEEP");
+    bad += !target_ok(in_view(part("recoff")), POCKETUI_TOUCH_MIN, "KEEP OFF") + !target_ok(in_view(part("recon")), POCKETUI_TOUCH_MIN, "TURN ON");
+    CHECK("every choice a finger's", bad == 0);
+    CHECK("the sheet: nothing cut or wrapped, Small to Large", r_sizes("setup-sheet", a->ru.sheet, a->ru.sheet, true) == 0);
+    tap_obj(part("recdur1"));
+    tap_obj(part("recbud2"));
+    tap_obj(part("recfull0"));
+    CHECK("4 H, 500 MB, STOP: what they mean follows",
+          a->rec.dur == 1 && a->rec.budget == 2 && a->rec.roll == PPC_REC_STOP && x_is("reclasts1", "FULL AFTER 1 H 1 MIN") &&
+              x_says("recfullsub", "NOTHING IS REMOVED"));
+    shot("recorder-setup-stop");
+    app_packetshark.back(app_priv);
+    pump(60);
+    CHECK("Back leaves it off", !psk_recsheet_shown(a) && !a->rec.on && x_is("recrowval", "OFF"));
+    tap_obj(part("recrow"));
+    tap_obj(part("recdur2"));
+    tap_obj(part("recbud3"));
+    tap_obj(part("recfull1"));
+    tap_obj(part("recon"));
+    CHECK("TURN ON: the row, Stop after, PRIVACY and START say so",
+          !psk_recsheet_shown(a) && a->rec.on && x_is("recrowval", "8 H \xc2\xb7 1 GB") && strcmp(lv_label_get_text(a->opt_val[1]), "8 H") == 0 &&
+              strstr(lv_label_get_text(a->priv_text), "is recorded to the card") && shown("START RECORDING"));
+    lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
+    shot("recorder-setup-on");
+    CHECK("setup with it on: nothing cut or wrapped, Small to Large", r_sizes("setup-on", a->setup, a->page[PSK_TAB_LIVE], false) == 0);
+    tap_obj(a->opt_row[1]);
+    CHECK("Stop after leads to its sheet: a recording has its own duration", psk_recsheet_shown(a) && shown("TURN OFF") && shown("DONE"));
+    tap_obj(part("recon"));
+    /* FULL and a recording: one sets the other, and says so */
+    tap_obj(a->opt_row[0]);
+    ok = a->sheet_kind == PSK_SHEET_FULL && r_asks("a recording keeps headers only");
+    tap_last("HEADERS");
+    CHECK("FULL says it turns the recording off; HEADERS leaves it on", ok && a->rec.on && a->keep == PPC_KEEP_HEADERS);
+    tap_obj(a->opt_row[0]);
+    tap_last("FULL");
+    CHECK("FULL chosen: no recording", a->keep == PPC_KEEP_FULL && !a->rec.on && shown("START CAPTURE"));
+    tap_obj(part("recrow"));
+    CHECK("and the sheet says what turning it on does to FULL", x_says("recholds2", "! STORED BYTES IS FULL NOW"));
+    tap_obj(part("recon"));
+    CHECK("on: HEADERS again", a->rec.on && a->keep == PPC_KEEP_HEADERS);
+    /* AIR */
+    tap_obj(a->ifrow[1].row);
+    pump(60);
+    CHECK("AIR is not recorded: off, the row says NOT FOR AIR and takes no tap, the banner why",
+          !a->rec.on && x_is("recrowval", "NOT FOR AIR") && !lv_obj_has_flag(part("recrow"), LV_OBJ_FLAG_CLICKABLE) &&
+              shown("! RECORDING IS TURNED OFF"));
+    tap_obj(a->ifrow[0].row);
+    a->notice[0] = '\0';
+    pump(60);
+    /* a companion's request never records (rule 71) */
+    tap_obj(part("recrow"));
+    tap_obj(part("recon"));
+    ok = a->rec.on;
+    {
+        char msg[96];
+
+        ok = ok && ask("{\"iface\":\"synth0\",\"limit_s\":300,\"client\":\"Pixel 9\",\"request\":\"ab12\"}", msg, sizeof(msg)) == 0;
+        pump(PSK_REQUEST_SETTLE_MS + 200);
+        tap_last("START");
+        wait_for("CAPTURING", 3500);
+        pump(1200);
+        CHECK("a companion's request starts a capture and never a recording, whatever setup had chosen",
+              ok && a->by_companion && !a->run_rec && !a->model->have_rec && strcmp(lv_label_get_text(a->chip), "CAPTURING") == 0);
+    }
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2000);
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(60);
+    tap_last("DISCARD");
+    pump(800);
+    CHECK("and the choice was for one START alone: OFF again", !a->rec.on && x_is("recrowval", "OFF"));
+}
+
+static void recorder_part(bool portrait)
+{
+    const char *helper = getenv("PACKETSHARK_HELPER");
+    struct psk_app *a;
+    struct psk_model *m;
+    uint32_t at;
+    uint32_t from;
+    int ok;
+    int k;
+    unsigned i;
+    time_t now = time(NULL);
+    char today[PPC_REC_NAME];
+    struct tm tm;
+
+    r_clear();
+    {
+        time_t then = now - 30000;
+
+        gmtime_r(&then, &tm);
+        strftime(today, sizeof(today), "recording-%Y%m%d-%H%M%S", &tm);
+        r_stored(today, 37, (int64_t)then, false);
+    }
+    r_stored(FR_NAME, 37, psk_rec_name_start(FR_NAME), false);
+    r_stored("recording-20261210-080000", 3, psk_rec_name_start("recording-20261210-080000"), true);
+    x_pcap("capture-20261212-080000.pcap", 200000);
+    x_file("export-20261213-100000-flow.csv", "flow,a,b\n", 100000);
+    /* FAKE: the test is its own helper; the real one is behind it */
+    setenv("PSK_FAKE_RECORDER", "1", 1);
+    setenv("POCKETOS_CAPTURE_HELPER", "/proc/self/exe", 1);
+    r_env("4353000", "0");
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:400:1", 1);
+    app_start();
+    a = app();
+    m = a->model;
+    recorder_setup();
+
+    /* ---- it runs ---- */
+    r_start();
+    CHECK("START RECORDING: the helper is asked for HEADERS, 8 H, 1 GB, KEEP THE NEWEST",
+          psk_model_recording(m) && a->run_rec && m->rc.limit_s == 28800 && m->rc.budget == 954ull * 1024 * 1024 && m->rc.roll == PPC_REC_ROLL &&
+              !a->run_full && a->run_limit_s == 28800);
+    CHECK("the chip and the header say RECORDING", strcmp(lv_label_get_text(a->chip), "RECORDING") == 0 && hint_is("RECORDING \xc2\xb7 SYNTH0"));
+    ok = 1;
+    for (i = 0; i < 5; i++) {
+        static const enum psk_tab tabs[] = { PSK_TAB_PORT, PSK_TAB_NETWORK, PSK_TAB_FLOWS, PSK_TAB_PACKETS, PSK_TAB_LIVE };
+
+        psk_tab_tapped(a, tabs[i]);
+        pump(120);
+        ok = ok && hint_is("RECORDING \xc2\xb7 SYNTH0") && (!a->wide || (shown_in_frame(a->chip) && strcmp(lv_label_get_text(a->chip), "RECORDING") == 0));
+    }
+    CHECK("on every tab (rule 13)", ok);
+    CHECK("LIVE's panel: how long of 8 H, how much of 1 GB, all kept, the card keeping up",
+          part_shown("recpanel") && strncmp(label_of("rechero"), "1:12:", 5) == 0 && x_is("recherocap", "OF 8 H") && x_is("recsizecap", "OF 1 GB") &&
+              x_says("recline0", "PACKETS KEPT") && x_is("recline1", "THE CARD KEEPS UP") &&
+              target_ok(in_view(part("recgo")), POCKETUI_TOUCH_MIN, "TIMELINE"));
+    lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
+    shot("recorder-live");
+    CHECK("LIVE while it records: nothing cut or wrapped, Small to Large", r_sizes("live", a->ru.panel, a->page[PSK_TAB_LIVE], false) == 0);
+    if (!portrait) {
+        CHECK("the wide top row with RECORDING: nothing past its end, no word cut", top_row_fits("recording") == 0);
+    }
+
+    /* the timeline while it runs */
+    tap_obj(part("recgo"));
+    ok = r_wait_hist(4000);
+    CHECK("TIMELINE: the whole length so far, LIVE's tab lit, the state still said",
+          ok && psk_tlp_shown(a) && tab_lit(PSK_TAB_LIVE) && m->hist.head.from_ms == 0 && a->tl.v.zoom == PSK_RZ_WHOLE &&
+              x_says("tlhead", "STILL RECORDING") && strcmp(lv_label_get_text(a->chip), "RECORDING") == 0);
+    shot("recorder-timeline-running");
+    CHECK("its packets open once it has ended: said, not offered",
+          x_says("tlopennote", "THE RECORDING RUNS") && lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED));
+    at = m->hist.head.dur_ms;
+    {
+        uint32_t asked = m->want_hist;
+
+        pump(3000);
+        CHECK("nothing more is asked while nothing changes", m->want_hist == asked);
+        pump(8500);
+        r_wait_hist(1500);
+        CHECK("and at most every ten seconds while it runs", m->want_hist > asked && m->want_hist <= asked + 3u && m->hist.head.dur_ms > at);
+    }
+    /* a finger on the chart */
+    in_view(a->tl.chart);
+    r_drag(600000, 1800000, false);
+    from = m->want_hevts;
+    CHECK("a finger down and moving: the cursor follows, its figures at once, nothing asked yet",
+          r_chose(1800000) && a->tl.dragging && x_says("tlthen0", "PACKETS") && m->want_hevts == from);
+    shot("recorder-timeline-finger");
+    finger_state = LV_INDEV_STATE_RELEASED;
+    pump(60);
+    r_wait_hist(2000);
+    CHECK("lifted: what happened then is asked for", r_chose(1800000) && !a->tl.dragging && m->want_hevts > from);
+    from = a->tl.from_ms;
+    tap_obj(part("tlnext"));
+    r_wait_hist(2000);
+    ok = a->tl.from_ms > from;
+    tap_obj(part("tlprev"));
+    tap_obj(part("tlprev"));
+    r_wait_hist(2000);
+    CHECK("a step either side of it", ok && a->tl.from_ms < from);
+    /* an event whose packet memory still holds */
+    r_drag(4335000, 4335000, true);
+    r_wait_hist(2000);
+    k = -1;
+    for (i = 0; i < m->hevts.n && i < PSK_TL_EVTS; i++) {
+        k = m->hevts.e[i].seq == 5 ? (int)i : k;
+    }
+    CHECK("an event of the last minute is there", k >= 0 && x_is("tlevttitle0", "DHCP SERVER REFUSED A REQUEST"));
+    tap_obj(k >= 0 ? a->tl.evt[k] : NULL);
+    ok = wait_packet(0, 2000);
+    CHECK("its line opens its packet from memory", ok && a->insp_seq == 5 && psk_inspect_visible(a));
+    app_packetshark.back(app_priv);
+    pump(200);
+    CHECK("Back: the timeline, at the same moment", psk_tlp_shown(a) && r_chose(4335000));
+    if (part_shown("mark")) {
+        tap_obj(part("mark"));
+        pump(700);
+        r_wait_hist(3000);
+        CHECK("MARK from the timeline: it stays, and shows the mark", psk_tlp_shown(a) && !a->mark_wait && m->nmarks == 1 &&
+                                                                         (psk_rec_legend(&m->hist) & (1u << PSK_RL_MARK)));
+    }
+    app_packetshark.back(app_priv);
+    pump(100);
+    CHECK("Back again: LIVE", !psk_tlp_shown(a) && a->cur == PSK_TAB_LIVE && part_shown("recpanel"));
+    psk_do(a, PSK_ACT_HOLD);
+    wait_state(PPC_STATE_HOLD, 2000);
+    pump(100);
+    CHECK("HOLD: the panel and the header say nothing is recorded now",
+          x_is("recline0", "HOLD \xc2\xb7 NOTHING IS RECORDED NOW") && hint_is("RECORDING \xc2\xb7 SYNTH0 \xc2\xb7 HOLD"));
+    psk_do(a, PSK_ACT_RESUME);
+    wait_state(PPC_STATE_CAPTURING, 2000);
+    app_packetshark.back(app_priv);
+    pump(60);
+    CHECK("Back asks, and says it ends the recording", a->sheet_kind == PSK_SHEET_LEAVE && shown("Leave and end the recording?") &&
+                                                            r_asks("stays in Captures on this device"));
+    shot("recorder-leave");
+    CHECK("the question: nothing cut, Small to Large", r_sizes("leave", a->sheet, a->sheet, true) == 0);
+    tap_last("STAY");
+    CHECK("STAY: it goes on", a->sheet_kind == PSK_SHEET_NONE && psk_model_recording(m));
+
+    /* ---- it ends ---- */
+    psk_do(a, PSK_ACT_STOP);
+    wait_state(PPC_STATE_STOPPED, 2000);
+    r_wait_rec(PPC_RECP_ENDING, 300);
+    CHECK("STOP: ended by you, its last file closing", x_is("recline0", "ENDED BY YOU"));
+    ok = r_wait_rec(PPC_RECP_DONE, 3000);
+    CHECK("done: what is kept and where; the bar's step is TIMELINE, not SAVE; CLOSE, not DISCARD",
+          ok && x_is("recherocap", "RECORDED") && x_says("recline2", m->rc.name) && containing_in(part("bar0"), "TIMELINE") &&
+              containing_in(part("bar2"), "CLOSE") && !containing_in(app_body, "DISCARD") && summary_on() &&
+              summary_says(PSK_SUM_RECORD, "RECORDED TO THE CARD"));
+    lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
+    shot("recorder-ended");
+    CHECK("LIVE after it: nothing cut or wrapped, Small to Large", r_sizes("ended", a->ru.panel, a->page[PSK_TAB_LIVE], false) == 0);
+    tap_obj(part("bar0"));
+    r_wait_hist(3000);
+    r_drag(1800000, 1800000, true);
+    r_wait_hist(2000);
+    CHECK("TIMELINE from the bar: OPEN THESE PACKETS can be tapped", psk_tlp_shown(a) && x_is("tlstate", "KEPT") &&
+                                                                         !lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED));
+    tap_obj(part("tlopen"));
+    CHECK("over a capture in memory it asks first", a->sheet_kind == PSK_SHEET_STRETCH && shown("Open this stretch?") &&
+                                                         r_asks("in place of the capture that is there"));
+    tap_last("STAY");
+    CHECK("STAY: nothing is let go", a->tl.src == PSK_TL_SESSION && psk_capture_present(a) && psk_tlp_shown(a));
+    from = a->tl.from_ms;
+    {
+        char len[16];
+
+        snprintf(len, sizeof(len), "%u", (unsigned)m->rc.elapsed_ms);
+        setenv("PSK_FAKE_LEN", len, 1); /* FAKE: the stored one is the one just ended */
+    }
+    tap_obj(part("tlopen"));
+    tap_last("OPEN");
+    CHECK("OPEN: said to be opening, the timeline still there", psk_tlp_shown(a) && containing_in(part("tlopen"), "OPENING"));
+    ok = r_wait_window(6000);
+    CHECK("the stretch as a capture: PACKETS, every packet of it", ok && a->cur == PSK_TAB_PACKETS && wait_rows(2000) && psk_reopened(a) &&
+                                                                        m->rw.from_ms == from && m->rows_match > 0);
+    CHECK("the header and the state say which minutes of a recording",
+          strncmp(g_hint, "RECORDED \xc2\xb7 ", 12) == 0 && strstr(g_hint, " TO ") && strcmp(lv_label_get_text(a->chip), "RECORDED") == 0 &&
+              strstr(lv_label_get_text(a->status_text), " TO "));
+    shot("recorder-window-packets");
+    CHECK("an export of it is offered, as of a reopened capture", containing_in(part("bar0"), "EXPORT\xe2\x80\xa6") != NULL);
+    tap_obj(part("bar0"));
+    ok = x_wait_count(3000);
+    CHECK("EXPORT: the stretch's packets, by its recording's name",
+          ok && x_scope_is(PSK_XO_PACKETS, PPC_XS_ALL) && m->xc.packets > 0 && strcmp(m->ro.name, a->tl.name) == 0);
+    psk_xsheet_show(a, false);
+    app_packetshark.back(app_priv);
+    pump(200);
+    r_wait_hist(2500);
+    CHECK("Back: the same place on the timeline", psk_tlp_shown(a) && a->tl.from_ms == from && a->tl.src == PSK_TL_WINDOW);
+    tap_obj(a->tab[PSK_TAB_LIVE]);
+    pump(150);
+    CHECK("LIVE tapped again: the stretch's own LIVE, its summary and its banner",
+          !psk_tlp_shown(a) && summary_on() && x_says("sum0", "OF THE RECORDING") && x_says("sum7", "OF THIS STRETCH, NOT OF THE RECORDING") &&
+              shown("FROM THE RECORDING OF TODAY") &&
+              part_shown("recgo") && !part_shown("rechero"));
+    lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
+    shot("recorder-window-live");
+    CHECK("its LIVE: nothing cut or wrapped, Small to Large", r_sizes("window-live", a->ru.panel, a->page[PSK_TAB_LIVE], false) == 0);
+    if (!portrait) {
+        CHECK("the wide top row of a stretch: nothing past its end, no word cut", top_row_fits("recorded") == 0);
+    }
+    app_packetshark.back(app_priv);
+    pump(150);
+    CHECK("Back from there: the timeline", psk_tlp_shown(a));
+    app_packetshark.back(app_priv);
+    pump(300);
+    CHECK("Back from the timeline: the recording closed, CAPTURES", !psk_tlp_shown(a) && psk_cap_shown(a) && a->tl.src == PSK_TL_NONE &&
+                                                                        !psk_reopened(a) && !a->rec.on);
+
+    /* ---- CAPTURES and a stored one ---- */
+    ok = a->ftot.recordings == 3 && a->ftot.captures == 1 && a->ftot.exports == 1;
+    CHECK("CAPTURES: recordings beside captures and exports, and a chip for each kind",
+          ok && x_says("caphead", "3 RECORDINGS") && part_shown("capshow3") && part_shown("capshow2") && part_shown("capshow1"));
+    k = saved_index(FR_NAME);
+    CHECK("a recording's row: when it began, about how long, how large",
+          k >= 0 && containing_in(a->cap.row[k], "RECORDING") && containing_in(a->cap.row[k], "ABOUT 6 H 10 MIN"));
+    lv_obj_scroll_to_y(a->cap.page, 0, LV_ANIM_OFF);
+    shot("recorder-captures");
+    CHECK("CAPTURES with recordings: nothing cut or wrapped, Small to Large", r_sizes("captures", a->cap.page, a->cap.page, false) == 0);
+    tap_obj(part("capshow3"));
+    CHECK("the switch: RECORDINGS alone", a->nfiles == 3 && a->files[0].kind == PSK_FILE_RECORDING &&
+                                              target_ok(in_view(part("capshow3")), POCKETUI_TOUCH_MIN, "RECORDINGS"));
+    r_env("0", "8040000"); /* kept from 2:14:00 on, as KEEP THE NEWEST leaves it */
+    setenv("PSK_FAKE_INTERRUPTED", "1", 1);
+    k = saved_index(FR_NAME);
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    CHECK("its sheet: OPEN TIMELINE, DELETE and CLOSE, each a finger's; no EXPORT…, no OPEN",
+          psk_ssheet_shown(a) && x_is("ssname", FR_NAME) && containing_in(part("ssopen"), "OPEN TIMELINE") && !part_shown("ssexport") &&
+              target_ok(part("ssopen"), 64, "OPEN TIMELINE") && target_ok(part("ssdelete"), 64, "DELETE") && target_ok(part("ssclose"), 64, "CLOSE"));
+    shot("recorder-file-sheet");
+    CHECK("its sheet: nothing cut or wrapped, Small to Large", r_sizes("file-sheet", a->cap.sheet, a->cap.sheet, true) == 0);
+    tap_obj(part("ssopen"));
+    ok = r_wait_hist(5000);
+    CHECK("OPEN TIMELINE: its whole length, over setup, no capture in memory",
+          ok && psk_tlp_shown(a) && a->tl.src == PSK_TL_STORED && !psk_capture_present(a) && psk_tl_dur(a) == FR_DUR && x_says("tlhead", "6:12:40 LONG"));
+    CHECK("an interruption and what it cost are said first", x_says("tlnote0", "! INTERRUPTED") && x_says("tlnote1", "CUT OFF ITS TORN END") &&
+                                                                  x_says("tlnote2", "2 FILES IT NAMES"));
+    CHECK("the cursor stands at the newest mark", r_chose(17930000) && (psk_rec_legend(&m->hist) & (1u << PSK_RL_SUMMARY)) &&
+                                                      part_shown("tlleg2") && part_shown("tlleg0") && part_shown("tlleg3"));
+    shot("recorder-timeline");
+    in_view(part("tlopen"));
+    shot("recorder-timeline-then");
+    CHECK("every part of it a finger's", r_tl_targets() == 0);
+    CHECK("the timeline: nothing cut or wrapped, Small to Large", r_sizes("timeline", a->tl.page, a->tl.page, false) == 0);
+    in_view(a->tl.flow_panel);
+    shot("recorder-timeline-flows");
+    CHECK("the events and marks: a page of them, its packet kept said by word, paged",
+          m->hevts.total > PSK_TL_EVTS && x_says("tlevthead", "1 TO 8 OF") && part_shown("tlpager") && x_says("tlevtsub0", "KEPT"));
+    tap_obj(part("tlevtnext"));
+    r_wait_hist(2000);
+    CHECK("the next page", x_says("tlevthead", "9 TO") && a->tl.evt_first == PSK_TL_EVTS);
+    CHECK("the busiest flows, said to be the eight busiest of each minute",
+          m->hflows.n == 7 && part_shown("tlflow5") && x_says("tlflownote", "THE EIGHT BUSIEST OF EACH MINUTE") && x_says("tlflowone0", "192.0.2.10"));
+    /* what was not kept, and what was not recorded */
+    r_drag(720000, 720000, true);
+    r_wait_hist(2000);
+    CHECK("summary only: by word, and nothing to open", x_is("tlstate", "SUMMARY ONLY") && x_says("tlopennote", "SUMMARY ONLY") &&
+                                                            lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED));
+    lv_obj_scroll_to_y(a->tl.page, 0, LV_ANIM_OFF);
+    shot("recorder-timeline-summary-only");
+    r_drag(5580000, 5580000, true);
+    r_wait_hist(2000);
+    CHECK("not recorded: by word", x_is("tlstate", "NOT RECORDED") && x_says("tlopennote", "NO PACKET OF THIS STRETCH"));
+    r_drag(14400000, 14400000, true);
+    r_wait_hist(2000);
+    CHECK("a quiet stretch: none, and where the nearest is", x_is("tlevthead", "NONE IN THIS STRETCH") && part_shown("tlnear") &&
+                                                                x_says("tlneartext", "THE NEAREST IS AT"));
+    tap_obj(part("tlnear"));
+    r_wait_hist(2000);
+    CHECK("which is a tap away", m->hevts.total > 0);
+    /* the minute that mattered: in to it, and its event's own packet */
+    r_drag(17860000, 17860000, true);
+    tap_obj(part("tlzoom1"));
+    r_wait_hist(2500);
+    ok = a->tl.v.zoom == PSK_RZ_HOURS && r_chose(17860000) && m->hist.head.to_ms - m->hist.head.from_ms == 7200000;
+    tap_obj(part("tlzoom2"));
+    r_wait_hist(2500);
+    CHECK("2 H, then 20 MIN, around the same moment", ok && a->tl.v.zoom == PSK_RZ_MINUTES && r_chose(17860000) && m->hist.head.cols == 120 &&
+                                                           a->tl.to_ms - a->tl.from_ms == 60000);
+    lv_obj_scroll_to_y(a->tl.page, 0, LV_ANIM_OFF);
+    shot("recorder-timeline-minutes");
+    CHECK("losses are said where they were", x_says("tlthen1", "! 312 FRAMES NOT STORED"));
+    r_drag(17860000, 17872000, true);
+    r_wait_hist(2000);
+    from = a->tl.from_ms;
+    k = -1;
+    for (i = 0; i < m->hevts.n && i < PSK_TL_EVTS; i++) {
+        k = m->hevts.e[i].seq == 88104 ? (int)i : k;
+    }
+    tap_obj(k >= 0 ? a->tl.evt[k] : NULL);
+    ok = r_wait_window(6000);
+    CHECK("an event's line: its stretch read, its own packet in INSPECT, without a question",
+          ok && m->rw.seq == 7 && a->insp_seq == 7 && psk_inspect_visible(a) && m->rw.from_ms <= 17872000 && m->rw.to_ms > 17872000);
+    shot("recorder-event-packet");
+    app_packetshark.back(app_priv);
+    pump(200);
+    r_wait_hist(2500);
+    CHECK("Back: the timeline as it was, its zoom and its moment", psk_tlp_shown(a) && a->tl.v.zoom == PSK_RZ_MINUTES && a->tl.from_ms == from);
+    tap_obj(part("tlzoom0"));
+    r_wait_hist(2500);
+    CHECK("the whole length is one tap away", a->tl.v.zoom == PSK_RZ_WHOLE && m->hist.head.from_ms == 0 && m->hist.head.to_ms >= FR_DUR);
+    /* memory full before its end */
+    setenv("PSK_FAKE_CUT", "1", 1);
+    tap_obj(part("tlopen"));
+    ok = r_wait_window(6000);
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+    psk_tab_tapped(a, PSK_TAB_LIVE);
+    pump(150);
+    CHECK("where memory was full is said, in the warning tone", ok && shown("! MEMORY WAS FULL AT"));
+    unsetenv("PSK_FAKE_CUT");
+    app_packetshark.back(app_priv); /* the timeline */
+    pump(150);
+    setenv("PSK_FAKE_REFUSE", "empty", 1);
+    r_wait_hist(2500);
+    tap_obj(part("tlopen"));
+    pump(1500);
+    ok = r_wait_hist(3000);
+    CHECK("a stretch the helper will not open: the timeline again, and why", ok && psk_tlp_shown(a) && a->tl.src == PSK_TL_STORED &&
+                                                                                  x_says("tlopennote", "! NOT OPENED: NO PACKET OF THE STRETCH"));
+    unsetenv("PSK_FAKE_REFUSE");
+    CHECK("the bar there: NEW CAPTURE and CLOSE, neither a primary", containing_in(part("bar0"), "NEW CAPTURE") && containing_in(part("bar1"), "CLOSE"));
+    tap_obj(part("bar1"));
+    pump(300);
+    CHECK("CLOSE: CAPTURES", psk_cap_shown(a) && a->tl.src == PSK_TL_NONE);
+
+    /* DELETE: whole, or what is not ours left and said */
+    x_file("recording-20261210-080000/notes.txt", "not the recorder's", 100);
+    tap_obj(part("capshow3"));
+    k = saved_index("recording-20261210-080000");
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    tap_obj(part("ssdelete"));
+    CHECK("DELETE asks: how large it is, whole", shown("Delete this recording?") && r_asks("4 packet files"));
+    shot("recorder-delete");
+    tap_last("DELETE");
+    pump(200);
+    CHECK("a folder with anything else in it keeps that, and CAPTURES says so",
+          x_exists("recording-20261210-080000/notes.txt") && !x_exists("recording-20261210-080000/seg-000001.pcapng") && part_shown("capsaid") &&
+              x_says("capsaid", "notes.txt"));
+    shot("recorder-delete-left");
+    k = saved_index(today);
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    tap_obj(part("ssdelete"));
+    tap_last("DELETE");
+    pump(200);
+    CHECK("a recording goes whole, and alone", !x_exists(today) && x_exists(FR_NAME) && !psk_ssheet_shown(a) && a->ftot.recordings == 1);
+
+    /* ---- refusals and other ends ---- */
+    setenv("PSK_FAKE_REFUSE", "busy", 1);
+    k = saved_index(FR_NAME);
+    tap_obj(k >= 0 ? a->cap.row[k] : NULL);
+    tap_obj(part("ssopen"));
+    wait_for("! NOT OPENED", 3000);
+    CHECK("a recording that cannot be opened: setup, and why", shown("! NOT OPENED: IT IS STILL BEING WRITTEN") && !psk_tlp_shown(a) &&
+                                                                   a->tl.src == PSK_TL_NONE);
+    pump(600);
+    setenv("PSK_FAKE_REFUSE", "nospace", 1);
+    tap_obj(part("recrow"));
+    tap_obj(part("recon"));
+    tap("START RECORDING");
+    wait_for("! NOT STARTED", 3000);
+    CHECK("a recording that cannot start: why, and the choice still there to try again",
+          shown("! NOT STARTED: NOT ENOUGH ROOM") && a->rec.on && !psk_capture_present(a));
+    r_env("12000000", "9000000");
+    setenv("PSK_FAKE_ENDS", "budget", 1);
+    pump(600);
+    tap("START RECORDING");
+    wait_for("RECORDING", 3500);
+    r_wait_rec(PPC_RECP_ON, 2500);
+    pump(300);
+    CHECK("kept since, summary only before, a file kept for a mark, packets not written",
+          x_says("recline0", "SUMMARY ONLY BEFORE THAT, BUT FOR MARKS") && x_says("recline1", "! 1 204 PACKETS NOT WRITTEN"));
+    lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
+    shot("recorder-live-behind");
+    ok = r_wait_rec(PPC_RECP_DONE, 6000);
+    CHECK("its budget ended it: the panel, the header and the summary",
+          ok && m->reason == PPC_REASON_STORAGE && x_is("recline0", "ENDED: ITS 1 GB ARE FULL") && summary_says(PSK_SUM_DURATION, "THE RECORDING'S STORAGE"));
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(60);
+    CHECK("CLOSE asks: what goes and what stays", shown("Close this capture?") && r_asks("The recording stays in Captures"));
+    tap_last("CLOSE");
+    pump(700);
+    CHECK("closed: setup, and no recording chosen", a->view == PSK_VIEW_SETUP && !a->rec.on && shown("START CAPTURE"));
+    setenv("PSK_FAKE_ENDS", "io", 1);
+    r_start();
+    ok = r_wait_rec(PPC_RECP_FAILED, 6000);
+    CHECK("the card could not be written: a warning, and what stands", ok && x_is("recline0", "! ENDED: THE CARD COULD NOT BE WRITTEN") &&
+                                                                          x_says("recline1", "WHAT IS ON THE CARD STANDS"));
+    (void)helper;
+    app_stop();
+    CHECK("RECORDER: closing leaves no helper", no_child());
+    r_env("0", "0");
+    unsetenv("PSK_FAKE_RECORDER");
+    setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
+    r_clear();
+}
+
+int main(int argc, char **argv)
 {
     lv_indev_t *finger;
     const char *helper = getenv("PACKETSHARK_HELPER");
     char cmd[700];
+
+    if (argc > 1 && strcmp(argv[1], "session") == 0 && getenv("PSK_FAKE_RECORDER")) {
+        return fake_recorder(argc, argv); /* FAKE: started as the app's capture helper */
+    }
 
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (!helper || access(helper, X_OK) != 0) {
@@ -9355,6 +10685,25 @@ int main(void)
                 printf("note: could not remove %s\n", root);
             }
             printf("packetshark_app_test (evidence): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
+        if (only && strcmp(only, "recorder") == 0) {
+            /* RECORDER alone (protocol 14), PACKETSHARK_SHAPE as for n1. */
+            const char *shape = getenv("PACKETSHARK_SHAPE");
+
+            if (!shape || strcmp(shape, "portrait") == 0) {
+                recorder_part(true);
+            }
+            if (!shape || strcmp(shape, "landscape") == 0) {
+                shot_orientation = "landscape";
+                use_display(POS_ROTATION_90);
+                recorder_part(false);
+            }
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (recorder): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
         if (only && strcmp(only, "cost") == 0) {
@@ -9472,6 +10821,7 @@ int main(void)
     flows_part(true);
     flows_cost();
     evidence_part(true);
+    recorder_part(true);
     n1(true);
     faults();
     setenv("POCKETOS_CAPTURE_HELPER", helper, 1);
@@ -9494,6 +10844,7 @@ int main(void)
     flows_part(false);
     flows_cost();
     evidence_part(false);
+    recorder_part(false);
     n1(false);
     shot_orientation = "portrait";
     use_display(POS_ROTATION_0);

@@ -859,6 +859,65 @@ check "exports: SAVE's durability - synced, renamed without replacing, the folde
        hbody run_session | grep -q 'export_abort(&h, NULL);' && hbody part_name_ok | grep -q '|| ppc_export_name_ok(inner)' &&
        hbody export_pick_name | grep -q 'return ppc_export_name_ok(h->xp_name) ? 0 : -1;' && echo 1 || echo 0)"
 
+# ---- RECORDER app (protocol 14, RECORDER.md §6; ADR-016 amendment 10) -----------
+# A recording is the person's choice for one START on setup's own screen
+# (rules 1 and 58), HEADERS only and never AIR (rule 59), never a companion's
+# (rule 71); Back, CLOSE and TURN NOW say what they end; a recording is
+# deleted whole, by the names the recorder makes, never through a link; what
+# the timeline says is made in one file, names its states by word and calls
+# nothing missing, at fault or scored; the pages wait off the active screen;
+# the timeline is asked for by its own poll alone.
+TL=$A/psk_tl.c
+tl_body() { sed -n -E "/^(static )?[a-z0-9_]+ +\\*?$1\\(/,/^}/p" $TL; }
+hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_capture_rec\(')
+check "RECORDER: start ... rec is sent in one place, for a START that setup's own choice turned on" \
+    "$([ "$hits" = "2" ] && body react | grep -q 'if (f && a->run_rec) {' &&
+       [ "$(code $A/*.c $A/ui/*.c | grep -cE 'run_rec = [^f]')" = "1" ] &&
+       body start_capture | grep -q 'a->run_rec = a->rec.on && !psk_rec_air(a);' && echo 1 || echo 0)"
+hits=$(code $A/*.c $A/ui/*.c | grep -E 'rec\.on = ' | grep -vE 'rec\.on = false;')
+check "RECORDER: it is turned on by its sheet's TURN ON alone, and never for AIR" \
+    "$([ "$(echo "$hits" | grep -c .)" = "1" ] && tl_body psk_rec_turn | grep -q 'a->rec.on = on && !psk_rec_air(a);' &&
+       [ "$(code $A/*.c $A/ui/*.c | grep -cE 'psk_rec_turn\(lv_event_get_user_data\(e\), true\);')" = "1" ] && echo 1 || echo 0)"
+check "RECORDER: chosen for one START: off again with setup, with FULL, with AIR, and for a companion's request" \
+    "$(body back_to_setup | grep -q 'psk_rec_setup_init(&a->rec);' && body request_answer | grep -q 'a->rec.on = false;' &&
+       body psk_sheet_answer | grep -A4 'case PSK_SHEET_FULL:' | grep -q 'a->rec.on = false;' &&
+       body psk_select_iface | grep -q 'a->rec.on = false;' && tl_body psk_rec_turn | grep -q 'a->keep = PPC_KEEP_HEADERS;' &&
+       ! body psk_ipc_ask | grep -q 'rec' && echo 1 || echo 0)"
+hits=$(code $A/*.c $A/ui/*.c | grep -cE '\bpsk_rec_delete\(')
+check "RECORDER: a recording is deleted from its confirmation alone, never the one being written, by the recorder's own names" \
+    "$([ "$hits" = "2" ] && body psk_sheet_answer | grep -q 'psk_rec_delete(a->del_file.name, psk_model_rec_alive(a->model) ? a->model->rc.name : ""' &&
+       sed -n -E '/^static enum rec_entry rec_entry_of\(/,/^}/p' $A/psk_saves.c | grep -q 'AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(sb->st_mode) || sb->st_nlink != 1' &&
+       sed -n -E '/^static enum rec_entry rec_entry_of\(/,/^}/p' $A/psk_saves.c | grep -q 'ppc_rec_seg_of(name, part) ? REC_SEG : REC_FOREIGN' &&
+       sed -n -E '/^static DIR \*open_recording\(/,/^}/p' $A/psk_saves.c | grep -q 'opened.st_ino != as_named.st_ino' && echo 1 || echo 0)"
+check "RECORDER: the shell opens a recording by its folder's name through the helper, never a path or a file of it" \
+    "$(code $A/psk_session.c | grep -q 'ppc_cmd_format_hopen(line, sizeof(line), name)' &&
+       code $A/psk_session.c | grep -q 'ppc_cmd_format_hwindow(line, sizeof(line), name, from_ms, to_ms, seq)' &&
+       ! code $TL $A/psk_rec.c $A/ui/psk_recview.c $A/ui/psk_timeline.c $A/ui/psk_tlgraph.c |
+           grep -qE '\b(fopen|open|openat|opendir|read|unlink|unlinkat|rename|mkdir|fork|stat|statvfs)\(' && echo 1 || echo 0)"
+hits=$(code $A/psk_rec.c | grep -oE '"[^"]*"' |
+       grep -niE '\b(missing|unanswered|not answered|no reply|no answer|fault|broken|failed|failure|score|confidence|health|likely|probably|diagnos|misconfig)|%%')
+check "RECORDER's words name no fault, failure or missing thing, and no score or percentage" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+hits=$(code $A/ui/psk_timeline.c $A/ui/psk_recview.c $A/ui/psk_tlgraph.c $TL | grep -vE 'LOG_(INFO|WARN|DEBUG)' | grep -oE '"[^"]*"' |
+       grep -iE '[a-z]{3,}' | grep -vxE '"(psk_app\.h|psk_graph\.h|pos_styles\.h|pocketlog/pocketlog\.h|100M|THE CAPTURE HELPER IS NOT INSTALLED|THE RECORDING WAS CLOSED: THE CAPTURE HELPER STOPPED|NOT OPENED: THE RECORDING COULD NOT BE READ|! NO PACKET OF THIS STRETCH IS ON THE CARD)"')
+check "RECORDER's screens add no sentence of their own: their words are psk_rec.c's" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -8
+check "RECORDER: the three states of rule 66 by word, beside whatever the chart draws of them" \
+    "$(sed -n -E '/^const char \*psk_rec_state_word\(/,/^}/p' $A/psk_rec.c | grep -c 'return "\(KEPT\|SUMMARY ONLY\|NOT RECORDED\|PARTLY KEPT\)";' | grep -qx 4 &&
+       code $A/ui/psk_timeline.c | grep -q 'psk_text(t->state, psk_rec_state_word(s.state));' && echo 1 || echo 0)"
+check "RECORDER: the timeline and the sheet are put on and taken off the active screen, and their screens go with the app" \
+    "$(sed -n -E '/^void psk_tlp_place\(/,/^}/p' $A/ui/psk_timeline.c | grep -q 'lv_obj_t \*home = shown ? a->content : a->tl.park;' &&
+       code $A/ui/psk_live.c | grep -q 'psk_tlp_place(a);' && body psk_destroy | grep -q 'psk_tlp_destroy(a);' &&
+       body psk_destroy | grep -q 'psk_recsheet_destroy(a);' && echo 1 || echo 0)"
+hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_(hist|hevents|hflows)\(a->')
+check "RECORDER: the timeline is asked for by its poll alone, while it shows, and not while a finger is on it" \
+    "$([ "$hits" = "3" ] && [ "$(tl_body psk_tl_poll | grep -cE 'psk_session_(hist|hevents|hflows)\(a->')" = "3" ] &&
+       tl_body psk_tl_poll | grep -q 'if (!psk_tlp_shown(a) || !t->ready || t->dragging || !m->running) {' &&
+       grep -q '^#define PSK_TL_REFRESH_MS 10000$' $A/psk_app.h && echo 1 || echo 0)"
+check "RECORDER: a capture in memory is let go for a stretch only by the answer to its question" \
+    "$(tl_body ask_stretch | grep -q 'psk_sheet_show(a, PSK_SHEET_STRETCH);' && body psk_sheet_answer | grep -q 'psk_tl_stretch(a); /\* RECORDER \*/' &&
+       [ "$(code $TL | grep -cE '\bread_stretch\(a\)')" = "2" ] && echo 1 || echo 0)"
+
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \
     "$(grep -q 'PR_SET_PDEATHSIG' $A/psk_session.c && grep -q 'getppid() != parent' $A/psk_session.c && echo 1 || echo 0)"

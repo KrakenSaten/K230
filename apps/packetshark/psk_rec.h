@@ -94,8 +94,8 @@ void psk_rec_fit(struct psk_rec_setup *r, uint64_t free_bytes, bool known);
 
 /* How long a budget lasts at so many packets a second, in seconds. */
 uint64_t psk_rec_lasts_s(uint32_t budget_mib, uint32_t pps);
-/* The packet rates the sheet says it for, and their lines: "1 000 PACKETS A
- * SECOND" and "ALL 8 H FIT", "THE NEWEST 2 H 6 MIN" (KEEP THE NEWEST) or
+/* The packet rates the sheet says it for, and their lines: "1 000 PKT/S" and
+ * "ALL 8 H FIT", "THE NEWEST 2 H 6 MIN" (KEEP THE NEWEST) or
  * "FULL AFTER 2 H 6 MIN" (STOP). */
 #define PSK_REC_RATES 3
 uint32_t psk_rec_rate(unsigned i);
@@ -115,10 +115,10 @@ const char *psk_rec_start_word(const struct psk_rec_setup *r, bool air);
  * it (rule 58), in sentences. */
 const char *psk_rec_privacy(const struct psk_rec_setup *r, char *buf, size_t buflen);
 
-/* The sheet. "ENDS BY ITSELF AT 06:15 TOMORROW, OR WHEN YOU STOP IT"; by its
- * length while the clock is not set. */
+/* The sheet. "ENDS AT 06:15 TOMORROW, OR WHEN YOU STOP IT"; by its length
+ * while the clock is not set. */
 const char *psk_rec_until(const struct psk_rec_setup *r, int64_t now, char *buf, size_t buflen);
-/* "3.4 GB FREE ON THE CARD · 67 MB OF IT ALWAYS LEFT FREE"; why there is no
+/* "3.4 GB FREE ON THE CARD · 67 MB ALWAYS LEFT FREE"; why there is no
  * room for a recording, with *warn set. */
 const char *psk_rec_room(uint64_t free_bytes, bool known, bool *warn, char *buf, size_t buflen);
 /* "2 RECORDINGS TAKE 1.2 GB NOW"; "NO RECORDING ON THE CARD YET". */
@@ -157,6 +157,8 @@ enum {
     PSK_REC_W_OPEN_TL,    /* "OPEN TIMELINE" */
     PSK_REC_W_CHIP,       /* "RECORDING": the state's chip */
     PSK_REC_W_AIR_OFF,    /* setup's banner when AIR is chosen over a recording */
+    PSK_REC_W_RECORDED,   /* "RECORDED": the state's chip over a stretch that was opened, */
+    PSK_REC_W_READING,    /* "READING": and while it is read */
     PSK_REC_WORDS
 };
 
@@ -185,6 +187,8 @@ struct psk_rec_panel {
 void psk_rec_panel(const struct psk_model *m, struct psk_rec_panel *p);
 /* Under LIVE's panels, what leaving does: a recording's words. */
 const char *psk_rec_later(const struct psk_model *m);
+/* The error panel's sentence when the helper went while it recorded. */
+const char *psk_rec_error_text(void);
 /* The header's hint: "RECORDING · ETH0" (the interface in upper case), HOLD
  * said with it; "" when this helper records nothing now. */
 const char *psk_rec_hint(const struct psk_model *m, const char *iface, char *buf, size_t buflen);
@@ -240,6 +244,9 @@ uint32_t psk_rec_step(const struct psk_rec_view *v, uint32_t dur_ms, uint32_t at
 /* Where the cursor stands when a timeline opens: the newest mark's column,
  * else the newest warning's, else the end. */
 uint32_t psk_rec_first_at(const struct psk_hist *h);
+/* Where a closer look at a stretch is taken: its first warning, else its
+ * first mark, else its first event; else the moment as it was. */
+uint32_t psk_rec_anchor(const struct psk_hist_evts *v, uint32_t from_ms, uint32_t to_ms, uint32_t at_ms);
 /* The nearest column with an event or a mark outside a stretch: its moment,
  * UINT32_MAX none. */
 uint32_t psk_rec_near(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms);
@@ -322,6 +329,7 @@ const char *psk_rec_open_note(unsigned open, const struct psk_rec_sum *s, char *
 /* A line of the events and marks: when, what, and the rest of it. */
 struct psk_rec_evt {
     char when[16];
+    char head[40];   /* "02:12:40 · ! CHECK", "· NOTE", "· MARK", "· THE RECORDING" */
     char title[96];
     char sub[PSK_REC_LINE];
     uint8_t sev;     /* enum psk_sev */
@@ -337,6 +345,8 @@ unsigned psk_rec_evt_way(const struct psk_model *m, const struct ppc_evt_hist_ev
  * where so many packets would not fit in memory. */
 void psk_rec_evt_stretch(const struct ppc_evt_hist_evt *e, uint64_t frames, uint32_t len_ms, uint32_t *from_ms,
                          uint32_t *to_ms);
+/* Under OPEN THESE PACKETS while a stretch is read: "12 400 PACKETS READ". */
+const char *psk_rec_reading(uint64_t packets, char *buf, size_t buflen);
 /* Over the list: "NONE IN THIS STRETCH", "1 TO 8 OF 14", ""; and the way to
  * the nearest: "THE NEAREST IS AT 03:12". */
 const char *psk_rec_evts_head(const struct psk_model *m, uint32_t first, unsigned rows, char *buf, size_t buflen);
@@ -373,6 +383,9 @@ unsigned psk_rec_legend(const struct psk_hist *h);
 /* The header: "RECORDED · 03:12 TO 03:16"; LIVE's banner: which recording,
  * which minutes, and where memory was full (then *warn). */
 const char *psk_rec_window_hint(const struct psk_model *m, char *buf, size_t buflen);
+/* The minutes alone, beside the state's chip: "03:12 TO 03:16"; "" while it
+ * is read. */
+const char *psk_rec_window_minutes(const struct psk_model *m, char *buf, size_t buflen);
 const char *psk_rec_window_banner(const struct psk_model *m, int64_t now, bool asked_seq, bool *warn, char *buf,
                                   size_t buflen);
 /* The summary of a stretch: psk_summary()'s lines, with what the recording
@@ -384,7 +397,7 @@ const char *psk_rec_sum_record(const struct psk_model *m, char *buf, size_t bufl
 /* ---- CAPTURES ------------------------------------------------------------------------------- */
 
 /* A recording's row and sheet: "RECORDING · ABOUT 6 H 12 MIN · 812 MB · 84
- * FILES"; what OPEN TIMELINE shows and how its files open elsewhere. */
+ * FILES" (the length only where the folder tells it); what OPEN TIMELINE shows and how its files open elsewhere. */
 const char *psk_rec_file_what(const struct psk_file *f, char *buf, size_t buflen);
 const char *psk_rec_file_title(void);
 const char *psk_rec_file_opens(void);

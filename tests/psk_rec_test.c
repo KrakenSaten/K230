@@ -277,9 +277,9 @@ static void test_setup(void)
           psk_rec_lasts_s(954, 1000) == (954ull - 16) * 1048576 / 130000 && psk_rec_lasts_s(954, 0) == 0 &&
               psk_rec_lasts_s(16, 100) == 0);
     psk_rec_lasts_line(&r, 0, a, sizeof(a), b, sizeof(b));
-    check("at 100 a second 8 H fit in 1 GB", is(a, "100 PACKETS A SECOND") && is(b, "ALL 8 H FIT"));
+    check("at 100 a second 8 H fit in 1 GB", is(a, "100 PKT/S") && is(b, "ALL 8 H FIT"));
     psk_rec_lasts_line(&r, 1, a, sizeof(a), b, sizeof(b));
-    check("at 1 000, the newest two hours", is(a, "1 000 PACKETS A SECOND") && is(b, "THE NEWEST 2 H 6 MIN"));
+    check("at 1 000, the newest two hours", is(a, "1 000 PKT/S") && is(b, "THE NEWEST 2 H 6 MIN"));
     r.roll = PPC_REC_STOP;
     psk_rec_lasts_line(&r, 2, a, sizeof(a), b, sizeof(b));
     check("STOP: when it is full", is(b, "FULL AFTER 15 MIN"));
@@ -290,11 +290,11 @@ static void test_setup(void)
                                         is(psk_rec_full_word(PPC_REC_ROLL), "KEEP THE NEWEST") &&
                                         is(psk_rec_full_word(PPC_REC_STOP), "STOP"));
     check("when it ends: today, tomorrow, or by its length without a clock",
-          is(psk_rec_until(&r, START - 36000, a, sizeof(a)), "IT ENDS BY ITSELF AT 19:15, OR WHEN YOU STOP IT") &&
-              is(psk_rec_until(&r, START, a, sizeof(a)), "IT ENDS BY ITSELF AT 05:15 TOMORROW, OR WHEN YOU STOP IT") &&
-              is(psk_rec_until(&r, 1000, a, sizeof(a)), "IT ENDS BY ITSELF AFTER 8 H, OR WHEN YOU STOP IT"));
+          is(psk_rec_until(&r, START - 36000, a, sizeof(a)), "ENDS AT 19:15, OR WHEN YOU STOP IT") &&
+              is(psk_rec_until(&r, START, a, sizeof(a)), "ENDS AT 05:15 TOMORROW, OR WHEN YOU STOP IT") &&
+              is(psk_rec_until(&r, 1000, a, sizeof(a)), "ENDS AFTER 8 H, OR WHEN YOU STOP IT"));
     check("the room: what is free and what is always left", has(psk_rec_room(3400000000ull, true, warn, a, sizeof(a)), "3.4 GB FREE") &&
-                                                                 has(a, "67.1 MB OF IT IS ALWAYS LEFT FREE") && !warn[0]);
+                                                                 has(a, "67 MB ALWAYS LEFT FREE") && !warn[0]);
     check("no room, said", has(psk_rec_room(120000000, true, warn, a, sizeof(a)), "! NO ROOM FOR A RECORDING") && warn[0] &&
                                has(a, "IT NEEDS 100 MB"));
     check("free space not known", has(psk_rec_room(0, false, warn, a, sizeof(a)), "NOT KNOWN") && !warn[0]);
@@ -305,7 +305,7 @@ static void test_setup(void)
                                       (t.recordings = 3, is(psk_rec_taken(&t, a, sizeof(a)), "3 RECORDINGS TAKE 812 MB NOW")));
     n = psk_rec_holds(false, lines, warn, 4);
     check("what it holds: headers, no payload; no DNS name", n == 2 && has(lines[0], "NO PAYLOAD") &&
-                                                                  has(lines[1], "NO NAME A DNS ANSWER GAVE") && !warn[1]);
+                                                                  has(lines[1], "NO DNS NAMES") && !warn[1]);
     n = psk_rec_holds(true, lines, warn, 4);
     check("with FULL chosen: what turning it on does to it", n == 3 && warn[2] && has(lines[2], "! STORED BYTES IS FULL NOW"));
     n = psk_rec_where(lines, 4);
@@ -342,7 +342,7 @@ static void test_panel(void)
           is(p.hero, "1:12:33") && is(p.hero_cap, "OF 8 H") && is(p.size, "312 MB") && is(p.size_cap, "OF 1 GB") &&
               p.permille == 151 && !p.ended);
     check("all of it kept, the card keeping up, and what happens when it is full",
-          p.n == 3 && is(p.line[0], "ALL OF ITS PACKETS ARE KEPT" DOT "2 400 000 PACKETS") && is(p.line[1], "THE CARD KEEPS UP") &&
+          p.n == 3 && is(p.line[0], "ALL 2 400 000 PACKETS KEPT") && is(p.line[1], "THE CARD KEEPS UP") &&
               is(p.line[2], "WHEN FULL: KEEPS THE NEWEST") && !p.warn[0]);
     r.segs_gone = 12;
     r.segs_protected = 2;
@@ -410,7 +410,7 @@ static void test_panel(void)
     r.phase = PPC_RECP_DONE;
     rec_line(&r);
     psk_rec_panel(&M, &p);
-    check("done: what is kept, and where", is(p.line[1], "ALL OF ITS PACKETS ARE KEPT" DOT "2 400 000 PACKETS") &&
+    check("done: what is kept, and where", is(p.line[1], "ALL 2 400 000 PACKETS KEPT") &&
                                               is(p.line[2], "IN CAPTURES ON THIS DEVICE" DOT NAME));
     r.phase = PPC_RECP_FAILED;
     r.why = PPC_REC_END_IO;
@@ -702,12 +702,13 @@ static void test_events(void)
     snprintf(e.mac2, sizeof(e.mac2), "00:00:5e:00:53:01");
     psk_rec_evt_line(&e, START, &o);
     check("when, what, its addresses once, how often, and its state",
-          is(o.when, "02:12:40") && is(o.title, "THE NEIGHBOUR CHANGED") && o.sev == PSK_SEV_WARN &&
-              is(o.sub, "Gi1/0/15" DOT "withheld" DOT "00:00:5e:00:53:01" DOT "SEEN 3 TIMES SO FAR" DOT "KEPT"));
+          is(o.when, "02:12:40") && is(o.head, "02:12:40" DOT "! CHECK") && is(o.title, "THE NEIGHBOUR CHANGED") &&
+              o.sev == PSK_SEV_WARN &&
+              is(o.sub, "Gi1/0/15" DOT "withheld" DOT "00:00:5e:00:53:01" DOT "SEEN 3 TIMES" DOT "KEPT"));
     e = an_evt(PPC_HW_MARK, 0, 0);
     e.state = PPC_HS_SUMMARY;
     psk_rec_evt_line(&e, 0, &o);
-    check("a mark, without a clock: how far into it", is(o.when, "4:57:40") && is(o.title, "MARK 2") && o.cls == 1 &&
+    check("a mark, without a clock: how far into it", is(o.when, "4:57:40") && is(o.title, "MARK 2") && o.cls == 1 && is(o.head, "4:57:40" DOT "MARK") &&
                                                           has(o.sub, "SUMMARY ONLY"));
     ok = PPC_RJN_CLOCK_STEP == 1 && PPC_RJN_NOTES == 10;
     for (k = 1; k < PPC_RJN_NOTES; k++) {
@@ -763,6 +764,18 @@ static void test_events(void)
     psk_rec_evt_stretch(&e, 0, 0, &from, &to);
     check("never before the start", from == 0 && to == 60010);
 
+    M.hevts.n = 3;
+    M.hevts.e[0] = an_evt(PPC_HW_EVENT, 1, 1);
+    M.hevts.e[0].t_ms = 1000;
+    M.hevts.e[1] = an_evt(PPC_HW_MARK, 0, 0);
+    M.hevts.e[1].t_ms = 2000;
+    M.hevts.e[2] = an_evt(PPC_HW_EVENT, 2, 1);
+    M.hevts.e[2].t_ms = 3000;
+    M.hevts.e[2].sev = PPC_NS_WARN;
+    check("a closer look: at the warning, else the mark, else the event, else where it was",
+          psk_rec_anchor(&M.hevts, 0, 5000, 4000) == 3000 && psk_rec_anchor(&M.hevts, 0, 2500, 4000) == 2000 &&
+              psk_rec_anchor(&M.hevts, 0, 1500, 4000) == 1000 && psk_rec_anchor(&M.hevts, 3500, 5000, 4000) == 4000);
+    M.hevts.n = 0;
     M.have_hevts = false;
     ok = has(psk_rec_evts_head(&M, 0, 8, a, sizeof(a)), "READING");
     M.have_hevts = true;
@@ -843,7 +856,7 @@ static void test_heads(void)
     rec_line(&r);
     n = psk_rec_tl_notes(&M, l, warn, 6);
     check("an interruption and what it cost, files that are not there, packets not written, losses not known, events without room",
-          n == 6 && has(l[0], "! INTERRUPTED BEFORE ITS END WAS WRITTEN") && has(l[1], "ITS OPEN FILE KEPT 1 204 PACKETS" DOT "312 B CUT OFF") &&
+          n == 6 && has(l[0], "! INTERRUPTED" DOT "NO END WAS WRITTEN") && has(l[1], "CLOSED WITH 1 204 PACKETS, 312 B CUT OFF") &&
               has(l[2], "2 FILES IT NAMES ARE NOT IN ITS FOLDER") && has(l[3], "9 PACKETS NOT WRITTEN") &&
               has(l[4], "LOSSES COULD NOT BE COUNTED") && has(l[5], "5 EVENTS WERE NOT KEPT") && warn[0] && !warn[1] && warn[2]);
     check("never more than asked for", psk_rec_tl_notes(&M, l, warn, 2) == 2);
@@ -873,7 +886,7 @@ static void test_heads(void)
     line(raw);
     line("rec.window\t17820000\t18060000\t48417\t2\t0\t0\t3\n");
     check("the header says which minutes, and fits its line", is(psk_rec_window_hint(&M, b, sizeof(b)), "RECORDED" DOT "02:12 TO 02:16") &&
-                                                                  strlen(b) < 47);
+                                                                  strlen(b) < 47 && is(psk_rec_window_minutes(&M, b, sizeof(b)), "02:12 TO 02:16"));
     check("the banner: which recording and which minutes",
           is(psk_rec_window_banner(&M, START + 40000, false, warn, b, sizeof(b)),
              "FROM THE RECORDING OF YESTERDAY 21:15" DOT "02:12 TO 02:16" DOT "48 417 PACKETS") && !warn[0]);
@@ -1013,12 +1026,12 @@ static void test_folder(void)
     f = of(list, n, NAME);
     check("one's size, files, start and about how long",
           f && f->kind == PSK_FILE_RECORDING && f->bytes == 12500 && f->segs == 12 && !f->unclosed && f->mtime == START && f->dur_s == 7200);
-    check("its row", f && is(psk_rec_file_what(f, b, sizeof(b)), "RECORDING" DOT "ABOUT 2 H" DOT "12.5 KB" DOT "12 PACKET FILES"));
+    check("its row", f && is(psk_rec_file_what(f, b, sizeof(b)), "RECORDING" DOT "ABOUT 2 H" DOT "12.5 KB" DOT "12 FILES"));
     check("DELETE says how long and how large it is", f && has(psk_rec_delete_text(f, b, sizeof(b)), "about 2 h, 12.5 KB in 12 packet files") &&
                                                           has(b, "This cannot be undone") && is(psk_rec_delete_title(), "Delete this recording?"));
     f = of(list, n, "recording-20261214-200000");
     check("a last file touched since says nothing of the length, so none is said",
-          f && f->dur_s == 0 && is(psk_rec_file_what(f, b, sizeof(b)), "RECORDING" DOT "1.8 KB" DOT "2 PACKET FILES"));
+          f && f->dur_s == 0 && is(psk_rec_file_what(f, b, sizeof(b)), "RECORDING" DOT "1.8 KB" DOT "2 FILES"));
     f = of(list, n, "recording-20261213-200000");
     check("one with an open file", f && f->unclosed && f->segs == 1);
     f = of(list, n, "recording-0007");

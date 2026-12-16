@@ -14,8 +14,10 @@
 # PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12);
 # PACKETSHARK_ONLY=evidence EVIDENCE OUT alone (protocol 13: CAPTURES, the
 # EXPORT sheet and its ways in, the filter's EXPRESSION, SAVE's format).
-# PACKETSHARK_SHAPE=portrait or landscape runs one shape of n1, port, flows
-# or evidence.
+# PACKETSHARK_ONLY=recorder RECORDER alone (protocol 14: the setup's choice, a
+# recording that runs and ends, the timeline, recordings in CAPTURES).
+# PACKETSHARK_SHAPE=portrait or landscape runs one shape of n1, port, flows,
+# evidence or recorder.
 #
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0
