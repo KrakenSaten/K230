@@ -1579,10 +1579,16 @@ void psk_rec_flow_lines(const struct ppc_evt_hist_flow *f, uint32_t minutes, cha
 
     flow_row(f, &r);
     psk_flow_title(&r, l1, n1);
-    snprintf(l2, n2, "%s" DOT "%s", psk_fmt_bytes(f->bytes_ab + f->bytes_ba, b, sizeof(b)),
+    /* the port a began from: what tells two conversations of the same ends
+     * and service apart */
+    l2[0] = '\0';
+    if (f->a_port) {
+        snprintf(l2, n2, "PORT %u" DOT, (unsigned)f->a_port);
+    }
+    snprintf(l2 + strlen(l2), n2 - strlen(l2), "%s" DOT "%s", psk_fmt_bytes(f->bytes_ab + f->bytes_ba, b, sizeof(b)),
              count_of(f->packets, "PACKET", "PACKETS", a, sizeof(a)));
     if (minutes > 1) {
-        part(l2, n2, "IN %u OF %u MINUTES", (unsigned)f->minutes, (unsigned)minutes);
+        part(l2, n2, "IN %u OF %u MIN", (unsigned)f->minutes, (unsigned)minutes);
     }
 }
 

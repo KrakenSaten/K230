@@ -378,7 +378,7 @@ const char *psk_rec_near_text(int64_t start_wall, uint32_t at_ms, char *buf, siz
  * the minute a stretch begins in: those of every minute it touches. */
 uint32_t psk_rec_flows_from(uint32_t from_ms);
 /* A flow's two lines: "192.0.2.10 ⇄ 198.51.100.7 · HTTPS" and "1.2 MB · 840
- * PACKETS · IN 4 OF 4 MINUTES" (the minutes only where there are several);
+ * PACKETS · IN 4 OF 4 MIN" (the minutes only where there are several);
  * and what the list is ("THE EIGHT BUSIEST OF EACH MINUTE, ADDED UP ...",
  * "THE EIGHT BUSIEST IN THIS MINUTE ..."), or that there is none. */
 void psk_rec_flow_lines(const struct ppc_evt_hist_flow *f, uint32_t minutes, char *l1, size_t n1, char *l2, size_t n2);

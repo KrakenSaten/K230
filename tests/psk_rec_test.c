@@ -970,7 +970,7 @@ static void test_events(void)
     f.minutes = 3;
     psk_rec_flow_lines(&f, 4, a, sizeof(a), b, sizeof(b));
     check("a flow: its ends, what its port is taken for, and the minutes it was among the busiest",
-          is(a, "192.0.2.10 \xe2\x87\x84 198.51.100.7 \xc2\xb7 HTTPS") && is(b, "1.2 MB" DOT "840 PACKETS" DOT "IN 3 OF 4 MINUTES") &&
+          is(a, "192.0.2.10 \xe2\x87\x84 198.51.100.7 \xc2\xb7 HTTPS") && is(b, "PORT 51514" DOT "1.2 MB" DOT "840 PACKETS" DOT "IN 3 OF 4 MIN") &&
               psk_rec_flow_class(&f) == PPC_CLASS_TCP);
     M.have_hflows = true;
     ok = has(psk_rec_flows_note(&M, 600000, a, sizeof(a)), "NO FLOW WAS WRITTEN");
@@ -980,7 +980,10 @@ static void test_events(void)
                                               has(a, "A QUIETER FLOW IS NOT HERE"));
     M.hflows.minutes = 1;
     psk_rec_flow_lines(&f, 1, a, sizeof(a), b, sizeof(b));
-    ok = is(b, "1.2 MB" DOT "840 PACKETS");
+    ok = is(b, "PORT 51514" DOT "1.2 MB" DOT "840 PACKETS");
+    f.a_port = 0;
+    psk_rec_flow_lines(&f, 1, a, sizeof(a), b, sizeof(b));
+    ok = ok && is(b, "1.2 MB" DOT "840 PACKETS");
     check("of one minute: in this minute, and no count of minutes", ok && has(psk_rec_flows_note(&M, 600000, a, sizeof(a)), "IN THIS MINUTE"));
     r.phase = PPC_RECP_ON;
     rec_line(&r);
