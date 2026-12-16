@@ -129,7 +129,10 @@ int capture_rec_open_dir(int cap_dirfd, const char *name, const char **why);
  *     last whole block, synced and given its name; one with no whole packet
  *     is removed;
  *   - RECOVERED and the END (PPC_REC_END_INTERRUPTED) are appended.
- *   - a segment that has its name but no SEG_CLOSE record gets one.
+ *   - a segment that has its name but no SEG_CLOSE record gets one;
+ *   - a segment closed and not removed whose file is not there gets a
+ *     SEG_GONE, as its close had it, so nothing says it is kept. One opened
+ *     and never closed needs none: only a close says a file is kept.
  * It adds no packet, no time and no count that is not in the files. Run
  * twice it does nothing the second time. A journal damaged before a whole
  * END is not a torn one: nothing is changed and what stands before the

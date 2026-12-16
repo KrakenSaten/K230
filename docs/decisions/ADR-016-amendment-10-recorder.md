@@ -113,7 +113,9 @@ identity, a network name or a packet's text.
 the recording is listed as interrupted. When the person opens it, the helper
 cuts the torn bytes at the end of the last file and of the journal, gives the
 file its name, and writes that it did. It adds no packet, no time and no count.
-This is the one time a file is changed when a recording is opened.
+This is the one time a file is changed when a recording is opened. To cut them
+the helper's system call filter (rule 17, amendment 3) allows one call more,
+`ftruncate`, which can shorten only a file the helper has open for writing.
 
 **69. Opening one is read-only otherwise.** A stretch of a recording is read
 into the buffer as a reopened capture is (amendment 6, rules 36 to 41): by a

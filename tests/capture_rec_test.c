@@ -27,7 +27,7 @@
  *   - every durable step failing, with ENOSPC and EIO, once and for good;
  *   - a part file and a journal torn at every byte, or ending in zeros;
  *   - recovery ended at each of its steps and run again, and in a helper
- *     that is confined;
+ *     that is confined; files that are not there said to be gone;
  *   - links, hard links, other files and folders: never touched, as are
  *     another recording and a saved capture beside this one.
  *
@@ -358,6 +358,8 @@ struct verdict {
     uint32_t kept, salvaged, recovered, ends;
     uint32_t packets;   /* in the kept files */
     uint32_t repeats;   /* closes said again */
+    uint32_t gone;      /* segments removed, or found to be */
+    uint32_t gone_marked; /* of them, as kept for a mark */
     uint64_t bytes;     /* the kept files' */
     uint32_t last;      /* the highest packet kept */
 };
@@ -401,6 +403,14 @@ static int read_journal(int dirfd, struct verdict *v, struct ppc_rj_seg *segs, u
                 break;
             }
             state[s] = (uint8_t)(want + 1u);
+            if (r.type == PPC_RJ_SEG_GONE) {
+                struct ppc_rj_seg as = r.u.seg;
+
+                as.flags = segs[s].flags;
+                ok = memcmp(&as, &segs[s], sizeof(as)) == 0 || bad("segment %u goes as something it was not", (unsigned)s);
+                v->gone++;
+                v->gone_marked += (r.u.seg.flags & PPC_RJS_PROTECTED) != 0;
+            }
             if (r.type == PPC_RJ_SEG_CLOSE) {
                 segs[s] = r.u.seg;
                 v->salvaged += (r.u.seg.flags & PPC_RJS_SALVAGED) != 0;
@@ -421,15 +431,13 @@ static int read_journal(int dirfd, struct verdict *v, struct ppc_rj_seg *segs, u
 }
 
 /* The folder after everything: a journal with one end, the last thing in
- * it; each segment it says is kept is there, whole, and as its record says,
- * or is counted as missing; each one there is one it names; nothing is
- * called a part. */
+ * it; each segment it says is kept is there, whole, and as its record says;
+ * each one there is one it names; nothing is called a part. */
 static int examine(int dirfd, struct verdict *v)
 {
     static struct ppc_rj_seg segs[SEGS];
     static uint8_t state[SEGS]; /* 1 opened, 2 closed, 3 gone */
     uint32_t after = 0;
-    uint32_t absent = 0;
     unsigned i;
     int ok;
     int fd;
@@ -451,8 +459,7 @@ static int examine(int dirfd, struct verdict *v)
         }
         ppc_rec_seg_name(i, name, sizeof(name));
         if (!is_there(dirfd, name, NULL)) {
-            absent++;
-            continue;
+            return bad("%s is not there, and the journal says it is", name);
         }
         if (!whole_segment(dirfd, i, after, &f)) {
             return 0;
@@ -469,9 +476,6 @@ static int examine(int dirfd, struct verdict *v)
         v->packets += f.packets;
         v->bytes += f.bytes;
         v->last = f.last;
-    }
-    if (absent != v->rec.missing) {
-        return bad("%u files are not there, the journal says %u", (unsigned)absent, (unsigned)v->rec.missing);
     }
     fd = openat(dirfd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     d = fd >= 0 ? fdopendir(fd) : NULL;
@@ -494,7 +498,7 @@ static int examine(int dirfd, struct verdict *v)
         (v->end.seen != v->end.stored + v->end.shed + v->end.held || v->end.stored != v->end.written + v->end.unwritten ||
          v->end.segments != v->kept || v->end.losses_known || v->end.removed > v->end.written ||
          v->end.bytes_kept != v->bytes || v->end.bytes_kept > v->end.bytes_written ||
-         (absent ? v->end.written - v->end.removed < v->packets : v->end.written - v->end.removed != v->packets))) {
+         v->end.segments_gone != v->gone || v->end.written - v->end.removed != v->packets)) {
         ok = bad("the end's sums are not the files': %u files of %llu B, %llu packets written and %llu removed, against "
                  "%u files of %llu B, %u packets",
                  (unsigned)v->end.segments, (unsigned long long)v->end.bytes_kept, (unsigned long long)v->end.written,
@@ -2170,16 +2174,74 @@ static void recovery_itself(void)
         close(dir);
         wipe("again/" ONE);
     }
-    /* a file the journal names and that is not there */
-    {
-        struct bytes less = o;
+    free_bytes(&o);
+    close(cap);
+}
 
-        less.seg[3] = NULL;
-        dir = lay_out(cap, &less, o.jn, o.pn, 0);
-        check("a file the journal says is kept and that is not there is counted as missing",
-              open_twice(dir, &v, &why) == 1 && v.rec.missing == 1 && v.end.segments == 1 && v.packets == DOZEN * 2u);
-        close(dir);
+/* Files that are not there although the journal closed them: it says that
+ * they are gone, once, and nothing claims them after that. */
+static void files_missing(void)
+{
+    struct bytes o;
+    struct verdict v;
+    const char *why = "";
+    uint8_t *j;
+    size_t at = PPC_RJ_HEAD_LEN;
+    struct ppc_rj_rec r;
+    uint8_t again[PPC_RJ_REC_MAX];
+    uint64_t pic;
+    size_t n = 0;
+    int cap;
+    int dir;
+    int k;
+    int len = 0;
+    int ok = interrupted("missing", &o);
+
+    /* the third file was kept for a mark after it was closed */
+    while (ok && (k = ppc_rj_get(o.j + at, o.jn - at, &r)) > 0) {
+        at += (size_t)k;
+        if (r.type == PPC_RJ_SEG_CLOSE && r.u.seg.n == 3) {
+            r.u.seg.flags |= PPC_RJS_PROTECTED;
+            len = ppc_rj_put(again, sizeof(again), &r);
+        }
     }
+    if (!ok || len <= 0) {
+        check("setup: an interrupted recording with a file kept for a mark", 0);
+        return;
+    }
+    j = realloc(o.j, o.jn + (size_t)len);
+    memcpy(j + o.jn, again, (size_t)len);
+    o.j = j;
+    o.jn += (size_t)len;
+    free(o.seg[3]);
+    o.seg[3] = NULL;
+    cap = captures("missing");
+    dir = lay_out(cap, &o, o.jn, o.pn, 0);
+    ok = open_twice(dir, &v, &why) == 1 &&
+         ((v.rec.missing == 1 && v.gone == 3 && v.gone_marked == 1 && v.kept == 1 && v.packets == DOZEN * 2u &&
+           v.end.written == DOZEN * 7u && v.end.removed == DOZEN * 5u) ||
+          bad("%u missing, %u gone (%u kept for a mark), %u files; %llu written, %llu removed", (unsigned)v.rec.missing,
+              (unsigned)v.gone, (unsigned)v.gone_marked, (unsigned)v.kept, (unsigned long long)v.end.written,
+              (unsigned long long)v.end.removed));
+    check("a closed file that is not there is said to be gone, as its close had it, and the end counts only what is there", ok);
+    close(dir);
+    wipe("missing/" ONE);
+
+    /* the open one is not there either: nothing closed it, nothing says it is kept */
+    free(o.part);
+    o.part = NULL;
+    dir = lay_out(cap, &o, o.jn, 0, 0);
+    ok = open_twice(dir, &v, &why) == 1 &&
+         ((v.rec.missing == 1 && v.rec.salvaged_seg == 0 && v.gone == 3 && v.kept == 0 && v.end.segments == 0 &&
+           v.end.bytes_kept == 0 && v.end.written == DOZEN * 5u && v.end.removed == DOZEN * 5u) ||
+          bad("%u missing, %u gone, %u files; %llu written, %llu removed", (unsigned)v.rec.missing, (unsigned)v.gone,
+              (unsigned)v.kept, (unsigned long long)v.end.written, (unsigned long long)v.end.removed));
+    check("with no file left at all, the end says so: none kept, every packet written was removed", ok);
+    pic = picture(dir, NULL);
+    j = capture_rec_load(dir, &n, &why);
+    check("and a third opening still finds nothing to do", j && picture(dir, NULL) == pic);
+    free(j);
+    close(dir);
     free_bytes(&o);
     close(cap);
 }
@@ -2320,7 +2382,8 @@ int main(int argc, char **argv)
         { "fails", every_step_fails }, { "said", failure_said },
         { "killed", killed_any_time }, { "torn", torn },
         { "lost", journal_lost },    { "damaged", damaged },
-        { "recovery", recovery_itself }, { "foreign", not_ours },
+        { "recovery", recovery_itself }, { "missing", files_missing },
+        { "foreign", not_ours },
         { "long", journal_long },    { "cadence", cadence },
     };
     const char *only = argc > 1 ? argv[1] : NULL;

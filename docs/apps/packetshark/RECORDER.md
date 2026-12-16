@@ -71,13 +71,27 @@ Its blocks are SAVE's ([EVIDENCE.md](EVIDENCE.md) §1), and:
 protocol, the busiest second, losses, findings, flows), the eight busiest flows
 of every minute, NETWORK's and PORT's events (each when it is new, then at most
 once a minute while it goes on), marks, segments, notes and the end. A day is at
-most about 10 MB of it, and typically 2. It is cut never, and torn only at its
-end.
+most about 10 MB of it, and typically 2. Nothing in it is ever rewritten, so a
+power cut can tear its end and nothing else. A recording whose journal comes
+near 16 MiB, the most that is read again, ends (NO ROOM) while its last records
+still fit.
 
-**Order on the card.** A segment's close is journaled after its file has its
-name; its removal is journaled before its file goes. So the journal never says
-a file is there that is not whole, and a file that is there without its record
-is found by its name.
+Its bytes: a 16-byte head, then records of a type, a length, a CRC-32 and their
+fields, little-endian (`ppc_rjournal.h`). A reader stops at the first one that
+is short or wrong. A segment has an opening and a closing record, and one more
+if it is removed; its close may be said again, only to mark it as kept for a
+mark.
+
+**Order on the card.**
+1. A segment's opening is synced in the journal before its file is made.
+2. Its file is synced, given its name without replacing anything, and the
+   folder synced, before its close is journaled.
+3. Its removal is synced in the journal before its file goes.
+
+So the journal never says a file is there that is not whole; a file that has
+its name and no close (a power cut between the two) is found by its number; and
+a file the journal says is gone can be left over after a power cut, where it
+takes room and is not shown.
 
 ## 3. Limits, and what happens at them
 
@@ -102,18 +116,38 @@ capture, an export or another recording.
 
 ## 4. Durability
 
-- Synced every five seconds or 4 MiB: a power cut takes at most that, and what
-  the card itself had not committed. H-PERSIST (PACKETSHARK.md §9.21) is the
-  unit's evidence for the same calls from SAVE; the recorder's own cadence has
-  **not** run on a unit.
+- Synced every five seconds or 4 MiB: a power cut takes at most that, what was
+  still in the queue (a little waits there 0.2 s for more), and what the card
+  itself had not committed. H-PERSIST (PACKETSHARK.md §9.21) is the unit's
+  evidence for the same calls from SAVE; the recorder's own cadence has **not**
+  run on a unit.
 - A segment is closed as SAVE closes a file: synced, renamed without replacing,
   the folder synced.
 - The helper going (a crash, the shell ending, PacketShark left) closes the
-  writer's pipe. The writer closes the segment, writes why, and ends.
-- Only a power cut or a kill of the writer itself leaves a recording without an
-  end. Opening it closes it (amendment 10, rule 68): torn tails are cut, the
-  open segment is named, and the journal says INTERRUPTED and until when. Run
-  again, it finds nothing to do.
+  writer's pipe. The writer closes the segment after its last whole block,
+  writes the end (HELPER) and ends. SIGTERM, as at a shutdown, does not end it
+  before that.
+- A card that fails (full, or an error) is said once and for good, and nothing
+  is made or removed after it. A segment the card took part of is closed after
+  its last whole block, with a record of what it holds, marked as salvaged. One
+  that could not be synced or named stays open, and the recording then gets no
+  end: what is really on the card is for the next opening to read. Such a
+  recording is said as INTERRUPTED there, not as NO ROOM or CARD.
+- A power cut, a kill of the writer itself, or such a failure leaves a recording
+  without an end. Opening it closes it (amendment 10, rule 68), in the confined
+  helper: torn bytes are cut from the file that was open and from the journal,
+  the file is synced and named (or removed when it holds no whole packet), a
+  file without its close gets one, a closed file that is not there is journaled
+  as gone (its time is then SUMMARY ONLY), and the journal says INTERRUPTED,
+  until when, what was cut and how many files were missing. Run again, it finds
+  nothing to do.
+- The counts of an end the recorder did not write (HELPER, INTERRUPTED) are
+  those of the journal's buckets and of the files, each at least true, and the
+  sums of §3 hold. What was lost is said to be not known.
+- A finished journal with a wrong byte in its middle is damaged, not torn:
+  nothing is cut, and what stands before the byte is read.
+- A file is only ever cut, named or removed when it is a plain file of one name,
+  the capture identity's, under a name the recorder makes.
 
 ## 5. The history
 
