@@ -16,6 +16,10 @@ the equipment is set up once. The tests themselves are defined in:
 What each result decides: [../apps/packetshark/SPAN.md](../apps/packetshark/SPAN.md)
 §9 and ADR-016 amendment 8 (accepted as direction 2026-12-15; activation on hardware not authorized).
 
+**The order is now in [PACKETSHARK_ACCEPTANCE.md](PACKETSHARK_ACCEPTANCE.md)**
+(2026-12-16): one plan for everything of PacketShark that waits for hardware.
+This page stays the definition of its own checks.
+
 ## Equipment (the owner's, authorized)
 
 - **Unit A.** A spare card with the development image the owner chooses, or a
