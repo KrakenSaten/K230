@@ -154,8 +154,6 @@ check "EXPORT works after it" "$(grep -qP '^export\.done\t5\t' "$T/r1" && echo 1
 check "the timeline is answered while it runs and after it" \
     "$(grep -qP '^hist\.end\t7$' "$T/r1" && grep -qP '^hist\.end\t8$' "$T/r1" && echo 1 || echo 0)"
 check "tcpdump reads every file, $(field packets "$T/c1") packets" "$(tcpdump_reads "$N1" "$(field packets "$T/c1")" && echo 1 || echo 0)"
-check "no name of a packet's in the journal" \
-    "$(! LC_ALL=C grep -aqiE 'example|desk-|\.(net|com|invalid|local)|[a-z0-9]{3,}@[a-z0-9]' "$SV/$N1/journal.psj" && echo 1 || echo 0)"
 check "the log names no folder and no file" \
     "$(! grep -qE 'recording-[0-9]|seg-[0-9]' "$T/log/pos-capture.log" && grep -q 'capture: recording to the card' "$T/log/pos-capture.log" &&
        echo 1 || echo 0)"
@@ -220,6 +218,9 @@ check "a bucket for each ten seconds, none missing; a record of flows for each m
 check "events: the same one again at most once a minute ($(field events "$T/c2") records of $(field event_ids "$T/c2"))" \
     "$([ "$(field event_ids "$T/c2")" -gt 3 ] && [ "$(field events "$T/c2")" -le $((240 * 32)) ] && echo 1 || echo 0)"
 j=$(stat -c %s "$SV/$N2/journal.psj")
+check "no name a packet carried in the journals, though the packets have them (DNS, DHCP, a switch's own)" \
+    "$(! LC_ALL=C grep -aqiE 'example|desk-|sw-access' "$SV/$N1/journal.psj" "$SV/$N2/journal.psj" &&
+       LC_ALL=C grep -aq 'example' "$SV/$N2/seg-000001.pcapng" && LC_ALL=C grep -aq 'desk-' "$SV/$N2/seg-000001.pcapng" && echo 1 || echo 0)"
 echo "note four hours of events, flows and buckets: a journal of $j B, $((j / 240)) B a minute"
 hread() { # <out> <what> [commands]: a helper that opens a recording
     local out=$1 what=$2
