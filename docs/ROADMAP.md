@@ -94,6 +94,14 @@ durability and navigation (R2-R4, #203-#205; Unit B) and reopening a saved
 capture (R5, #206; Unit B) - docs/releases/v0.6.0.md. The line-rate gate on
 Unit A is not started.
 
+**On master since 0.6.0, in no release and run on no unit:** PORT, the
+switch's own protocols (#229), FLOW, conversations and services (#231),
+EVIDENCE OUT, pcapng and selective exports (#233), and RECORDER, hours on the
+card with a timeline (#234). Next is their hardware acceptance, when the owner
+asks for it ([plan](hardware/PACKETSHARK_ACCEPTANCE.md)); where it all stands:
+[STATUS.md](apps/packetshark/STATUS.md). No further PacketShark phase is
+started.
+
 ## History
 
 Earlier roadmap phases, status tables and per-release summaries up to

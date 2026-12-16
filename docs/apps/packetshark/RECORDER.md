@@ -602,13 +602,10 @@ Not tested:
 
 ## 9. Hardware work this adds, all pending
 
-To be done in the consolidated session, after the owner asks for it:
-- sustained write: a recording at 100, 1,000 and 8,000 packets a second for an
-  hour each; packets not written; the queue's high-water mark;
-- sync latency on the unit's card, and its effect on the socket's drops;
-- power cuts during a recording, as H-PERSIST did for SAVE;
-- memory of both processes over eight hours, against the provisional 36 MiB,
-  and their CPU;
-- the 64 MiB reserve;
-- the panel's and the battery's cost of eight hours in the foreground, lit and
-  with the screen put out, and what is seen when it wakes.
+Nothing here has run on a unit, and nothing is to until the owner asks for it.
+The checks are H-REC-1 to H-REC-8, H-UI-1 to H-UI-3 and H-WSK-1 to H-WSK-2 of
+the one plan for all of PacketShark,
+[../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md):
+what the card takes and how long it stalls, the memory against the provisional
+36 MiB, retention and the reserve, eight hours with the screen lit and put out,
+power cuts, and a live interface with drops.

@@ -10,6 +10,10 @@ rebuildable from tag `hw/packetshark-port-3af45385`. Spec:
 [../apps/packetshark/PORT.md](../apps/packetshark/PORT.md). Rules:
 [ADR-016 amendment 7](../decisions/ADR-016-amendment-7-port.md) (accepted 2026-12-15).
 
+**The order is now in [PACKETSHARK_ACCEPTANCE.md](PACKETSHARK_ACCEPTANCE.md)**
+(2026-12-16): one plan for everything of PacketShark that waits for hardware.
+This page stays the definition of its own checks.
+
 ## Who, where, what
 
 - **Approval.** The owner approves the run, the unit, the image or kit, and

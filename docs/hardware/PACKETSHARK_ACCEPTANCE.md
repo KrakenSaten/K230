@@ -1,0 +1,203 @@
+# PacketShark: the hardware acceptance plan
+
+**Status: PENDING. A plan, nothing in it has been run.** All hardware work for
+PacketShark is deferred by the product owner (2026-12-15, again 2026-12-16)
+until the owner asks for it. Until then no unit is flashed, installed or
+changed, no SD card is prepared, no live capture is started and promiscuous
+mode is not used. This page is documentation.
+
+It puts every check that waits for PORT, FLOW, EVIDENCE OUT, RECORDER and
+MIRROR in one order, each done once. Where a gate page defines a check already,
+its number is used here and its procedure stays there:
+
+- [PACKETSHARK_PORT_GATE.md](PACKETSHARK_PORT_GATE.md): H-PORT, P1 to P16;
+- [PACKETSHARK_R2_GATE.md](PACKETSHARK_R2_GATE.md): H-ETH-1, H-ETH-2,
+  H-PROMISC, H-SPAN;
+- [PACKETSHARK_SPAN_GATE.md](PACKETSHARK_SPAN_GATE.md): what stops the switch
+  session, and what its results decide.
+
+The checks this page adds are H-REC (RECORDER), H-WSK (Wireshark) and H-UI
+(hands and eyes).
+
+## 1. The five parts
+
+| Part | What it needs beside the unit | Checks |
+| --- | --- | --- |
+| **A. No unit** | a PC with Wireshark | H-WSK-1 |
+| **B. Ordinary operation** | a spare card, the keyboard base (its battery gauge), a cable to the owner's own network | P1 to P3, P9 to P11, H-REC-1 to H-REC-5, H-WSK-2, H-UI-1 to H-UI-3, P15 |
+| **C. Recordings interrupted on purpose** | as B, on synthetic traffic, no network | H-REC-6, H-REC-7 |
+| **D. An authorized test network** | a managed switch the owner administers; a PC as traffic source on an isolated link | P4 to P8, P12 to P14, H-ETH-1, H-ETH-2, H-REC-8 |
+| **E. SPAN** | D's switch with a mirror port, two PCs, and a test kit of `pos-capture` that asks for promiscuous mode | H-PROMISC, H-SPAN |
+
+A needs nothing but the PC and can be done first, at any time. B and C are one
+session on one card. D and E are one session with one switch. **RECORDER, FLOW
+and EVIDENCE OUT can be accepted on A, B and C alone**; PORT needs D; MIRROR
+needs D and E, and its own approval.
+
+```
+A ─────────────────────────────► EVIDENCE OUT and RECORDER: the files
+0 ─► B1 (P1–P3) ─► B2 ─► B3 ─► C ─► RECORDER, FLOW: the unit
+          │
+          └──► D (P4–P14, H-ETH) ─► PORT
+                     │
+                     └──► E (H-PROMISC ─► H-SPAN) ─► MIRROR may be decided
+```
+
+P1 to P3 stand first in both sessions' way: if a multicast group or a mode
+stays on the interface after PacketShark has let go of it, everything after
+stops (ADR-016 rule 42).
+
+## 2. Step 0: before anything (once)
+
+| | |
+| --- | --- |
+| Approval | The owner names the unit, the image, the day and the parts to run. An approval of one part is not one of the next |
+| Image | **A new development image of master.** None of the four that are kept (PORT `3af45385`, FLOW `6e539b5a`, EVIDENCE OUT `4f5e2858`, RECORDER `fa96a7eb`) has RECORDER as it was accepted: the power key's refusal and the confined `ftruncate` came after `fa96a7eb`. They stay as records and for going back |
+| Card | A spare one. The unit's own card is taken out and kept as it is: that is the rollback, and no kit is needed |
+| **Expand storage** | System > OVERVIEW > Expand storage, before B2. The image's root is about 600 MB with 80 to 160 MB free on the units so far; a recording of the first choice (1 GB) does not fit on that |
+| Base state, written down | `doors version`; sha256 of `doors-shell` and `pos-capture`; `df -k /`; `MemAvailable`; `ip link show eth0`; `dmesg \| tail` |
+| Power | Know how power is cut on this setup: USB out and the base's switch off. A press of the power key is not a power cut |
+
+**Rules for all of it.** Counts, rates, times and words on the screen are
+written down. Nothing captured from a real network leaves the unit unless the
+owner asks; synthetic recordings may. The unit sends nothing for PacketShark.
+The card is never pulled while the unit runs: it holds the system. A helper
+killed by its filter (SIGSYS), a kernel oops or an interface left in another
+state than it was stops the session. A result is VERIFIED for the unit and
+image it was seen on, and for no other.
+
+**Synthetic traffic** is the shipped helper's own (`--source synth:RATE:SEED`),
+run on the unit as H-PERSIST ran it (PACKETSHARK.md §9.21), from the console or
+with the shell started on the test card with `POCKETOS_CAPTURE_SOURCE` set. It
+has no interface and no kernel ring: it says what the card, the memory and the
+processor can take, and nothing of drops on a live interface.
+
+## 3. Part A: without a unit
+
+| ID | Priority | Procedure | Passes when | Evidence |
+| --- | --- | --- | --- | --- |
+| **H-WSK-1** Wireshark reads the files | **1** | On a PC with Wireshark (the owner installs it, or says so: none is on the build host). Files made on the build host from synthetic traffic: a SAVE as pcapng and as pcap; an export of each scope as pcapng; a recording's segments, one by one and merged with `mergecap`; a stretch exported from a recording; a segment salvaged after an interruption | Every file opens with no warning of a damaged or cut file; the packet count is PacketShark's; times agree to the microsecond; the section's text, the packet comments and the interface's name are shown; a gap in a recording shows in the packet IDs; no expert error that a capture by tcpdump of the same frames does not give | Wireshark's version; a table of file, count, first and last time, warnings; two pictures (a comment, a gap) |
+
+## 4. Part B: ordinary operation
+
+### B1. The interface and the processes (first, and it can stop everything)
+
+The unit on any port of the owner's network. No switch setting is needed.
+
+| ID | Priority | Procedure | Passes when | Evidence |
+| --- | --- | --- | --- | --- |
+| **P1** memberships | **1** | PORT gate | PORT gate | `/proc/net/dev_mcast` before, during |
+| **P2** gone after every ending | **1** | PORT gate (STOP, DISCARD, LEAVE, `kill -9`, cable out; five each). **Two of the five with a recording running** | PORT gate. Also: after `kill -9` of the helper the recording is closed by its writer, says the helper stopped, and no process is left | `dev_mcast` and flags after each |
+| **P3** confinement | **1** | PORT gate, **of both processes of a recording**: helper and writer | Both: uid and gid 65532, every capability set 0, `NoNewPrivs 1`, `Seccomp 2`; the writer has no socket and a network namespace of its own | `/proc/<pid>/status` and `fd` of both |
+| **P9, P10, P11** | 3 | PORT gate | PORT gate | words on the screen |
+
+### B2. The card, the memory and the history (synthetic traffic)
+
+One recording does three jobs. 8,000 packets a second write about 3.6 GB an
+hour on the build host (worked out), so 1 GB turns over several times.
+
+| ID | Priority | Procedure | Passes when | Evidence |
+| --- | --- | --- | --- | --- |
+| **H-REC-1** storage throughput and latency | **1** | Ten minutes at 1,000 packets a second, then one hour at 8,000, 1 GB, KEEP THE NEWEST. Before and after: `/proc/diskstats`; afterwards the log's `queue at most` and `refused` | 1,000: no packet not written, the queue never over 1 MiB of its 2. 8,000: the capture is untouched (nothing only counted, the app never ends the helper), and **every** packet not written is counted and named as a gap. How many that is, is a result and not a failure. The longest stall of the card is the queue's most divided by the bytes a second | the `rec` lines, `diskstats`, the log lines; bytes a packet on the card against the sheet's 130 |
+| **H-REC-2** memory | **1** | In the same hour, every minute: VmRSS of helper and writer, `smaps_rollup` of both (as root), MemAvailable. Then an ordinary FULL capture at 8,000 for five minutes | A recording: the two VmRSS together at most **36 MiB** (provisional; RECORDER.md §7 says how it is added up), flat from the tenth minute. The ordinary capture: at most 32 MiB | the table, independent and shared apart |
+| **H-REC-3** retention, and reading it back | **1** | The recording of H-REC-1, from CAPTURES: the timeline; a stretch that is KEPT, one that is SUMMARY ONLY, the edge between them; a mark set early and its minute either side. Copy the folder to the PC and run `tests/pos_capture_rec_read.py` on it | What says KEPT opens, with the count it promised; SUMMARY ONLY offers no packets; the mark's packets are there; the reader finds no difference between journal and files. A saved capture and an export that were there before are byte for byte the same | the reader's output; sha256 of the two bystanders; how long opening took |
+| **H-REC-4** the reserve | 2 | Fill the card with one file (`fallocate`) until 64 MiB and a little are free. Try to record. Then with 250 MB free: 100 MB, KEEP THE NEWEST, while another file grows until the card is near full | Setup offers nothing it cannot keep and says why; the running recording gives back its own oldest files, or ends with NO ROOM; free space does not go under the reserve through the recording; the shell, its settings and its log still write | `df` every ten seconds; the words |
+| **H-WSK-2** the unit's files | 2 | Three segments of H-REC-1 and one SAVE, synthetic, through H-WSK-1 | as H-WSK-1 | as H-WSK-1 |
+
+### B3. Eight hours, as it will be used
+
+One run on the owner's own network, the first choices untouched: 8 H, 1 GB,
+KEEP THE NEWEST, HEADERS. It is passive and not promiscuous, like every capture
+PacketShark has made on a unit.
+
+| ID | Priority | Procedure | Passes when | Evidence |
+| --- | --- | --- | --- | --- |
+| **H-REC-5** the long run | **1** | First two hours on the keyboard base's battery: one hour with LIVE lit, one with the screen put out. Then power in, and the rest. A mark every hour; three wakes at odd times; one alarm during it. Every minute: voltage and current (`power.battery`), both VmRSS, both processor times, MemAvailable | It ends by its own clock at 8 hours, with every second either KEPT, PARTLY, SUMMARY ONLY or said to be NOT RECORDED; memory flat; no warning in `dmesg`; the mean current of each of the two hours written down. **No battery figure is a pass or a fail**: there is no earlier one to hold it to | the minute table; the timeline's pictures (synthetic or with addresses covered) |
+| **H-UI-1** the dark panel | **1** | Within the same run, and once with an ordinary capture | Ordinary capture, running and on hold: the power key leaves the screen on and says why, once. Recording: the panel goes dark, no timer does it, and each wake says first that it runs and for how long. Leaving PacketShark ends it. The ringing alarm wakes the screen and the recording goes on | the owner's word; `shell.info` power; the notice |
+| **FLOW** against a known transfer | 2 | During the lit hour: one file of known size fetched over HTTP from the owner's PC, and one SSH session | The flow is there once, the right way round; its bytes are the file's plus headers and what was retransmitted; its first packet opens | the flow's sheet, the PC's count |
+
+The gauge's **percentage is not used**: it is not validated for this pack
+(BATTERY_PROBE.md). Voltage and current are. From the 2.2 to 2.6 W measured
+once (§6.2 there), eight hours would take more than the 3.5 Ah the gauge has
+learned (worked out, not measured). That is why six of the hours are on USB
+power.
+
+### B4. Hands and eyes
+
+Once, after B2 and B3, so the screens have something to show. Portrait and
+landscape, text Small and Large.
+
+| ID | Priority | Procedure | Passes when | Evidence |
+| --- | --- | --- | --- | --- |
+| **H-UI-2** every new screen under a finger | **1** | One walk: PORT, FLOWS and a flow's sheet, the filter's expression field with the keyboard, EXPORT and CAPTURES, Record to the card, the RECORDING panel, the timeline (zooms, a drag, the steps, an event), OPEN THESE PACKETS. It replaces P16 and the separate finger tests | Each target hit the first time; a drag on the chart chooses the column under the finger; nothing cut, covered or behind the corners; the wide back slab (H6) hit, and the titles beside it whole | a list: screen, shape, size, hit or missed |
+| **H-UI-3** from across a room | 3 | The RECORDING panel at three metres, lit room and dark | the time and RECORDING are read | the owner's word |
+| **P15** a turn while capturing | 2 | PORT gate, and once with a recording | The question comes first and says what turning ends; staying keeps it | the sheet |
+
+## 5. Part C: recordings interrupted on purpose
+
+Same card, synthetic traffic, after B2. **Nothing else on the card is worth
+keeping.** Run last in this session.
+
+| ID | Priority | Procedure | Passes when | Evidence |
+| --- | --- | --- | --- | --- |
+| **H-REC-6** a power cut | **1** | 1,000 packets a second, 1 GB. Beside it lie a saved capture, an export and an older recording. After five to ten minutes cut the power; boot. **Before opening it** take the sha256 of every file in Captures. Open the recording; take them again; open it once more and take them a third time. Five cuts | It is listed as interrupted, and the timeline says until when. Nothing is missing but the last seconds: at most ten before the cut (synced every five; the rest is the queue and the card). **Only the journal and the file that was open differ**: that file is shorter or the same and has got its final name (or is gone, if it held no whole packet), the journal is cut to its last whole record and then closed. No other file in the folder or beside it has changed. The third set equals the second. The reader on the PC finds no difference | the three lists for each cut; the journal's last record; the seconds lost |
+| **H-REC-7** the processes killed | 2 | `kill -9` of the helper (P2 has two); of the writer; of both at once | Helper: closed whole and says so. Writer: the recording ends with CARD and the capture stops, as on the host. Both: as H-REC-6 | the words, the reader's output |
+
+No cut can be aimed at a moment, so five cuts do not show every step. What
+each step leaves was laid out on the host (RECORDER.md §8).
+
+## 6. Part D: an authorized test network
+
+Equipment, and what stops the session: PACKETSHARK_SPAN_GATE.md. The order is
+the table's. P1 to P3 are not repeated when part B passed on the same image.
+
+| ID | Priority | Beside what its gate page says |
+| --- | --- | --- |
+| **P4** switch identity | **1** for PORT | |
+| **P5** voice VLAN and power, **P6** spanning tree, **P8** IPv6 | 2 | |
+| **P7** 802.1X | 3, optional | |
+| **P12** its packet, **P13** SAVE and record, **P14** cost | 2 | P13 reads the record as schema 5 and the file as pcapng: both are newer than that page |
+| **H-ETH-1** where loss starts | **1** | Run it once. At the 8,000 step repeat the minute with PORT, FLOWS and PACKETS showing: that is FLOW's cost on the unit |
+| **H-ETH-2** merged records and times | 2 | |
+| **H-REC-8** a recording of a live interface | **1** | Right after H-ETH-1, its generator at 8,000 and at 30,000 for ten minutes each. Passes when the drops of the socket with the recording are no more than without it at the same rate, and what the socket dropped is on the timeline and in the sums |
+
+## 7. Part E: SPAN
+
+**Not authorized.** Amendment 8 is accepted as direction; MIRROR is not built
+into any image, and promiscuous mode is offered nowhere. Part E needs an
+approval of its own and a test kit that is not made.
+
+| ID | Priority | Needs |
+| --- | --- | --- |
+| **H-PROMISC** | 1 for MIRROR | P1 to P3 passed; the test kit; R2 gate's five endings, ten each |
+| **H-SPAN** | 1 for MIRROR | H-PROMISC passed; the mirror port; two PCs with known traffic |
+
+## 8. What each result decides
+
+| Result | Decides |
+| --- | --- |
+| H-WSK-1, H-WSK-2 | "Wireshark's reading pending" goes from EVIDENCE.md, RECORDER.md and ADR-016 amendment 9 |
+| P1 to P3 | PORT may be called supported on this hardware (ADR-016 rule 42); part D may go on |
+| H-REC-1 | the rate up to which nothing is left unwritten; the 130 bytes a packet (DS §59.17, 12); whether the queue's 2 MiB is enough |
+| H-REC-2 | **the final memory budget of a recording**, now 36 MiB |
+| H-REC-4 | **the final reserve**, now 64 MiB |
+| H-REC-5, H-UI-1 | whether eight hours stays the first choice; what Doors says of the battery; whether the exception to rule 14 is enough as it is |
+| H-REC-6 | whether recovery may be called durable on this card |
+| H-ETH-1 | MIRROR's sizes, and where shedding starts |
+| H-PROMISC | whether amendment 8's rule 3 can be accepted at all |
+| H-SPAN | what MIRROR may claim |
+
+A check that fails is written down with what was seen; nothing is loosened to
+make it pass, and a new limit is the owner's decision.
+
+## 9. Not here
+
+Waiting elsewhere, and needed by none of the above: H-AIR-1 to H-AIR-4,
+H-STAB-1, H-STAB-2 (the USB Wi-Fi adapter) and H-WHEN in the R2 gate; a
+companion's START, HOLD and STOP over the gateway on a unit; the release
+checklist of PACKETSHARK.md §5. H-PERSIST, SAVE's own durability, passed on
+Unit B on 2026-12-02 and is not repeated. H-IMG belongs to a release.
+
+## 10. Results
+
+None. Nothing has been run.
