@@ -20,7 +20,9 @@
  * names only under FULL, AIR stations by pseudonym and network names as the
  * file has them); the same bytes whatever the step's budget; EMPTY; a disk
  * that is full (NOSPACE) and a descriptor that cannot be written (IO); the
- * screens' titles of the events, as the app has them.
+ * screens' titles of the events, as the app has them; a recording's two
+ * tables (RECORDER: HISTORY, EVENTS), row by row against what its history
+ * was fed, refused without one.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -31,6 +33,7 @@
 #include "pocketpcap/ppc_evid.h"
 #include "pocketpcap/ppc_export.h"
 #include "pocketpcap/ppc_flow.h"
+#include "pocketpcap/ppc_hist.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_pcapfile.h"
 #include "pocketpcap/ppc_pcapng.h"
@@ -712,14 +715,15 @@ static void test_packets(struct cap *c)
 
 static void test_tables(struct cap *c, int full)
 {
-    static const char *const tables[PPC_XT_COUNT] = { "FLOWS", "TALKERS", "DEVICES", "FINDINGS", "PORT", "SERVICES" };
+    /* the buffer's; a recording's are test_recording()'s */
+    static const char *const tables[PPC_XT_SERVICES + 1] = { "FLOWS", "TALKERS", "DEVICES", "FINDINGS", "PORT", "SERVICES" };
     struct ppc_export_spec xs;
     struct ppc_export_counts n;
     char what[160];
     unsigned t;
     int rc;
 
-    for (t = 0; t < PPC_XT_COUNT; t++) {
+    for (t = 0; t <= PPC_XT_SERVICES; t++) {
         const char *h;
         const char *body;
         int crlf = 1;
@@ -790,6 +794,247 @@ static void test_tables(struct cap *c, int full)
           full ? has("phone-of-bob") : !has("phone-of-bob") && !has("bobs-port") && !has("bob&#39;s desk"));
     snprintf(what, sizeof(what), "     report %u bytes, %u rows", (unsigned)OUTN, (unsigned)X.done);
     puts(what);
+}
+
+/* ---- a recording's tables (RECORDER) --------------------------------------------------------- */
+
+static struct ppc_rj_rec *rec(unsigned type)
+{
+    static struct ppc_rj_rec r;
+
+    memset(&r, 0, sizeof(r));
+    r.type = (uint8_t)type;
+    return &r;
+}
+
+/* Three files of ten seconds each and a bit: the first removed, then one
+ * kept, then HOLD, packets the card was behind for, and four seconds more. */
+static struct ppc_hist *recording(uint64_t wall_ns)
+{
+    struct ppc_hist *h = ppc_hist_new();
+    struct ppc_rj_rec *r = rec(PPC_RJ_SESSION);
+    uint32_t i;
+
+    r->u.session.start_wall_ns = wall_ns;
+    r->u.session.limit_s = 3600;
+    r->u.session.budget = 1u << 28;
+    r->u.session.cfilter = PPC_CFILTER_NOSELF;
+    r->u.session.live = 1;
+    snprintf(r->u.session.iface, sizeof(r->u.session.iface), "eth0");
+    ppc_hist_feed(h, r);
+    for (i = 0; i < 5; i++) {
+        r = rec(PPC_RJ_BUCKET);
+        r->u.bucket.index = i;
+        r->u.bucket.frames = 100u + i;
+        r->u.bucket.bytes = 64000u + i;
+        r->u.bucket.cls_bytes[PPC_CLASS_TCP] = 60000u + i;
+        r->u.bucket.cls_bytes[PPC_CLASS_OTHER] = 4000;
+        r->u.bucket.peak_bytes = 9000;
+        r->u.bucket.peak_frames = 31;
+        r->u.bucket.written = i < 2 ? 100u + i : i == 3 ? 63 : 0;
+        r->u.bucket.held = i == 2 ? 102 : 0;
+        r->u.bucket.unwritten = i == 3 ? 40 : 0;
+        r->u.bucket.shed = i == 4 ? 104 : 0;
+        r->u.bucket.kdrop = 5;
+        r->u.bucket.ifdrop = 2;
+        r->u.bucket.findings[0] = 3;
+        r->u.bucket.findings[5] = 1;
+        r->u.bucket.flows_active = 7;
+        r->u.bucket.flows_new = 4;
+        r->u.bucket.flags = i == 4 ? PPC_RJB_SHORT | PPC_RJB_LOSS_UNKNOWN : 0;
+        ppc_hist_feed(h, r);
+    }
+    r = rec(PPC_RJ_EVENT);
+    r->u.event = (struct ppc_rj_event){ .id = 3, .t_ms = 4500, .first_ms = 4100, .count = 2, .seq = 41, .seq2 = 17, .src = PPC_RJ_SRC_NET,
+                                        .kind = PPC_NK_ARP_DUPLICATE, .sev = PPC_NS_WARN, .a = "192.0.2.10",
+                                        .mac = "02:00:5e:10:00:01", .mac2 = "02:00:5e:10:00:02" };
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_EVENT);
+    r->u.event = (struct ppc_rj_event){ .id = 4, .t_ms = 12000, .first_ms = 12000, .count = 1, .seq = 130, .src = PPC_RJ_SRC_NET,
+                                        .kind = PPC_NK_DHCP_NO_OFFER, .sev = PPC_NS_NOTE, .mac = "02:00:5e:10:00:03" };
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_EVENT);
+    r->u.event = (struct ppc_rj_event){ .id = 5, .t_ms = 13000, .first_ms = 13000, .count = 1, .seq = 133, .src = PPC_RJ_SRC_PORT,
+                                        .kind = PPC_PK_NBR_CHANGED, .sev = PPC_NS_NOTE, .a = "Gi1/0/14, \"A\"", .b = "withheld" };
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_MARK);
+    r->u.mark.id = 1;
+    r->u.mark.at_ms = 14000;
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_NOTE);
+    r->u.note.note = PPC_RJN_HOLD_ON;
+    r->u.note.t_ms = 20000;
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_NOTE);
+    r->u.note.note = PPC_RJN_UNWRITTEN;
+    r->u.note.t_ms = 33000;
+    r->u.note.value = 40;
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_NOTE);
+    r->u.note.note = PPC_RJN_CLOCK_STEP;
+    r->u.note.t_ms = 34000;
+    r->u.note.value = -2500;
+    ppc_hist_feed(h, r);
+    for (i = 0; i < 2; i++) {
+        r = rec(PPC_RJ_SEG_CLOSE);
+        r->u.seg = (struct ppc_rj_seg){ .n = i + 1u, .t0_ms = i * 10000u, .t1_ms = i ? 39000 : 9999, .first_seq = 1, .last_seq = 2,
+                                        .packets = 2 };
+        ppc_hist_feed(h, r);
+    }
+    r = rec(PPC_RJ_SEG_GONE);
+    r->u.seg.n = 1;
+    ppc_hist_feed(h, r);
+    r = rec(PPC_RJ_END);
+    r->u.end.t_ms = 44250;
+    r->u.end.why = PPC_REC_END_LIMIT;
+    ppc_hist_feed(h, r);
+    return h;
+}
+
+/* The header row and everything after it. */
+static const char *csv_body(void)
+{
+    const char *p = OUT;
+
+    while (strncmp(p, "# ", 2) == 0 && strstr(p, "\r\n")) {
+        p = strstr(p, "\r\n") + 2;
+    }
+    return p;
+}
+
+static unsigned fields(const char *row)
+{
+    unsigned n = 1;
+    int q = 0;
+
+    for (; *row && *row != '\r'; row++) {
+        q ^= *row == '"';
+        n += *row == ',' && !q;
+    }
+    return n;
+}
+
+/* Every record as wide as the header. */
+static int even(const char *body, unsigned *rows)
+{
+    unsigned w = fields(body);
+    const char *p = body;
+
+    for (*rows = 0; p && *p; (*rows)++) {
+        if (fields(p) != w) {
+            return 0;
+        }
+        p = strstr(p, "\r\n");
+        p = p ? p + 2 : NULL;
+    }
+    return 1;
+}
+
+static void test_recording(struct cap *c)
+{
+    struct ppc_export_spec xs = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_HISTORY, 0, NULL, NULL);
+    struct ppc_export_spec ev = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_EVENTS, 0, NULL, NULL);
+    struct ppc_export_counts n;
+    struct ppc_hist *h = recording(1797408900ull * NS); /* 2026-12-16T08:15:00Z */
+    struct ppc_hist *empty = ppc_hist_new();
+    static char first[1u << 20];
+    unsigned rows;
+    size_t fn;
+    int ok;
+    uint32_t i;
+
+    c->v.hist = NULL;
+    ok = ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_BADSCOPE && ppc_export_count(&X, &c->v, &ev, &n) == PPC_XE_BADSCOPE;
+    c->v.hist = empty;
+    check("HISTORY and EVENTS without a recording are BADSCOPE", ok && ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_BADSCOPE);
+    c->v.hist = h;
+    for (i = 1, ok = 1; i < PPC_XS_COUNT; i++) {
+        struct ppc_export_spec a = spec(i, PPC_XF_CSV, PPC_XT_HISTORY, 1, "192.0.2.10", NULL);
+        struct ppc_export_spec b = spec(i, PPC_XF_CSV, PPC_XT_EVENTS, 1, "sig:1", NULL);
+
+        a.to_ms = b.to_ms = 5000;
+        ok = ok && ppc_export_count(&X, &c->v, &a, &n) == PPC_XE_BADSCOPE && ppc_export_count(&X, &c->v, &b, &n) == PPC_XE_BADSCOPE;
+    }
+    check("and with any scope but ALL: they are the whole recording's", ok);
+
+    ok = ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.rows == 5 && n.packets == 0;
+    ok = run(c, &xs, 2) == PPC_XE_OK && ok && X.done == 5 && OUTN <= n.bytes;
+    check("HISTORY CSV: a row a bucket, each as wide as the header", ok && even(csv_body(), &rows) && rows == 6 &&
+                                                                         fields(csv_body()) == 32);
+    check("HISTORY CSV: a removed bucket: START's clock and the wall, its counts, its busiest second, its drops, findings, flows, "
+          "SUMMARY ONLY",
+          has("\r\n0.000000,2026-12-16T08:15:00.000000Z,10.000000,SUMMARY ONLY,100,64000,60000,0,0,0,0,0,0,4000,9000,31,100,0,0,0,"
+              "5,2,YES,4,3,0,0,0,0,1,7,4\r\n"));
+    check("HISTORY CSV: KEPT, on HOLD, the card behind, counting only and shorter: each in its words",
+          has("\r\n10.000000,2026-12-16T08:15:10.000000Z,10.000000,KEPT,101,") &&
+              has("\r\n20.000000,2026-12-16T08:15:20.000000Z,10.000000,NOT RECORDED,102,64002,60002,0,0,0,0,0,0,4000,9000,31,0,0,0,102,") &&
+              has("\r\n30.000000,2026-12-16T08:15:30.000000Z,10.000000,PARTLY,103,") && has(",9000,31,63,40,0,0,5,2,YES,") &&
+              has("\r\n40.000000,2026-12-16T08:15:40.000000Z,4.250000,NOT RECORDED,104,") && has(",0,0,104,0,5,2,NO,"));
+    check("HISTORY CSV: its lines say whose it is, when, why it ended, its filter, what a summary is and is not, whose clock",
+          strncmp(OUT, "# PacketShark HISTORY table: EXPORT of ", 39) == 0 &&
+              has("# scope: ALL: the whole recording, whatever stretch of it is open; filter: none\r\n") &&
+              has("# recording: from 2026-12-16T08:15:00Z, 44.250000 s; its duration was reached\r\n") &&
+              has("# limits: interface eth0, Ethernet\r\n") && has("# limits: capture filter: NOT MY SSH") &&
+              has("It is not the packets") && has("A time in which nothing came is as the files around it\r\n") && has("seconds since START") && !has("left the buffer"));
+    fn = OUTN;
+    memcpy(first, OUT, OUTN);
+    run(c, &xs, 100000);
+    check("HISTORY CSV: the same a row a step or all at once", fn == OUTN && memcmp(first, OUT, OUTN) == 0);
+
+    ok = ppc_export_count(&X, &c->v, &ev, &n) == PPC_XE_OK && n.rows == 7;
+    ok = run(c, &ev, 1) == PPC_XE_OK && ok && X.done == 7 && OUTN <= n.bytes;
+    check("EVENTS CSV: a row an occurrence, each as wide as the header", ok && even(csv_body(), &rows) && rows == 8 &&
+                                                                             strncmp(OUT, "# PacketShark EVENTS table: ", 28) == 0);
+    check("EVENTS CSV: the screens' title, SEEN, its severity, the state of its moment, its addresses and its two packets",
+          has("\r\nNETWORK,TWO MACS CLAIM ONE ADDRESS,SEEN,WARNING,SUMMARY ONLY,4.500000,2026-12-16T08:15:04.500000Z,4.100000,"
+              "2026-12-16T08:15:04.100000Z,2,3,192.0.2.10,,02:00:5e:10:00:01,02:00:5e:10:00:02,,41,17\r\n"));
+    check("EVENTS CSV: an absence INFERRED; PORT's as journaled, quoted",
+          has("\r\nNETWORK,DHCP DISCOVER NOT ANSWERED,INFERRED,NOTE,KEPT,12.000000,") &&
+              has("\r\nPORT,THE NEIGHBOUR CHANGED,SEEN,NOTE,KEPT,13.000000,") && has(",\"Gi1/0/14, \"\"A\"\"\",withheld,,,,133,\r\n"));
+    check("EVENTS CSV: a mark and the recorder's notes, of no kind, in time",
+          has("\r\nMARK,MARK 1,,,KEPT,14.000000,") && has("\r\nRECORDING,HOLD BEGAN,,NOTE,NOT RECORDED,20.000000,") &&
+              has("\r\nRECORDING,PACKETS NOT WRITTEN,,WARNING,PARTLY,33.000000,2026-12-16T08:15:33.000000Z,,,,,,,,,40 in a row: the "
+                  "card was behind,,\r\n") &&
+              has("\r\nRECORDING,THE CLOCK WAS STEPPED,,NOTE,PARTLY,34.000000,2026-12-16T08:15:34.000000Z,,,,,,,,,by -2500 ms,,\r\n") &&
+              strstr(OUT, "MARK,MARK 1") < strstr(OUT, "HOLD BEGAN"));
+    check("EVENTS CSV: its lines say what a row is and whose packet numbers they are", has("# kinds: ADVERTISED = ") &&
+              has("epb_packetid") && has("at most once a minute") && !has("more were not kept"));
+    ppc_hist_free(h);
+
+    /* more events than a page, and than are kept; no clock */
+    h = recording(0);
+    c->v.hist = h;
+    ppc_hist_free(empty);
+    empty = ppc_hist_new();
+    {
+        struct ppc_rj_rec *r = rec(PPC_RJ_SESSION);
+
+        ppc_hist_feed(empty, r);
+        for (i = 0; i < 5000; i++) {
+            r = rec(PPC_RJ_EVENT);
+            r->u.event = (struct ppc_rj_event){ .id = i % 50u + 1u, .t_ms = i * 1000u, .first_ms = i % 50u * 1000u, .count = i / 50u + 1u,
+                                                .src = PPC_RJ_SRC_NET, .kind = PPC_NK_ARP_MOVED };
+            ppc_hist_feed(empty, r);
+        }
+    }
+    run(c, &xs, 3);
+    check("HISTORY CSV while the clock was not set: no UTC, and it says so", has("# recording: from a START while the clock was not set, ") &&
+                                                                                 has("\r\n10.000000,,10.000000,KEPT,"));
+    c->v.hist = empty;
+    ok = ppc_export_count(&X, &c->v, &xs, &n) == PPC_XE_OK && n.rows == 0 && run(c, &xs, 3) == PPC_XE_EMPTY;
+    ok = ok && run(c, &ev, 7) == PPC_XE_OK;
+    {
+        struct ppc_hist_info in;
+        char want[64];
+
+        ppc_hist_info(empty, &in);
+        snprintf(want, sizeof(want), "# limits: %u more were not kept for want of room", (unsigned)in.events_lost);
+        check("EVENTS CSV of a long recording: every occurrence kept, how many were not; HISTORY of one with no bucket is EMPTY",
+              ok && even(csv_body(), &rows) && rows == in.events + 1u && X.done == in.events && in.events_lost > 2000 && has(want));
+    }
+    c->v.hist = NULL;
+    ppc_hist_free(h);
+    ppc_hist_free(empty);
 }
 
 static void test_refusals(struct cap *c)
@@ -1112,6 +1357,12 @@ static void test_words(void)
         ok &= strcmp(ppc_export_event_title(1, k), psk_port_event_title(k)) == 0;
     }
     check("the events' titles are the screens' (psk_net_event_title, psk_port_event_title)", ok);
+    check("a recording's notes and states in words, \"?\" past the last",
+          strcmp(ppc_export_note_title(PPC_RJN_UNWRITTEN), "PACKETS NOT WRITTEN") == 0 &&
+              strcmp(ppc_export_note_title(PPC_RJN_PROTECT_FULL), "MARKS NO LONGER KEEP THEIR PACKETS") == 0 &&
+              strcmp(ppc_export_note_title(PPC_RJN_NOTES), "?") == 0 && strcmp(ppc_export_state_word(PPC_HS_SUMMARY), "SUMMARY ONLY") == 0 &&
+              strcmp(ppc_export_state_word(PPC_HS_NOT_RECORDED), "NOT RECORDED") == 0 &&
+              strcmp(ppc_export_state_word(PPC_HS_KEPT), "KEPT") == 0 && strcmp(ppc_export_state_word(PPC_HS_COUNT), "?") == 0);
     check("the words of the files: codes, extensions, scopes, the SERVICES table",
           strcmp(ppc_export_err_code(PPC_XE_BADSCOPE), "badscope") == 0 && strcmp(ppc_export_err_code(PPC_XE_EMPTY), "empty") == 0 &&
               strcmp(ppc_export_err_code(PPC_XE_TOOLARGE), "toolarge") == 0 && strcmp(ppc_export_ext(PPC_XF_REPORT), "html") == 0 &&
@@ -1133,6 +1384,7 @@ int main(void)
     }
     test_packets(&c);
     test_tables(&c, 0);
+    test_recording(&c);
     test_refusals(&c);
     cap_free(&c);
     eth_cap(&c, PPC_KEEP_FULL, 8192, 2u * 1024u * 1024u, 6000);

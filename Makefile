@@ -2406,6 +2406,8 @@ PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_export.o
 # RECORDER (docs/apps/packetshark/RECORDER.md §2): a recording's journal.
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_rjournal.o
+# RECORDER (RECORDER.md §5): its history, and the helper's answers from it.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_hist.o $(PPC_DIR)/ppc_hist_answer.o
 PPC_SRC_OBJS :=$(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2483,6 +2485,11 @@ PACKETSHARK_TESTS += tests/ppc_export_test
 tests/ppc_rjournal_test: tests/ppc_rjournal_test.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 PACKETSHARK_TESTS += tests/ppc_rjournal_test
+# RECORDER (RECORDER.md §5): the history against recordings made second by
+# second; it ends with what a day costs on this host.
+tests/ppc_hist_test: tests/ppc_hist_test.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+PACKETSHARK_TESTS += tests/ppc_hist_test
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2606,6 +2613,8 @@ PACKETSHARK_TESTS += tests/psk_xout_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
 # RECORDER's store (docs/apps/packetshark/RECORDER.md §2, §4).
 PACKETSHARK_TEST_RUN += && ./tests/ppc_rjournal_test
+# RECORDER's history (RECORDER.md §5).
+PACKETSHARK_TEST_RUN += && ./tests/ppc_hist_test
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2705,6 +2714,8 @@ packetshark-san-test:
 	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_rjournal_test tests/ppc_rjournal_test.c $(PPC_SAN_SRCS)
 	cd $(PSK_SAN_DIR) && ./tests/ppc_rjournal_test
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_hist_test tests/ppc_hist_test.c $(PPC_SAN_SRCS)
+	cd $(PSK_SAN_DIR) && ./tests/ppc_hist_test
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_export_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 

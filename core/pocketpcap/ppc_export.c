@@ -98,6 +98,45 @@ static const char *const port_titles[PPC_PK_COUNT] = {
     "AN EAP-FAILURE WAS SEEN",
 };
 
+/* What a recording's notes say of it (enum ppc_rj_note); LEAD and
+ * LOSS_UNKNOWN are not among its events. */
+static const char *const note_titles[PPC_RJN_NOTES] = {
+    "?",
+    "THE CLOCK WAS STEPPED",
+    "HOLD BEGAN",
+    "HOLD ENDED",
+    "COUNTING ONLY BEGAN",
+    "COUNTING ONLY ENDED",
+    "PACKETS NOT WRITTEN",
+    "MARKS NO LONGER KEEP THEIR PACKETS",
+    "?",
+    "?",
+};
+static const char *const state_words[PPC_HS_COUNT] = { "NOT RECORDED", "SUMMARY ONLY", "PARTLY", "KEPT" };
+static const char *const end_texts[PPC_REC_ENDS] = {
+    "its journal holds no end",
+    "stopped",
+    "its duration was reached",
+    "its storage budget was reached",
+    "the card had no more room",
+    "the card could not be written",
+    "the link went",
+    "PacketShark was left",
+    "the capture helper ended",
+    "the source ended",
+    "it was interrupted (a power cut or a kill) and closed when it was opened",
+};
+
+const char *ppc_export_note_title(unsigned note)
+{
+    return note < PPC_RJN_NOTES ? note_titles[note] : "?";
+}
+
+const char *ppc_export_state_word(unsigned state)
+{
+    return state < PPC_HS_COUNT ? state_words[state] : "?";
+}
+
 const char *ppc_export_err_code(unsigned e)
 {
     return e < sizeof(err_codes) / sizeof(err_codes[0]) ? err_codes[e] : "io";
@@ -797,6 +836,12 @@ static void old_pins(struct ppc_export *x)
     }
 }
 
+/* The tables that are a recording's, not the buffer's. */
+static int of_recording(const struct ppc_export *x)
+{
+    return x->xs.format == PPC_XF_CSV && (x->xs.table == PPC_XT_HISTORY || x->xs.table == PPC_XT_EVENTS);
+}
+
 static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const struct ppc_export_spec *xs)
 {
     char text[PPC_EXPR_LINE + 48];
@@ -827,6 +872,18 @@ static int resolve(struct ppc_export *x, const struct ppc_export_view *v, const 
     }
     if (x->xs.expr[0]) {
         return PPC_XE_BADSCOPE; /* no scope takes one: SHOWN's is the view's */
+    }
+    if (of_recording(x)) {
+        struct ppc_hist_info in;
+
+        ppc_hist_info(v->hist, &in);
+        if (xs->scope != PPC_XS_ALL || !in.have_session) {
+            return PPC_XE_BADSCOPE;
+        }
+        x->all = 1;
+        x->rec_wall_ns = in.s.start_wall_ns;
+        snprintf(x->words, sizeof(x->words), "ALL: the whole recording, whatever stretch of it is open");
+        return PPC_XE_OK;
     }
     for (i = 0; i < PPC_PINS; i++) {
         const struct ppc_pin *p = &v->store->pins[i];
@@ -1364,7 +1421,7 @@ static uint32_t table_rows(struct ppc_export *x, row_fn f)
 /* An upper bound of a row's bytes, by table. */
 static uint32_t row_bound(unsigned table)
 {
-    static const uint32_t b[PPC_XT_COUNT] = { 640, 384, 512, 768, 3072, 160 };
+    static const uint32_t b[PPC_XT_COUNT] = { 640, 384, 512, 768, 3072, 160, 640, 768 };
 
     return table < PPC_XT_COUNT ? b[table] : 4096u;
 }
@@ -1394,6 +1451,11 @@ static void count_all(struct ppc_export *x)
 
     memset(c, 0, sizeof(*c));
     x->nobytes = 0;
+    if (of_recording(x)) { /* nothing of the buffer is in it */
+        c->rows = table_rows(x, table_fn(x->xs.table));
+        c->bytes = TEXT_FIXED + (uint64_t)c->rows * row_bound(x->xs.table);
+        return;
+    }
     if (text) {
         dev_build(x);
     }
@@ -1467,13 +1529,14 @@ static void count_all(struct ppc_export *x)
         }                                                                                                              \
     } while (0)
 
+static const char *const cfilter_texts[PPC_CFILTER_COUNT] = { "EVERYTHING", "IP AND ARP", "DNS AND DHCP",
+                                                              "NOT MY SSH (SSH to and from this device left out)" };
+
 /* The capture's limits: the mode, the source, where losses are counted and
  * where not (R3), what was counted and not stored, HOLD, what left the
  * buffer, the capture filter. packets: the sentences of a packet file. */
 static unsigned limit_lines(const struct ppc_export *x, char (*l)[CLINE], unsigned max, int packets)
 {
-    static const char *const cf[PPC_CFILTER_COUNT] = { "EVERYTHING", "IP AND ARP", "DNS AND DHCP",
-                                                       "NOT MY SSH (SSH to and from this device left out)" };
     const struct ppc_export_view *v = x->v;
     const struct ppc_stats *st = v->st;
     uint32_t left = v->store->first_seq > 1 ? v->store->first_seq - 1u : 0;
@@ -1532,7 +1595,7 @@ static unsigned limit_lines(const struct ppc_export *x, char (*l)[CLINE], unsign
         LINE("%u %s no bytes stored: %s", (unsigned)x->nobytes, x->nobytes == 1 ? "packet had" : "packets had",
              packets ? "not in this file" : "counted here");
     }
-    LINE("capture filter: %s", v->cfilter < PPC_CFILTER_COUNT ? cf[v->cfilter] : cf[0]);
+    LINE("capture filter: %s", cfilter_texts[v->cfilter < PPC_CFILTER_COUNT ? v->cfilter : 0]);
     return n;
 }
 
@@ -2634,9 +2697,153 @@ static int row_lease(struct ppc_export *x, uint32_t i, int write)
     return 1;
 }
 
+/* ---- a recording's own tables (RECORDER.md §5) --------------------------------------------- */
+
+static const char *const hist_cols[] = { "start_t_s",     "start_utc",     "length_s",     "state",
+                                         "frames",        "bytes",         "tcp_bytes",    "udp_bytes",
+                                         "dns_bytes",     "dhcp_bytes",    "arp_bytes",    "icmp_bytes",
+                                         "ipv6_bytes",    "other_bytes",   "busiest_second_bytes", "busiest_second_frames",
+                                         "written",       "not_written",   "counted_only", "held",
+                                         "socket_drops",  "interface_drops", "drops_known", "findings",
+                                         "retrans",       "rst",           "dnsfail",      "unreach",
+                                         "synunanswered", "dnsnoreply",    "flows_active", "flows_new" };
+static const char *const ev_cols[] = { "source",    "event",     "kind",    "severity", "state",   "t_s",
+                                       "utc",       "first_t_s", "first_utc", "count",  "event_id", "address",
+                                       "address_2", "mac",       "mac_2",   "detail",   "packet",  "packet_2" };
+
+/* ms since START, and the wall by the clock as it stood there. */
+static void cell_rec(struct ppc_export *x, uint64_t ms)
+{
+    char a[32];
+    char u[48];
+
+    cell(x, secs(ms * 1000000u, a, sizeof(a)));
+    u[0] = '\0';
+    cell(x, ppc_clock_is_set(x->rec_wall_ns) ? iso(x->rec_wall_ns + ms * 1000000u, 1, u, sizeof(u)) : u);
+}
+
+static int row_hist(struct ppc_export *x, uint32_t i, int write)
+{
+    struct ppc_rj_bucket b;
+    uint32_t len = 0;
+    uint32_t sum = 0;
+    unsigned state = 0;
+    unsigned k;
+    char a[32];
+    int rc = ppc_hist_bucket(x->v->hist, i, write ? &b : NULL, write ? &state : NULL, write ? &len : NULL);
+
+    if (rc <= 0 || !write) {
+        return rc;
+    }
+    row_begin(x);
+    cell_rec(x, (uint64_t)i * PPC_RJ_BUCKET_MS);
+    cell(x, secs((uint64_t)len * 1000000u, a, sizeof(a)));
+    cell(x, ppc_export_state_word(state));
+    celln(x, b.frames);
+    celln(x, b.bytes);
+    for (k = 0; k < PPC_CLASS_COUNT; k++) {
+        celln(x, b.cls_bytes[k]);
+    }
+    celln(x, b.peak_bytes);
+    celln(x, b.peak_frames);
+    celln(x, b.written);
+    celln(x, b.unwritten);
+    celln(x, b.shed);
+    celln(x, b.held);
+    celln(x, b.kdrop);
+    celln(x, b.ifdrop);
+    cell(x, (b.flags & PPC_RJB_LOSS_UNKNOWN) ? "NO" : "YES");
+    for (k = 0; k < PPC_SIGNAL_COUNT; k++) {
+        sum += b.findings[k];
+    }
+    celln(x, sum);
+    for (k = 0; k < PPC_SIGNAL_COUNT; k++) {
+        celln(x, b.findings[k]);
+    }
+    celln(x, b.flows_active);
+    celln(x, b.flows_new);
+    row_end(x);
+    return 1;
+}
+
+/* The i-th of the recording's events, a page read at a time. */
+static const struct ppc_evt_hist_evt *hist_event(struct ppc_export *x, uint32_t i)
+{
+    if (i < x->hev_at || i - x->hev_at >= x->hev_n) {
+        x->hev_at = i;
+        x->hev_n = ppc_hist_events(x->v->hist, 0, UINT32_MAX, i, x->hev, PPC_HIST_EVT_PAGE, NULL);
+    }
+    return i - x->hev_at < x->hev_n ? &x->hev[i - x->hev_at] : NULL;
+}
+
+static int row_event(struct ppc_export *x, uint32_t i, int write)
+{
+    const struct ppc_evt_hist_evt *e = hist_event(x, i);
+    int event;
+    char t[64];
+
+    if (!e) {
+        return -1;
+    }
+    if (!write) {
+        return 1;
+    }
+    event = e->what == PPC_HW_EVENT;
+    row_begin(x);
+    cell(x, !event ? (e->what == PPC_HW_MARK ? "MARK" : "RECORDING") : e->src == PPC_RJ_SRC_NET ? "NETWORK" : "PORT");
+    if (e->what == PPC_HW_MARK) {
+        snprintf(t, sizeof(t), "MARK %u", (unsigned)e->id);
+        cell(x, t);
+    } else {
+        cell(x, event ? ppc_export_event_title(e->src == PPC_RJ_SRC_NET ? 0 : 1, e->kind) : ppc_export_note_title(e->kind));
+    }
+    /* a mark is a person's and a note the recorder's own: no statement of the network's */
+    cellk(x, !event ? K_NONE : e->src == PPC_RJ_SRC_NET ? net_kind_of(e->kind) : K_SEEN);
+    cell(x, e->what == PPC_HW_MARK ? "" : e->sev == PPC_NS_WARN ? "WARNING" : "NOTE");
+    cell(x, ppc_export_state_word(e->state));
+    cell_rec(x, e->t_ms);
+    if (event) {
+        cell_rec(x, e->first_ms);
+        celln(x, e->count);
+        celln(x, e->id);
+    } else {
+        cell(x, "");
+        cell(x, "");
+        cell(x, "");
+        cell(x, "");
+    }
+    cell(x, e->a);
+    cell(x, e->b);
+    cell(x, e->mac);
+    cell(x, e->mac2);
+    t[0] = '\0';
+    if (e->what == PPC_HW_NOTE && e->kind == PPC_RJN_CLOCK_STEP) {
+        snprintf(t, sizeof(t), "by %lld ms", (long long)e->value);
+    } else if (e->what == PPC_HW_NOTE && e->kind == PPC_RJN_UNWRITTEN) {
+        snprintf(t, sizeof(t), "%lld in a row: the card was behind", (long long)e->value);
+    }
+    cell(x, t);
+    if (e->seq) {
+        celln(x, e->seq);
+    } else {
+        cell(x, "");
+    }
+    if (e->seq2) {
+        celln(x, e->seq2);
+    } else {
+        cell(x, "");
+    }
+    row_end(x);
+    return 1;
+}
+
 static row_fn table_fn(unsigned table)
 {
     switch (table) {
+    case PPC_XT_HISTORY:
+        return row_hist;
+    case PPC_XT_EVENTS:
+        return row_event;
     case PPC_XT_FLOWS:
         return row_flow;
     case PPC_XT_TALKERS:
@@ -2653,6 +2860,76 @@ static row_fn table_fn(unsigned table)
 }
 
 /* ---- CSV ------------------------------------------------------------------------------------ */
+
+static const char format_line[] = "# format: RFC 4180 after these lines; lines that start with '# ' are comments: a strict "
+                                  "reader skips them; pandas reads the file with comment='#'\r\n";
+static const char kinds_line[] = "# kinds: ADVERTISED = what a device says of itself (it may be wrong or stale); SEEN = what "
+                                 "arrived here; INFERRED = a correlation of the two (it may be)\r\n";
+
+/* HISTORY's and EVENTS' lines: the recording's own figures, not the
+ * buffer's, and what a summary is and is not. */
+static void rec_head(struct ppc_export *x)
+{
+    const struct ppc_export_view *v = x->v;
+    unsigned t = x->xs.table;
+    struct ppc_hist_info in;
+    char a[32];
+    char u[48];
+
+    ppc_hist_info(v->hist, &in);
+    putf(x, "# PacketShark %s table: EXPORT of %s; Doors %s, protocol %d\r\n", ppc_export_table_word(t),
+         v->source && plain(v->source, 63) ? v->source : "a recording",
+         v->version && plain(v->version, 31) ? v->version : "unknown", PPC_PROTO_VERSION);
+    putf(x, "# scope: %s; filter: none\r\n", x->words);
+    iso(x->rec_wall_ns, 0, u, sizeof(u));
+    putf(x, "# recording: from %s, %s s; %s\r\n", u[0] ? u : "a START while the clock was not set",
+         secs((uint64_t)in.dur_ms * 1000000u, a, sizeof(a)), end_texts[in.have_end && in.end.why < PPC_REC_ENDS ? in.end.why : 0]);
+    puts_(x, "# limits: HEADERS: headers and network plumbing only, no payload\r\n");
+    if (!in.s.live) {
+        puts_(x, "# limits: a replayed or generated source, not an interface; a replay: no loss is counted\r\n");
+    } else {
+        putf(x, "# limits: interface %s, %s\r\n", plain(in.s.iface, 15) ? in.s.iface : "-",
+             in.s.wireless ? "Wi-Fi in managed mode" : "Ethernet");
+        puts_(x, "# limits: losses are counted at the capture socket only\r\n");
+        putf(x, "# limits: losses before the socket are not counted: %sNIC, driver, bus\r\n", in.s.wireless ? "radio, " : "");
+    }
+    putf(x, "# limits: capture filter: %s\r\n", cfilter_texts[in.s.cfilter < PPC_CFILTER_COUNT ? in.s.cfilter : 0]);
+    if (t == PPC_XT_HISTORY) {
+        puts_(x, "# summary: a row is what was counted in ten seconds (the last one less) while its packets passed. It is not "
+                 "the packets: it says how many came and of what, never what was in them, and it stays when they are gone. "
+                 "Nothing in it was counted again or filled in afterwards\r\n");
+        puts_(x, "# columns: frames = written + not_written (the card was behind) + counted_only (the capture fell behind) + "
+                 "held (on HOLD); drops are frames never seen and in no other column; drops_known = NO where a drop counter "
+                 "could not be read\r\n");
+        puts_(x, "# kinds: every count is SEEN, but retrans, synunanswered and dnsnoreply: INFERRED\r\n");
+    } else {
+        puts_(x, "# summary: a row is one time an event was told: when it was new, then at most once a minute while it went "
+                 "on; count is how often it had been seen by then. Marks are a person's, RECORDING rows the recorder's own. "
+                 "It is not the packets: packet and packet_2 name them\r\n");
+        if (in.events_lost) {
+            putf(x, "# limits: %u more were not kept for want of room: the oldest of events seen again first\r\n",
+                 (unsigned)in.events_lost);
+        }
+        puts_(x, kinds_line);
+    }
+    puts_(x, "# state: what was on the card of that time's packets when this file was written: KEPT = all of them; PARTLY = some; "
+             "SUMMARY ONLY = none: they were removed or never written; NOT RECORDED = on HOLD or counting only: counted at most, "
+             "none stored. A time in which nothing came is as the files around it\r\n");
+    puts_(x, "# privacy: no DNS name, no DHCP host name, no EAP identity, no text taken from a packet; PORT neighbours named "
+             "only when they advertise an infrastructure capability\r\n");
+    puts_(x, "# times: *_t_s are seconds since START, the marks' clock, not since the first packet; *_utc are ISO 8601 UTC by "
+             "the clock as it stood at START, empty while it was not set\r\n");
+    if (t == PPC_XT_EVENTS) {
+        puts_(x, "# packets: by their number in the session, epb_packetid in the recording's files; an opened stretch counts "
+                 "its own from 1\r\n");
+    }
+    puts_(x, format_line);
+    if (t == PPC_XT_HISTORY) {
+        head(x, hist_cols, sizeof(hist_cols) / sizeof(hist_cols[0]));
+    } else {
+        head(x, ev_cols, sizeof(ev_cols) / sizeof(ev_cols[0]));
+    }
+}
 
 static void csv_head(struct ppc_export *x)
 {
@@ -2684,15 +2961,13 @@ static void csv_head(struct ppc_export *x)
              v->keep == PPC_KEEP_FULL ? "as the FULL capture file names them" : "by the session's pseudonym",
              (unsigned)x->withheld);
     }
-    puts_(x, "# kinds: ADVERTISED = what a device says of itself (it may be wrong or stale); SEEN = what arrived here; "
-             "INFERRED = a correlation of the two (it may be)\r\n");
+    puts_(x, kinds_line);
     putf(x, "# privacy: no DNS name, no DHCP host name, no EAP identity, no text taken from a packet; PORT neighbours "
             "named only when they advertise an infrastructure capability%s\r\n",
          v->keep == PPC_KEEP_FULL ? " or, as here, the capture kept FULL" : "");
     puts_(x, "# times: *_t_s are seconds since the capture's first packet; *_utc are ISO 8601 UTC, empty while the "
              "clock was not set\r\n");
-    puts_(x, "# format: RFC 4180 after these lines; lines that start with '# ' are comments: a strict reader skips "
-             "them; pandas reads the file with comment='#'\r\n");
+    puts_(x, format_line);
     switch (t) {
     case PPC_XT_FLOWS:
         head(x, flow_cols, sizeof(flow_cols) / sizeof(flow_cols[0]));
@@ -3174,6 +3449,7 @@ int ppc_export_begin(struct ppc_export *x, const struct ppc_export_view *v, cons
     x->last_ns = 0;
     x->nrows = 0;
     x->rowi = 0;
+    x->hev_n = 0;
     return PPC_XE_OK;
 }
 
@@ -3197,7 +3473,11 @@ static void write_head(struct ppc_export *x)
         }
         break;
     case PPC_XF_CSV:
-        csv_head(x);
+        if (of_recording(x)) {
+            rec_head(x);
+        } else {
+            csv_head(x);
+        }
         break;
     default:
         report_top(x);
