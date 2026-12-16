@@ -2398,6 +2398,9 @@ void psk_select_tab(struct psk_app *a, enum psk_tab t)
         }
         a->tl.view = false;
     }
+    if (t != a->cur) {
+        psk_fm_show(a, false);
+    }
     if (t != a->cur && psk_fw_shown(a)) {
         psk_fw_show(a, false); /* a flow sheet belongs to the page it was opened over */
     }
@@ -2854,10 +2857,12 @@ static void layout(struct psk_app *a)
     {
         /* Wide: the body's top padding is given up, so the top row starts
          * at the display's edge as the shell's header would (RIFT zeroes
-         * its root's padding for the same reason); tall keeps it. The
-         * frame's size changes with it and this runs once more. */
+         * its root's padding for the same reason); tall gives the top
+         * row what it has over PSK_TAB_H, a gap still under the shell's
+         * header, and the pages stay where they were. The frame's size
+         * changes with it and this runs once more. */
         lv_obj_t *root = lv_obj_get_parent(a->frame);
-        int32_t want = wide ? 0 : a->root_pad_top;
+        int32_t want = wide ? 0 : LV_MAX(a->root_pad_top - (PSK_TOP_H - PSK_TAB_H), PSK_GAP);
 
         if (lv_obj_get_style_pad_top(root, LV_PART_MAIN) != want) {
             lv_obj_set_style_pad_top(root, want, 0);
@@ -2976,7 +2981,7 @@ bool psk_key(struct psk_app *a, uint32_t key)
     bool capture = psk_capture_present(a);
     bool running = capture && (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD);
     bool sheet = a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
-                 psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a);
+                 psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
 
     if (key == LV_KEY_ESC) {
         a->back_pending = true; /* handled by the poll, outside this event */
@@ -3297,6 +3302,10 @@ static int psk_back(void *priv)
     }
     if (psk_dsheet_shown(a)) {
         psk_dsheet_hide(a);
+        return 1;
+    }
+    if (psk_fm_shown(a)) {
+        psk_fm_show(a, false); /* the map on the full screen: FLOWS under it */
         return 1;
     }
     if (psk_fw_shown(a)) {
@@ -3690,6 +3699,10 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
             { "flowmap", offsetof(struct psk_app, fl.map) },
             { "flowmapcap", offsetof(struct psk_app, fl.map_cap) },
             { "flowlegend", offsetof(struct psk_app, fl.legend) },
+            { "flowfull", offsetof(struct psk_app, fl.full) },
+            { "flowfullbtn", offsetof(struct psk_app, fl.full_btn) },
+            { "flowfullclose", offsetof(struct psk_app, fl.full_close) },
+            { "flowfullline", offsetof(struct psk_app, fl.full_line) },
             { "flowsegs", offsetof(struct psk_app, fl.segs) },
             { "flowconv", offsetof(struct psk_app, fl.conv) },
             { "flowsorts", offsetof(struct psk_app, fl.sorts) },
@@ -3950,7 +3963,7 @@ static int psk_ipc_read(const struct psk_app *a, cJSON **result, const char **me
 static bool sheet_up(const struct psk_app *a)
 {
     return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
-           psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a);
+           psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
 }
 
 /* capture.hold {on} and capture.stop: what the button of the same name does,

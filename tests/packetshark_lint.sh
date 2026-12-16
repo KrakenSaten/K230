@@ -628,7 +628,7 @@ hits=$(code $A/psk_flow.c | grep -oE '"[^"]*"' |
 check "FLOW's words name no fault, failure or missing thing, and no score or percentage" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
 hits=$(code $A/ui/psk_flowview.c $A/ui/psk_flowmap.c | grep -oE '"[^"]*"' | grep -iE '[a-z]{3,}' |
-       grep -vxE '"(psk_app\.h|psk_flow\.h|TRAFFIC MAP|ACTIVE FLOWS|NOW|CONVERSATIONS|TALKERS|SERVICES|SORT|SHOW|BYTES OUT AND IN|INFERRED FROM PORTS|WHAT THIS CAN AND CANNOT TELL|EACH WAY|THE LAST MINUTE|TCP TIMELINE|EVIDENCE|FIRST PACKET|LAST PACKET|ALL ITS PACKETS|SERVICE|NAME|RETRANSMISSIONS AND RESETS|CLOSE)"' |
+       grep -vxE '"(psk_app\.h|psk_flow\.h|TRAFFIC MAP|Traffic map|EXPAND|ACTIVE FLOWS|NOW|CONVERSATIONS|TALKERS|SERVICES|SORT|SHOW|BYTES OUT AND IN|INFERRED FROM PORTS|WHAT THIS CAN AND CANNOT TELL|EACH WAY|THE LAST MINUTE|TCP TIMELINE|EVIDENCE|FIRST PACKET|LAST PACKET|ALL ITS PACKETS|SERVICE|NAME|RETRANSMISSIONS AND RESETS|CLOSE)"' |
        grep -vxF '"No capture. Start one on LIVE: who talks to whom, how much and over what appear here."')
 check "the FLOWS page and its sheet add headings and no sentence of their own: their words are psk_flow.c's" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"

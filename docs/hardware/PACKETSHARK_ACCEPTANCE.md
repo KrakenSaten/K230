@@ -232,7 +232,7 @@ was lower than the helper alone in several runs and was not used.
 | **H-REC-4** | **PASS, on an ext4 of 700 MB in a file**, not by filling the card. 70 MiB free: refused (`nospace`). With another file growing: ten files of its own given back, then NO ROOM, the journal sound. The other file went on under 64 MiB |
 | **H-REC-7** | **PASS** (one or two of each): helper killed, closed and said (`helper`); writer killed, `failed io` and the capture stops; both killed, `interrupted` when opened, the second opening changes no file |
 | **H-UI-1** | The shell's state and the notices, by an injected power key: an ordinary capture keeps the screen on and says why; a recording goes on and says so first on waking. **The panel was not seen dark by anyone**, no alarm, no on-hold case. Leaving PacketShark ends the recording |
-| **H-UI-2** | Injected taps and screenshots only, both shapes at Large. Three small defects, below. **Fingers and Small not run** |
+| **H-UI-2** | Injected taps and screenshots only, both shapes at Large. Three small defects, below. **Small not run.** Fingers, the owner, the same evening: the buttons at the top of the screen are a little small and hard to hit. The row was 56 px; 72 px is made and is to be tried on the unit. The rest of the walk is not reported |
 | **P12** to **P16**, **H-REC-5, -6, -8, H-ETH, H-UI-3, H-PROMISC, H-SPAN** | **Not run** |
 
 **How fast.** The synthetic source, 45 s each (recordings 60 s):
