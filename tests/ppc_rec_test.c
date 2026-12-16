@@ -56,13 +56,6 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-/* (until ppc_hist.c is there) */
-__attribute__((weak)) void ppc_hist_feed(struct ppc_hist *h, const struct ppc_rj_rec *r)
-{
-    (void)h;
-    (void)r;
-}
-
 static int failed;
 static int checks;
 
@@ -405,6 +398,22 @@ static int jrec(unsigned type, uint32_t i, struct ppc_rj_rec *r)
     return 0;
 }
 
+/* File n's SEG_CLOSE as it was last said. */
+static int closed_as(uint32_t n, struct ppc_rj_rec *r)
+{
+    struct ppc_rj_rec x;
+    uint32_t i;
+    int found = 0;
+
+    for (i = 0; jrec(PPC_RJ_SEG_CLOSE, i, &x); i++) {
+        if (x.u.seg.n == n) {
+            *r = x;
+            found = 1;
+        }
+    }
+    return found;
+}
+
 /* A note of a kind, the i-th; its value, or -1. */
 static int64_t note_of(unsigned note, uint32_t i, uint32_t *t_ms)
 {
@@ -612,7 +621,7 @@ static int whole_ok(void)
     uint64_t frames = 0, bytes = 0, written = 0, unwritten = 0, shed = 0, held = 0, kept = 0, kept_bytes = 0, all = 0;
     uint64_t told = 0, noted = 0, cls = 0;
     uint64_t prev_last = 0;
-    uint32_t next_bucket = 0, files = 0, i;
+    uint32_t next_bucket = 0, files = 0, n = 0, i;
     int ok = 1;
     int gap_free = 1;
 
@@ -645,7 +654,11 @@ static int whole_ok(void)
         const struct ppc_rj_seg s = r.u.seg;
         const struct file *f = &C.f[s.n];
 
-        ok &= s.n == i + 1u && s.packets > 0;
+        if (s.n <= n) {
+            ok &= (s.flags & PPC_RJS_PROTECTED) != 0; /* said again: a mark keeps it since */
+            continue;
+        }
+        ok &= s.n == ++n && s.packets > 0;
         all += s.bytes;
         if (f->state == F_GONE) {
             gap_free = 0;
@@ -665,10 +678,46 @@ static int whole_ok(void)
         gap_free = 1;
         told += w.said;
     }
-    ok &= i == C.last_n && files == end.segments && kept == end.written - end.removed && kept_bytes == end.bytes_kept &&
+    ok &= n == C.last_n && files == end.segments && kept == end.written - end.removed && kept_bytes == end.bytes_kept &&
           all == end.bytes_written && end.segments_gone == C.records[PPC_RJ_SEG_GONE] && C.last_n == files + end.segments_gone;
     ok &= end.segments_gone > 0 || told <= end.unwritten;
     return ok && !C.broken_rule && C.high <= C.budget;
+}
+
+/* The history that was fed as the recording ran against one that reads its
+ * journal: no record refused by either, the same answers, and what they say
+ * is there is what is there. */
+static int history_ok(void)
+{
+    static struct ppc_evt_hist_col a[PPC_HIST_COLS];
+    static struct ppc_evt_hist_col b[PPC_HIST_COLS];
+    static struct ppc_evt_hist_evt ea[PPC_HIST_EVT_PAGE];
+    static struct ppc_evt_hist_evt eb[PPC_HIST_EVT_PAGE];
+    struct ppc_hist *read = ppc_hist_new();
+    struct ppc_hist_info i;
+    struct ppc_hist_info k;
+    uint8_t *j = malloc(PPC_RJ_HEAD_LEN + C.jn);
+    uint32_t from = 0, to = NOW.t_ms + 1u, from2 = 0, to2 = NOW.t_ms + 1u, na = 0, nb = 0;
+    int torn = 1;
+    int ok;
+
+    ppc_rj_head(j, PPC_RJ_HEAD_LEN);
+    memcpy(j + PPC_RJ_HEAD_LEN, C.j, C.jn);
+    ok = ppc_hist_load(read, j, PPC_RJ_HEAD_LEN + C.jn, &torn) == PPC_RJ_HEAD_LEN + C.jn && !torn;
+    ppc_hist_info(H, &i);
+    ppc_hist_info(read, &k);
+    ok &= i.bad == 0 && k.bad == 0 && i.dur_ms == k.dur_ms && i.segs == k.segs && i.packets_kept == k.packets_kept &&
+          i.bytes_kept == k.bytes_kept && i.kept_from_ms == k.kept_from_ms && i.events == k.events && i.marks == k.marks;
+    ok &= i.kept_from_ms == status().kept_from_ms && i.segs == status().segs && i.packets_kept == status().packets_kept && i.bytes_kept == C.bytes &&
+          i.packets_written == status().packets_written && i.packets_unwritten == status().packets_unwritten &&
+          i.seen == ST.seen && i.held == ST.held && i.shed == ST.shed;
+    ok &= ppc_hist_cols(H, &from, &to, PPC_HIST_COLS, a) == ppc_hist_cols(read, &from2, &to2, PPC_HIST_COLS, b) &&
+          memcmp(a, b, sizeof(a)) == 0;
+    ok &= ppc_hist_events(H, 0, to, 0, ea, PPC_HIST_EVT_PAGE, &na) == ppc_hist_events(read, 0, to, 0, eb, PPC_HIST_EVT_PAGE, &nb) &&
+          na == nb && memcmp(ea, eb, sizeof(ea)) == 0;
+    ppc_hist_free(read);
+    free(j);
+    return ok;
 }
 
 /* ---- segments ------------------------------------------------------------------------------------------ */
@@ -1136,9 +1185,11 @@ static void test_protect(void)
     tick(163000);
     tick(164000);
     check("and a minute after it: a file with a packet then is kept as it closes, a later one is not",
-          C.last_n == 6 && status().segs_protected == 4 && jrec(PPC_RJ_SEG_CLOSE, 3, &r) &&
-              (r.u.seg.flags & PPC_RJS_PROTECTED) && jrec(PPC_RJ_SEG_CLOSE, 4, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) &&
-              jrec(PPC_RJ_SEG_CLOSE, 5, &r) && r.u.seg.flags == 0);
+          C.last_n == 6 && status().segs_protected == 4 && closed_as(4, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) &&
+              closed_as(5, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) && closed_as(6, &r) && r.u.seg.flags == 0);
+    check("a file that was closed before the mark is said again, kept by it: the history knows which",
+          closed_as(1, &r) && r.u.seg.flags == 0 && closed_as(2, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) && closed_as(3, &r) &&
+              (r.u.seg.flags & PPC_RJS_PROTECTED) && C.records[PPC_RJ_SEG_CLOSE] == 7);
     check("kept since leaves a mark's files out", status().kept_from_ms == 38000);
 
     /* rolling over them: they stay */
@@ -1167,9 +1218,8 @@ static void test_protect(void)
 
             tick(i * 10);
             ppc_rec_mark(R, i / 50 + 1u, i * 10);
-            for (k = 0; jrec(PPC_RJ_SEG_CLOSE, k, &r); k++) {
-                /* (a file marked after its record is protected too: the sum below is a lower bound) */
-                prot += C.f[r.u.seg.n].state == F_NAMED && (r.u.seg.flags & PPC_RJS_PROTECTED) ? r.u.seg.bytes : 0;
+            for (k = 1; k <= C.last_n; k++) {
+                prot += C.f[k].state == F_NAMED && closed_as(k, &r) && (r.u.seg.flags & PPC_RJS_PROTECTED) ? r.u.seg.bytes : 0;
             }
             ok &= prot <= (512u << 10) / 2u && status().segs_protected * 30000u <= (512u << 10) / 2u + 30000u && sums_ok();
             last = i / 50 + 1u;
@@ -1843,6 +1893,8 @@ static int one_random(uint32_t seed, uint64_t *steps, uint32_t *gone, uint32_t *
     c.seg_packets = 1 + rnd(400);
     c.seg_ms = 100 + rnd(100000);
     c.limit_s = 60 + rnd(3000);
+    ppc_hist_free(H);
+    H = ppc_hist_new();
     if (begin(&c) != 0) {
         return 0;
     }
@@ -1910,6 +1962,10 @@ static int one_random(uint32_t seed, uint64_t *steps, uint32_t *gone, uint32_t *
         ok &= ppc_rec_settle(R, &CARD, 0) == 1;
     }
     ok &= sums_ok() && whole_ok();
+    if (ok && !history_ok()) {
+        printf("     the history:\n");
+        ok = 0;
+    }
     *gone += status().segs_gone;
     *unwritten += (uint32_t)status().packets_unwritten;
     ended[why] += 1;
@@ -1932,11 +1988,14 @@ static void test_random(void)
     for (s = 1; s <= 400 && bad < 5; s++) {
         bad += !one_random(s, &steps, &gone, &unwritten, ended);
     }
+    ppc_hist_free(H);
+    H = NULL;
     printf("note %u random recordings, %llu steps, %u files removed, %u packets not written; ended: %d asked, %d limit, "
            "%d budget, %d no room\n",
            (unsigned)(s - 1u), (unsigned long long)steps, gone, unwritten, ended[0], ended[PPC_REC_END_LIMIT],
            ended[PPC_REC_END_BUDGET], ended[PPC_REC_END_NOSPACE]);
-    check("random recordings: the sums after every step, each file whole, each number there or said, the journal's figures the capture's",
+    check("random recordings: the sums after every step, each file whole, each number there or said, the journal's figures the "
+          "capture's, the history as it ran the one that is read",
           bad == 0);
     check("(and they met every case: files removed, packets refused, budgets full, cards full, limits reached)",
           gone > 1000 && unwritten > 1000 && ended[0] && ended[PPC_REC_END_LIMIT] && ended[PPC_REC_END_BUDGET] &&

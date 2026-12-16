@@ -704,6 +704,8 @@ enum ppc_export_table {
     PPC_XT_FINDINGS,
     PPC_XT_PORT,        /* PORT's neighbours, bridges, routers and events */
     PPC_XT_SERVICES,    /* the service distribution (FLOW): bytes, packets, flows by the service a port is taken for */
+    PPC_XT_HISTORY,     /* RECORDER: a recording's ten seconds, one row each; scope ALL, the whole recording */
+    PPC_XT_EVENTS,      /* RECORDER: its events, marks and notes, one row an occurrence; the same */
     PPC_XT_COUNT
 };
 
@@ -916,8 +918,12 @@ struct ppc_evt_hist_col {
     uint8_t marks;            /* of them, marks (255 at most) */
     uint8_t warns;            /* of them, warnings (255 at most) */
     uint8_t state;            /* enum ppc_hist_state */
-    uint8_t flags;            /* PPC_RJB_* (ppc_rjournal.h) of its buckets together */
+    uint8_t flags;            /* PPC_RJB_* (ppc_rjournal.h) of its buckets together, and PPC_HCF_REPEAT */
 };
+/* A column narrower than a bucket that no bucket starts in: its figures are
+ * the bucket's it lies in, drawn again and never added up. Its events, marks
+ * and warns are its own. */
+#define PPC_HCF_REPEAT 0x80u
 
 enum ppc_hist_what { PPC_HW_EVENT = 0, PPC_HW_MARK, PPC_HW_NOTE, PPC_HW_COUNT };
 
@@ -2225,7 +2231,7 @@ int ppc_evt_format_export(char *buf, size_t n, const struct ppc_evt_export *x);
 int ppc_export_name_ok(const char *name);
 /* Short words for the screens and the files: "ALL", "SHOWN", ... and
  * "PCAPNG", "PCAP", "CSV", "REPORT"; "FLOWS", "TALKERS", "DEVICES",
- * "FINDINGS", "PORT", "SERVICES". */
+ * "FINDINGS", "PORT", "SERVICES", "HISTORY", "EVENTS". */
 const char *ppc_export_scope_word(unsigned scope);
 const char *ppc_export_format_word(unsigned format);
 const char *ppc_export_table_word(unsigned table);

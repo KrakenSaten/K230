@@ -394,19 +394,23 @@ static uint64_t seg_total(const struct ppc_rec *rc)
 }
 
 /* A mark keeps this segment, while protected ones take at most half of the
- * segments' share. Past that the mark is told once that it keeps no more. */
-static void protect(struct ppc_rec *rc, struct ppc_rj_seg *s)
+ * segments' share. Past that the mark is told once that it keeps no more.
+ * 1 when the segment is kept from now on and was not before. */
+static int protect(struct ppc_rec *rc, struct ppc_rj_seg *s)
 {
     if (s->flags & PPC_RJS_PROTECTED) {
-        return;
+        return 0;
     }
     if (rc->prot_bytes + s->bytes <= rc->share / 2u) {
         s->flags |= PPC_RJS_PROTECTED;
         rc->prot_bytes += s->bytes;
-    } else if (!rc->full_said) {
+        return 1;
+    }
+    if (!rc->full_said) {
         rc->full_said = 1;
         say_note(rc, PPC_RJN_PROTECT_FULL, rc->now_ms, 0);
     }
+    return 0;
 }
 
 /* Remove the oldest segment that can go: an unprotected one, or with
@@ -505,7 +509,7 @@ static void seg_close(struct ppc_rec *rc, int before)
     }
     o->s.bytes += (unsigned)(head + n);
     if (o->want) {
-        protect(rc, &o->s);
+        (void)protect(rc, &o->s);
     }
     /* room_make() kept a place for it */
     g = &rc->segs[rc->nsegs < SEG_TABLE ? rc->nsegs++ : SEG_TABLE - 1u];
@@ -708,7 +712,11 @@ void ppc_rec_mark(struct ppc_rec *rc, uint32_t id, uint32_t t_ms)
         rc->open.want = 1;
     }
     for (i = rc->nsegs; i > 0 && rc->segs[i - 1u].s.t1_ms >= from; i--) {
-        protect(rc, &rc->segs[i - 1u].s);
+        struct seg *g = &rc->segs[i - 1u];
+
+        if (protect(rc, &g->s) && g->state == SEG_KEPT) {
+            say_seg(rc, PPC_RJ_SEG_CLOSE, &g->s); /* again: the same file, a mark's from now on */
+        }
     }
 }
 

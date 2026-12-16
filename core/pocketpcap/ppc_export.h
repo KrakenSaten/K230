@@ -41,6 +41,11 @@
  * keeps its flow, a FINDING scope its finding. Packets that left the buffer
  * are not checked, and the file says so.
  *
+ * HISTORY and EVENTS (RECORDER, protocol 14) are a recording's and not the
+ * buffer's: the whole of it, whatever stretch of it is open, from what its
+ * journal says (ppc_hist.h). Scope ALL only; without a history, or with
+ * another scope, BADSCOPE. Their times count from START.
+ *
  * Privacy, the session record's rules (ADR-016 amendment 5, rules 30-35;
  * amendment 7, rule 44), whatever the format:
  *   - no DNS name (a flow's or a talker's name is never read), no DHCP host
@@ -78,6 +83,7 @@
 #include "ppc_evid.h"
 #include "ppc_expr.h"
 #include "ppc_flow.h"
+#include "ppc_hist.h"
 #include "ppc_net.h"
 #include "ppc_pcapng.h"
 #include "ppc_port.h"
@@ -147,6 +153,7 @@ struct ppc_export_view {
     int reopened;
     const char *version;             /* the helper's ("0.6.0") */
     const struct ppc_view *view;     /* the packet list: SHOWN is what it shows; NULL none */
+    const struct ppc_hist *hist;     /* RECORDER: the recording's history (HISTORY, EVENTS); NULL none */
 };
 
 /* What a scope holds (xcount). */
@@ -224,6 +231,9 @@ struct ppc_export {
     uint8_t err;                     /* enum ppc_export_err once failed */
     uint8_t html;                    /* the report: cells are HTML */
     uint16_t col;                    /* the CSV row's next column */
+    uint64_t rec_wall_ns;            /* HISTORY, EVENTS: the recording's START on the wall; 0 not set */
+    uint32_t hev_at;                 /* EVENTS: hev holds hev_n of them from this one */
+    uint32_t hev_n;
     /* pcapng's comments */
     uint32_t gap;                    /* packets of the scope since the last written one whose bytes are gone */
     uint32_t gap_empty;              /* ... that had no bytes stored at all */
@@ -244,6 +254,7 @@ struct ppc_export {
     struct ppc_evt_flow_svc svc[PPC_SVC_COUNT];
     uint32_t nsvc;
     uint64_t svc_bytes;
+    struct ppc_evt_hist_evt hev[PPC_HIST_EVT_PAGE];
     /* buffers */
     uint8_t blk[PPC_PCAPNG_BLOCK_MAX];
     uint8_t pkt[65536];
@@ -286,5 +297,10 @@ const char *ppc_export_scope_name(unsigned scope);
 /* The screens' title of an event: source 0 the network's (enum
  * ppc_net_kind), 1 PORT's (enum ppc_port_kind); "?" past the end. */
 const char *ppc_export_event_title(unsigned source, unsigned kind);
+/* EVENTS' words of a recording's own notes (enum ppc_rj_note), and the state
+ * of a moment (enum ppc_hist_state): "KEPT", "PARTLY", "SUMMARY ONLY", "NOT
+ * RECORDED"; "?" past the end. */
+const char *ppc_export_note_title(unsigned note);
+const char *ppc_export_state_word(unsigned state);
 
 #endif

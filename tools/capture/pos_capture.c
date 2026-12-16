@@ -77,6 +77,7 @@
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_hist.h"
+#include "pocketpcap/ppc_hist_answer.h"
 #include "pocketpcap/ppc_rec.h"
 #include "pocketpcap/ppc_report.h"
 #include "pocketpcap/ppc_reread.h"
@@ -3904,29 +3905,47 @@ static void say_rec_info(struct helper *h)
 {
     char line[PPC_LINE_MAX];
     struct ppc_evt_rec_info r;
-    struct ppc_hist_info info;
 
-    ppc_hist_info(h->hist, &info);
-    memset(&r, 0, sizeof(r));
-    r.start_wall_s = ppc_clock_is_set(info.s.start_wall_ns) ? info.s.start_wall_ns / 1000000000u : 0;
-    r.dur_ms = info.dur_ms;
-    snprintf(r.iface, sizeof(r.iface), "%s", info.s.iface);
-    r.cfilter = info.s.cfilter;
-    r.live = info.s.live;
-    r.wireless = info.s.wireless;
-    r.recovered = info.have_recovered != 0;
-    r.losses_known = info.end.losses_known;
-    r.seen = info.end.seen;
-    r.lost = info.end.kdrop + info.end.ifdrop;
-    r.shed = info.end.shed;
-    r.held = info.end.held;
-    r.marks = info.marks;
-    r.events = info.events;
-    r.events_lost = info.events_lost;
-    r.salvaged_packets = info.rec.salvaged_packets;
-    r.cut_bytes = info.rec.cut_bytes + info.rec.journal_cut;
-    r.missing = info.rec.missing;
-    out_line(h, line, ppc_evt_format_rec_info(line, sizeof(line), &r), 0);
+    if (ppc_hist_rec_info(h->hist, &r) == 0) {
+        out_line(h, line, ppc_evt_format_rec_info(line, sizeof(line), &r), 0);
+    }
+}
+
+/* `hist`, `hevents` and `hflows`: a recording's history, while it runs,
+ * after it, or of one that was opened. Built first and queued whole. */
+struct hist_text {
+    char buf[40 * 1024]; /* more than PPC_HIST_COLS of the longest lines */
+    size_t len;
+};
+
+static int hist_put(void *ctx, const char *line, int len)
+{
+    struct hist_text *t = ctx;
+
+    if (len <= 0 || t->len + (size_t)len > sizeof(t->buf)) {
+        return -1;
+    }
+    memcpy(t->buf + t->len, line, (size_t)len);
+    t->len += (size_t)len;
+    return 0;
+}
+
+static void cmd_hist(struct helper *h, const struct ppc_cmd *c)
+{
+    static struct hist_text t;
+
+    t.len = 0;
+    if (!h->hist || ppc_hist_answer(h->hist, c, hist_put, &t) < 0) {
+        say_error(h, "nohist", "there is no recording to answer for");
+        return;
+    }
+    if (sizeof(h->out) - h->out_len < t.len) {
+        say_error(h, "busy", "the answer does not fit now; ask again");
+        return;
+    }
+    memcpy(h->out + h->out_len, t.buf, t.len);
+    h->out_len += t.len;
+    out_flush(h);
 }
 
 /* The stretch is in the buffer, or as much of it as goes in. */
@@ -4788,6 +4807,7 @@ static void xp_view_fill(struct helper *h)
     v->reopened = h->reopen;
     v->version = pocketlog_version();
     v->view = h->view_ready ? &h->view : NULL; /* SHOWN: what the list shows, by its own filter */
+    v->hist = h->hist; /* a recording's: HISTORY and EVENTS */
 }
 
 static void export_fail(struct helper *h, uint32_t req, const char *code)

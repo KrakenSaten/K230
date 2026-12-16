@@ -34,7 +34,9 @@
  * journal's bytes, and as one record's type and payload given the length
  * and CRC they would have, so its contents are read and not only its CRC.
  * A record it hands on is inside every range and text, and is written back
- * to the same bytes.
+ * to the same bytes. The history (ppc_hist.h) takes every one of them, as
+ * it is and with its number and times folded into a day, so its tables
+ * fill; its bounds, its sums and its answers' lines are checked as it goes.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0
@@ -47,6 +49,8 @@
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_flow.h"
 #include "pocketpcap/ppc_format.h"
+#include "pocketpcap/ppc_hist.h"
+#include "pocketpcap/ppc_hist_answer.h"
 #include "pocketpcap/ppc_l2ctl.h"
 #include "pocketpcap/ppc_nd6.h"
 #include "pocketpcap/ppc_pcapfile.h"
@@ -477,6 +481,128 @@ static void proto_one(const uint8_t *data, size_t size)
 /* RECORDER: the journal reader (ppc_rjournal.h). */
 static uint64_t rj_parsed;
 
+/* RECORDER: the history (ppc_hist.h), fed whatever the reader hands on. */
+static uint64_t hist_asked;
+
+static int hist_line(void *ctx, const char *line, int len)
+{
+    char b[PPC_LINE_MAX];
+    struct ppc_evt e;
+
+    (void)ctx;
+    if (len <= 1 || (size_t)len >= sizeof(b) || line[len - 1] != '\n') {
+        fuzz_fail("a history's answer that is not a line");
+    }
+    memcpy(b, line, (size_t)len - 1u);
+    b[len - 1] = '\0';
+    if (ppc_evt_parse(b, &e) == PPC_EVT_BAD) {
+        fuzz_fail("a history's answer the app does not read");
+    }
+    return 0;
+}
+
+static void hist_ask(const struct ppc_hist *h)
+{
+    static struct ppc_evt_hist_col c[PPC_HIST_COLS];
+    static uint32_t salt = 1;
+    struct ppc_cmd q;
+    struct ppc_hist_info in;
+    uint64_t sum = 0;
+    uint64_t all = 0;
+    uint32_t from;
+    uint32_t to;
+    uint32_t n;
+    uint32_t i;
+
+    salt = salt * 1103515245u + 12345u;
+    memset(&q, 0, sizeof(q));
+    q.h_from = (salt >> 3) % PPC_HIST_MAX_MS;
+    q.h_to = q.h_from + 1u + (salt >> 7) % PPC_HIST_MAX_MS;
+    q.h_n = 1u + (salt >> 11) % PPC_HIST_COLS;
+    q.h_skip = (salt >> 13) % 64u;
+    ppc_hist_info(h, &in);
+    if (in.events > PPC_HIST_EVENTS || in.segs > PPC_HIST_SEGS || in.marks > PPC_HIST_MARKS || in.dur_ms > PPC_HIST_MAX_MS ||
+        in.buckets > PPC_HIST_BUCKETS) {
+        fuzz_fail("a history past its bounds");
+    }
+    from = q.h_from;
+    to = q.h_to;
+    n = ppc_hist_cols(h, &from, &to, q.h_n, c);
+    for (i = 0; i < n; i++) {
+        sum += c[i].flags & PPC_HCF_REPEAT ? 0 : c[i].frames;
+    }
+    for (i = from / PPC_RJ_BUCKET_MS; i < to / PPC_RJ_BUCKET_MS; i++) {
+        struct ppc_rj_bucket b;
+
+        all += ppc_hist_bucket(h, i, &b, NULL, NULL) > 0 ? b.frames : 0;
+    }
+    if (sum != all && all <= UINT32_MAX) {
+        fuzz_fail("a history's columns do not add up to its buckets");
+    }
+    for (q.kind = PPC_CMD_HIST; in.have_session && q.kind <= PPC_CMD_HFLOWS; q.kind++) {
+        if (ppc_hist_answer(h, &q, hist_line, NULL) < 1) {
+            fuzz_fail("a history that does not answer");
+        }
+    }
+    hist_asked++;
+}
+
+static void hist_one(const struct ppc_rj_rec *r)
+{
+    static struct ppc_hist *h;
+    static uint32_t fed;
+    static struct ppc_rj_rec x;
+
+    if (!h || fed >= 4096u) {
+        ppc_hist_free(h);
+        h = ppc_hist_new();
+        fed = 0;
+        if (!h) {
+            abort();
+        }
+        memset(&x, 0, sizeof(x));
+        x.type = PPC_RJ_SESSION;
+        ppc_hist_feed(h, &x);
+    }
+    fed++;
+    if (r->type != PPC_RJ_END && r->type != PPC_RJ_RECOVERED) { /* it would be over at once */
+        ppc_hist_feed(h, r);
+        x = *r;
+        switch (x.type) {
+        case PPC_RJ_BUCKET:
+            x.u.bucket.index = (x.u.bucket.index + fed) % PPC_HIST_BUCKETS;
+            break;
+        case PPC_RJ_FLOWS_T:
+            x.u.flows.index = (x.u.flows.index + fed) % PPC_HIST_MINUTES;
+            break;
+        case PPC_RJ_EVENT:
+            x.u.event.t_ms %= PPC_HIST_MAX_MS;
+            break;
+        case PPC_RJ_MARK:
+            x.u.mark.at_ms %= PPC_HIST_MAX_MS;
+            break;
+        case PPC_RJ_NOTE:
+            x.u.note.t_ms %= PPC_HIST_MAX_MS;
+            break;
+        case PPC_RJ_SEG_OPEN:
+        case PPC_RJ_SEG_CLOSE:
+        case PPC_RJ_SEG_GONE:
+            x.u.seg.n = x.type == PPC_RJ_SEG_GONE ? fed / 3u + 1u : fed;
+            x.u.seg.t0_ms %= PPC_HIST_MAX_MS;
+            x.u.seg.t1_ms = x.u.seg.t0_ms + x.u.seg.t1_ms % (PPC_HIST_MAX_MS - x.u.seg.t0_ms);
+            break;
+        default:
+            break;
+        }
+        ppc_hist_feed(h, &x);
+    } else if (fed > 2048u) {
+        ppc_hist_feed(h, r);
+    }
+    if (fed % 256u == 0) {
+        hist_ask(h);
+    }
+}
+
 static void rj_check(const uint8_t *b, int len, const struct ppc_rj_rec *r)
 {
     uint8_t back[PPC_RJ_REC_MAX];
@@ -501,6 +627,7 @@ static void rj_check(const uint8_t *b, int len, const struct ppc_rj_rec *r)
     if (ppc_rj_put(back, sizeof(back), r) != len || memcmp(back, b, (size_t)len) != 0) {
         fuzz_fail("a journal record is not written back to its own bytes");
     }
+    hist_one(r);
 }
 
 static void rj_one(const uint8_t *data, size_t size)
@@ -1247,7 +1374,8 @@ int main(int argc, char **argv)
     printf("ppc_fuzz: %llu inputs in %.0f s from %u seeds, no finding\n", (unsigned long long)runs, seconds, corpus_n);
     printf("ppc_fuzz: %llu compiled as expressions, %llu protocol 13 lines parsed and formatted back\n",
            (unsigned long long)expr_compiled, (unsigned long long)proto_parsed);
-    printf("ppc_fuzz: %llu journal records read and written back\n", (unsigned long long)rj_parsed);
+    printf("ppc_fuzz: %llu journal records read and written back, the history asked %llu times\n",
+           (unsigned long long)rj_parsed, (unsigned long long)hist_asked);
     for (i = 0; i < (int)corpus_n; i++) {
         free(corpus[i]);
     }
