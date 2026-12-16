@@ -283,14 +283,8 @@ void psk_xo_scope_mark(struct psk_xo_scope *s, uint32_t id, uint64_t at_ms)
 #define TABLES_ALL ((1u << PPC_XT_FLOWS) | (1u << PPC_XT_TALKERS) | (1u << PPC_XT_DEVICES) | (1u << PPC_XT_FINDINGS) | \
                     (1u << PPC_XT_PORT))
 
-/* SEAM, RECORDER: a recording's own two tables, its ten seconds (HISTORY)
- * and its events and marks (EVENTS), are the helper's PPC_XT_HISTORY and
- * PPC_XT_EVENTS, which this branch's protocol has no name for yet. With them
- * here: a bool beside `air` in struct psk_xo_sheet, set by psk_xo_open()'s
- * caller where a recording is open (psk_rec_session() or a timeline's
- * psk_tlui.src), adds their two bits to psk_xo_tables() for the whole
- * capture's scope, and each gets its line in psk_xo_table_sub(). Their
- * count's words are psk_xo_holds()'s. Nothing is offered until then. */
+/* RECORDER: a recording's own, from its journal and not from memory. */
+#define TABLES_REC ((1u << PPC_XT_HISTORY) | (1u << PPC_XT_EVENTS))
 
 bool psk_xo_summary_format(unsigned format)
 {
@@ -302,7 +296,17 @@ const struct psk_xo_scope *psk_xo_scope_now(const struct psk_xo_sheet *x)
     return &x->scopes[x->pick < x->nscopes ? x->pick : 0];
 }
 
-unsigned psk_xo_tables(const struct psk_xo_sheet *x)
+static bool rec_table(const struct psk_xo_sheet *x)
+{
+    return x->format == PPC_XF_CSV && (TABLES_REC & (1u << x->table)) != 0;
+}
+
+void psk_xo_recording(struct psk_xo_sheet *x, bool open)
+{
+    x->rec = open && !x->air; /* AIR is not recorded */
+}
+
+static unsigned capture_tables(const struct psk_xo_sheet *x)
 {
     const struct psk_xo_scope *s = psk_xo_scope_now(x);
 
@@ -326,6 +330,11 @@ unsigned psk_xo_tables(const struct psk_xo_sheet *x)
     default:
         return TABLES_ALL;
     }
+}
+
+unsigned psk_xo_tables(const struct psk_xo_sheet *x)
+{
+    return capture_tables(x) | (x->rec ? TABLES_REC : 0u);
 }
 
 unsigned psk_xo_formats(const struct psk_xo_sheet *x)
@@ -447,6 +456,12 @@ void psk_xo_what(const struct psk_xo_sheet *x, char *head, size_t hn, char *deta
     const struct psk_xo_scope *s = psk_xo_scope_now(x);
 
     note[0] = '\0';
+    if (rec_table(x)) {
+        snprintf(head, hn, "THE WHOLE RECORDING");
+        snprintf(detail, dn, "A SUMMARY OF ITS LENGTH" DOT "ONE TABLE OF ITS %s", psk_xo_table_word(x->table));
+        snprintf(note, nn, "OF THE WHOLE RECORDING, NOT ONLY OF WHAT IS IN MEMORY");
+        return;
+    }
     if (psk_xo_summary_format(x->format)) {
         snprintf(head, hn, "THE WHOLE CAPTURE");
         if (x->format == PPC_XF_CSV) {
@@ -508,6 +523,10 @@ const char *psk_xo_table_sub(unsigned table)
         return "ONE ROW PER FINDING, WITH THE PACKETS IT RESTS ON";
     case PPC_XT_PORT:
         return "THE SWITCH, ITS PORT, VLANS, ROUTERS AND EVENTS";
+    case PPC_XT_HISTORY:
+        return "ONE ROW PER TEN SECONDS OF THE RECORDING, AND WHAT IS KEPT OF THEM";
+    case PPC_XT_EVENTS:
+        return "ONE ROW PER EVENT, MARK AND NOTE OF THE RECORDING";
     default:
         return "";
     }
@@ -537,6 +556,13 @@ unsigned psk_xo_holds(const struct psk_xo_sheet *x, const struct psk_model *m, c
     if (m->xc_fail[0]) {
         warn[n] = true;
         snprintf(lines[n++], PSK_XO_LINE, "! NOT COUNTED" DOT "%s", psk_xo_fail_text(m->xc_fail));
+        return n;
+    }
+    if (rec_table(x)) {
+        snprintf(lines[n++], PSK_XO_LINE, "%s", x->table == PPC_XT_HISTORY ? "WHAT WAS COUNTED, NOT THE PACKETS"
+                                                                           : "WHAT HAPPENED, NOT THE PACKETS");
+        snprintf(lines[n++], PSK_XO_LINE, "KEPT, PARTLY, SUMMARY ONLY AND NOT RECORDED ARE SAID ON EACH ROW");
+        snprintf(lines[n++], PSK_XO_LINE, "ABOUT %s", psk_fmt_bytes(c->bytes, b, sizeof(b)));
         return n;
     }
     if (summary) {

@@ -2404,6 +2404,10 @@ PPC_CORE_OBJS += $(PPC_DIR)/ppc_pcapng.o
 # EVIDENCE OUT (EVIDENCE.md §3): exports of a stopped or reopened capture,
 # written by the helper alone (ppc_export.h).
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_export.o
+# RECORDER (docs/apps/packetshark/RECORDER.md §2): a recording's journal.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_rjournal.o
+# RECORDER (RECORDER.md §5): its history, and the helper's answers from it.
+PPC_CORE_OBJS += $(PPC_DIR)/ppc_hist.o $(PPC_DIR)/ppc_hist_answer.o
 PPC_SRC_OBJS :=$(PPC_DIR)/ppc_source.o $(PPC_DIR)/ppc_source_file.o $(PPC_DIR)/ppc_source_synth.o
 ifeq ($(PACKETSHARK_PCAP),1)
 PPC_LIVE_OBJ := $(PPC_DIR)/ppc_source_pcap.o
@@ -2477,6 +2481,15 @@ tests/ppc_export_test: tests/ppc_export_test.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 tests/ppc_export_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
 PACKETSHARK_TESTS += tests/ppc_export_test
+# RECORDER (RECORDER.md §2): the journal's bytes.
+tests/ppc_rjournal_test: tests/ppc_rjournal_test.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+PACKETSHARK_TESTS += tests/ppc_rjournal_test
+# RECORDER (RECORDER.md §5): the history against recordings made second by
+# second; it ends with what a day costs on this host.
+tests/ppc_hist_test: tests/ppc_hist_test.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+PACKETSHARK_TESTS += tests/ppc_hist_test
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
@@ -2600,13 +2613,19 @@ PACKETSHARK_TESTS += tests/psk_xout_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
 # RECORDER's words (protocol 14; docs/apps/packetshark/RECORDER.md §6): the
 # setup, the running recording, the timeline, and recordings in a captures
-# folder the test fills; built model states, no helper, no screen.
+# folder the test fills; built model states, no helper, no screen. It is held
+# against the history and the exports as the helper has them (PPC_OBJS): the
+# words they share, and the columns a view asks for.
 PSK_OBJS += $(PSK_DIR)/psk_rec.o
 PSK_REC_WITH := psk_rec psk_xout psk_saves psk_summary psk_flow psk_port psk_net psk_model
-tests/psk_rec_test: tests/psk_rec_test.o $(PSK_REC_WITH:%=$(PSK_DIR)/%.o) $(PPC_APP_OBJS)
-	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+tests/psk_rec_test: tests/psk_rec_test.o $(PSK_REC_WITH:%=$(PSK_DIR)/%.o) $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 PACKETSHARK_TESTS += tests/psk_rec_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_rec_test
+# RECORDER's store (docs/apps/packetshark/RECORDER.md §2, §4).
+PACKETSHARK_TEST_RUN += && ./tests/ppc_rjournal_test
+# RECORDER's history (RECORDER.md §5).
+PACKETSHARK_TEST_RUN += && ./tests/ppc_hist_test
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
 	$(PACKETSHARK_TEST_RUN)
 
@@ -2704,10 +2723,14 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_export_test tests/ppc_export_test.c $(PSK_DIR)/psk_port.c \
 	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_flow.c $(PPC_SAN_SRCS) -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_rjournal_test tests/ppc_rjournal_test.c $(PPC_SAN_SRCS)
+	cd $(PSK_SAN_DIR) && ./tests/ppc_rjournal_test
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_hist_test tests/ppc_hist_test.c $(PPC_SAN_SRCS)
+	cd $(PSK_SAN_DIR) && ./tests/ppc_hist_test
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_export_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_rec_test tests/psk_rec_test.c $(PSK_REC_WITH:%=$(PSK_DIR)/%.c) \
-	    $(PPC_DIR)/ppc_proto.c -lm
+	    $(PPC_SAN_SRCS) -lm
 	cd $(PSK_SAN_DIR) && ./tests/psk_rec_test
 
 # FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the

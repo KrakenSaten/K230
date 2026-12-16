@@ -3721,7 +3721,7 @@ static const char *const export_scope_names[PPC_XS_COUNT] = { "all", "shown", "f
                                                               "pinned" };
 static const char *const export_format_words[PPC_XF_COUNT] = { "PCAPNG", "PCAP", "CSV", "REPORT" };
 static const char *const export_table_words[PPC_XT_COUNT] = { "FLOWS", "TALKERS", "DEVICES", "FINDINGS", "PORT",
-                                                              "SERVICES" };
+                                                              "SERVICES", "HISTORY", "EVENTS" };
 static const char *const export_exts[] = { ".pcapng", ".pcap", ".csv", ".html" };
 static const char *const export_fail_codes[] = { "nospace", "io",       "empty", "toolarge",
                                                "state",   "badscope", "view" };

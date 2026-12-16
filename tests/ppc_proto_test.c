@@ -2380,7 +2380,7 @@ static void test_evidence_out(void)
           "expression is not sent",
           ok);
     check("xcount and export: damaged commands are refused and leave nothing behind",
-          cmd_bad("export 1 7 0 0 0 0 0 - -") && cmd_bad("export 1 0 4 0 0 0 0 - -") && cmd_bad("export 1 0 0 6 0 0 0 - -") &&
+          cmd_bad("export 1 7 0 0 0 0 0 - -") && cmd_bad("export 1 0 4 0 0 0 0 - -") && cmd_bad("export 1 0 0 8 0 0 0 - -") &&
               cmd_bad("export 1 0 0 0 -1 0 0 - -") && cmd_bad("export 1 0 0 0 0 x 0 - -") &&
               cmd_bad("export 1 0 0 0 0 0 1844674407370955161600 - -") && cmd_bad("export x 0 0 0 0 0 0 - -") &&
               cmd_bad("export 1 0 0 0 0 0 0 ../etc -") && cmd_bad("export 1 0 0 0 0 0 0 a\"b -") &&
@@ -2544,8 +2544,15 @@ static void test_evidence_out(void)
               strcmp(ppc_export_table_word(PPC_XT_FLOWS), "FLOWS") == 0 &&
               strcmp(ppc_export_table_word(PPC_XT_PORT), "PORT") == 0 && strcmp(ppc_export_table_word(99), "?") == 0);
     check("the SERVICES table, added after PORT: its word, and `export ... 5` carries it",
-          PPC_XT_SERVICES == 5 && PPC_XT_COUNT == 6 && strcmp(ppc_export_table_word(PPC_XT_SERVICES), "SERVICES") == 0 &&
+          PPC_XT_SERVICES == 5 && strcmp(ppc_export_table_word(PPC_XT_SERVICES), "SERVICES") == 0 &&
               ppc_cmd_parse("export 9 0 2 5 0 0 0 - -", &c) == PPC_CMD_EXPORT && c.xs.table == PPC_XT_SERVICES);
+    check("RECORDER's tables, added after SERVICES: their words, and `export ... 6` and `7` carry them",
+          PPC_XT_HISTORY == 6 && PPC_XT_EVENTS == 7 && PPC_XT_COUNT == 8 &&
+              strcmp(ppc_export_table_word(PPC_XT_HISTORY), "HISTORY") == 0 &&
+              strcmp(ppc_export_table_word(PPC_XT_EVENTS), "EVENTS") == 0 &&
+              ppc_cmd_parse("export 9 0 2 6 0 0 0 - -", &c) == PPC_CMD_EXPORT && c.xs.table == PPC_XT_HISTORY &&
+              ppc_cmd_parse("xcount 9 0 2 7 0 0 0 - -", &c) == PPC_CMD_XCOUNT && c.xs.table == PPC_XT_EVENTS &&
+              ppc_cmd_parse("export 9 0 2 8 0 0 0 - -", &c) == PPC_CMD_BAD);
     printf("     widest export command: %zu bytes\n", w_cmd);
 }
 

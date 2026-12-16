@@ -45,6 +45,7 @@ struct tl_state {
     bool have;
     int32_t col_w;
     int32_t band;
+    uint32_t now;     /* where a running one is being counted; PSK_REC_NO_NOW ended */
     uint32_t from_ms; /* the stretch chosen; from == to none */
     uint32_t to_ms;
 };
@@ -91,6 +92,17 @@ static void keep(lv_layer_t *layer, int32_t x1, int32_t x2, int32_t y, unsigned 
         break;
     default:
         break; /* nothing was recorded: nothing is drawn */
+    }
+}
+
+/* Now: a dashed line where the recording is being counted, so ten seconds
+ * that have no figures yet are not read as silence. */
+static void now_line(lv_layer_t *layer, int32_t x, int32_t y1, int32_t y2)
+{
+    int32_t y;
+
+    for (y = y2; y >= y1; y -= 6) {
+        psk_graph_rect(layer, x, y - 2 < y1 ? y1 : y - 2, x + 1, y, pos_theme_color(POS_COLOR_TEXT_SECONDARY));
     }
 }
 
@@ -165,19 +177,15 @@ static void chart_draw(lv_event_t *e)
         int32_t h;
         int32_t top = base - 1;
         uint32_t at = s->h.head.from_ms + i * w;
-        uint32_t len;
         unsigned cls;
 
         if (at >= s->h.head.dur_ms) {
             break; /* past its end */
         }
-        /* the newest column is still filling: its rate is over what it has */
-        len = s->h.head.dur_ms - at < w ? s->h.head.dur_ms - at : w;
-        len = len < PSK_REC_BUCKET_MS ? PSK_REC_BUCKET_MS : len;
         if (c->state != PPC_HS_NOT_RECORDED || c->frames) {
             psk_graph_rect(layer, x1, base, x2, base, pos_theme_color(POS_COLOR_LINE)); /* watched, quiet or not */
         }
-        h = psk_rec_height(psk_rec_col_bps(c, len), s->band);
+        h = psk_rec_height(psk_rec_col_bps(&s->h, s->now, i), s->band);
         if (h > 0) {
             int32_t peak = psk_rec_height(c->peak_bps, s->band);
             uint64_t by[PPC_CLASS_COUNT];
@@ -201,6 +209,10 @@ static void chart_draw(lv_event_t *e)
                 /* its busiest second, over its average */
                 psk_graph_rect(layer, x1, base - peak, x2, base - peak, pos_theme_color(POS_COLOR_TEXT_SECONDARY));
             }
+        }
+        if (s->now != PSK_REC_NO_NOW && at + w > s->now) {
+            /* over what was counted of it, never on it */
+            now_line(layer, cx, base - s->band, h > 0 ? top - 4 : base - 1);
         }
         if (c->lost || c->unwritten) {
             psk_graph_rect(layer, x1, loss, x2, loss + LOSS_H - 1, pos_theme_color(POS_COLOR_STATUS_WARN));
@@ -283,14 +295,15 @@ void psk_tlgraph_size(lv_obj_t *chart, int32_t col_w, int32_t band)
     }
 }
 
-void psk_tlgraph_set(lv_obj_t *chart, const struct psk_hist *h)
+void psk_tlgraph_set(lv_obj_t *chart, const struct psk_hist *h, uint32_t now)
 {
     struct tl_state *s = chart ? lv_obj_get_user_data(chart) : NULL;
 
-    if (!s || (!h && !s->have) || (h && s->have && memcmp(&s->h, h, sizeof(*h)) == 0)) {
+    if (!s || (!h && !s->have) || (h && s->have && s->now == now && memcmp(&s->h, h, sizeof(*h)) == 0)) {
         return;
     }
     s->have = h != NULL;
+    s->now = now;
     if (h) {
         s->h = *h;
     }
@@ -356,6 +369,9 @@ static void mark_draw(lv_event_t *e)
         psk_graph_rect(layer, a.x2, a.y1 + 2, a.x2, a.y2, pos_theme_color(POS_COLOR_LINE));
         break;
     }
+    case PSK_RL_NOW:
+        now_line(layer, cx, a.y1 + 1, a.y2);
+        break;
     case PSK_RL_PEAK:
         psk_graph_rect(layer, a.x1, a.y1 + 3, a.x2, a.y1 + 3, pos_theme_color(POS_COLOR_TEXT_SECONDARY));
         break;

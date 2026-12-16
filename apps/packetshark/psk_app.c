@@ -1352,6 +1352,7 @@ void psk_export_open(struct psk_app *a, unsigned from, const struct psk_xo_scope
         return;
     }
     psk_xo_open(&a->xs.x, from, entry, m->pins, m->air, keep, reopened ? m->ro.name : NULL);
+    psk_xo_recording(&a->xs.x, psk_rec_session(a) || a->tl.src == PSK_TL_WINDOW);
     /* a new sheet: the last export's outcome is not this one's */
     a->model->want_export = 0;
     a->model->xp_phase = PSK_XP_NONE;

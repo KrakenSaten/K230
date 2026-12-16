@@ -1607,7 +1607,7 @@ void psk_tlgraph_size(lv_obj_t *chart, int32_t col_w, int32_t band);
 int32_t psk_tlgraph_height(int32_t band);
 int32_t psk_tlgraph_rule_y(int32_t band, uint64_t bps);
 /* The columns to draw, NULL for none; redrawn only when they differ. */
-void psk_tlgraph_set(lv_obj_t *chart, const struct psk_hist *h);
+void psk_tlgraph_set(lv_obj_t *chart, const struct psk_hist *h, uint32_t now);
 void psk_tlgraph_select(lv_obj_t *chart, uint32_t from_ms, uint32_t to_ms);
 /* The moment under screen x. */
 uint32_t psk_tlgraph_at(lv_obj_t *chart, int32_t x);

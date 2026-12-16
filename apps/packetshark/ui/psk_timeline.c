@@ -671,7 +671,7 @@ static void paint_chart(struct psk_app *a)
     lv_obj_set_size(t->chart, width, psk_tlgraph_height(band));
     lv_obj_set_height(t->chart_row, psk_tlgraph_height(band));
     psk_tlgraph_size(t->chart, col_w, band);
-    psk_tlgraph_set(t->chart, h);
+    psk_tlgraph_set(t->chart, h, psk_rec_now(m));
     for (i = 0; i < 3; i++) {
         /* beside the last column, inside the panel */
         int32_t w = pocketui_text_width(t->scale[i], scales[i].word);
@@ -698,7 +698,7 @@ static void paint_chart(struct psk_app *a)
         }
     }
     /* the legend: what is in view, by word */
-    n = h ? psk_rec_legend(h) : 0;
+    n = h ? psk_rec_legend(h, psk_rec_now(m)) : 0;
     for (i = 0; i < PSK_RLEGENDS; i++) {
         psk_set_hidden(t->leg[i], !(n & (1u << i)));
     }
@@ -734,7 +734,7 @@ void psk_tlp_paint_moment(struct psk_app *a)
         return;
     }
     psk_tlgraph_select(t->chart, t->placed ? t->from_ms : 0, t->placed ? t->to_ms : 0);
-    psk_rec_add_up(&m->hist, t->from_ms, t->to_ms, &s);
+    psk_rec_add_up(&m->hist, psk_rec_now(m), t->from_ms, t->to_ms, &s);
     psk_fit_words(t->when, psk_rec_stretch(start, t->from_ms, t->to_ms, b, sizeof(b)));
     psk_fit_words(t->into, psk_rec_into(start, t->from_ms, (int64_t)time(NULL), b, sizeof(b)));
     psk_text(t->state, psk_rec_state_word(s.state));
@@ -815,7 +815,7 @@ static void paint_flows(struct psk_app *a)
     char b[PSK_REC_LINE];
     unsigned i;
 
-    psk_fit_words(t->flow_note, psk_rec_flows_note(m, b, sizeof(b)));
+    psk_fit_words(t->flow_note, psk_rec_flows_note(m, t->to_ms, b, sizeof(b)));
     for (i = 0; i < PSK_TL_FLOWS; i++) {
         bool on = m->have_hflows && i < m->hflows.n;
         char l1[PSK_REC_LINE];

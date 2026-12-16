@@ -34,6 +34,8 @@
 #define _GNU_SOURCE
 #include "psk_rec.h"
 
+#include "pocketpcap/ppc_export.h"   /* the CSV tables' words, */
+#include "pocketpcap/ppc_hist.h"     /* what a history answers, */
 #include "pocketpcap/ppc_rec.h"      /* the recorder's own limits, and */
 #include "pocketpcap/ppc_rjournal.h" /* the journal's notes and flags: held against the app's copies */
 #include "psk_xout.h"
@@ -586,15 +588,19 @@ static void test_then(void)
     check("the nearest event outside a stretch", psk_rec_near(&M.hist, 720000, 780000) == 270000 &&
                                                      psk_rec_near(&M.hist, 0, 60000) == 270000 &&
                                                      psk_rec_near(&M.hist, 0, 1200000) == UINT32_MAX);
-    psk_rec_add_up(&M.hist, 480000, 600000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 480000, 600000, &s);
     check("a stretch added up", s.cols == 2 && s.frames == 1900 && s.bytes == 228000 && s.cls[PPC_CLASS_TCP] == 228000 &&
                                     s.peak_bps == 64009 && s.state == PPC_HS_KEPT);
-    psk_rec_add_up(&M.hist, 420000, 540000, &s);
-    check("kept and summary only together are PARTLY KEPT", s.state == PPC_HS_PARTLY);
-    psk_rec_add_up(&M.hist, 840000, 960000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 420000, 540000, &s);
+    check("kept and summary only together are PARTLY", s.state == PPC_HS_PARTLY);
+    M.hist.col[8].frames = 0;
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 420000, 540000, &s);
+    check("where nothing came says nothing of what did: a quiet stretch does not keep what was removed", s.state == PPC_HS_SUMMARY);
+    M.hist.col[8].frames = 900;
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 840000, 960000, &s);
     check("what was not recorded takes nothing from what was kept, and the hold is said",
           s.state == PPC_HS_KEPT && (n = psk_rec_then(&s, l, warn, 6)) == 3 && has(l[2], "HOLD FOR SOME OF IT"));
-    psk_rec_add_up(&M.hist, 600000, 660000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 600000, 660000, &s);
     n = psk_rec_then(&s, l, warn, 6);
     check("the figures of a stretch, and its losses by what they are",
           n == 2 && is(l[0], "1 100 PACKETS" DOT "132 KB" DOT "PEAK 64.0 KBIT/S") &&
@@ -607,7 +613,7 @@ static void test_then(void)
     n = psk_rec_then(&s, l, warn, 6);
     check("packets not written, losses not known, only counted: each said",
           n == 4 && has(l[1], "! 12 PACKETS NOT WRITTEN") && has(l[2], "! LOSSES COULD NOT BE COUNTED") && has(l[3], "TOO FAST TO STORE"));
-    psk_rec_add_up(&M.hist, 900000, 960000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 900000, 960000, &s);
     check("a moment that was not recorded has no figures", s.state == PPC_HS_NOT_RECORDED && psk_rec_then(&s, l, warn, 6) == 0);
     for (i = 0; i < PPC_HS_COUNT; i++) {
         ok = ok && psk_rec_state_word(i)[0] && w(psk_rec_state_text(i))[0];
@@ -615,8 +621,13 @@ static void test_then(void)
     check("the states, by word", ok && is(psk_rec_state_word(PPC_HS_KEPT), "KEPT") &&
                                      is(psk_rec_state_word(PPC_HS_SUMMARY), "SUMMARY ONLY") &&
                                      is(psk_rec_state_word(PPC_HS_NOT_RECORDED), "NOT RECORDED") &&
-                                     is(psk_rec_state_word(PPC_HS_PARTLY), "PARTLY KEPT"));
-    check("the chart's legend names what is in view", psk_rec_legend(&M.hist) ==
+                                     is(psk_rec_state_word(PPC_HS_PARTLY), "PARTLY"));
+    ok = 1;
+    for (i = 0; i < PPC_HS_COUNT; i++) {
+        ok = ok && is(psk_rec_state_word(i), ppc_export_state_word(i));
+    }
+    check("and they are the CSV tables'", ok);
+    check("the chart's legend names what is in view", psk_rec_legend(&M.hist, PSK_REC_NO_NOW) ==
                                                           ((1u << PSK_RL_KEPT) | (1u << PSK_RL_SUMMARY) | (1u << PSK_RL_NOT) |
                                                            (1u << PSK_RL_PEAK) | (1u << PSK_RL_MARK) | (1u << PSK_RL_WARN) |
                                                            (1u << PSK_RL_EVENT) | (1u << PSK_RL_LOST)));
@@ -625,7 +636,7 @@ static void test_then(void)
     }
 
     /* what can be opened, and why not */
-    psk_rec_add_up(&M.hist, 480000, 600000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 480000, 600000, &s);
     check("kept: it opens, as a capture", psk_rec_open_state(&M, &s, false) == PSK_RO_CAN &&
                                               has(psk_rec_open_note(PSK_RO_CAN, &s, b, sizeof(b)), "EXPORT"));
     s.frames = 240000;
@@ -640,13 +651,141 @@ static void test_then(void)
     r.phase = PPC_RECP_ENDING;
     rec_line(&r);
     check("and while its last file closes", psk_rec_open_state(&M, &s, false) == PSK_RO_CLOSING);
-    psk_rec_add_up(&M.hist, 0, 60000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 0, 60000, &s);
     check("summary only: there is nothing to open", psk_rec_open_state(&M, &s, false) == PSK_RO_SUMMARY &&
                                                         has(psk_rec_open_note(PSK_RO_SUMMARY, &s, b, sizeof(b)), "SUMMARY ONLY"));
-    psk_rec_add_up(&M.hist, 900000, 960000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 900000, 960000, &s);
     check("not recorded", psk_rec_open_state(&M, &s, false) == PSK_RO_NOTHING);
-    psk_rec_add_up(&M.hist, 5000000, 5060000, &s);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 5000000, 5060000, &s);
     check("a stretch that is not in what is here waits", s.cols == 0 && psk_rec_open_state(&M, &s, false) == PSK_RO_WAIT);
+}
+
+/* What the history says of the ten seconds being counted, of columns finer
+ * than them, and of what was not counted (RECORDER.md §5). */
+static void test_now(void)
+{
+    struct ppc_evt_rec r = rec_of(PPC_RECP_ON);
+    struct psk_rec_sum s;
+    char l[6][PSK_REC_LINE];
+    bool warn[6];
+    unsigned n;
+    unsigned i;
+    int ok;
+
+    psk_model_init(&M);
+    M.running = true;
+    rec_line(&r);
+    a_hist();
+    M.hist.head.dur_ms = 1153700; /* in column 19, which counted 1 140 to 1 150 s so far */
+    check("now is the start of the ten seconds being counted, while it runs", psk_rec_now(&M) == 1150000);
+    check("a column's rate is over what was counted of it", psk_rec_col_len(&M.hist, 1150000, 18) == 60000 &&
+                                                                psk_rec_col_len(&M.hist, 1150000, 19) == 10000 &&
+                                                                psk_rec_col_bps(&M.hist, 1150000, 19) == 240000ull * 8 / 10);
+    psk_rec_add_up(&M.hist, 1150000, 1140000, 1200000, &s);
+    n = psk_rec_then(&s, l, warn, 6);
+    check("a stretch with now in it: its figures, and that its newest seconds are not in them",
+          s.now && n == 3 && has(l[0], "2 000 PACKETS") && is(l[2], "ITS NEWEST SECONDS ARE STILL BEING COUNTED") && !warn[2]);
+    check("the legend says NOW", psk_rec_legend(&M.hist, 1150000) & (1u << PSK_RL_NOW));
+    psk_rec_add_up(&M.hist, 1150000, 1080000, 1140000, &s);
+    check("one before it says nothing of now", !s.now && psk_rec_then(&s, l, warn, 6) == 2);
+
+    /* ten seconds a column: the one being counted has no figures yet */
+    M.hist.head.cols = 60;
+    M.hist.head.to_ms = 600000;
+    M.hist.head.dur_ms = 73000;
+    for (i = 0; i < 60; i++) {
+        M.hist.col[i].frames = i < 7 ? 10 : 0;
+        M.hist.col[i].bytes = i < 7 ? 12500 : 0;
+        M.hist.col[i].state = i <= 7 ? PPC_HS_KEPT : PPC_HS_NOT_RECORDED;
+    }
+    check("the column being counted has no rate", psk_rec_now(&M) == 70000 && psk_rec_col_len(&M.hist, 70000, 7) == 0 &&
+                                                      psk_rec_col_bps(&M.hist, 70000, 7) == 0 && psk_rec_col_bps(&M.hist, 70000, 6) == 10000);
+    psk_rec_add_up(&M.hist, 70000, 70000, 80000, &s);
+    n = psk_rec_then(&s, l, warn, 6);
+    check("it is said to be counted now: no silence, no loss counted, nothing to open yet",
+          s.state == PPC_HS_KEPT && n == 1 && has(l[0], "BEING COUNTED NOW") && !warn[0] && psk_rec_open_state(&M, &s, false) == PSK_RO_RUNS);
+    r.phase = PPC_RECP_DONE;
+    rec_line(&r);
+    check("an ended one has no now, and its last seconds are rated over what they were",
+          psk_rec_now(&M) == PSK_REC_NO_NOW && psk_rec_col_len(&M.hist, PSK_REC_NO_NOW, 7) == 3000);
+
+    /* after an interruption: packets on the card, and no count of them */
+    M.hist.col[7].state = PPC_HS_PARTLY;
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 70000, 80000, &s);
+    n = psk_rec_then(&s, l, warn, 6);
+    check("packets on the card that were never counted: said, and they open",
+          s.state == PPC_HS_PARTLY && n == 1 && warn[0] && has(l[0], "! ITS COUNTS WERE NOT WRITTEN") &&
+              psk_rec_open_state(&M, &s, false) == PSK_RO_CAN);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 20000, 80000, &s);
+    n = psk_rec_then(&s, l, warn, 6);
+    check("beside some that were: both", s.frames == 50 && s.state == PPC_HS_PARTLY && warn[1] && has(l[1], "! THE COUNTS OF SOME OF IT"));
+
+    /* HOLD's frames were counted and not stored */
+    M.hist.col[7].state = PPC_HS_NOT_RECORDED;
+    M.hist.col[7].frames = 5;
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 60000, 80000, &s);
+    ok = s.state == PPC_HS_PARTLY;
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 70000, 80000, &s);
+    check("what came on HOLD is not on the card: PARTLY beside what is, NOT RECORDED alone", ok && s.state == PPC_HS_NOT_RECORDED);
+
+    /* columns finer than ten seconds repeat them */
+    for (i = 0; i < 60; i++) {
+        M.hist.col[i].frames = 100;
+        M.hist.col[i].bytes = 12500;
+        M.hist.col[i].state = PPC_HS_KEPT;
+        M.hist.col[i].events = 1;
+        M.hist.col[i].flags = i % 5 ? PPC_HCF_REPEAT : 0;
+    }
+    M.hist.head.to_ms = 120000;
+    M.hist.head.dur_ms = 120000;
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 0, 120000, &s);
+    n = psk_rec_then(&s, l, warn, 6);
+    check("columns that repeat a bucket: it is counted once, their events each, and said to be of ten seconds",
+          s.tens && s.frames == 1200 && s.events == 60 && !(s.flags & PPC_HCF_REPEAT) && is(l[n - 1], "FIGURES ARE OF WHOLE TEN SECONDS") &&
+              psk_rec_col_bps(&M.hist, PSK_REC_NO_NOW, 3) == 10000);
+    psk_rec_add_up(&M.hist, PSK_REC_NO_NOW, 4000, 24000, &s);
+    check("from the middle of one alike", s.frames == 300);
+
+    /* the flows are of whole minutes */
+    check("the flows asked for are of every minute a stretch touches", psk_rec_flows_from(17860000) == 17820000 &&
+                                                                           psk_rec_flows_from(60000) == 60000 && PPC_RJ_FLOWS_MS == 60000u);
+}
+
+/* Every view of every length is answered as it was asked: whole buckets. */
+static void test_views_answered(void)
+{
+    struct ppc_hist *h = ppc_hist_new();
+    static struct ppc_evt_hist_col col[PPC_HIST_COLS];
+    uint32_t dur;
+    int ok = h != NULL;
+
+    for (dur = 1; ok && dur <= PPC_HIST_MAX_MS; dur += dur < 86390000u ? 997001u : 1000u) {
+        unsigned z;
+
+        for (z = 0; ok && z < PSK_RZOOMS; z++) {
+            struct psk_rec_view v;
+            uint32_t from;
+            uint32_t to;
+            uint32_t n;
+            uint32_t i;
+
+            psk_rec_view_at(dur, z, dur - 1u, &v);
+            from = v.from_ms;
+            to = v.to_ms;
+            n = ppc_hist_cols(h, &from, &to, v.cols, col);
+            ok = n == v.cols && from == v.from_ms && to == v.to_ms && v.to_ms - v.from_ms == v.cols * v.col_ms && v.to_ms >= dur;
+            for (i = 0; ok && i < n; i++) {
+                ok = !(col[i].flags & PPC_HCF_REPEAT);
+            }
+            if (!ok) {
+                printf("     %u ms, zoom %u: asked %u to %u, answered %u to %u\n", (unsigned)dur, z, (unsigned)v.from_ms,
+                       (unsigned)v.to_ms, (unsigned)from, (unsigned)to);
+            }
+        }
+    }
+    check("every view of every length, a full day and its last second too, is answered as asked: whole buckets, none repeated", ok);
+    check("the history's room is the app's copy", PSK_REC_BUCKETS == PPC_HIST_BUCKETS);
+    ppc_hist_free(h);
 }
 
 static struct ppc_evt_hist_evt an_evt(unsigned what, unsigned src, unsigned kind)
@@ -709,25 +848,25 @@ static void test_events(void)
     e.state = PPC_HS_SUMMARY;
     psk_rec_evt_line(&e, 0, &o);
     check("a mark, without a clock: how far into it", is(o.when, "4:57:40") && is(o.title, "MARK 2") && o.cls == 1 && is(o.head, "4:57:40" DOT "MARK" DOT "SUMMARY ONLY"));
-    ok = PPC_RJN_CLOCK_STEP == 1 && PPC_RJN_NOTES == 10;
-    for (k = 1; k < PPC_RJN_NOTES; k++) {
+    ok = PPC_RJN_CLOCK_STEP == 1 && PPC_RJN_PROTECT_FULL == 7;
+    for (k = 1; k <= PPC_RJN_PROTECT_FULL; k++) {
         e = an_evt(PPC_HW_NOTE, 0, k);
         e.value = 1204;
         psk_rec_evt_line(&e, START, &o);
-        ok = ok && o.cls == 2 && w(o.title)[0] && w(o.sub)[0] && strcmp(o.title, "A NOTE OF THE RECORDING") != 0;
+        ok = ok && o.cls == 2 && w(o.sub)[0] && is(o.title, ppc_export_note_title(k));
     }
-    check("every note of the journal has its words", ok);
+    check("every note the history tells, by the EVENTS table's title, and what it means", ok);
     e = an_evt(PPC_HW_NOTE, 0, PPC_RJN_UNWRITTEN);
     e.value = 1204;
     psk_rec_evt_line(&e, START, &o);
-    ok = is(o.title, "1 204 PACKETS NOT WRITTEN") && is(o.sub, "THE CARD WAS BEHIND") && o.sev == PSK_SEV_WARN;
+    ok = is(o.title, "PACKETS NOT WRITTEN") && is(o.sub, "1 204 PACKETS" DOT "THE CARD WAS BEHIND") && o.sev == PSK_SEV_WARN;
     e = an_evt(PPC_HW_NOTE, 0, PPC_RJN_CLOCK_STEP);
     e.value = -3250;
     psk_rec_evt_line(&e, START, &o);
     ok = ok && has(o.sub, "BY -3.250 S");
     e = an_evt(PPC_HW_NOTE, 0, PPC_RJN_HOLD_ON);
     psk_rec_evt_line(&e, START, &o);
-    ok = ok && is(o.title, "HOLD") && has(o.sub, "NOTHING IS RECORDED FROM HERE");
+    ok = ok && is(o.title, "HOLD BEGAN") && has(o.sub, "NOTHING IS RECORDED FROM HERE");
     e = an_evt(PPC_HW_NOTE, 0, PPC_RJN_PROTECT_FULL);
     psk_rec_evt_line(&e, START, &o);
     ok = ok && is(o.title, "MARKS NO LONGER KEEP THEIR PACKETS");
@@ -802,10 +941,26 @@ static void test_events(void)
           is(a, "192.0.2.10 \xe2\x87\x84 198.51.100.7 \xc2\xb7 HTTPS") && is(b, "1.2 MB" DOT "840 PACKETS" DOT "IN 3 OF 4 MINUTES") &&
               psk_rec_flow_class(&f) == PPC_CLASS_TCP);
     M.have_hflows = true;
-    ok = has(psk_rec_flows_note(&M, a, sizeof(a)), "NO FLOW WAS WRITTEN");
+    ok = has(psk_rec_flows_note(&M, 600000, a, sizeof(a)), "NO FLOW WAS WRITTEN");
     M.hflows.n = 1;
-    check("and the list says what it is", ok && has(psk_rec_flows_note(&M, a, sizeof(a)), "THE EIGHT BUSIEST OF EACH MINUTE") &&
+    M.hflows.minutes = 4;
+    check("and the list says what it is", ok && has(psk_rec_flows_note(&M, 600000, a, sizeof(a)), "THE EIGHT BUSIEST OF EACH MINUTE") &&
                                               has(a, "A QUIETER FLOW IS NOT HERE"));
+    M.hflows.minutes = 1;
+    psk_rec_flow_lines(&f, 1, a, sizeof(a), b, sizeof(b));
+    ok = is(b, "1.2 MB" DOT "840 PACKETS");
+    check("of one minute: in this minute, and no count of minutes", ok && has(psk_rec_flows_note(&M, 600000, a, sizeof(a)), "IN THIS MINUTE"));
+    r.phase = PPC_RECP_ON;
+    rec_line(&r);
+    M.have_hist = true;
+    M.hist.head.dur_ms = 605000;
+    ok = has(psk_rec_flows_note(&M, 610000, a, sizeof(a)), "NOR THE MINUTE BEING COUNTED") &&
+         !strstr(psk_rec_flows_note(&M, 600000, a, sizeof(a)), "COUNTED");
+    M.hflows.n = 0;
+    check("the minute being counted has none yet: said", ok && has(psk_rec_flows_note(&M, 610000, a, sizeof(a)), "THIS MINUTE IS BEING COUNTED"));
+    M.have_hist = false;
+    r.phase = PPC_RECP_DONE;
+    rec_line(&r);
     {
         char lim[PSK_REC_TEXT];
 
@@ -1098,6 +1253,8 @@ int main(void)
     test_panel();
     test_views();
     test_then();
+    test_now();
+    test_views_answered();
     test_events();
     test_heads();
     test_folder();

@@ -31,9 +31,7 @@ enum {
     RN_SHED_ON,
     RN_SHED_OFF,
     RN_UNWRITTEN,
-    RN_PROTECT_FULL,
-    RN_LEAD,
-    RN_LOSS_UNKNOWN
+    RN_PROTECT_FULL
 };
 #define RB_LOSS_UNKNOWN 0x01u
 #define RB_SHED 0x02u
@@ -716,6 +714,8 @@ const char *psk_rec_refusal(const char *code, bool opening)
     return NULL;
 }
 
+#define FLOWS_MS 60000u /* a record of the busiest flows (ppc_rjournal.h PPC_RJ_FLOWS_MS; held by the test) */
+
 /* ---- the timeline: its views ------------------------------------------------------------------ */
 
 #define WHOLE_MIN 60u /* a short recording is drawn on ten minutes, not stretched */
@@ -752,8 +752,14 @@ void psk_rec_view_at(uint32_t dur_ms, unsigned zoom, uint32_t at_ms, struct psk_
         uint32_t b = buckets_of(dur_ms);
         uint32_t k;
 
-        b = b < WHOLE_MIN ? WHOLE_MIN : b;
+        b = b < WHOLE_MIN ? WHOLE_MIN : b > PSK_REC_BUCKETS ? PSK_REC_BUCKETS : b;
         k = (b + PPC_HIST_COLS - 1u) / PPC_HIST_COLS;
+        /* A question past what a history holds is answered as far as it
+         * goes, and its columns would be no whole buckets any more: at the
+         * end of a day a few more buckets a column, not the last ones cut. */
+        while ((b + k - 1u) / k * k > PSK_REC_BUCKETS) {
+            k++;
+        }
         v->col_ms = k * PSK_REC_BUCKET_MS;
         v->cols = (b + k - 1u) / k;
         v->to_ms = v->cols * v->col_ms;
@@ -913,21 +919,50 @@ int32_t psk_rec_height(uint64_t bps, int32_t band)
     return h >= (double)band ? band : (int32_t)(h + 0.5);
 }
 
-uint64_t psk_rec_col_bps(const struct ppc_evt_hist_col *c, uint32_t col_ms)
+uint32_t psk_rec_now(const struct psk_model *m)
 {
-    return col_ms ? c->bytes * 8000u / col_ms : 0;
+    uint32_t dur = m->have_hist ? m->hist.head.dur_ms : 0;
+
+    return psk_model_rec_alive(m) ? dur - dur % PSK_REC_BUCKET_MS : PSK_REC_NO_NOW;
 }
 
-void psk_rec_add_up(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms, struct psk_rec_sum *s)
+uint32_t psk_rec_col_len(const struct psk_hist *h, uint32_t now, uint32_t i)
 {
     uint32_t w = col_ms_of(h);
-    bool kept = false;
-    bool partly = false;
-    bool summary = false;
+    uint32_t at = h->head.from_ms + i * w;
+    uint32_t end = now < h->head.dur_ms ? now : h->head.dur_ms;
+    uint32_t len;
+
+    if (w < PSK_REC_BUCKET_MS) {
+        at -= at % PSK_REC_BUCKET_MS; /* its figures are the bucket's */
+        w = PSK_REC_BUCKET_MS;
+    }
+    if (at >= end) {
+        return 0;
+    }
+    len = end - at < w ? end - at : w;
+    return len < 1000u ? 1000u : len; /* the last moment of one that ended: no rate over less than a second */
+}
+
+uint64_t psk_rec_col_bps(const struct psk_hist *h, uint32_t now, uint32_t i)
+{
+    uint32_t len = psk_rec_col_len(h, now, i);
+
+    return len ? h->col[i].bytes * 8000u / len : 0;
+}
+
+void psk_rec_add_up(const struct psk_hist *h, uint32_t now, uint32_t from_ms, uint32_t to_ms, struct psk_rec_sum *s)
+{
+    uint32_t w = col_ms_of(h);
+    uint32_t last = UINT32_MAX; /* the bucket counted last, where columns repeat one */
+    unsigned came = 0;          /* the states of what packets came in, */
+    unsigned quiet = 0;         /* and of what none did (a bit each) */
     uint32_t i;
     unsigned c;
 
     memset(s, 0, sizeof(*s));
+    s->tens = w > 0 && w < PSK_REC_BUCKET_MS;
+    s->now = now != PSK_REC_NO_NOW && now < to_ms && from_ms < h->head.dur_ms && to_ms > from_ms;
     for (i = 0; w && i < h->head.cols && i < PPC_HIST_COLS; i++) {
         const struct ppc_evt_hist_col *k = &h->col[i];
         uint32_t at = h->head.from_ms + i * w;
@@ -936,6 +971,16 @@ void psk_rec_add_up(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms, 
             continue;
         }
         s->cols++;
+        /* events and marks are each column's own */
+        s->events += k->events;
+        s->marks += k->marks;
+        s->warns += k->warns;
+        if (s->tens) {
+            if (at / PSK_REC_BUCKET_MS == last) {
+                continue;
+            }
+            last = at / PSK_REC_BUCKET_MS;
+        }
         s->frames += k->frames;
         s->bytes += k->bytes;
         for (c = 0; c < PPC_CLASS_COUNT; c++) {
@@ -944,20 +989,26 @@ void psk_rec_add_up(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms, 
         s->peak_bps = k->peak_bps > s->peak_bps ? k->peak_bps : s->peak_bps;
         s->lost += k->lost;
         s->unwritten += k->unwritten;
-        s->events += k->events;
-        s->marks += k->marks;
-        s->warns += k->warns;
-        s->flags |= k->flags;
-        kept |= k->state == PPC_HS_KEPT;
-        partly |= k->state == PPC_HS_PARTLY;
-        summary |= k->state == PPC_HS_SUMMARY;
+        s->flags |= k->flags & (uint8_t)~PPC_HCF_REPEAT;
+        s->uncounted |= k->state == PPC_HS_PARTLY && k->frames == 0;
+        if (k->frames || k->state == PPC_HS_PARTLY) {
+            came |= 1u << k->state;
+        } else {
+            quiet |= 1u << k->state;
+        }
     }
-    /* Packets of some of it, and of some of it only counts: partly. A part
-     * that was not recorded takes nothing from what was. */
-    s->state = partly || (kept && summary) ? PPC_HS_PARTLY
-               : kept                      ? PPC_HS_KEPT
-               : summary                   ? PPC_HS_SUMMARY
-                                           : PPC_HS_NOT_RECORDED;
+    if (came) {
+        /* what came: all of it on the card, some, or none; where nothing
+         * came says nothing of it */
+        s->state = came == 1u << PPC_HS_KEPT                                        ? PPC_HS_KEPT
+                   : came & ((1u << PPC_HS_KEPT) | (1u << PPC_HS_PARTLY))           ? PPC_HS_PARTLY
+                   : came & (1u << PPC_HS_SUMMARY)                                  ? PPC_HS_SUMMARY
+                                                                                    : PPC_HS_NOT_RECORDED;
+    } else {
+        s->state = quiet & (1u << PPC_HS_KEPT)      ? PPC_HS_KEPT
+                   : quiet & (1u << PPC_HS_SUMMARY) ? PPC_HS_SUMMARY
+                                                    : PPC_HS_NOT_RECORDED;
+    }
 }
 
 /* ---- the timeline: its words ------------------------------------------------------------------ */
@@ -968,7 +1019,7 @@ const char *psk_rec_state_word(unsigned state)
     case PPC_HS_KEPT:
         return "KEPT";
     case PPC_HS_PARTLY:
-        return "PARTLY KEPT";
+        return "PARTLY";
     case PPC_HS_SUMMARY:
         return "SUMMARY ONLY";
     default:
@@ -982,11 +1033,11 @@ const char *psk_rec_state_text(unsigned state)
     case PPC_HS_KEPT:
         return "ITS PACKETS ARE ON THE CARD";
     case PPC_HS_PARTLY:
-        return "SOME OF ITS PACKETS ARE ON THE CARD, THE REST ONLY COUNTED";
+        return "SOME OF ITS PACKETS ARE ON THE CARD, NOT ALL OF THEM";
     case PPC_HS_SUMMARY:
         return "COUNTED" DOT "ITS PACKETS ARE NOT ON THE CARD";
     default:
-        return "NOTHING WAS WATCHED THEN";
+        return "NO PACKET OF IT WAS STORED";
     }
 }
 
@@ -1202,12 +1253,22 @@ unsigned psk_rec_then(const struct psk_rec_sum *s, char lines[][PSK_REC_LINE], b
     if (s->cols == 0 || (s->state == PPC_HS_NOT_RECORDED && s->frames == 0)) {
         return 0;
     }
+    if (s->frames == 0 && s->now) {
+        /* nothing is known of it yet: that is not silence */
+        return note(lines, warn, n, max, false, "BEING COUNTED NOW" DOT "FIGURES COME EVERY TEN SECONDS");
+    }
+    if (s->frames == 0 && s->uncounted) {
+        return note(lines, warn, n, max, true, "ITS COUNTS WERE NOT WRITTEN BEFORE IT WAS INTERRUPTED");
+    }
     if (s->frames == 0) {
         n = note(lines, warn, n, max, false, "NO PACKET CAME THEN");
     } else {
         n = note(lines, warn, n, max, false, "%s" DOT "%s" DOT "PEAK %s",
                  count_of(s->frames, "PACKET", "PACKETS", a, sizeof(a)), psk_fmt_bytes(s->bytes, b, sizeof(b)),
                  psk_fmt_bits(s->peak_bps, c, sizeof(c)));
+    }
+    if (s->uncounted) {
+        n = note(lines, warn, n, max, true, "THE COUNTS OF SOME OF IT WERE NOT WRITTEN BEFORE IT WAS INTERRUPTED");
     }
     if (s->unwritten) {
         n = note(lines, warn, n, max, true, "%s NOT WRITTEN: THE CARD WAS BEHIND",
@@ -1227,6 +1288,12 @@ unsigned psk_rec_then(const struct psk_rec_sum *s, char lines[][PSK_REC_LINE], b
     } else if (s->flags & RB_SHED) {
         n = note(lines, warn, n, max, false, "TOO FAST TO STORE FOR SOME OF IT" DOT "ONLY COUNTED");
     }
+    if (s->tens) {
+        n = note(lines, warn, n, max, false, "FIGURES ARE OF WHOLE TEN SECONDS");
+    }
+    if (s->now) {
+        n = note(lines, warn, n, max, false, "ITS NEWEST SECONDS ARE STILL BEING COUNTED");
+    }
     return n;
 }
 
@@ -1238,7 +1305,7 @@ unsigned psk_rec_open_state(const struct psk_model *m, const struct psk_rec_sum 
     if (s->state == PPC_HS_SUMMARY) {
         return PSK_RO_SUMMARY;
     }
-    if (s->state == PPC_HS_NOT_RECORDED || s->frames == 0) {
+    if (s->state == PPC_HS_NOT_RECORDED || (s->frames == 0 && !s->now && !s->uncounted)) {
         return PSK_RO_NOTHING;
     }
     if (m->have_rec && m->rc.phase == PPC_RECP_ON) {
@@ -1284,53 +1351,45 @@ const char *psk_rec_open_note(unsigned open, const struct psk_rec_sum *s, char *
     return buf;
 }
 
-/* A note of the recording itself, in words. */
+/* A note of the recording itself, in words: those the history tells. Its
+ * title is the EVENTS table's (ppc_export_note_title; the test holds them
+ * equal), what it means is under it. */
 static void note_words(const struct ppc_evt_hist_evt *e, struct psk_rec_evt *o)
 {
     char a[48];
 
     switch (e->kind) {
     case RN_CLOCK_STEP:
-        snprintf(o->title, sizeof(o->title), "THE DEVICE'S CLOCK WAS SET");
+        snprintf(o->title, sizeof(o->title), "THE CLOCK WAS STEPPED");
         snprintf(o->sub, sizeof(o->sub), "BY %s%lld.%03lld S" DOT "TIMES HERE COUNT FROM THE START",
                  e->value < 0 ? "-" : "+", (long long)((e->value < 0 ? -e->value : e->value) / 1000),
                  (long long)((e->value < 0 ? -e->value : e->value) % 1000));
         break;
     case RN_HOLD_ON:
-        snprintf(o->title, sizeof(o->title), "HOLD");
+        snprintf(o->title, sizeof(o->title), "HOLD BEGAN");
         snprintf(o->sub, sizeof(o->sub), "NOTHING IS RECORDED FROM HERE");
         break;
     case RN_HOLD_OFF:
-        snprintf(o->title, sizeof(o->title), "RECORDING AGAIN");
-        snprintf(o->sub, sizeof(o->sub), "THE HOLD ENDED");
+        snprintf(o->title, sizeof(o->title), "HOLD ENDED");
+        snprintf(o->sub, sizeof(o->sub), "RECORDING AGAIN FROM HERE");
         break;
     case RN_SHED_ON:
-        snprintf(o->title, sizeof(o->title), "TOO FAST TO STORE");
-        snprintf(o->sub, sizeof(o->sub), "ONLY COUNTED FROM HERE");
+        snprintf(o->title, sizeof(o->title), "COUNTING ONLY BEGAN");
+        snprintf(o->sub, sizeof(o->sub), "TOO FAST TO STORE");
         break;
     case RN_SHED_OFF:
-        snprintf(o->title, sizeof(o->title), "STORING AGAIN");
-        snprintf(o->sub, sizeof(o->sub), "THE RATE WENT DOWN");
+        snprintf(o->title, sizeof(o->title), "COUNTING ONLY ENDED");
+        snprintf(o->sub, sizeof(o->sub), "STORING AGAIN FROM HERE");
         break;
     case RN_UNWRITTEN:
-        snprintf(o->title, sizeof(o->title), "%s NOT WRITTEN",
+        snprintf(o->title, sizeof(o->title), "PACKETS NOT WRITTEN");
+        snprintf(o->sub, sizeof(o->sub), "%s" DOT "THE CARD WAS BEHIND",
                  count_of(e->value > 0 ? (uint64_t)e->value : 0, "PACKET", "PACKETS", a, sizeof(a)));
-        snprintf(o->sub, sizeof(o->sub), "THE CARD WAS BEHIND");
         o->sev = PSK_SEV_WARN;
         break;
     case RN_PROTECT_FULL:
         snprintf(o->title, sizeof(o->title), "MARKS NO LONGER KEEP THEIR PACKETS");
         snprintf(o->sub, sizeof(o->sub), "HALF THE STORAGE IS KEPT FOR MARKS ALREADY");
-        o->sev = PSK_SEV_WARN;
-        break;
-    case RN_LEAD:
-        snprintf(o->title, sizeof(o->title), "THE FIRST PACKET");
-        snprintf(o->sub, sizeof(o->sub), "%s AFTER START",
-                 psk_fmt_ms(e->value > 0 ? (uint64_t)e->value * 1000u : 0, a, sizeof(a)));
-        break;
-    case RN_LOSS_UNKNOWN:
-        snprintf(o->title, sizeof(o->title), "LOSSES CANNOT BE COUNTED");
-        snprintf(o->sub, sizeof(o->sub), "A DROP COUNTER COULD NOT BE READ FROM HERE");
         o->sev = PSK_SEV_WARN;
         break;
     default:
@@ -1475,6 +1534,11 @@ static void flow_row(const struct ppc_evt_hist_flow *f, struct ppc_evt_flow_row 
     snprintf(r->b, sizeof(r->b), "%s", f->b);
 }
 
+uint32_t psk_rec_flows_from(uint32_t from_ms)
+{
+    return from_ms - from_ms % FLOWS_MS;
+}
+
 void psk_rec_flow_lines(const struct ppc_evt_hist_flow *f, uint32_t minutes, char *l1, size_t n1, char *l2, size_t n2)
 {
     struct ppc_evt_flow_row r;
@@ -1483,9 +1547,11 @@ void psk_rec_flow_lines(const struct ppc_evt_hist_flow *f, uint32_t minutes, cha
 
     flow_row(f, &r);
     psk_flow_title(&r, l1, n1);
-    snprintf(l2, n2, "%s" DOT "%s" DOT "IN %u OF %u MINUTE%s", psk_fmt_bytes(f->bytes_ab + f->bytes_ba, b, sizeof(b)),
-             count_of(f->packets, "PACKET", "PACKETS", a, sizeof(a)), (unsigned)f->minutes, (unsigned)minutes,
-             minutes == 1 ? "" : "S");
+    snprintf(l2, n2, "%s" DOT "%s", psk_fmt_bytes(f->bytes_ab + f->bytes_ba, b, sizeof(b)),
+             count_of(f->packets, "PACKET", "PACKETS", a, sizeof(a)));
+    if (minutes > 1) {
+        part(l2, n2, "IN %u OF %u MINUTES", (unsigned)f->minutes, (unsigned)minutes);
+    }
 }
 
 unsigned psk_rec_flow_class(const struct ppc_evt_hist_flow *f)
@@ -1493,14 +1559,21 @@ unsigned psk_rec_flow_class(const struct ppc_evt_hist_flow *f)
     return psk_flow_class(f->l4, f->service);
 }
 
-const char *psk_rec_flows_note(const struct psk_model *m, char *buf, size_t buflen)
+const char *psk_rec_flows_note(const struct psk_model *m, uint32_t to_ms, char *buf, size_t buflen)
 {
+    uint32_t now = psk_rec_now(m);
+    /* a minute's flows are written when it is full */
+    bool open = now != PSK_REC_NO_NOW && to_ms > now - now % FLOWS_MS;
+
     if (!m->have_hflows) {
         snprintf(buf, buflen, "READING WHAT HAPPENED THEN");
     } else if (m->hflows.n == 0) {
-        snprintf(buf, buflen, "NO FLOW WAS WRITTEN FOR THIS STRETCH");
+        snprintf(buf, buflen, "%s", open ? "THIS MINUTE IS BEING COUNTED" DOT "ITS FLOWS COME WHEN IT IS FULL"
+                                         : "NO FLOW WAS WRITTEN FOR THIS STRETCH");
     } else {
-        snprintf(buf, buflen, "THE EIGHT BUSIEST OF EACH MINUTE, ADDED UP" DOT "A QUIETER FLOW IS NOT HERE");
+        snprintf(buf, buflen, "%s" DOT "A QUIETER FLOW IS NOT HERE%s",
+                 m->hflows.minutes > 1 ? "THE EIGHT BUSIEST OF EACH MINUTE, ADDED UP" : "THE EIGHT BUSIEST IN THIS MINUTE",
+                 open ? DOT "NOR THE MINUTE BEING COUNTED" : "");
     }
     return buf;
 }
@@ -1521,13 +1594,13 @@ const char *psk_rec_limits(char *buf, size_t buflen)
 const char *psk_rec_legend_word(unsigned l)
 {
     static const char *const words[PSK_RLEGENDS] = {
-        "KEPT", "PARTLY KEPT", "SUMMARY ONLY", "NOT RECORDED", "BUSIEST SECOND", "MARK", "TO CHECK", "EVENT", "LOSS",
+        "KEPT", "PARTLY", "SUMMARY ONLY", "NOT RECORDED", "NOW", "BUSIEST SECOND", "MARK", "TO CHECK", "EVENT", "LOSS",
     };
 
     return l < PSK_RLEGENDS ? words[l] : "";
 }
 
-unsigned psk_rec_legend(const struct psk_hist *h)
+unsigned psk_rec_legend(const struct psk_hist *h, uint32_t now)
 {
     unsigned mask = 0;
     uint32_t w = col_ms_of(h);
@@ -1543,7 +1616,8 @@ unsigned psk_rec_legend(const struct psk_hist *h)
                 : c->state == PPC_HS_PARTLY  ? 1u << PSK_RL_PARTLY
                 : c->state == PPC_HS_SUMMARY ? 1u << PSK_RL_SUMMARY
                                              : 1u << PSK_RL_NOT;
-        mask |= c->peak_bps > psk_rec_col_bps(c, w) ? 1u << PSK_RL_PEAK : 0u;
+        mask |= now != PSK_REC_NO_NOW && h->head.from_ms + i * w + w > now ? 1u << PSK_RL_NOW : 0u;
+        mask |= c->peak_bps > psk_rec_col_bps(h, now, i) ? 1u << PSK_RL_PEAK : 0u;
         mask |= c->marks ? 1u << PSK_RL_MARK : 0u;
         mask |= c->warns ? 1u << PSK_RL_WARN : 0u;
         mask |= c->events > (uint32_t)c->marks + c->warns ? 1u << PSK_RL_EVENT : 0u;

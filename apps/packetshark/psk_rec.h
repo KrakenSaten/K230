@@ -215,6 +215,10 @@ const char *psk_rec_refusal(const char *code, bool opening);
 
 #define PSK_REC_BUCKET_MS 10000u /* a bucket of the history (ppc_rjournal.h PPC_RJ_BUCKET_MS; held by the test) */
 #define PSK_REC_SEL_MS 60000u    /* the least a finger chooses: a minute */
+/* The buckets a history holds at most, and the mark of a column that repeats
+ * one (ppc_hist.h PPC_HIST_BUCKETS, ppc_proto.h PPC_HCF_REPEAT): no view asks
+ * for more, so a column is the whole buckets it was asked as. */
+#define PSK_REC_BUCKETS 8646u
 
 /* A stretch on the screen: the whole length, two hours, twenty minutes. Each
  * column is a whole number of buckets. */
@@ -255,11 +259,21 @@ uint32_t psk_rec_near(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms
  * under, the band's whole height at 1 Gbit/s; 0 for none. Fixed, never
  * rescaled, as LIVE's graph (DS §59.5). */
 int32_t psk_rec_height(uint64_t bps, int32_t band);
-/* The average rate of a column, in bits a second. */
-uint64_t psk_rec_col_bps(const struct ppc_evt_hist_col *c, uint32_t col_ms);
+/* Where a running recording is now: the start of the ten seconds it is
+ * counting, which the history answers as KEPT with counts of 0 until they are
+ * full; UINT32_MAX for one that has ended. Never drawn as silence. */
+#define PSK_REC_NO_NOW UINT32_MAX
+uint32_t psk_rec_now(const struct psk_model *m);
+/* How much of a column was counted, ms: what its figures are of (a whole
+ * bucket's where the column is shorter); 0: nothing yet, it is now. */
+uint32_t psk_rec_col_len(const struct psk_hist *h, uint32_t now, uint32_t i);
+/* Its average rate over that, in bits a second. */
+uint64_t psk_rec_col_bps(const struct psk_hist *h, uint32_t now, uint32_t i);
 
-/* What was counted in a stretch: its columns added up, its states brought
- * together (PARTLY where they differ). */
+/* What was counted in a stretch: its columns added up, a bucket that several
+ * of them repeat once, its states brought together as the history brings
+ * them (of what came: all on the card KEPT, some PARTLY, none SUMMARY
+ * ONLY). */
 struct psk_rec_sum {
     uint64_t frames;
     uint64_t bytes;
@@ -273,10 +287,14 @@ struct psk_rec_sum {
     uint8_t state;   /* enum ppc_hist_state */
     uint8_t flags;   /* PPC_RJB_* of its columns together */
     unsigned cols;   /* columns read; 0: the stretch is not in what is here */
+    bool now;        /* it holds the ten seconds still being counted */
+    bool uncounted;  /* packets of it are on the card and no count of them: the journal was cut before it */
+    bool tens;       /* its columns are finer than what is counted: the figures are of whole ten seconds */
 };
-void psk_rec_add_up(const struct psk_hist *h, uint32_t from_ms, uint32_t to_ms, struct psk_rec_sum *s);
+void psk_rec_add_up(const struct psk_hist *h, uint32_t now, uint32_t from_ms, uint32_t to_ms, struct psk_rec_sum *s);
 
-/* "KEPT", "PARTLY KEPT", "SUMMARY ONLY", "NOT RECORDED"; and what that
+/* "KEPT", "PARTLY", "SUMMARY ONLY", "NOT RECORDED", the words of the CSV
+ * tables (ppc_export_state_word; the test holds them equal); and what that
  * means. */
 const char *psk_rec_state_word(unsigned state);
 const char *psk_rec_state_text(unsigned state);
@@ -352,12 +370,16 @@ const char *psk_rec_reading(uint64_t packets, char *buf, size_t buflen);
 const char *psk_rec_evts_head(const struct psk_model *m, uint32_t first, unsigned rows, char *buf, size_t buflen);
 const char *psk_rec_near_text(int64_t start_wall, uint32_t at_ms, char *buf, size_t buflen);
 
+/* The busiest flows are of whole minutes, so they are asked from the start of
+ * the minute a stretch begins in: those of every minute it touches. */
+uint32_t psk_rec_flows_from(uint32_t from_ms);
 /* A flow's two lines: "192.0.2.10 ⇄ 198.51.100.7 · HTTPS" and "1.2 MB · 840
- * PACKETS · IN 4 OF 4 MINUTES"; and what the list is ("THE EIGHT BUSIEST OF
- * EACH MINUTE, ADDED UP ..."), or that there is none. */
+ * PACKETS · IN 4 OF 4 MINUTES" (the minutes only where there are several);
+ * and what the list is ("THE EIGHT BUSIEST OF EACH MINUTE, ADDED UP ...",
+ * "THE EIGHT BUSIEST IN THIS MINUTE ..."), or that there is none. */
 void psk_rec_flow_lines(const struct ppc_evt_hist_flow *f, uint32_t minutes, char *l1, size_t n1, char *l2, size_t n2);
 unsigned psk_rec_flow_class(const struct ppc_evt_hist_flow *f);
-const char *psk_rec_flows_note(const struct psk_model *m, char *buf, size_t buflen);
+const char *psk_rec_flows_note(const struct psk_model *m, uint32_t to_ms, char *buf, size_t buflen);
 /* WHAT THIS CAN AND CANNOT TELL. */
 const char *psk_rec_limits(char *buf, size_t buflen);
 /* The chart's marks in words, for its legend. */
@@ -366,6 +388,7 @@ enum {
     PSK_RL_PARTLY,
     PSK_RL_SUMMARY,
     PSK_RL_NOT,
+    PSK_RL_NOW,      /* the ten seconds being counted */
     PSK_RL_PEAK,
     PSK_RL_MARK,
     PSK_RL_WARN,
@@ -376,7 +399,7 @@ enum {
 const char *psk_rec_legend_word(unsigned l);
 /* Which of them a view holds (a bit each); the three states always when the
  * recording has more than one. */
-unsigned psk_rec_legend(const struct psk_hist *h);
+unsigned psk_rec_legend(const struct psk_hist *h, uint32_t now);
 
 /* ---- a stretch opened ----------------------------------------------------------------------- */
 

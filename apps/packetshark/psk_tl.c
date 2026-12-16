@@ -389,7 +389,7 @@ void psk_tl_packets(struct psk_app *a)
     struct psk_tlui *t = &a->tl;
     struct psk_rec_sum s;
 
-    psk_rec_add_up(&a->model->hist, t->from_ms, t->to_ms, &s);
+    psk_rec_add_up(&a->model->hist, psk_rec_now(a->model), t->from_ms, t->to_ms, &s);
     if (!have_cols(a) || psk_rec_open_state(a->model, &s, t->opening) != PSK_RO_CAN) {
         return;
     }
@@ -415,7 +415,7 @@ void psk_tl_event(struct psk_app *a, const struct ppc_evt_hist_evt *e)
         psk_ev_packet(a, e->seq);
         break;
     case PSK_RW_CARD:
-        psk_rec_add_up(&a->model->hist, t->from_ms, t->to_ms, &s);
+        psk_rec_add_up(&a->model->hist, psk_rec_now(a->model), t->from_ms, t->to_ms, &s);
         psk_rec_evt_stretch(e, s.frames, t->to_ms - t->from_ms, &from, &to);
         ask_stretch(a, from, to, e->seq);
         break;
@@ -457,7 +457,7 @@ void psk_tl_poll(struct psk_app *a)
     }
     if (t->detail_due && t->placed && t->to_ms > t->from_ms && now - t->detail_ms >= 100) {
         if (psk_session_hevents(a->session, m, t->from_ms, t->to_ms, t->evt_first) == 0 &&
-            psk_session_hflows(a->session, m, t->from_ms, t->to_ms) == 0) {
+            psk_session_hflows(a->session, m, psk_rec_flows_from(t->from_ms), t->to_ms) == 0) {
             t->detail_due = false;
             t->detail_asked = true;
             t->detail_ms = now;

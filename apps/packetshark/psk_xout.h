@@ -120,6 +120,7 @@ struct psk_xo_sheet {
     uint8_t format;     /* enum ppc_export_format */
     uint8_t table;      /* enum ppc_export_table */
     bool air;           /* an AIR capture's */
+    bool rec;           /* RECORDER: a recording is open, its history exports too */
     uint8_t keep;       /* enum ppc_keep, or PPC_REOPEN_KEEP_UNKNOWN */
 };
 
@@ -128,6 +129,11 @@ struct psk_xo_sheet {
  * the entry names. */
 void psk_xo_open(struct psk_xo_sheet *x, unsigned from, const struct psk_xo_scope *entry, uint32_t pins, bool air,
                  unsigned keep, const char *file);
+/* RECORDER: a recording is open in the helper (one this session made, or a
+ * stretch of a stored one), so its HISTORY and its EVENTS are offered beside
+ * the capture's own tables. They are the whole recording's, whatever is in
+ * memory. After psk_xo_open(). */
+void psk_xo_recording(struct psk_xo_sheet *x, bool open);
 /* The scope chosen now; a CSV or a REPORT describes the whole capture, so
  * psk_xo_spec() asks for that whatever is chosen. */
 const struct psk_xo_scope *psk_xo_scope_now(const struct psk_xo_sheet *x);

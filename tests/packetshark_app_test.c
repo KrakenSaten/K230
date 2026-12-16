@@ -9456,7 +9456,9 @@ static void fr_hist(const struct ppc_cmd *c)
         col.req = c->req;
         col.i = i;
         for (b = a / 10000u; b < (a + w) / 10000u && b * 10000u < h.dur_ms; b++) {
-            fr_bucket(b, &col);
+            if (!FR.rec || FR.over || b < h.dur_ms / 10000u) {
+                fr_bucket(b, &col); /* the one being filled: kept, and no count of it yet */
+            }
             kept |= fr_state(b * 10000u) == PPC_HS_KEPT;
             sum |= fr_state(b * 10000u) == PPC_HS_SUMMARY;
         }
@@ -9576,11 +9578,22 @@ static void fr_hflows(const struct ppc_cmd *c)
                { 6, PPC_SVC_SSH, 22, "203.0.113.5" },      { 17, PPC_SVC_DNS, 53, "192.0.2.1" },
                { 6, PPC_SVC_HTTP, 80, "203.0.113.80" },    { 17, PPC_SVC_NTP, 123, "198.51.100.123" },
                { 6, PPC_SVC_HTTPS, 443, "2001:db8:0:1::443" } };
-    uint32_t minutes = (c->h_to - c->h_from + 59999u) / 60000u;
+    /* the minutes that start in the stretch, else the one it lies in; the one
+     * being filled is not written yet */
+    uint32_t m0 = (c->h_from + 59999u) / 60000u;
+    uint32_t m1 = (c->h_to + 59999u) / 60000u;
+    uint32_t full = FR.rec && !FR.over ? fr_dur() / 60000u : (fr_dur() + 59999u) / 60000u;
+    uint32_t minutes;
     char l[PPC_LINE_MAX];
     unsigned i;
 
-    for (i = 0; i < 7; i++) {
+    if (m0 >= m1) {
+        m0 = c->h_from / 60000u;
+        m1 = m0 + 1u;
+    }
+    m1 = m1 < full ? m1 : full;
+    minutes = m1 > m0 ? m1 - m0 : 0;
+    for (i = 0; minutes && i < 7; i++) {
         struct ppc_evt_hist_flow x;
 
         memset(&x, 0, sizeof(x));
@@ -9669,6 +9682,19 @@ static void fr_app(char *l)
     case PPC_CMD_HFLOWS:
         fr_hflows(&c);
         return;
+    case PPC_CMD_XCOUNT:
+        if (c.xs.format == PPC_XF_CSV && c.xs.table >= PPC_XT_HISTORY) {
+            struct ppc_evt_xcount x;
+
+            /* the recording's own tables: the helper behind has no history */
+            memset(&x, 0, sizeof(x));
+            x.req = c.req;
+            x.bytes = 640000;
+            ppc_evt_format_xcount(b, sizeof(b), &x);
+            fr_say(b);
+            return;
+        }
+        break;
     case PPC_CMD_MARK:
         if (FR.rec && FR.marks < 8) {
             FR.mark_at[FR.marks++] = fr_dur();
@@ -9833,6 +9859,7 @@ static void r_paint(void)
     psk_tlp_paint(a);
     psk_cap_paint(a);
     psk_ssheet_paint(a);
+    psk_xsheet_paint(a);
     if (a->sheet_kind != PSK_SHEET_NONE) {
         psk_sheet_show(a, a->sheet_kind);
     }
@@ -10286,6 +10313,18 @@ static void recorder_part(bool portrait)
           ok && psk_tlp_shown(a) && tab_lit(PSK_TAB_LIVE) && m->hist.head.from_ms == 0 && a->tl.v.zoom == PSK_RZ_WHOLE &&
               x_says("tlhead", "STILL RECORDING") && strcmp(lv_label_get_text(a->chip), "RECORDING") == 0);
     shot("recorder-timeline-running");
+    CHECK("the ten seconds being counted: NOW on the chart, and the words say so; no silence",
+          part_shown("tlleg4") && (x_says("tlthen2", "STILL BEING COUNTED") || x_says("tlthen1", "STILL BEING COUNTED")) &&
+              x_says("tlflownote", "BEING COUNTED"));
+    tap_obj(part("tlzoom2"));
+    r_wait_hist(2500);
+    CHECK("20 MIN at its end: ten seconds a column, the newest without a figure", a->tl.v.zoom == PSK_RZ_MINUTES &&
+              m->hist.col[m->hist.head.cols - 1u].frames == 0 && m->hist.col[m->hist.head.cols - 2u].frames > 0 && part_shown("tlleg4"));
+    in_view(part("tlwhen"));
+    shot("recorder-timeline-now");
+    tap_obj(part("tlzoom0"));
+    r_wait_hist(2500);
+    lv_obj_scroll_to_y(a->tl.page, 0, LV_ANIM_OFF);
     CHECK("its packets open once it has ended: said, not offered",
           x_says("tlopennote", "THE RECORDING RUNS") && lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED));
     at = m->hist.head.dur_ms;
@@ -10336,7 +10375,7 @@ static void recorder_part(bool portrait)
         pump(700);
         r_wait_hist(3000);
         CHECK("MARK from the timeline: it stays, and shows the mark", psk_tlp_shown(a) && !a->mark_wait && m->nmarks == 1 &&
-                                                                         (psk_rec_legend(&m->hist) & (1u << PSK_RL_MARK)));
+                                                                         (psk_rec_legend(&m->hist, psk_rec_now(m)) & (1u << PSK_RL_MARK)));
     }
     app_packetshark.back(app_priv);
     pump(100);
@@ -10403,6 +10442,17 @@ static void recorder_part(bool portrait)
     ok = x_wait_count(3000);
     CHECK("EXPORT: the stretch's packets, by its recording's name",
           ok && x_scope_is(PSK_XO_PACKETS, PPC_XS_ALL) && m->xc.packets > 0 && strcmp(m->ro.name, a->tl.name) == 0);
+    psk_export_format(a, PPC_XF_CSV);
+    pump(60);
+    psk_export_table(a, PPC_XT_HISTORY);
+    pump(300);
+    CHECK("as a CSV table it offers the recording's own: HISTORY and EVENTS, the whole recording's, said",
+          shown("HISTORY") && shown("EVENTS") && containing_in(a->xs.sheet, "THE WHOLE RECORDING") &&
+              target_ok(in_view(a->xs.table[PPC_XT_HISTORY]), POCKETUI_TOUCH_MIN, "HISTORY") &&
+              target_ok(in_view(a->xs.table[PPC_XT_EVENTS]), POCKETUI_TOUCH_MIN, "EVENTS"));
+    lv_obj_scroll_to_y(a->xs.sheet, 0, LV_ANIM_OFF);
+    shot("recorder-export-history");
+    CHECK("its sheet with them: nothing cut or wrapped, Small to Large", r_sizes("export-history", a->xs.sheet, a->xs.sheet, true) == 0);
     psk_xsheet_show(a, false);
     app_packetshark.back(app_priv);
     pump(200);
@@ -10456,7 +10506,7 @@ static void recorder_part(bool portrait)
           ok && psk_tlp_shown(a) && a->tl.src == PSK_TL_STORED && !psk_capture_present(a) && psk_tl_dur(a) == FR_DUR && x_says("tlhead", "6:12:40 LONG"));
     CHECK("an interruption and what it cost are said first", x_says("tlnote0", "! INTERRUPTED") && x_says("tlnote1", "CUT OFF ITS TORN END") &&
                                                                   x_says("tlnote2", "2 FILES IT NAMES"));
-    CHECK("the cursor stands at the newest mark", r_chose(17930000) && (psk_rec_legend(&m->hist) & (1u << PSK_RL_SUMMARY)) &&
+    CHECK("the cursor stands at the newest mark", r_chose(17930000) && (psk_rec_legend(&m->hist, psk_rec_now(m)) & (1u << PSK_RL_SUMMARY)) &&
                                                       part_shown("tlleg2") && part_shown("tlleg0") && part_shown("tlleg3"));
     shot("recorder-timeline");
     in_view(part("tlopen"));
