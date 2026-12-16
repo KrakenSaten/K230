@@ -46,6 +46,8 @@
  * that is not made and a SEG_GONE for one that stays. A segment that could not be synced or named stays a
  * part file, and the journal then gets no end, so that opening the
  * recording closes it (capture_rec_load()) from what the card really has.
+ * A journal about to pass PPC_REC_JOURNAL_MAX, more than is ever read
+ * again, is said as NOSPACE while there is still room for its last records.
  *
  * Copyright (c) 2026 PocketOS authors.
  * SPDX-License-Identifier: Apache-2.0

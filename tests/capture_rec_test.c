@@ -1630,6 +1630,69 @@ static void failure_said(void)
     }
 }
 
+/* A journal is never longer than one that can be opened. */
+static void journal_long(void)
+{
+    struct capture_rec *cr;
+    struct ppc_rec_card card;
+    struct verdict v;
+    struct ppc_rj_rec r;
+    struct tape t;
+    struct stat sb;
+    const char *why = "";
+    char name[PPC_REC_NAME];
+    char text[128];
+    int cap = captures("long");
+    int dir;
+    int ok;
+    uint64_t t0 = now_ms();
+
+    cr = capture_rec_start(cap, name, &why, text, sizeof(text));
+    if (!cr) {
+        check("a writer for a long journal", 0);
+        return;
+    }
+    memset(&t, 0, sizeof(t));
+    capture_rec_sink(cr, &t.k);
+    tape_session(&t);
+    tape_open(&t, 1);
+    tape_packet(&t, 1);
+    memset(&r, 0, sizeof(r));
+    r.type = PPC_RJ_EVENT;
+    r.u.event.src = PPC_RJ_SRC_PORT;
+    r.u.event.kind = PPC_PK_NBR_MANY;
+    memset(r.u.event.a, 'a', sizeof(r.u.event.a) - 1u);
+    memset(r.u.event.b, 'b', sizeof(r.u.event.b) - 1u);
+    capture_rec_card(cr, &card);
+    while (!card.failed && now_ms() - t0 < 20000) {
+        unsigned i;
+
+        for (i = 0; i < 400; i++) {
+            tape_rec(&t, &r);
+        }
+        pump_until(cr, 0, 1000);
+        capture_rec_card(cr, &card);
+    }
+    tape_close(&t);
+    tape_end(&t, card.failed, PKT_MS(1));
+    capture_rec_finish(cr);
+    ok = card.failed == PPC_REC_END_NOSPACE && pump_until(cr, 1, 10000);
+    capture_rec_free(cr);
+    dir = open_one(cap);
+    memset(&sb, 0, sizeof(sb));
+    memset(&v, 0, sizeof(v));
+    ok = ok && dir >= 0 && is_there(dir, PPC_REC_JOURNAL_FILE, &sb) && open_twice(dir, &v, &why) == 1;
+    ok = ok && ((v.packets == 1 && v.end.why == PPC_REC_END_NOSPACE && !v.recovered) ||
+                bad("%u packets, the end says %s", (unsigned)v.packets, ppc_rec_end_name(v.end.why)));
+    ok = ok || bad("the card: %s; the recording: %s; %lld B", ppc_rec_end_name(card.failed), why, (long long)sb.st_size);
+    snprintf(text, sizeof(text), "a journal that grows past what can be opened ends the recording in time (%lld B of %u)",
+             ok ? (long long)sb.st_size : 0ll, (unsigned)PPC_REC_JOURNAL_MAX);
+    check(text, ok && sb.st_size < (off_t)PPC_REC_JOURNAL_MAX && sb.st_size > (off_t)PPC_REC_JOURNAL_MAX - 1024 * 1024);
+    close(dir);
+    close(cap);
+    reap();
+}
+
 /* The writer killed by a signal, at no step in particular, while packets
  * pour in. */
 static void killed_any_time(void)
@@ -2258,7 +2321,7 @@ int main(int argc, char **argv)
         { "killed", killed_any_time }, { "torn", torn },
         { "lost", journal_lost },    { "damaged", damaged },
         { "recovery", recovery_itself }, { "foreign", not_ours },
-        { "cadence", cadence },
+        { "long", journal_long },    { "cadence", cadence },
     };
     const char *only = argc > 1 ? argv[1] : NULL;
     char cwd[256];

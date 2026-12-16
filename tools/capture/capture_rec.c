@@ -42,10 +42,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define READY_MS 5000        /* the writer says it is ready within this, or there is no recording */
+#define READY_MS 3000        /* the writer says it is ready within this, or there is no recording */
 #define FREE_MS 1000u        /* how often it says how much room the card has */
 #define FLUSH_MS 200u        /* a little in the queue waits this long for more, so a quiet capture */
 #define FLUSH_BYTES (32u * 1024u) /* does not wake the writer for each packet */
+#define JOURNAL_LAST (512u * 1024u) /* of PPC_REC_JOURNAL_MAX: what may still come once the recorder is told */
 #define SEG_WALK_MAX (64ull * 1024u * 1024u) /* a segment is 12 MiB; a file past this is not one */
 
 #define NS_PER_MS 1000000ull
@@ -729,8 +730,13 @@ static void journal_add(struct writer *w, const uint8_t *p, size_t n, const stru
     if (w->npend + n > PEND_MAX) {
         journal_flush(w);
     }
-    if (w->npend + n > PEND_MAX) {
+    if (w->npend + n > PEND_MAX || w->jlen + w->npend + n > PPC_REC_JOURNAL_MAX) {
         w->jdead = 1; /* no room for long: the journal ends where it is, and not with a hole */
+    }
+    if (w->jlen + w->npend + n > PPC_REC_JOURNAL_MAX - JOURNAL_LAST) {
+        /* longer than a journal may be to be opened again: the recording
+         * ends, as at its budget, and its last records still fit */
+        failed(w, ENOSPC);
     }
     if (!w->jdead) {
         memcpy(w->pend + w->npend, p, n);
