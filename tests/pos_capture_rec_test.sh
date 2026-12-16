@@ -317,6 +317,7 @@ ending() { # <out> <how>: a recording that runs for 1.5 s, then <how>
         term) kill -TERM "$hp" ;;
         kill) kill -9 "$hp" ;;
         both) kill -9 "$wp" "$hp" ;;
+        card) kill -9 "$wp"; sleep 1.5; printf 'save\n' >&8; sleep 1.5; printf 'quit\n' >&8 ;;
     esac
     wait "$hp" 2> /dev/null
     took=$((($(date +%s%N) - t0) / 1000000))
@@ -337,7 +338,7 @@ settled "$n"
 for _ in $(seq 30); do kill -0 "$wp" 2> /dev/null || break; sleep 0.1; done
 read_rec "$n" "$T/ce"
 check "the helper killed: the writer closes what it has, says so and leaves ($(field why "$T/ce"), $(field packets "$T/ce") packets)" \
-    "$([ "$(field why "$T/ce")" = "helper" ] && [ -z "$(field others "$T/ce")" ] && [ "$(field packets "$T/ce")" -gt 2000 ] &&
+    "$(sound "$T/ce" && [ "$(field why "$T/ce")" = "helper" ] && [ "$(field packets "$T/ce")" -gt 2000 ] &&
        ! kill -0 "$wp" 2> /dev/null && echo 1 || echo 0)"
 hread "$T/hk" "hopen $n"
 check "and it opens as it is" "$([ "$(lastrec "$T/hk" 5)" = "helper" ] && grep -qP '^rec\.info\t' "$T/hk" && echo 1 || echo 0)"
@@ -356,6 +357,16 @@ check "hopen closes it: interrupted ($(lastrec "$T/hb" 5)), the file it had name
 hread "$T/hb2" "hopen $n"
 (cd "$SV/$n" && sha256sum -- * .[!.]* 2> /dev/null; stat -c '%n %Y' .) > "$T/sum2"
 check "opened again nothing is changed" "$(cmp -s "$T/sum1" "$T/sum2" && [ "$(lastrec "$T/hb2" 5)" = "interrupted" ] && echo 1 || echo 0)"
+
+ending "$T/e" card
+n=$(rname "$T/e")
+check "the writer killed: the recording ends for the card, said at once; the buffer is there, and SAVE writes it" \
+    "$([ "$(state_of "$T/e")" = "stopped storage" ] && [ "$(lastrec "$T/e" 2)" = "failed" ] && [ "$(lastrec "$T/e" 5)" = "io" ] &&
+       grep -qP '^saved\tdone\t' "$T/e" && echo 1 || echo 0)"
+hread "$T/hc" "hopen $n"
+read_rec "$n" "$T/ce"
+check "and it opens as one that was interrupted ($(field bad "$T/ce"))" \
+    "$(sound "$T/ce" && [ "$(lastrec "$T/hc" 5)" = "interrupted" ] && [ "$(field packets "$T/ce")" -gt 1000 ] && echo 1 || echo 0)"
 
 # ---- a stretch of it, in the buffer -------------------------------------------------------------------------------------
 stretch() { # <recording> <from> <to> <seq>: opened, exported, compared with the files
@@ -384,6 +395,10 @@ gone_to=$(python3 -I "$READ" check "$SV/$N3" > /dev/null; lastrec "$T/r3" 18)
 stretch "$N3" 600000 "$gone_to" 0
 check "hwindow of a time whose files were removed: what a mark left or nothing, never a packet of another time ($(win 4), state $(win 8))" \
     "$([ "$(field same "$T/cw")" = "1" ] && [ "$(win 4)" = "$(field want "$T/cw")" ] && [ "$(win 8)" != "3" ] && echo 1 || echo 0)"
+at=$(grep -P '^mark\t' "$T/r3" | cut -f4)
+stretch "$N3" "$((at > 5000 ? at - 5000 : 0))" "$((at + 5000))" 0
+check "hwindow of a mark's own moment, hours of files removed since: its packets are all there ($(win 4), state $(win 8))" \
+    "$([ "$(win 8)" = "3" ] && [ "$(win 4)" -ge 900 ] && [ "$(field same "$T/cw")" = "1" ] && echo 1 || echo 0)"
 SHARE=8388608 small "$T/r6" '120 rec 64 roll' synth:200:1:step=9000,3600:own 20
 N6=$(rname "$T/r6")
 read_rec "$N6" "$T/c6"

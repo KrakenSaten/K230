@@ -2782,6 +2782,12 @@ packetshark-rec-bench: tests/capture_rec_bench
 	./tests/capture_rec_bench
 .PHONY: packetshark-rec-bench
 
+# What a recording costs the helper (RECORDER.md §7): the same capture with
+# and without one, both processes' processor time and memory. Host figures.
+packetshark-rec-helper-bench: tools/capture/pos-capture
+	bash tests/pos_capture_rec_bench.sh tools/capture/pos-capture
+.PHONY: packetshark-rec-helper-bench
+
 # The intelligence engine's first slice alone (N1.1): its six replay
 # fixtures against their expected ledgers, determinism, replay parity from
 # pcap, the statistics, the bounds and its cost on this host.

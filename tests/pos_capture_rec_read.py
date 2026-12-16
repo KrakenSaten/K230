@@ -124,9 +124,10 @@ def options(b, off, end):
 
 
 class Seg:
-    """A pcapng file: whole, one section, one interface, the statistics last."""
+    """A pcapng file: whole, one section, one interface, the statistics last
+    (but in one that was closed after its last whole block, SALVAGED)."""
 
-    def __init__(self, path):
+    def __init__(self, path, salvaged=False):
         b = open(path, 'rb').read()
         self.size = len(b)
         self.packets, self.section, self.comments = [], [], []
@@ -154,8 +155,8 @@ class Seg:
                 self.packets.append((num[0] if num else 0, (hi << 32) | lo, orig, b[at + 28:at + 28 + cap]))
                 self.comments.append(said)
             at += n
-        self.ok = self.ok and order[:2] == [0x0A0D0D0A, 1] and order[-1:] == [5] and \
-            order.count(0x0A0D0D0A) == 1 and order.count(1) == 1 and order.count(5) == 1
+        self.ok = self.ok and order[:2] == [0x0A0D0D0A, 1] and order.count(0x0A0D0D0A) == 1 and order.count(1) == 1 and \
+            (salvaged or (order[-1:] == [5] and order.count(5) == 1))
 
 
 def files(folder):
@@ -206,6 +207,9 @@ def check(folder):
             bad.append('end is not last')
     rec = of(RECOVERED)
     say('recovered', len(rec))
+    # an end the recorder did not write (the helper was gone, or both were)
+    # counts what the files and the buckets have; the last bucket is not there
+    rec = rec or (e and WHY[e['why']] in ('helper', 'interrupted'))
     # buckets
     bs = of(BUCKET)
     say('buckets', len(bs))
@@ -266,8 +270,8 @@ def check(folder):
     foreign, prev_t1 = 0, 0
     mark_said = 0
     for n in sorted(have):
-        g = Seg(have[n])
         c = closed.get(n)
+        g = Seg(have[n], bool(c and c['flags'] & 2))
         size += g.size
         if not g.ok or g.linktype != 1:
             bad.append('file %d is not whole' % n)
@@ -335,7 +339,7 @@ def all_packets(folder):
     t0 = {r['n']: r['t0'] for r in js if r['kind'] == SEG_OPEN}
     out = []
     for n, path in sorted(files(folder).items()):
-        g = Seg(path)
+        g = Seg(path, True)
         if not g.packets:
             continue
         base = g.packets[0][1]
@@ -354,7 +358,7 @@ def same(folder, path):
 
 def window(folder, path, a, b, seq):
     want = [p for t, p in all_packets(folder) if a <= t < b]
-    got = Seg(path).packets
+    got = Seg(path).packets if os.path.exists(path) else []
     n = len(got)
     print('want=%d' % len(want))
     print('got=%d' % n)

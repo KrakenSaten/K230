@@ -3951,13 +3951,16 @@ static void say_rec_window(struct helper *h)
     const struct ppc_seg_feed *d = &h->hr_feed;
     struct ppc_evt_rec_window w;
     struct ppc_evt_hist_col col;
+    struct ppc_hist_info info;
     uint32_t from = d->from_ms;
     uint32_t to = d->to_ms;
+    uint32_t last = d->packets ? d->last_ms + 1u : d->from_ms; /* just past its last packet */
 
+    ppc_hist_info(h->hist, &info);
     memset(&w, 0, sizeof(w));
     w.cut = d->cut || h->reason != PPC_REASON_END; /* full, or stopped part of the way */
     w.from_ms = d->from_ms;
-    w.to_ms = !w.cut ? d->to_ms : d->packets ? d->last_ms + 1u : d->from_ms;
+    w.to_ms = w.cut ? last : d->to_ms <= info.dur_ms ? d->to_ms : last > info.dur_ms ? last : info.dur_ms;
     w.packets = d->packets;
     w.files = d->files;
     w.seq = d->found;
