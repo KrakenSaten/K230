@@ -16,7 +16,7 @@
  *     say of a stretch opened from one.
  *
  * Three states of any moment, never mixed and always by word (rule 66):
- * KEPT, SUMMARY ONLY, NOT RECORDED (and PARTLY KEPT, where a stretch has
+ * KEPT, SUMMARY ONLY, NOT RECORDED (and PARTLY, where a stretch has
  * more than one). What was counted is said as counted, the busiest flows as
  * the eight busiest of each minute, an estimate as an estimate with what it
  * rests on. No verdict: nothing is missing, at fault or scored.
