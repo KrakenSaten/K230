@@ -42,10 +42,11 @@
 #include <time.h>
 #include <unistd.h>
 
-#define READY_MS 5000        /* the writer says it is ready within this, or there is no recording */
+#define READY_MS 3000        /* the writer says it is ready within this, or there is no recording */
 #define FREE_MS 1000u        /* how often it says how much room the card has */
 #define FLUSH_MS 200u        /* a little in the queue waits this long for more, so a quiet capture */
 #define FLUSH_BYTES (32u * 1024u) /* does not wake the writer for each packet */
+#define JOURNAL_LAST (512u * 1024u) /* of PPC_REC_JOURNAL_MAX: what may still come once the recorder is told */
 #define SEG_WALK_MAX (64ull * 1024u * 1024u) /* a segment is 12 MiB; a file past this is not one */
 
 #define NS_PER_MS 1000000ull
@@ -399,6 +400,7 @@ struct tally {
     struct ppc_rj_seg open; /* the latest segment opened and not closed; n 0 none */
     uint32_t last_ms;       /* the last moment a record knows of */
     uint32_t max_n;         /* the highest segment named */
+    uint32_t last_closed;   /* the highest one closed: a close at or below it is a repeat */
     uint32_t salvaged_n;
     uint32_t salvaged_packets;
     uint32_t closed;        /* segments */
@@ -414,6 +416,15 @@ struct tally {
 static void later(struct tally *t, uint32_t ms)
 {
     t->last_ms = ms > t->last_ms ? ms : t->last_ms;
+}
+
+/* A segment's first SEG_CLOSE. Segments close by rising number, so one
+ * that is not above the last is said again, to set PPC_RJS_PROTECTED
+ * (ppc_rjournal.h): its packets and bytes are counted already, and so is
+ * its removal if it has gone. */
+static int first_close(const struct tally *t, const struct ppc_rj_rec *r)
+{
+    return r->type == PPC_RJ_SEG_CLOSE && r->u.seg.n > t->last_closed;
 }
 
 static void tally_add(struct tally *t, const struct ppc_rj_rec *r)
@@ -454,7 +465,11 @@ static void tally_add(struct tally *t, const struct ppc_rj_rec *r)
         t->max_n = r->u.seg.n > t->max_n ? r->u.seg.n : t->max_n;
         break;
     case PPC_RJ_SEG_CLOSE:
+        if (!first_close(t, r)) {
+            break;
+        }
         later(t, r->u.seg.t1_ms);
+        t->last_closed = r->u.seg.n;
         t->closed++;
         t->seg_packets += r->u.seg.packets;
         t->seg_bytes += r->u.seg.bytes;
@@ -715,8 +730,13 @@ static void journal_add(struct writer *w, const uint8_t *p, size_t n, const stru
     if (w->npend + n > PEND_MAX) {
         journal_flush(w);
     }
-    if (w->npend + n > PEND_MAX) {
+    if (w->npend + n > PEND_MAX || w->jlen + w->npend + n > PPC_REC_JOURNAL_MAX) {
         w->jdead = 1; /* no room for long: the journal ends where it is, and not with a hole */
+    }
+    if (w->jlen + w->npend + n > PPC_REC_JOURNAL_MAX - JOURNAL_LAST) {
+        /* longer than a journal may be to be opened again: the recording
+         * ends, as at its budget, and its last records still fit */
+        failed(w, ENOSPC);
     }
     if (!w->jdead) {
         memcpy(w->pend + w->npend, p, n);
@@ -1858,8 +1878,10 @@ static size_t journal_read(const uint8_t *b, size_t n, struct tally *t, uint8_t 
 
     memset(t, 0, sizeof(*t));
     while (!t->have_end && (k = ppc_rj_get(b + at, n - at, &r)) > 0) {
+        int first = first_close(t, &r);
+
         tally_add(t, &r);
-        if (named && r.type == PPC_RJ_SEG_CLOSE) {
+        if (named && first) {
             named[r.u.seg.n / 8u] |= (uint8_t)(1u << (r.u.seg.n % 8u));
         } else if (named && r.type == PPC_RJ_SEG_GONE) {
             named[r.u.seg.n / 8u] &= (uint8_t)~(1u << (r.u.seg.n % 8u));
