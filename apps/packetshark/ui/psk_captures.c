@@ -116,7 +116,9 @@ void psk_cap_build(struct psk_app *a, lv_obj_t *page)
     c->r = column(c->cols, 8);
     c->head = wrapping(c->l, POS_STYLE_VALUE);
     c->free = wrapping(c->l, POS_STYLE_CAPTION);
-    /* ALL, CAPTURES, EXPORTS: chips in holders that are their targets */
+    c->said = wrapping(c->l, POS_STYLE_CAPTION);
+    pos_style_add(c->said, POS_STYLE_STATUS_WARN_TEXT, 0);
+    /* ALL, CAPTURES, RECORDINGS, EXPORTS: chips in holders that are their targets */
     c->shows = row(c->l, PSK_GAP);
     lv_obj_set_flex_flow(c->shows, LV_FLEX_FLOW_ROW_WRAP);
     for (i = 0; i < PSK_FILES_SHOWS; i++) {
@@ -142,6 +144,8 @@ void psk_cap_build(struct psk_app *a, lv_obj_t *page)
         c->show[i] = h;
         c->show_word[i] = w;
     }
+    /* RECORDER: RECORDINGS before EXPORTS, as the head names them */
+    lv_obj_move_to_index(c->show[PSK_FILES_RECORDINGS], PSK_FILES_EXPORTS);
     c->note = wrapping(c->l, POS_STYLE_TEXT_SECONDARY);
     psk_text(c->note, psk_xo_files_note());
 
@@ -268,8 +272,13 @@ void psk_cap_paint(struct psk_app *a)
     psk_xo_files_free(&a->ftot, b, sizeof(b));
     psk_fit_words(c->free, b);
     psk_set_hidden(c->free, b[0] == '\0');
+    psk_set_hidden(c->said, a->cap_said[0] == '\0');
+    if (a->cap_said[0]) {
+        psk_fit_words(c->said, a->cap_said);
+    }
     psk_set_hidden(c->shows, !psk_xo_show_offered(&a->ftot));
     for (i = 0; i < PSK_FILES_SHOWS; i++) {
+        psk_set_hidden(c->show[i], !psk_xo_show_has((unsigned)i, &a->ftot));
         chip_look(c->show_word[i], (unsigned)i == a->cap_show);
     }
     psk_text(c->none, a->nfiles ? "" : psk_xo_files_empty(a->cap_show, &a->ftot, b, sizeof(b)));
@@ -280,7 +289,9 @@ void psk_cap_paint(struct psk_app *a)
         psk_set_hidden(c->row[i], !on);
         if (on) {
             psk_fit_words(c->row_when[i], psk_xo_file_when(a->files[i].mtime, now, b, sizeof(b)));
-            psk_fit_words(c->row_what[i], psk_xo_file_what(&a->files[i], b, sizeof(b)));
+            psk_fit_words(c->row_what[i], a->files[i].kind == PSK_FILE_RECORDING
+                                              ? psk_rec_file_what(&a->files[i], b, sizeof(b))
+                                              : psk_xo_file_what(&a->files[i], b, sizeof(b)));
         }
     }
     psk_xo_files_more(a->cap_show, &a->ftot, a->nfiles, b, sizeof(b));
@@ -295,6 +306,10 @@ static void on_s_open(lv_event_t *e)
     struct psk_app *a = lv_event_get_user_data(e);
     struct psk_file f = a->cap.file;
 
+    if (f.kind == PSK_FILE_RECORDING) {
+        psk_tl_open_file(a, &f); /* RECORDER: its timeline */
+        return;
+    }
     if (psk_file_open_state(a, &f) == PSK_XO_OPEN_IS_OPEN) {
         /* it is the capture on the screen: LIVE shows it */
         psk_ssheet_hide(a);
@@ -383,6 +398,31 @@ void psk_ssheet_build(struct psk_app *a)
     lv_obj_set_parent(c->sheet, c->s_park);
 }
 
+/* RECORDER: a recording's sheet. OPEN TIMELINE is its one way in: packets
+ * are opened from the timeline, a stretch at a time. */
+static void recording_sheet(struct psk_app *a, const struct psk_file *f, unsigned st)
+{
+    struct psk_capui *c = &a->cap;
+    bool now = psk_model_rec_alive(a->model) && strcmp(a->model->rc.name, f->name) == 0;
+    const char *note = a->cap_said[0] ? a->cap_said : psk_rec_file_note(st, now);
+    char b[400];
+
+    psk_text(c->s_title, psk_rec_file_title());
+    psk_text(c->s_name, f->name);
+    psk_fit_words(c->s_when, psk_xo_file_when(f->mtime, (int64_t)time(NULL), b, sizeof(b)));
+    psk_fit_words(c->s_what, psk_rec_file_what(f, b, sizeof(b)));
+    psk_fit_words(c->s_opens, psk_rec_file_opens());
+    psk_fit_words(c->s_leaves, psk_xo_file_leaves());
+    psk_set_hidden(c->s_note, note[0] == '\0');
+    psk_fit_words(c->s_note, note);
+    psk_text(lv_obj_get_child(c->s_open, 0), psk_rec_word(PSK_REC_W_OPEN_TL));
+    psk_set_hidden(lv_obj_get_parent(c->s_open), false);
+    psk_set_hidden(c->s_export, true);
+    psk_button_look(c->s_open, true, st != PSK_XO_OPEN_BUSY);
+    psk_button_look(c->s_delete, false, !now && st != PSK_XO_OPEN_IS_OPEN);
+    psk_button_look(c->s_close, false, true);
+}
+
 void psk_ssheet_paint(struct psk_app *a)
 {
     struct psk_capui *c = &a->cap;
@@ -394,6 +434,12 @@ void psk_ssheet_paint(struct psk_app *a)
     if (!psk_ssheet_shown(a)) {
         return;
     }
+    if (f->kind == PSK_FILE_RECORDING) {
+        recording_sheet(a, f, st);
+        return;
+    }
+    psk_text(lv_obj_get_child(c->s_open, 0), psk_xo_word(PSK_XO_W_OPEN));
+    psk_set_hidden(c->s_export, false);
     psk_text(c->s_title, psk_xo_file_title(f));
     psk_text(c->s_name, f->name);
     psk_fit_words(c->s_when, psk_xo_file_when(f->mtime, (int64_t)time(NULL), b, sizeof(b)));
@@ -418,6 +464,7 @@ void psk_ssheet_show(struct psk_app *a, const struct psk_file *f)
         return;
     }
     c->file = *f;
+    a->cap_said[0] = '\0';
     if (lv_obj_get_parent(c->sheet) != a->frame) {
         lv_obj_set_parent(c->sheet, a->frame);
     }

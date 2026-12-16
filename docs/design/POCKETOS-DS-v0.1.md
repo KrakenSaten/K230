@@ -6184,6 +6184,246 @@ refusal left is a list that has changed. The questions were:
    putting it back;
 9. SAVE's PCAPNG and PCAP as two chips on its sheet, PCAPNG first.
 
+### 59.17 RECORDER [PROPOSED]
+
+**Proposed 2026-12-16** with PacketShark RECORDER (protocol 14,
+[../apps/packetshark/RECORDER.md](../apps/packetshark/RECORDER.md) §6; ADR-016
+amendment 10, **proposed**). No mockup was drawn: the app test's screenshots
+(`PACKETSHARK_SHOTS`, part `recorder`: `recorder-setup-sheet`,
+`recorder-setup-stop`, `recorder-setup-no-room`, `recorder-setup-on`,
+`recorder-live`, `recorder-leave`, `recorder-ended`, `recorder-card-failed`,
+`recorder-helper-went`, `recorder-timeline`, `recorder-timeline-running`,
+`recorder-timeline-now`, `recorder-timeline-finger`,
+`recorder-timeline-then`, `recorder-timeline-minutes`,
+`recorder-timeline-summary-only`, `recorder-timeline-flows`,
+`recorder-timeline-missing`, `recorder-timeline-interrupted`,
+`recorder-timeline-clock`, `recorder-window-packets`, `recorder-window-live`,
+`recorder-event-packet`, `recorder-export-history`, `recorder-captures`,
+`recorder-file-sheet`, `recorder-delete`, `recorder-delete-left` and the
+`-large` faces of most, both orientations) are the reference. Their recordings
+are the helper's own, of the synthetic source: a night of eight hours passed
+in seconds on that source's clock (a test build's switch). Only existing
+parts, roles and tokens; no new colour, font, size or role. It follows §59.14
+to §59.16: words, not colours; every target a finger's; what is not shown is
+parked off the active screen; lines that wrap are fitted between their words.
+
+**Who it is for.** The technician with a fault that comes once a night. They
+start a recording in three taps, know before START what it takes and does,
+leave PacketShark open for hours, read it from across the room, and
+afterwards find the minute that mattered, see what happened then and open its
+packets.
+
+**The word.** A *recording*, always of something (`Record to the card`,
+`RECORDING · ETH0`): Doors has an app called Recorder (sound) and PacketShark
+a *record* (the JSON beside a capture). In a sentence about what is on the
+screen, *recorded* is a stretch that was opened from one.
+
+**Navigation.** No tab: five tabs stay five.
+- *Setup's row,* `Record to the card`, the third of CAPTURE OPTIONS, after
+  `Stop after`, which then shows the recording's duration. OFF until chosen,
+  for the next START alone. A tap opens its sheet; `TURN ON` closes it; START
+  says `START RECORDING`. Row, TURN ON, START: three taps.
+- *The RECORDING panel,* first on LIVE while a recording runs and after it has
+  ended, with the one way to the timeline.
+- *The timeline* is a face of LIVE, as a mark's evidence and CAPTURES are: the
+  tabs, the state and the capture bar stay, LIVE's tab is lit. It opens from
+  the panel, from the bar's `TIMELINE` once a recording has ended, and from
+  CAPTURES for a stored one.
+- *A stretch* opens as a reopened capture (R5): PACKETS with every packet of
+  it, or an event's own packet in INSPECT. Back returns to the timeline as it
+  was: the zoom, the moment, the page's scroll. From the timeline Back leads
+  to LIVE (this session's recording) or to CAPTURES (a stored one, which is
+  then closed). LIVE's tab tapped on the timeline is LIVE's first face: the
+  stretch's own summary, with the way back to the timeline on it.
+
+**Against the other options.** FULL and a recording exclude each other, and
+each says so where it is chosen: FULL's question adds that Record to the card
+is turned off; the recording's sheet says that turning it on sets stored bytes
+back to HEADERS. With AIR chosen the row reads `NOT FOR AIR` and takes no tap;
+a recording that was on is turned off and the banner says so. A companion's
+request starts a capture and never a recording, and no companion holds or
+stops one.
+
+**Layout, the sheet.** Its title, then seven headings in `CAPTION`:
+*DURATION* (1 H, 4 H, **8 H**, 24 H as §9's chips in 64 px holders; under them
+when it ends by the clock: `ENDS AT 06:15 TOMORROW, OR WHEN YOU STOP IT`);
+*STORAGE* (100 MB to 4 GB, **1 GB**: the five largest that fit the card beside
+the reserve; under them what is free, what is always left free, and what
+recordings already take. Where none fits, none is offered, and the line says
+how much is free and how much it needs); *WHEN FULL* (**KEEP THE NEWEST**,
+STOP, and what the chosen one does: with the first, that the minute either side
+of a mark goes last, for up to half the storage); *HOW LONG IT LASTS* (three packet rates, each with its
+answer in `ROW_TITLE`, against the duration: `ALL 8 H FIT`, `THE NEWEST 2 H
+6 MIN`, `FULL AFTER 15 MIN`; `AN ESTIMATE · 130 BYTES A PACKET, HEADERS ONLY`);
+*WHAT IT HOLDS*; *WHERE*; *WHILE IT RUNS* (leave PacketShark open; leaving it
+or a link that goes ends it). `KEEP OFF` beside `TURN ON`, the one primary;
+`TURN OFF` and `DONE` once it is on. Everything ADR-016's rule 58 asks for is
+on this sheet, and again in sentences in setup's PRIVACY panel while it is on,
+so START RECORDING is never tapped past it. *Wide:* what is chosen at the
+left, what that means at the right, the two buttons beside the title: all of
+it on the display at once at Small.
+
+**Layout, the RECORDING panel.** As TRAFFIC's head: how long it has run in
+`HERO_48` with `OF 8 H`, and what it has kept in `VALUE` with `OF 1 GB`; a
+6 px bar of the accent for how far into its duration it is; then in `CAPTION`
+since when packets are kept (`ALL 2 177 501 PACKETS KEPT`; `PACKETS KEPT SINCE
+01:05, THE NEWEST 3 H 10 MIN · SUMMARY ONLY BEFORE THAT`), whether the card
+keeps up (`THE CARD KEEPS UP`, `THE CARD IS BEHIND · NOTHING IS LOST YET`, `!
+1 204 PACKETS NOT WRITTEN: THE CARD WAS BEHIND`), and what happens when it is
+full, with how many files are kept for marks; `TIMELINE ›`, a 64 px slab. Once
+it has ended the same panel says why (a line for each of ten reasons, in the
+warning tone with `!` where it ended before it was asked to), what is kept and
+the folder's name. Nothing moves: the same figures in the same places. After a
+card that failed every figure is of what the card has, which can be less than
+the second before said, and the summary and the timeline are read again.
+
+**The state, on every tab** (rule 13): the chip and the header say
+`RECORDING`; HOLD keeps its own chip and the header says both. After it has
+ended the bar's first step on LIVE is `TIMELINE`, not SAVE - the packets are on
+the card already, and SAVE would write only what memory still holds - and the
+last is `CLOSE`, not DISCARD. CLOSE, NEW CAPTURE, Back and a turn of the
+display ask first, and say what ends or goes (the recording, what is only in
+memory) and what stays. A stretch that was opened has the chip `RECORDED` and
+its minutes beside it, in the header and in LIVE's banner with the recording
+it is from.
+
+**Layout, the timeline (tall, 528 px).** The title `Timeline` and BACK
+(56 px); which recording, how long, and whether it still runs or how it ended,
+in `CAPTION`; what a person should know first, only when there is something:
+an interruption and what it cost, files somebody removed (their time is SUMMARY
+ONLY), packets not written, losses, and events that are not on it for want of
+room, so that a gap among them is not read as quiet. Then:
+
+| Part | What | Roles |
+| --- | --- | --- |
+| TRAFFIC · BIT/S (a panel) | the zooms WHOLE, 2 H, 20 MIN, only those that show less than the whole; the chart; its axis at the clock's round times; the protocols in view in their hues; what each mark of the chart is, only those in view | chips in 64 px holders; the axis and the ladder's words at the fixed Small size (§59.3) |
+| the cursor's row | a step either side (72 × 64 px) and between them the chosen stretch by the clock, the day, and how far into the recording | `VALUE`, `CAPTION` |
+| WHAT HAPPENED THEN (a panel) | the state by word and what it means; packets, bytes, the busiest second; losses by what they are; OPEN THESE PACKETS, or why not | `VALUE`, `CAPTION`, `TEXT_SECONDARY`; the page's one primary |
+| EVENTS AND MARKS (a panel) | eight at a time, paged: when, `! CHECK`, `NOTE`, `MARK` or `THE RECORDING`, and whether its packet is kept; the event by the title its own page gives it; its addresses and how often. None in the stretch: a slab to the nearest | slabs; `CAPTION`, `ROW_TITLE` |
+| BUSIEST FLOWS THEN (a panel) | `THE EIGHT BUSIEST OF EACH MINUTE, ADDED UP · A QUIETER FLOW IS NOT HERE`, then six, with the minutes each was among them; no tap: a flow of the stretch is found once it is open | as §59.15's rows |
+| WHAT THIS CAN AND CANNOT TELL | | `TEXT_SECONDARY` |
+
+*Wide (1232 × 568):* the chart runs the width of the display, where a time
+axis belongs (120 columns of 9 px under a finger instead of 4); the title, the
+recording and the zooms share one row over it; the moment is one row under it -
+the steps, what happened then, OPEN THESE PACKETS - so the finger and what it
+chose are seen at once; the events and the flows lie side by side below.
+
+**The chart.** One custom-draw object, marks only, never text. A column is a
+whole number of the history's ten seconds: up to 120 of them for the whole
+length, a minute each in 2 H, ten seconds in 20 MIN. Top to bottom:
+- *marks and events*: a mark points down with a line through the traffic, a
+  warning points up and goes on as a line for as long as there is one in each
+  column, any other event is a stroke. Where something is told every minute of
+  a night, a triangle a column would be a band that says nothing; a triangle
+  with its line says where it began and that it did not stop;
+- *traffic*: stacked by protocol in §59.2's hues as LIVE's graph is, on a
+  fixed logarithmic ladder that is never rescaled, here 1 KBIT/S to 1 GBIT/S;
+  the busiest second of each column as a tick over its average;
+- *where frames were not stored or not written*: a short bar in `status_warn`;
+- *what is kept*: KEPT a full band, PARTLY half of one, SUMMARY ONLY a
+  line; where nothing was recorded nothing is drawn, the baseline included;
+- *now*, while a recording runs: a dashed line over the column that is being
+  counted. The history counts ten seconds at a time, so the newest have no
+  figures yet; they are drawn as now, never as silence, and the words say
+  `ITS NEWEST SECONDS ARE BEING COUNTED`.
+
+Every mark has a shape of its own, so the chart reads without its colours; the
+legend names those in view, and the chosen stretch says its state by word.
+
+**The cursor.** A 2 px `focus` outline over every lane with a head a finger
+finds, on a lighter ground. A finger anywhere on the chart puts it there and
+moves it; the figures follow at once, from what is already here; events and
+flows are asked for when the finger lifts. A finger that turns out to scroll
+the page puts it back. It chooses its column, or the minute around it where a
+column is shorter. Zooming in goes to what happened in the chosen stretch (its
+first warning, else its first mark, else its first event), else stays where it
+was. The timeline opens at the newest mark, else the newest warning, else the
+end.
+
+**Words, not colours, and nothing claimed.**
+- KEPT, PARTLY, SUMMARY ONLY and NOT RECORDED are always words (rule 66), the
+  same as in the CSV tables. Summary only never offers packets; what is gone
+  is not rebuilt. Packets that are on the card and were never counted (the
+  last seconds before an interruption) are said to be, and open.
+- The flows are said to be the eight busiest of each minute, or `IN THIS
+  MINUTE` of one, and that the minute being counted has none yet; how long storage
+  lasts is said to be an estimate, with what it rests on.
+- A reason is given for every control that is there and cannot be used (`THE
+  RECORDING RUNS · ITS PACKETS OPEN ONCE IT HAS ENDED`).
+- While a recording runs its stored packets cannot be opened: memory is the
+  capture's. An event whose packet memory still holds opens at once.
+- A stretch with more packets than memory holds opens from its beginning, and
+  says before and after where it ends.
+- Every sentence is `psk_rec.c`'s and is tested there; no verdict word.
+
+**EXPORT** (§59.16) has two tables more where a recording is open, HISTORY and
+EVENTS, after the capture's own. They are the whole recording's, whatever is
+in memory, and the sheet says so in place of `THE WHOLE CAPTURE`.
+
+**CAPTURES** lists recordings beside captures and exports: when one began,
+`RECORDING · ABOUT 6 H 12 MIN · 812 MB · 84 FILES` (the length only where the
+names and dates in its folder tell it), and a chip for each kind that is there:
+ALL, CAPTURES, RECORDINGS, EXPORTS. Its sheet: OPEN TIMELINE (the primary),
+DELETE, CLOSE. DELETE's question says how long and how large it is; a folder
+that holds anything else keeps that, and CAPTURES says so with its name.
+
+**Targets.** Every tappable part at least `POCKETUI_TOUCH_MIN` (64 px) each
+way, inside the body and clear of the corners: setup's row, the sheet's chips
+in their holders and its buttons, TIMELINE, the zooms, the chart (185 px
+high, 149 when wide), the steps, OPEN THESE PACKETS, the events' lines, the nearest's slab
+and the pager; BACK 56 px as a mark page's. The app test checks each.
+
+**Cost.** The timeline is 196 objects and the sheet 67; both wait on
+screens that are never loaded while they do not show, as CAPTURES does. A
+capture that does not record pays for one hidden panel on LIVE (21 objects)
+and setup's row. Nothing is asked but: the `rec` line the helper sends once a
+second; the columns when the timeline opens, when the stretch on the screen
+changes and at most every ten seconds while a recording runs and the timeline
+shows; the events and the flows of a chosen stretch once the finger has
+lifted. Each second of a running recording writes the panel's figures, or the
+timeline's one head line. Host, the app's poll at 8,000 pps with a recording
+running (the app test's figures): LIVE 0.8 to 2.0 ms at worst, the timeline
+with its refresh 1.2 to 2.8 ms (eight runs). Not a K230 figure.
+
+**Validation.** Host only: `tests/psk_rec_test.c` (every word and figure, both
+kinds of listing and deleting on a folder the test fills; the words shared
+with the CSV tables, and every view against the history that answers it) and
+the app test's part `recorder`, through the helper that records, both shapes,
+Small to Large, nothing cut, dotted or overlapping: a recording on the wall's
+clock; a night of eight hours with its oldest files gone, a mark's kept, a
+hold, and minutes the card took nothing of; a stretch opened, inspected and
+exported; the same night from CAPTURES; files removed, a damaged journal, both
+processes killed, storage full, a card that fails, a clock set an hour on, the
+helper gone, left by Back and by Home, more packets than memory holds. No unit:
+hours in the foreground, a finger's precision on the chart, reading the panel
+from across a room, a live interface and a real card are not known.
+
+**For the owner.** Accept, change or reject:
+1. `Record to the card` as a row of CAPTURE OPTIONS with a sheet of its own
+   behind it, on for one START alone, and START RECORDING on the bar;
+2. the first choices: 8 H, 1 GB, KEEP THE NEWEST (amendment 10's question 2);
+3. the elapsed time as the one large thing of the RECORDING panel, over the
+   traffic's rate, for a glance from across the room;
+4. after a recording has ended, TIMELINE in SAVE's place on the bar, and CLOSE
+   in DISCARD's;
+5. the timeline as a face of LIVE, and its chart across the whole width in the
+   wide shape;
+6. the fixed ladder 1 KBIT/S to 1 GBIT/S in bits a second (LIVE's counts
+   packets), with the busiest second as a tick;
+7. what is kept drawn in the accent: it is what can be opened;
+8. zooming in going to what happened in the chosen stretch rather than to its
+   middle;
+9. opening a stretch over the recording's own session asking first, though its
+   packets are on the card: what goes is the tables of the whole session;
+10. MARK from the timeline staying on it, instead of opening the mark's page;
+11. a companion's HOLD refused while a recording runs, as rule 71 already says
+    of its STOP (`docs/api/shell.md` does not say either yet);
+12. the 130 bytes a packet that the sheet's estimate rests on: a round figure
+    over the 124 and 112 of two host measurements (RECORDER.md §7), to be
+    looked at again with what a unit writes;
+13. a warning that goes on drawn as a line from where it began.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

@@ -144,6 +144,8 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
     uint64_t packets = a->model->c.seen;
     bool saved = a->model->save == PSK_SAVE_DONE;
     bool saving = a->model->state == PPC_STATE_SAVING;
+    /* RECORDER: what is at stake is a recording, which stays, and memory */
+    bool rec = psk_rec_session(a);
 
     psk_fmt_count(packets, n, sizeof(n));
     switch (kind) {
@@ -164,7 +166,8 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         title = "Keep full packets?";
         snprintf(text, sizeof(text),
                  "Full packets include whatever passes in clear text, such as passwords and message "
-                 "contents. This applies to the next capture only.");
+                 "contents. This applies to the next capture only.%s",
+                 a->rec.on ? " Record to the card is turned off: a recording keeps headers only." : "");
         safe = "HEADERS";
         go = "FULL";
         break;
@@ -178,12 +181,29 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         break;
     case PSK_SHEET_DISCARD:
     case PSK_SHEET_NEW:
+        if (rec) {
+            title = psk_rec_ask_title(PSK_REC_ASK_CLOSE, a->model);
+            psk_rec_ask_text(PSK_REC_ASK_CLOSE, a->model, text, sizeof(text));
+            go = kind == PSK_SHEET_NEW ? "NEW CAPTURE" : psk_rec_ask_go(PSK_REC_ASK_CLOSE);
+            break;
+        }
         title = "Discard this capture?";
         snprintf(text, sizeof(text), "Its %s packets are removed from memory. %s", n,
                  saved ? "The file you saved stays in Captures." : "Nothing has been saved.");
         go = kind == PSK_SHEET_NEW ? "NEW CAPTURE" : "DISCARD";
         break;
+    case PSK_SHEET_STRETCH:
+        title = psk_rec_ask_title(PSK_REC_ASK_OPEN, a->model);
+        psk_rec_ask_text(PSK_REC_ASK_OPEN, a->model, text, sizeof(text));
+        go = psk_rec_ask_go(PSK_REC_ASK_OPEN);
+        break;
     case PSK_SHEET_LEAVE:
+        if (rec) {
+            title = psk_rec_ask_title(PSK_REC_ASK_LEAVE, a->model);
+            psk_rec_ask_text(PSK_REC_ASK_LEAVE, a->model, text, sizeof(text));
+            go = psk_rec_ask_go(PSK_REC_ASK_LEAVE);
+            break;
+        }
         title = "Leave PacketShark?";
         snprintf(text, sizeof(text), "The capture stops and its %s packets are removed from memory. %s", n,
                  saving  ? "The file being saved is not finished and is removed."
@@ -197,6 +217,13 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
          * screen, and the capture would go with it. */
         struct pocketos_orientation o;
 
+        if (rec) {
+            title = psk_rec_ask_title(PSK_REC_ASK_TURN, a->model);
+            psk_rec_ask_text(PSK_REC_ASK_TURN, a->model, text, sizeof(text));
+            safe = "KEEP RECORDING";
+            go = psk_rec_ask_go(PSK_REC_ASK_TURN);
+            break;
+        }
         pocketos_shell_orientation(&o);
         title = "Turn the screen after this capture?";
         snprintf(text, sizeof(text),
@@ -240,15 +267,15 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         break;
     }
     case PSK_SHEET_DELETE: {
-        /* a capture goes with its record; an export alone (EVIDENCE OUT) */
-        struct psk_file f;
-
-        if (psk_file_of(a->del_name, &f) != 0) {
-            memset(&f, 0, sizeof(f));
-            snprintf(f.name, sizeof(f.name), "%s", a->del_name);
+        /* a capture goes with its record; an export alone (EVIDENCE OUT); a
+         * recording whole (RECORDER) */
+        if (a->del_file.kind == PSK_FILE_RECORDING) {
+            title = psk_rec_delete_title();
+            psk_rec_delete_text(&a->del_file, text, sizeof(text));
+        } else {
+            title = psk_xo_delete_title(&a->del_file);
+            psk_xo_delete_text(&a->del_file, text, sizeof(text));
         }
-        title = psk_xo_delete_title(&f);
-        psk_xo_delete_text(&f, text, sizeof(text));
         safe = "KEEP";
         go = "DELETE";
         break;
@@ -288,6 +315,9 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
      * request_settled), and looks it. */
     psk_button_look(a->sheet_go, false, kind != PSK_SHEET_REQUEST);
     psk_set_hidden(a->sheet, false);
+    if (rec || kind == PSK_SHEET_STRETCH) {
+        psk_fit_words(a->sheet_text, text); /* RECORDER: a time is never broken at a colon */
+    }
     lv_obj_move_foreground(a->sheet);
 }
 
