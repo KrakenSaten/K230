@@ -1342,6 +1342,16 @@ static void test_states(void)
               ppc_hist_state_at(h, 35000) == PPC_HS_SUMMARY && ppc_hist_state_at(h, 45000) == PPC_HS_NOT_RECORDED);
     ppc_hist_free(h);
     h = begun();
+    for (i = 0; i < 4; i++) {
+        put_bucket(h, i, 100, 0, 0, 0);
+    }
+    put_seg(h, PPC_RJ_SEG_CLOSE, 1, 0, 15000, PPC_RJS_SALVAGED);
+    put_seg(h, PPC_RJ_SEG_CLOSE, 2, 20000, 35000, PPC_RJS_SALVAGED);
+    put_recovered(h, 40000);
+    check("two files closed by recovery: only the last was cut", ppc_hist_state_at(h, 11000) == PPC_HS_KEPT &&
+                                                                     ppc_hist_state_at(h, 31000) == PPC_HS_PARTLY);
+    ppc_hist_free(h);
+    h = begun();
     put_seg(h, PPC_RJ_SEG_OPEN, 1, 0, 0, 0);
     put_bucket(h, 0, 100, 0, 0, 0);
     put_seg(h, PPC_RJ_SEG_CLOSE, 1, 0, 14000, PPC_RJS_SALVAGED);
@@ -2099,7 +2109,18 @@ static void test_answers(struct sim *m)
     h = begun();
     put_bucket(h, 0, 5, 0, 0, 0);
     put_recovered(h, 10000);
-    put_end(h, 10000, PPC_REC_END_INTERRUPTED);
+    {
+        struct ppc_rj_rec r;
+
+        /* as recovery counts: of five written, three in a file */
+        memset(&r, 0, sizeof(r));
+        r.type = PPC_RJ_END;
+        r.u.end = (struct ppc_rj_end){ .t_ms = 10000, .why = PPC_REC_END_INTERRUPTED, .seen = 5, .stored = 5, .written = 3, .unwritten = 2 };
+        ppc_hist_feed(h, &r);
+        ppc_hist_info(h, &in);
+        check("what was written is the end's word, also when the buckets say more", in.packets_written == 3 &&
+                                                                                        in.packets_unwritten == 2 && in.seen == 5);
+    }
     ppc_hist_rec_info(h, &ri);
     check("rec.info of an interrupted one: recovered, what was cut of the file and the journal, its counts the buckets'",
           ri.recovered && ri.salvaged_packets == 42 && ri.cut_bytes == 12 && ri.seen == 5 && ri.losses_known);

@@ -139,7 +139,9 @@ The journal knows ten seconds at a time (a *bucket*), and which file took
 which packets only by each file's first and last one. So a state is a
 bucket's. The state of an event, a mark or a moment is its bucket's. On the
 card are the files whose close the journal holds and, while the recording
-runs, the one being written.
+runs, the one being written. A file that went missing from the folder without
+a record of it is still said to be kept: the journal is what the history
+knows.
 
 | The bucket | State |
 | --- | --- |
@@ -159,7 +161,7 @@ After an interruption:
 
 | The bucket | State |
 | --- | --- |
-| The last one of the file recovery closed | PARTLY: what followed was cut off |
+| The last one of the last file recovery closed | PARTLY: what followed was cut off |
 | Counted in the journal, after that file's last packet | SUMMARY ONLY: they never reached the card |
 | Not in the journal, with the recovered file lying over it | PARTLY, with counts of 0: there is no count to hold it against |
 | Not in the journal, and no file there | NOT RECORDED |
@@ -267,8 +269,8 @@ never the K230's:
 sees their journal alone, is held against the seconds themselves: a full day,
 one that keeps the newest, an interrupted one, quiet hours, and 150 at random
 in each run (80,000 in one run on 2026-12-16). Fed live and loaded from the
-journal's bytes it gives the same answers. Not tested: a journal a real
-recording wrote.
+journal's bytes it gives the same answers. Not tested: the journal of a
+recording made on a unit.
 
 ## 9. Hardware work this adds, all pending
 

@@ -96,8 +96,7 @@ struct ppc_hist_info {
     uint32_t kept_from_ms;          /* since when packets are kept with no file missing, protected ones not counted;
                                      * UINT32_MAX none */
     uint32_t bad;                   /* records ignored */
-    /* what the buckets add up to, or the end's figures where they say more
-     * (an interrupted recording's end adds no count) */
+    /* what the buckets add up to, or the end's figures where they say more */
     uint64_t seen, shed, held, lost;
     uint8_t losses_known;
 };
