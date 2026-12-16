@@ -2483,6 +2483,11 @@ PACKETSHARK_TESTS += tests/ppc_export_test
 tests/ppc_rjournal_test: tests/ppc_rjournal_test.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 PACKETSHARK_TESTS += tests/ppc_rjournal_test
+# RECORDER's engine (RECORDER.md §1, §3): the recorder, with a card in memory.
+tests/ppc_rec_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
+tests/ppc_rec_test: tests/ppc_rec_test.o $(PPC_DIR)/ppc_rec.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+PACKETSHARK_TESTS += tests/ppc_rec_test
 
 tests/ppc_intel_test: tests/ppc_intel_test.o $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm

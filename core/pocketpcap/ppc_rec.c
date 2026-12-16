@@ -574,6 +574,12 @@ static int seg_begin(struct ppc_rec *rc, const struct ppc_record *r, uint32_t n,
     if (h < 0) {
         return 0;
     }
+    if ((unsigned)h + n + STATS_ROOM > (o->s.n ? o->limit : limit)) {
+        if (rc->cfg.roll == PPC_REC_STOP && !rc->must && (o->s.n ? o->limit : limit) < rc->cfg.seg_bytes) {
+            rc->must = PPC_REC_END_BUDGET;
+        }
+        return 0;
+    }
     if (rc->broken || (rc->sink.room && !rc->sink.room(rc->sink.ctx, (uint32_t)h + n))) {
         return 0;
     }
