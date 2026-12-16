@@ -1292,7 +1292,7 @@ unsigned psk_rec_then(const struct psk_rec_sum *s, char lines[][PSK_REC_LINE], b
         n = note(lines, warn, n, max, false, "FIGURES ARE OF WHOLE TEN SECONDS");
     }
     if (s->now) {
-        n = note(lines, warn, n, max, false, "ITS NEWEST SECONDS ARE STILL BEING COUNTED");
+        n = note(lines, warn, n, max, false, "ITS NEWEST SECONDS ARE BEING COUNTED");
     }
     return n;
 }

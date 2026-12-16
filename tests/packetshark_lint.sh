@@ -922,7 +922,7 @@ hits=$(code $A/ui/psk_timeline.c $A/ui/psk_recview.c $A/ui/psk_tlgraph.c $TL | g
 check "RECORDER's screens add no sentence of their own: their words are psk_rec.c's" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -8
 check "RECORDER: the three states of rule 66 by word, beside whatever the chart draws of them" \
-    "$(sed -n -E '/^const char \*psk_rec_state_word\(/,/^}/p' $A/psk_rec.c | grep -c 'return "\(KEPT\|SUMMARY ONLY\|NOT RECORDED\|PARTLY KEPT\)";' | grep -qx 4 &&
+    "$(sed -n -E '/^const char \*psk_rec_state_word\(/,/^}/p' $A/psk_rec.c | grep -c 'return "\(KEPT\|SUMMARY ONLY\|NOT RECORDED\|PARTLY\)";' | grep -qx 4 &&
        code $A/ui/psk_timeline.c | grep -q 'psk_text(t->state, psk_rec_state_word(s.state));' && echo 1 || echo 0)"
 check "RECORDER: the timeline and the sheet are put on and taken off the active screen, and their screens go with the app" \
     "$(sed -n -E '/^void psk_tlp_place\(/,/^}/p' $A/ui/psk_timeline.c | grep -q 'lv_obj_t \*home = shown ? a->content : a->tl.park;' &&

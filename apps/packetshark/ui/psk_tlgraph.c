@@ -119,6 +119,18 @@ static int32_t x_of(const struct tl_state *s, uint32_t ms)
     return (int32_t)(((uint64_t)(ms - s->h.head.from_ms) * (uint64_t)s->col_w + w / 2u) / w);
 }
 
+/* The columns a chosen stretch is drawn over: whole ones, also where it ends
+ * with the recording inside the last of them. */
+static int32_t x_end(const struct tl_state *s, uint32_t to_ms)
+{
+    uint32_t w = s->h.head.cols ? (s->h.head.to_ms - s->h.head.from_ms) / s->h.head.cols : 0;
+
+    if (w && to_ms > s->h.head.from_ms && (to_ms - s->h.head.from_ms) % w) {
+        to_ms += w - (to_ms - s->h.head.from_ms) % w;
+    }
+    return x_of(s, to_ms);
+}
+
 static void chart_draw(lv_event_t *e)
 {
     lv_obj_t *obj = lv_event_get_target_obj(e);
@@ -153,7 +165,7 @@ static void chart_draw(lv_event_t *e)
     /* the chosen stretch first, as a lighter ground under what is drawn */
     if (s->have && s->to_ms > s->from_ms) {
         sx1 = area.x1 + x_of(s, s->from_ms);
-        sx2 = area.x1 + x_of(s, s->to_ms) - 1 - gap;
+        sx2 = area.x1 + x_end(s, s->to_ms) - 1 - gap;
         if (sx2 < sx1 + 2) {
             sx2 = sx1 + 2;
         }

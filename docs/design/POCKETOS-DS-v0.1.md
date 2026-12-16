@@ -6193,11 +6193,11 @@ amendment 10, **proposed**). No mockup was drawn: the app test's screenshots
 `recorder-setup-stop`, `recorder-setup-on`, `recorder-live`,
 `recorder-live-behind`, `recorder-leave`, `recorder-ended`,
 `recorder-helper-went`, `recorder-timeline`, `recorder-timeline-running`,
-`recorder-timeline-finger`, `recorder-timeline-then`,
+`recorder-timeline-now`, `recorder-timeline-finger`, `recorder-timeline-then`,
 `recorder-timeline-minutes`, `recorder-timeline-summary-only`,
 `recorder-timeline-flows`, `recorder-window-packets`, `recorder-window-live`,
-`recorder-event-packet`, `recorder-captures`, `recorder-file-sheet`,
-`recorder-delete`, `recorder-delete-left` and the `-large` faces of most, both
+`recorder-event-packet`, `recorder-export-history`, `recorder-captures`,
+`recorder-file-sheet`, `recorder-delete`, `recorder-delete-left` and the `-large` faces of most, both
 orientations) are the reference. Their recordings are the test's own (a fake
 recorder behind the app's real session): no helper records yet. Only existing
 parts, roles and tokens; no new colour, font, size or role. It follows §59.14
@@ -6310,8 +6310,12 @@ length, a minute each in 2 H, ten seconds in 20 MIN. Top to bottom:
   fixed logarithmic ladder that is never rescaled, here 1 KBIT/S to 1 GBIT/S;
   the busiest second of each column as a tick over its average;
 - *where frames were not stored or not written*: a short bar in `status_warn`;
-- *what is kept*: KEPT a full band, PARTLY KEPT half of one, SUMMARY ONLY a
-  line; where nothing was recorded nothing is drawn, the baseline included.
+- *what is kept*: KEPT a full band, PARTLY half of one, SUMMARY ONLY a
+  line; where nothing was recorded nothing is drawn, the baseline included;
+- *now*, while a recording runs: a dashed line over the column that is being
+  counted. The history counts ten seconds at a time, so the newest have no
+  figures yet; they are drawn as now, never as silence, and the words say
+  `ITS NEWEST SECONDS ARE BEING COUNTED`.
 
 Every mark has a shape of its own, so the chart reads without its colours; the
 legend names those in view, and the chosen stretch says its state by word.
@@ -6327,9 +6331,12 @@ was. The timeline opens at the newest mark, else the newest warning, else the
 end.
 
 **Words, not colours, and nothing claimed.**
-- KEPT, SUMMARY ONLY, NOT RECORDED (and PARTLY KEPT) are always words (rule
-  66). Summary only never offers packets; what is gone is not rebuilt.
-- The flows are said to be the eight busiest of each minute; how long storage
+- KEPT, PARTLY, SUMMARY ONLY and NOT RECORDED are always words (rule 66), the
+  same as in the CSV tables. Summary only never offers packets; what is gone
+  is not rebuilt. Packets that are on the card and were never counted (the
+  last seconds before an interruption) are said to be, and open.
+- The flows are said to be the eight busiest of each minute, or `IN THIS
+  MINUTE` of one, and that the minute being counted has none yet; how long storage
   lasts is said to be an estimate, with what it rests on.
 - A reason is given for every control that is there and cannot be used (`THE
   RECORDING RUNS · ITS PACKETS OPEN ONCE IT HAS ENDED`).
@@ -6338,6 +6345,10 @@ end.
 - A stretch with more packets than memory holds opens from its beginning, and
   says before and after where it ends.
 - Every sentence is `psk_rec.c`'s and is tested there; no verdict word.
+
+**EXPORT** (§59.16) has two tables more where a recording is open, HISTORY and
+EVENTS, after the capture's own. They are the whole recording's, whatever is
+in memory, and the sheet says so in place of `THE WHOLE CAPTURE`.
 
 **CAPTURES** lists recordings beside captures and exports: when one began,
 `RECORDING · ABOUT 6 H 12 MIN · 812 MB · 84 FILES` (the length only where the
@@ -6352,7 +6363,7 @@ in their holders and its buttons, TIMELINE, the zooms, the chart (185 px
 high, 149 when wide), the steps, OPEN THESE PACKETS, the events' lines, the nearest's slab
 and the pager; BACK 56 px as a mark page's. The app test checks each.
 
-**Cost.** The timeline is 193 objects and the sheet 67; both wait on
+**Cost.** The timeline is 196 objects and the sheet 67; both wait on
 screens that are never loaded while they do not show, as CAPTURES does. A
 capture that does not record pays for one hidden panel on LIVE (20 objects)
 and setup's row. Nothing is asked but: the `rec` line the helper sends once a
@@ -6361,8 +6372,8 @@ changes and at most every ten seconds while a recording runs and the timeline
 shows; the events and the flows of a chosen stretch once the finger has
 lifted. Each second of a running recording writes the panel's figures, or the
 timeline's one head line. Host, the app's poll at 8,000 pps with a recording
-running (the app test's figures, against a fake recorder): LIVE 1.2 ms,
-the timeline with its refresh 1.9 ms, at worst. Not a K230 figure.
+running (the app test's figures, against a fake recorder): LIVE 1.0 to
+1.7 ms at worst, the timeline with its refresh 1.1 to 2.2 ms (four runs). Not a K230 figure.
 
 **Validation.** Host only: `tests/psk_rec_test.c` (every word and figure, both
 kinds of listing and deleting on a folder the test fills) and the app test's

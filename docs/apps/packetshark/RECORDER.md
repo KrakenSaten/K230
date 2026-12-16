@@ -294,7 +294,6 @@ the whole recording's, whatever stretch is open, and the sheet says so: scope
 ALL, `badscope` with another or without a recording. Their times count from
 START, and their first lines say what a summary is and is not.
 
-
 ## 7. Cost
 
 *(Measured on the build host when the parts are in; no figure is the K230's.)*

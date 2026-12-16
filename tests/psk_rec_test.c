@@ -684,7 +684,7 @@ static void test_now(void)
     psk_rec_add_up(&M.hist, 1150000, 1140000, 1200000, &s);
     n = psk_rec_then(&s, l, warn, 6);
     check("a stretch with now in it: its figures, and that its newest seconds are not in them",
-          s.now && n == 3 && has(l[0], "2 000 PACKETS") && is(l[2], "ITS NEWEST SECONDS ARE STILL BEING COUNTED") && !warn[2]);
+          s.now && n == 3 && has(l[0], "2 000 PACKETS") && is(l[2], "ITS NEWEST SECONDS ARE BEING COUNTED") && !warn[2]);
     check("the legend says NOW", psk_rec_legend(&M.hist, 1150000) & (1u << PSK_RL_NOW));
     psk_rec_add_up(&M.hist, 1150000, 1080000, 1140000, &s);
     check("one before it says nothing of now", !s.now && psk_rec_then(&s, l, warn, 6) == 2);

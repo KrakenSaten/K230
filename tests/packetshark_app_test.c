@@ -10314,7 +10314,7 @@ static void recorder_part(bool portrait)
               x_says("tlhead", "STILL RECORDING") && strcmp(lv_label_get_text(a->chip), "RECORDING") == 0);
     shot("recorder-timeline-running");
     CHECK("the ten seconds being counted: NOW on the chart, and the words say so; no silence",
-          part_shown("tlleg4") && (x_says("tlthen2", "STILL BEING COUNTED") || x_says("tlthen1", "STILL BEING COUNTED")) &&
+          part_shown("tlleg4") && (x_says("tlthen2", "BEING COUNTED") || x_says("tlthen1", "BEING COUNTED")) &&
               x_says("tlflownote", "BEING COUNTED"));
     tap_obj(part("tlzoom2"));
     r_wait_hist(2500);
