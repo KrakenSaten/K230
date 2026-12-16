@@ -44,6 +44,7 @@
 #define IF_FILTER 11u
 #define IF_TSOFFSET 14u
 #define EPB_FLAGS 2u
+#define EPB_PACKETID 5u
 #define ISB_STARTTIME 2u
 #define ISB_ENDTIME 3u
 #define ISB_IFRECV 4u
@@ -244,6 +245,12 @@ int ppc_pcapng_iface(uint8_t *buf, size_t cap, const struct ppc_pcapng_iface *i)
 int ppc_pcapng_packet(uint8_t *buf, size_t cap, uint64_t ts_ns, const uint8_t *data, uint32_t caplen,
                       uint32_t origlen, unsigned dir, const char *const *comments, uint32_t ncomments)
 {
+    return ppc_pcapng_packet_id(buf, cap, ts_ns, data, caplen, origlen, dir, 0, comments, ncomments);
+}
+
+int ppc_pcapng_packet_id(uint8_t *buf, size_t cap, uint64_t ts_ns, const uint8_t *data, uint32_t caplen,
+                         uint32_t origlen, unsigned dir, uint64_t id, const char *const *comments, uint32_t ncomments)
+{
     struct wr w;
     uint32_t i;
 
@@ -265,6 +272,9 @@ int ppc_pcapng_packet(uint8_t *buf, size_t cap, uint64_t ts_ns, const uint8_t *d
         uint8_t f[4] = { (uint8_t)dir, 0, 0, 0 };
 
         opt(&w, EPB_FLAGS, f, 4);
+    }
+    if (id) {
+        opt_u64(&w, EPB_PACKETID, id);
     }
     for (i = 0; comments && i < ncomments; i++) {
         opt_text(&w, OPT_COMMENT, comments[i]);
@@ -575,6 +585,7 @@ int ppc_pcapng_open(struct ppc_pcapng_reader *r, int fd)
     r->last_ns = 0;
     r->blocks = 0;
     r->packets = 0;
+    r->packet_id = 0;
     r->state = 0;
     r->why[0] = '\0';
     if (fd < 0) {
@@ -627,9 +638,10 @@ int ppc_pcapng_open(struct ppc_pcapng_reader *r, int fd)
 
 static void epb_opt(struct ppc_pcapng_reader *r, uint16_t code, const uint8_t *v, uint16_t len, void *ctx)
 {
-    (void)r;
     if (code == EPB_FLAGS && len == 4u) {
         *(uint32_t *)ctx = le32(v) | 0x80000000u; /* the top bit: given */
+    } else if (code == EPB_PACKETID && len == 8u) {
+        r->packet_id = le64(v);
     }
 }
 
@@ -669,6 +681,7 @@ int ppc_pcapng_next(struct ppc_pcapng_reader *r, struct ppc_frame *f)
         if (type == BT_IDB) {
             return fail(r, "more than one interface: only one is read");
         }
+        r->packet_id = 0; /* the next packet's, when its block gives one */
         if (type == BT_EPB || type == BT_PB) {
             uint32_t ifc = type == BT_EPB ? le32(r->buf + 8) : le16(r->buf + 8);
             uint32_t caplen;
