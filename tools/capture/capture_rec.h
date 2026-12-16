@@ -1,0 +1,115 @@
+/*
+ * The recording's writer (RECORDER; docs/apps/packetshark/RECORDER.md §3;
+ * ADR-016 amendment 10, proposed): a process of its own that puts a
+ * recording's segments and journal on the card, so a slow card never holds
+ * the capture up.
+ *
+ * Why a process. The capture helper is one thread: it reads the socket,
+ * answers the app and analyses. A write or a sync on an SD card can take
+ * seconds (2.6 s for 40 MB on Unit A, FILES_GATE.md), longer than the
+ * kernel's ring lasts under load, and a helper silent for 5 s is killed. The
+ * helper may make no process or thread after its drop, so the writer is
+ * started before it, as AIR's tuner is.
+ *
+ *   helper ── a bounded queue in memory ── a pipe ──> writer ──> the folder
+ *          <────────── a pipe of fixed status messages ─────────
+ *
+ * The helper's end never blocks: capture_rec_pump() moves what the pipe
+ * takes. The queue keeps room for the journal and for closing a segment;
+ * packets get what is left, and are refused when there is none.
+ *
+ * The writer knows nothing of packets. It is told: open segment n, append
+ * these bytes, close and name it, remove segment n, append to the journal,
+ * end. It can only name files ppc_rec_seg_name() makes, in the one folder it
+ * was given. It leaves root as the helper does (capture_drop()), holds no
+ * capture socket, and installs its own system call filter
+ * (capture_confine_writer()).
+ *
+ * Durability:
+ *   - a segment grows as ".seg-000123.pcapng.part"; every
+ *     CAPTURE_REC_SYNC_MS, or CAPTURE_REC_SYNC_BYTES, it and the journal are
+ *     synced, so a power cut takes at most that much and what the card had
+ *     not committed;
+ *   - closing: synced, renamed without replacing, the folder synced;
+ *   - order: a SEG_CLOSE record is written once the file has its name, a
+ *     SEG_GONE record is on the card before the file is removed;
+ *   - when the helper goes without an end (its pipe closes), the writer
+ *     closes the open segment, writes the end as PPC_REC_END_HELPER and
+ *     leaves: it outlives the helper by the time that takes and no more.
+ *
+ * Copyright (c) 2026 PocketOS authors.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#ifndef CAPTURE_REC_H
+#define CAPTURE_REC_H
+
+#include "pocketpcap/ppc_proto.h"
+#include "pocketpcap/ppc_rec.h"
+#include "pocketpcap/ppc_rjournal.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define CAPTURE_REC_QUEUE (2u * 1024u * 1024u)
+#define CAPTURE_REC_ROOM (192u * 1024u)        /* of it, kept for the journal and a segment's close */
+#define CAPTURE_REC_SYNC_MS 5000u
+#define CAPTURE_REC_SYNC_BYTES (4u * 1024u * 1024u)
+
+struct capture_rec;
+
+/* Before the helper's drop: make the recording's folder in cap_dirfd (the
+ * captures folder; "recording-" and the UTC time, "-2" when taken, or a
+ * number while the clock is not set), 0700 and the capture identity's, its
+ * journal's head written and synced, and start the writer, which drops and
+ * confines itself and says it is ready. NULL with why ("nodir", "nospace",
+ * "privilege", "io") and a sentence when any of it failed: nothing is left. */
+struct capture_rec *capture_rec_start(int cap_dirfd, char name[PPC_REC_NAME], const char **why, char *text, size_t textlen);
+
+/* The recorder's sink, over the queue. */
+void capture_rec_sink(struct capture_rec *cr, struct ppc_rec_sink *out);
+
+/* For the helper's poll(): the status pipe, and whether the queue waits for
+ * the other pipe (then POLLOUT on *out_fd). */
+int capture_rec_fd(const struct capture_rec *cr, int *out_fd, int *want_out);
+
+/* Move what can be moved without blocking, both ways. Cheap when there is
+ * nothing to do. */
+void capture_rec_pump(struct capture_rec *cr);
+void capture_rec_card(const struct capture_rec *cr, struct ppc_rec_card *out);
+/* Bytes waiting in the queue, its high-water mark, and refusals so far. */
+void capture_rec_queue(const struct capture_rec *cr, uint32_t *waiting, uint32_t *high, uint64_t *refused);
+
+/* No more will come: the writer finishes and leaves. capture_rec_done() is 1
+ * once it has (all synced), -1 when it ended badly, 0 while it works;
+ * capture_rec_pump() goes on meanwhile. */
+void capture_rec_finish(struct capture_rec *cr);
+int capture_rec_done(const struct capture_rec *cr);
+void capture_rec_free(struct capture_rec *cr);
+
+/* ---- opening a recording ------------------------------------------------------------- */
+
+/* The folder of a recording, checked: a plain folder in cap_dirfd of the
+ * capture identity's (or this user's), 0700, never through a link. -1 with
+ * why: "nofile", "notours", "unsafe". */
+int capture_rec_open_dir(int cap_dirfd, const char *name, const char **why);
+
+/* Its journal read whole into memory the caller frees (at most
+ * PPC_REC_JOURNAL_MAX), and, when the recording was interrupted, recovery
+ * first. Recovery runs only when no end is written and no writer holds the
+ * journal's lock ("busy" otherwise), and changes only tails:
+ *   - the journal's torn bytes after its last whole record are cut;
+ *   - a segment still named ".part" is walked block by block, cut after its
+ *     last whole block, synced and given its name; one with no whole packet
+ *     is removed;
+ *   - RECOVERED and the END (PPC_REC_END_INTERRUPTED) are appended.
+ * It adds no packet, no time and no count that is not in the files. Run
+ * twice it does nothing the second time.
+ * *len is the journal's length; NULL with why ("nofile", "busy", "badfile",
+ * "toolarge", "io"). */
+uint8_t *capture_rec_load(int dirfd, size_t *len, const char **why);
+
+/* Segment n of the recording, open for reading and checked as a saved
+ * capture is (a plain file of one name, ours); -1 when it is not there. */
+int capture_rec_seg_fd(int dirfd, uint32_t n, uint64_t *bytes);
+
+#endif

@@ -596,8 +596,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 13 (EVIDENCE OUT adds vexpr, xcount, export and save's format; FLOW brought 12)",
-          PPC_PROTO_VERSION == 13);
+    check("protocol 14 (RECORDER adds start's rec, hopen, hwindow, hist, hevents and hflows; EVIDENCE OUT brought 13)",
+          PPC_PROTO_VERSION == 14);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
@@ -2549,6 +2549,211 @@ static void test_evidence_out(void)
     printf("     widest export command: %zu bytes\n", w_cmd);
 }
 
+/* ---- RECORDER (protocol 14) ------------------------------------------------------------- */
+
+/* An event line and the kind it is: parsed back to the same struct, refused
+ * with a field more or a field less, and with any one field made a word. */
+static int rec_line(const char *line, enum ppc_evt_kind want, const void *part, size_t size)
+{
+    char m[PPC_LINE_MAX + 16];
+    struct ppc_evt e;
+    const char *t;
+    int ok = ppc_evt_parse(line, &e) == want && memcmp(&e.u, part, size) == 0;
+
+    snprintf(m, sizeof(m), "%.*s\t1\n", (int)strlen(line) - 1, line);
+    ok = ok && ppc_evt_parse(m, &e) == PPC_EVT_BAD;
+    snprintf(m, sizeof(m), "%.*s\n", (int)(strrchr(line, '\t') - line), line);
+    ok = ok && ppc_evt_parse(m, &e) == PPC_EVT_BAD;
+    for (t = strchr(line, '\t'); t; t = strchr(t + 1, '\t')) {
+        const char *end = strpbrk(t + 1, "\t\n");
+        enum ppc_evt_kind k;
+
+        snprintf(m, sizeof(m), "%.*s\t%s%s", (int)(t - line), line, "~/x", end);
+        k = ppc_evt_parse(m, &e);
+        /* an event's a and b are free text: any printable word is one */
+        ok = ok && (k == PPC_EVT_BAD || (want == PPC_EVT_HIST_EVT && k == want));
+    }
+    return ok;
+}
+
+static void test_recorder(void)
+{
+    char l[PPC_LINE_MAX];
+    char b[64];
+    struct ppc_cmd c;
+    struct ppc_evt e;
+    struct ppc_evt_rec rc;
+    struct ppc_evt_rec_info ri;
+    struct ppc_evt_rec_window rw;
+    struct ppc_evt_hist_head hh;
+    struct ppc_evt_hist_col hc;
+    struct ppc_evt_hist_evt he;
+    struct ppc_evt_hist_flow hf;
+    unsigned i;
+    int part;
+    int ok;
+
+    ok = ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 28800, 1024, PPC_REC_ROLL) > 0 &&
+         strcmp(l, "start\teth0\theaders\t0\tall\t28800\trec\t1024\troll") == 0 && ppc_cmd_parse(l, &c) == PPC_CMD_START &&
+         c.rec && c.rec_roll == PPC_REC_ROLL && c.rec_budget_mib == 1024 && c.limit_s == 28800 && !c.air &&
+         c.keep == PPC_KEEP_HEADERS;
+    ok = ok && ppc_cmd_parse("start eth0 headers 0 all 900", &c) == PPC_CMD_START && !c.rec;
+    check("start ... rec: what it records with; an ordinary start has none of it", ok);
+    {
+        static const char *const bad[] = {
+            "start eth0 full 0 all 3600 rec 256 roll",     "start eth0 headers 1 all 3600 rec 256 roll",
+            "start eth0 headers 0 all 0 rec 256 roll",     "start eth0 headers 0 all 59 rec 256 roll",
+            "start eth0 headers 0 all 86401 rec 256 roll", "start eth0 headers 0 all 3600 rec 63 roll",
+            "start eth0 headers 0 all 3600 rec 4097 stop", "start eth0 headers 0 all 3600 rec 256 keep",
+            "start eth0 headers 0 all 3600 rec 256",       "start eth0 headers 0 all 3600 rec",
+            "start eth0 headers 0 all 3600 air 256 roll",  "start eth0 headers 0 all 3600 rec 256 roll 1",
+        };
+
+        for (i = 0, ok = 1; i < sizeof(bad) / sizeof(bad[0]); i++) {
+            ok = ok && ppc_cmd_parse(bad[i], &c) == PPC_CMD_BAD;
+        }
+        ok = ok && ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 0, 256, PPC_REC_STOP) < 0 &&
+             ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 60, 63, PPC_REC_STOP) < 0 &&
+             ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 60, 64, PPC_REC_FULLS) < 0;
+        check("a recording of FULL, promiscuous, without an end, or past its limits is no command", ok);
+    }
+    ok = ppc_cmd_format_hopen(l, sizeof(l), "recording-20261216-081500") > 0 && ppc_cmd_parse(l, &c) == PPC_CMD_HOPEN &&
+         strcmp(c.rec_name, "recording-20261216-081500") == 0 &&
+         ppc_cmd_format_hwindow(l, sizeof(l), "recording-0007", 60000, 180000, 4711) > 0 &&
+         ppc_cmd_parse(l, &c) == PPC_CMD_HWINDOW && c.h_from == 60000 && c.h_to == 180000 && c.seq == 4711 &&
+         ppc_cmd_format_hist(l, sizeof(l), 3, 0, 3600000, 96) > 0 && ppc_cmd_parse(l, &c) == PPC_CMD_HIST && c.req == 3 &&
+         c.h_n == 96 && ppc_cmd_format_hevents(l, sizeof(l), 4, 0, 3600000, 32) > 0 &&
+         ppc_cmd_parse(l, &c) == PPC_CMD_HEVENTS && c.h_skip == 32 && ppc_cmd_format_hflows(l, sizeof(l), 5, 0, 60000) > 0 &&
+         ppc_cmd_parse(l, &c) == PPC_CMD_HFLOWS && c.req == 5 && c.h_to == 60000;
+    check("hopen, hwindow, hist, hevents, hflows: there and back", ok);
+    ok = ppc_cmd_parse("hopen ../etc", &c) == PPC_CMD_BAD && ppc_cmd_parse("hopen capture-20261216-081500", &c) == PPC_CMD_BAD &&
+         ppc_cmd_parse("hwindow recording-1 5 5 0", &c) == PPC_CMD_BAD && ppc_cmd_parse("hist 1 0 10 0", &c) == PPC_CMD_BAD &&
+         ppc_cmd_parse("hist 1 0 10 121", &c) == PPC_CMD_BAD && ppc_cmd_parse("hflows 1 9 3", &c) == PPC_CMD_BAD &&
+         ppc_cmd_parse("hevents 1 0 10", &c) == PPC_CMD_BAD && ppc_cmd_parse("history 1", &c) == PPC_CMD_NONE &&
+         ppc_cmd_format_hopen(l, sizeof(l), "recording-") < 0;
+    check("a folder that is no recording's, an empty stretch, too many columns: refused", ok);
+
+    ok = ppc_rec_name_ok("recording-20261216-081500") && ppc_rec_name_ok("recording-20261216-081500-2") &&
+         ppc_rec_name_ok("recording-0001") && !ppc_rec_name_ok("recording-") && !ppc_rec_name_ok("recording--1") &&
+         !ppc_rec_name_ok("recording-1-") && !ppc_rec_name_ok("recording-1/2") && !ppc_rec_name_ok("recording-1.a") &&
+         !ppc_rec_name_ok(".recording-1") && !ppc_rec_name_ok(NULL) &&
+         !ppc_rec_name_ok("recording-1111111111111111111111111111111111111111");
+    ok = ok && strcmp(ppc_rec_seg_name(42, b, sizeof(b)), "seg-000042.pcapng") == 0 &&
+         ppc_rec_seg_of("seg-000042.pcapng", &part) == 42 && !part &&
+         ppc_rec_seg_of(".seg-000042.pcapng.part", &part) == 42 && part && ppc_rec_seg_of("seg-000042.pcapng.part", &part) == 0 &&
+         ppc_rec_seg_of(".seg-000042.pcapng", &part) == 0 && ppc_rec_seg_of("seg-42.pcapng", &part) == 0 &&
+         ppc_rec_seg_of("seg-0000420.pcapng", &part) == 0 && ppc_rec_seg_of("seg-000000.pcapng", &part) == 0 &&
+         ppc_rec_seg_of("journal.psj", &part) == 0 && ppc_rec_seg_of(NULL, &part) == 0 && ppc_rec_seg_of(".", &part) == 0 &&
+         ppc_rec_seg_name(1000000, b, sizeof(b))[0] == '\0' && ppc_rec_seg_name(0, b, sizeof(b))[0] == '\0';
+    check("the names of a recording, its files and its open file, and nothing else", ok);
+    for (i = 0, ok = 1; i < PPC_REC_ENDS; i++) {
+        ok = ok && ppc_rec_end_parse(ppc_rec_end_name(i)) == (int)i;
+    }
+    check("why a recording ended: every word back to its number", ok && ppc_rec_end_parse("later") < 0);
+
+    memset(&rc, 0, sizeof(rc));
+    rc.phase = PPC_RECP_FAILED;
+    rc.roll = PPC_REC_ROLL;
+    rc.why = PPC_REC_END_INTERRUPTED;
+    snprintf(rc.name, sizeof(rc.name), "recording-20261216-081500-1234567890123");
+    rc.elapsed_ms = rc.limit_s = rc.segs = rc.segs_gone = rc.segs_protected = rc.kept_from_ms = UINT32_MAX;
+    rc.budget = rc.bytes_kept = rc.bytes_written = rc.free_bytes = UINT64_MAX;
+    rc.packets_kept = rc.packets_written = rc.packets_unwritten = UINT64_MAX;
+    rc.behind = 1000;
+    check("rec: the widest fits its line, back whole, exactly its fields",
+          ppc_evt_format_rec(l, sizeof(l), &rc) > 0 && rec_line(l, PPC_EVT_REC, &rc, sizeof(rc)));
+    rc.behind = 1001;
+    check("rec: more than all of the queue is refused", ppc_evt_format_rec(l, sizeof(l), &rc) < 0);
+    memset(&ri, 0, sizeof(ri));
+    ri.start_wall_s = 1797408900;
+    ri.dur_ms = 28800000;
+    snprintf(ri.iface, sizeof(ri.iface), "eth0");
+    ri.cfilter = PPC_CFILTER_NOSELF;
+    ri.live = ri.recovered = ri.losses_known = 1;
+    ri.seen = ri.lost = ri.shed = ri.held = UINT64_MAX;
+    ri.marks = ri.events = ri.events_lost = ri.salvaged_packets = ri.cut_bytes = ri.missing = UINT32_MAX;
+    check("rec.info: the same", ppc_evt_format_rec_info(l, sizeof(l), &ri) > 0 && rec_line(l, PPC_EVT_REC_INFO, &ri, sizeof(ri)));
+    memset(&rw, 0, sizeof(rw));
+    rw.from_ms = 60000;
+    rw.to_ms = 90000;
+    rw.packets = 65536;
+    rw.files = 3;
+    rw.seq = 12;
+    rw.cut = 1;
+    rw.state = PPC_HS_PARTLY;
+    check("rec.window: the same",
+          ppc_evt_format_rec_window(l, sizeof(l), &rw) > 0 && rec_line(l, PPC_EVT_REC_WINDOW, &rw, sizeof(rw)));
+    memset(&hh, 0, sizeof(hh));
+    hh.req = 9;
+    hh.to_ms = 86400000;
+    hh.cols = PPC_HIST_COLS;
+    hh.dur_ms = 86400000;
+    hh.bucket_ms = 10000;
+    check("hist.begin: the same", ppc_evt_format_hist_begin(l, sizeof(l), &hh) > 0 && rec_line(l, PPC_EVT_HIST_BEGIN, &hh, sizeof(hh)));
+    memset(&hc, 0, sizeof(hc));
+    hc.req = hc.frames = hc.peak_bps = hc.lost = hc.unwritten = hc.findings = hc.events = UINT32_MAX;
+    hc.i = PPC_HIST_COLS - 1u;
+    hc.bytes = UINT64_MAX;
+    for (i = 0; i < PPC_CLASS_COUNT; i++) {
+        hc.cls_bytes[i] = UINT64_MAX - i;
+    }
+    hc.marks = hc.warns = hc.flags = 255;
+    hc.state = PPC_HS_KEPT;
+    check("hist.col: the widest fits, every class in its place",
+          ppc_evt_format_hist_col(l, sizeof(l), &hc) > 0 && rec_line(l, PPC_EVT_HIST_COL, &hc, sizeof(hc)));
+    memset(&he, 0, sizeof(he));
+    he.req = 1;
+    he.i = 31;
+    he.src = 2;
+    he.kind = PPC_PK_NBR_CHANGED;
+    he.sev = PPC_NS_WARN;
+    he.state = PPC_HS_SUMMARY;
+    he.id = 5;
+    he.t_ms = 777;
+    he.first_ms = 700;
+    he.count = 3;
+    he.seq = 4711;
+    he.seq2 = 4000;
+    he.value = INT64_MIN + 1;
+    snprintf(he.a, sizeof(he.a), "Gi1/0/15");
+    snprintf(he.b, sizeof(he.b), "withheld");
+    snprintf(he.mac, sizeof(he.mac), "00:00:5e:00:53:01");
+    check("hist.evt: an event, its texts and a negative value",
+          ppc_evt_format_hist_evt(l, sizeof(l), &he) > 0 && rec_line(l, PPC_EVT_HIST_EVT, &he, sizeof(he)));
+    he.kind = PPC_PK_COUNT;
+    ok = ppc_evt_format_hist_evt(l, sizeof(l), &he) > 0 && ppc_evt_parse(l, &e) == PPC_EVT_BAD;
+    he.src = 1;
+    he.kind = PPC_NK_COUNT;
+    ok = ok && ppc_evt_format_hist_evt(l, sizeof(l), &he) > 0 && ppc_evt_parse(l, &e) == PPC_EVT_BAD;
+    check("hist.evt: a kind past its source's list is refused, never given another's title", ok);
+    memset(&hf, 0, sizeof(hf));
+    hf.req = 2;
+    hf.id = 9;
+    hf.l4 = 6;
+    hf.ipv6 = 1;
+    hf.a_port = 51514;
+    hf.b_port = 443;
+    snprintf(hf.a, sizeof(hf.a), "2001:db8::7");
+    snprintf(hf.b, sizeof(hf.b), "2001:db8::1");
+    hf.bytes_ab = hf.bytes_ba = UINT64_MAX;
+    hf.packets = hf.minutes = 60;
+    ok = ppc_evt_format_hist_flow(l, sizeof(l), &hf) > 0 && rec_line(l, PPC_EVT_HIST_FLOW, &hf, sizeof(hf));
+    hf.ipv6 = 0;
+    ok = ok && ppc_evt_format_hist_flow(l, sizeof(l), &hf) < 0;
+    hf.ipv6 = 1;
+    hf.b[0] = '\0';
+    check("hist.flow: ends of its own version, none empty", ok && ppc_evt_format_hist_flow(l, sizeof(l), &hf) < 0);
+    ok = ppc_evt_format_hist_end(l, sizeof(l), 7) > 0 && ppc_evt_parse(l, &e) == PPC_EVT_HIST_END && e.u.hist_head.req == 7 &&
+         ppc_evt_format_hist_evts_end(l, sizeof(l), 8, 2048) > 0 && ppc_evt_parse(l, &e) == PPC_EVT_HIST_EVTS_END &&
+         e.u.hist_total.total == 2048 && ppc_evt_format_hist_flows_end(l, sizeof(l), 9, 60) > 0 &&
+         ppc_evt_parse(l, &e) == PPC_EVT_HIST_FLOWS_END && e.u.hist_total.req == 9;
+    check("the ends of the three answers", ok && ppc_evt_parse("hist.later\t1\n", &e) == PPC_EVT_NONE &&
+                                               ppc_evt_parse("rec.later\t1\n", &e) == PPC_EVT_NONE);
+    ok = ppc_evt_format_state(l, sizeof(l), PPC_STATE_STOPPED, PPC_REASON_STORAGE, "eth0", 0, 1) > 0 &&
+         ppc_evt_parse(l, &e) == PPC_EVT_STATE && e.u.state.reason == PPC_REASON_STORAGE;
+    check("state: a recording's storage ended the capture", ok);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2561,6 +2766,7 @@ int main(void)
     test_port();
     test_flow();
     test_evidence_out();
+    test_recorder();
     printf("ppc_proto_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

@@ -44,7 +44,7 @@ void ppc_sanitize_marks(char *s)
 /* ---- names ------------------------------------------------------------------------- */
 
 static const char *const state_names[] = { "idle", "capturing", "hold", "saving", "stopped" };
-static const char *const reason_names[] = { "none", "user", "limit", "link", "end", "error" };
+static const char *const reason_names[] = { "none", "user", "limit", "link", "end", "error", "storage" };
 static const char *const cfilter_ids[PPC_CFILTER_COUNT] = { "all", "ip", "names", "noself" };
 
 const char *ppc_state_name(enum ppc_state s)
@@ -318,6 +318,10 @@ static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e);
 static int evidence_cmd_word(const char *line);
 static enum ppc_cmd_kind evidence_cmd_parse(const char *line, struct ppc_cmd *c);
 static enum ppc_evt_kind evidence_evt_parse(char **f, int n, struct ppc_evt *e);
+/* protocol 14 (RECORDER), at the end of the file */
+static int rec_start_parse(char **f, struct ppc_cmd *c);
+static enum ppc_cmd_kind rec_cmd_parse(char **f, int n, struct ppc_cmd *c);
+static enum ppc_evt_kind rec_evt_parse(char **f, int n, struct ppc_evt *e);
 
 enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
 {
@@ -339,7 +343,10 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
     if (strcmp(f[0], "start") == 0) {
         int cf;
 
-        if ((n != 6 && n != 8) || !ppc_iface_ok(f[1]) || copy(c->iface, sizeof(c->iface), f[1]) != 0) {
+        if ((n != 6 && n != 8 && n != 9) || !ppc_iface_ok(f[1]) || copy(c->iface, sizeof(c->iface), f[1]) != 0) {
+            return c->kind;
+        }
+        if (n == 9 && rec_start_parse(f, c) != 0) {
             return c->kind;
         }
         if (n == 8) {
@@ -522,7 +529,7 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
                strcmp(f[0], "talkers") == 0 || strcmp(f[0], "services") == 0) {
         c->kind = flow_cmd_parse(f, n, c);
     } else {
-        c->kind = PPC_CMD_NONE;
+        c->kind = rec_cmd_parse(f, n, c); /* protocol 14, or a word this helper does not know */
     }
     return c->kind;
 }
@@ -3104,7 +3111,7 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
             return e->kind;
         }
         found = -1;
-        for (i = 0; i <= PPC_REASON_ERROR; i++) {
+        for (i = 0; i <= PPC_REASON_STORAGE; i++) {
             if (strcmp(f[15], ppc_reason_name((enum ppc_reason)i)) == 0) {
                 found = (int)i;
             }
@@ -3134,6 +3141,13 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         e->kind = k;
     } else if (strncmp(f[0], "vexpr.", 6) == 0 || strcmp(f[0], "xcount") == 0 || strncmp(f[0], "export.", 7) == 0) {
         enum ppc_evt_kind k = evidence_evt_parse(f, n, e); /* protocol 13 */
+
+        if (k == PPC_EVT_BAD || k == PPC_EVT_NONE) {
+            memset(e, 0, sizeof(*e));
+        }
+        e->kind = k;
+    } else if (strcmp(f[0], "rec") == 0 || strncmp(f[0], "rec.", 4) == 0 || strncmp(f[0], "hist.", 5) == 0) {
+        enum ppc_evt_kind k = rec_evt_parse(f, n, e); /* protocol 14 */
 
         if (k == PPC_EVT_BAD || k == PPC_EVT_NONE) {
             memset(e, 0, sizeof(*e));
@@ -4112,6 +4126,475 @@ static enum ppc_evt_kind evidence_evt_parse(char **f, int n, struct ppc_evt *e)
             }
         }
         return PPC_EVT_BAD;
+    }
+    return PPC_EVT_NONE;
+}
+
+/* ---- RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md) ------------------------------ */
+
+static const char *const rec_full_words[PPC_REC_FULLS] = { "stop", "roll" };
+static const char *const rec_phase_words[PPC_RECP_COUNT] = { "on", "ending", "done", "failed", "read" };
+static const char *const rec_end_words[PPC_REC_ENDS] = { "none", "user", "limit", "budget", "nospace",     "io",
+                                                         "link", "left", "helper", "source", "interrupted" };
+
+static int word_in(const char *s, const char *const *w, unsigned n)
+{
+    unsigned i;
+
+    for (i = 0; s && i < n; i++) {
+        if (strcmp(s, w[i]) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+const char *ppc_rec_end_name(unsigned why)
+{
+    return why < PPC_REC_ENDS ? rec_end_words[why] : "none";
+}
+
+int ppc_rec_end_parse(const char *word)
+{
+    return word_in(word, rec_end_words, PPC_REC_ENDS);
+}
+
+int ppc_rec_name_ok(const char *name)
+{
+    size_t len = name ? strlen(name) : 0;
+    size_t i;
+
+    if (len < 11 || len >= PPC_REC_NAME || strncmp(name, "recording-", 10) != 0 || name[10] == '-' ||
+        name[len - 1] == '-') {
+        return 0;
+    }
+    for (i = 10; i < len; i++) {
+        if (!((name[i] >= '0' && name[i] <= '9') || name[i] == '-')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+const char *ppc_rec_seg_name(uint32_t n, char *buf, size_t len)
+{
+    if (n == 0 || n > 999999u || len < PPC_REC_SEG_NAME) {
+        if (len) {
+            buf[0] = '\0';
+        }
+        return buf;
+    }
+    snprintf(buf, len, "seg-%06u.pcapng", (unsigned)n);
+    return buf;
+}
+
+uint32_t ppc_rec_seg_of(const char *name, int *part)
+{
+    char want[PPC_REC_SEG_NAME + 8];
+    char seg[PPC_REC_SEG_NAME];
+    const char *d;
+    uint32_t n = 0;
+    int dot = name && name[0] == '.';
+    int i;
+
+    if (part) {
+        *part = 0;
+    }
+    if (!name || strncmp(name + dot, "seg-", 4) != 0) {
+        return 0;
+    }
+    d = name + dot + 4;
+    for (i = 0; i < 6; i++) {
+        if (d[i] < '0' || d[i] > '9') {
+            return 0;
+        }
+        n = n * 10u + (uint32_t)(d[i] - '0');
+    }
+    ppc_rec_seg_name(n, seg, sizeof(seg));
+    snprintf(want, sizeof(want), dot ? ".%s.part" : "%s", seg);
+    if (n == 0 || strcmp(want, name) != 0) {
+        return 0;
+    }
+    if (part) {
+        *part = dot;
+    }
+    return n;
+}
+
+int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+                             uint32_t budget_mib, unsigned roll)
+{
+    if (!ppc_iface_ok(iface) || (unsigned)cf >= PPC_CFILTER_COUNT || limit_s < PPC_REC_LIMIT_MIN_S ||
+        limit_s > PPC_REC_LIMIT_MAX_S || budget_mib < PPC_REC_BUDGET_MIN_MIB || budget_mib > PPC_REC_BUDGET_MAX_MIB ||
+        roll >= PPC_REC_FULLS) {
+        return -1;
+    }
+    return fmt(buf, n, "start\t%s\theaders\t0\t%s\t%u\trec\t%u\t%s", iface, ppc_cfilter_id(cf), (unsigned)limit_s,
+               (unsigned)budget_mib, rec_full_words[roll]);
+}
+
+/* start's nine words: the six every start has (parsed by the caller), then
+ * rec, the budget and WHEN FULL. HEADERS only, not promiscuous, always a
+ * duration (ADR-016 amendment 10, rules 59 and 60). */
+static int rec_start_parse(char **f, struct ppc_cmd *c)
+{
+    uint32_t limit;
+    int roll = word_in(f[8], rec_full_words, PPC_REC_FULLS);
+
+    if (strcmp(f[6], "rec") != 0 || strcmp(f[2], "headers") != 0 || strcmp(f[3], "0") != 0 || u32(f[5], &limit) != 0 ||
+        limit < PPC_REC_LIMIT_MIN_S || limit > PPC_REC_LIMIT_MAX_S || u32(f[7], &c->rec_budget_mib) != 0 ||
+        c->rec_budget_mib < PPC_REC_BUDGET_MIN_MIB || c->rec_budget_mib > PPC_REC_BUDGET_MAX_MIB || roll < 0) {
+        return -1;
+    }
+    c->rec = 1;
+    c->rec_roll = (uint8_t)roll;
+    return 0;
+}
+
+int ppc_cmd_format_hopen(char *buf, size_t n, const char *name)
+{
+    return ppc_rec_name_ok(name) ? fmt(buf, n, "hopen\t%s", name) : -1;
+}
+
+int ppc_cmd_format_hwindow(char *buf, size_t n, const char *name, uint32_t from_ms, uint32_t to_ms, uint32_t seq)
+{
+    if (!ppc_rec_name_ok(name) || to_ms <= from_ms) {
+        return -1;
+    }
+    return fmt(buf, n, "hwindow\t%s\t%u\t%u\t%u", name, (unsigned)from_ms, (unsigned)to_ms, (unsigned)seq);
+}
+
+int ppc_cmd_format_hist(char *buf, size_t n, uint32_t req, uint32_t from_ms, uint32_t to_ms, uint32_t cols)
+{
+    if (to_ms <= from_ms || cols == 0 || cols > PPC_HIST_COLS) {
+        return -1;
+    }
+    return fmt(buf, n, "hist\t%u\t%u\t%u\t%u", (unsigned)req, (unsigned)from_ms, (unsigned)to_ms, (unsigned)cols);
+}
+
+int ppc_cmd_format_hevents(char *buf, size_t n, uint32_t req, uint32_t from_ms, uint32_t to_ms, uint32_t skip)
+{
+    if (to_ms <= from_ms) {
+        return -1;
+    }
+    return fmt(buf, n, "hevents\t%u\t%u\t%u\t%u", (unsigned)req, (unsigned)from_ms, (unsigned)to_ms, (unsigned)skip);
+}
+
+int ppc_cmd_format_hflows(char *buf, size_t n, uint32_t req, uint32_t from_ms, uint32_t to_ms)
+{
+    if (to_ms <= from_ms) {
+        return -1;
+    }
+    return fmt(buf, n, "hflows\t%u\t%u\t%u", (unsigned)req, (unsigned)from_ms, (unsigned)to_ms);
+}
+
+/* hopen, hwindow, hist, hevents, hflows; PPC_CMD_NONE for another word. */
+static enum ppc_cmd_kind rec_cmd_parse(char **f, int n, struct ppc_cmd *c)
+{
+    if (strcmp(f[0], "hopen") == 0) {
+        return n == 2 && ppc_rec_name_ok(f[1]) && copy(c->rec_name, sizeof(c->rec_name), f[1]) == 0 ? PPC_CMD_HOPEN
+                                                                                                      : PPC_CMD_BAD;
+    }
+    if (strcmp(f[0], "hwindow") == 0) {
+        return n == 5 && ppc_rec_name_ok(f[1]) && copy(c->rec_name, sizeof(c->rec_name), f[1]) == 0 &&
+                       u32(f[2], &c->h_from) == 0 && u32(f[3], &c->h_to) == 0 && c->h_to > c->h_from &&
+                       u32(f[4], &c->seq) == 0
+                   ? PPC_CMD_HWINDOW
+                   : PPC_CMD_BAD;
+    }
+    if (strcmp(f[0], "hist") == 0 || strcmp(f[0], "hevents") == 0 || strcmp(f[0], "hflows") == 0) {
+        int cols = f[0][1] == 'i';
+        int evts = f[0][1] == 'e';
+
+        if (n != (cols || evts ? 5 : 4) || u32(f[1], &c->req) != 0 || u32(f[2], &c->h_from) != 0 ||
+            u32(f[3], &c->h_to) != 0 || c->h_to <= c->h_from ||
+            (cols && (u32(f[4], &c->h_n) != 0 || c->h_n == 0 || c->h_n > PPC_HIST_COLS)) ||
+            (evts && u32(f[4], &c->h_skip) != 0)) {
+            return PPC_CMD_BAD;
+        }
+        return cols ? PPC_CMD_HIST : evts ? PPC_CMD_HEVENTS : PPC_CMD_HFLOWS;
+    }
+    return PPC_CMD_NONE;
+}
+
+int ppc_evt_format_rec(char *buf, size_t n, const struct ppc_evt_rec *r)
+{
+    if (r->phase >= PPC_RECP_COUNT || r->roll >= PPC_REC_FULLS || r->why >= PPC_REC_ENDS || !ppc_rec_name_ok(r->name) ||
+        r->behind > 1000u) {
+        return -1;
+    }
+    return fmt(buf, n,
+               "rec\t%s\t%s\t%s\t%s\t%u\t%u\t%llu\t%llu\t%llu\t%llu\t%u\t%u\t%u\t%llu\t%llu\t%llu\t%u\t%u\n",
+               rec_phase_words[r->phase], r->name, rec_full_words[r->roll], rec_end_words[r->why], (unsigned)r->elapsed_ms,
+               (unsigned)r->limit_s, (unsigned long long)r->budget, (unsigned long long)r->bytes_kept,
+               (unsigned long long)r->bytes_written, (unsigned long long)r->free_bytes, (unsigned)r->segs,
+               (unsigned)r->segs_gone, (unsigned)r->segs_protected, (unsigned long long)r->packets_kept,
+               (unsigned long long)r->packets_written, (unsigned long long)r->packets_unwritten, (unsigned)r->kept_from_ms,
+               (unsigned)r->behind);
+}
+
+int ppc_evt_format_rec_info(char *buf, size_t n, const struct ppc_evt_rec_info *r)
+{
+    const char *iface = r->iface[0] && ppc_iface_ok(r->iface) ? r->iface : "-";
+
+    if (r->cfilter >= PPC_CFILTER_COUNT || r->live > 1 || r->wireless > 1 || r->recovered > 1 || r->losses_known > 1) {
+        return -1;
+    }
+    return fmt(buf, n, "rec.info\t%llu\t%u\t%s\t%s\t%u\t%u\t%u\t%u\t%llu\t%llu\t%llu\t%llu\t%u\t%u\t%u\t%u\t%u\t%u\n",
+               (unsigned long long)r->start_wall_s, (unsigned)r->dur_ms, iface, ppc_cfilter_id((enum ppc_cfilter)r->cfilter),
+               (unsigned)r->live, (unsigned)r->wireless, (unsigned)r->recovered, (unsigned)r->losses_known,
+               (unsigned long long)r->seen, (unsigned long long)r->lost, (unsigned long long)r->shed,
+               (unsigned long long)r->held, (unsigned)r->marks, (unsigned)r->events, (unsigned)r->events_lost,
+               (unsigned)r->salvaged_packets, (unsigned)r->cut_bytes, (unsigned)r->missing);
+}
+
+int ppc_evt_format_rec_window(char *buf, size_t n, const struct ppc_evt_rec_window *w)
+{
+    if (w->to_ms < w->from_ms || w->cut > 1 || w->state >= PPC_HS_COUNT) {
+        return -1;
+    }
+    return fmt(buf, n, "rec.window\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n", (unsigned)w->from_ms, (unsigned)w->to_ms,
+               (unsigned)w->packets, (unsigned)w->files, (unsigned)w->seq, (unsigned)w->cut, (unsigned)w->state);
+}
+
+int ppc_evt_format_hist_begin(char *buf, size_t n, const struct ppc_evt_hist_head *h)
+{
+    if (h->to_ms < h->from_ms || h->cols > PPC_HIST_COLS) {
+        return -1;
+    }
+    return fmt(buf, n, "hist.begin\t%u\t%u\t%u\t%u\t%u\t%u\n", (unsigned)h->req, (unsigned)h->from_ms,
+               (unsigned)h->to_ms, (unsigned)h->cols, (unsigned)h->dur_ms, (unsigned)h->bucket_ms);
+}
+
+int ppc_evt_format_hist_col(char *buf, size_t n, const struct ppc_evt_hist_col *c)
+{
+    char cls[PPC_CLASS_COUNT * 21 + 1];
+    size_t o = 0;
+    unsigned i;
+
+    if (c->i >= PPC_HIST_COLS || c->state >= PPC_HS_COUNT) {
+        return -1;
+    }
+    for (i = 0; i < PPC_CLASS_COUNT; i++) {
+        o += (size_t)snprintf(cls + o, sizeof(cls) - o, "%s%llu", i ? "\t" : "", (unsigned long long)c->cls_bytes[i]);
+    }
+    return fmt(buf, n, "hist.col\t%u\t%u\t%u\t%llu\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n", (unsigned)c->req,
+               (unsigned)c->i, (unsigned)c->frames, (unsigned long long)c->bytes, cls, (unsigned)c->peak_bps,
+               (unsigned)c->lost, (unsigned)c->unwritten, (unsigned)c->findings, (unsigned)c->events, (unsigned)c->marks,
+               (unsigned)c->warns, (unsigned)c->state, (unsigned)c->flags);
+}
+
+int ppc_evt_format_hist_end(char *buf, size_t n, uint32_t req)
+{
+    return fmt(buf, n, "hist.end\t%u\n", (unsigned)req);
+}
+
+int ppc_evt_format_hist_evt(char *buf, size_t n, const struct ppc_evt_hist_evt *e)
+{
+    char a[PPC_ADDR_TEXT];
+    char b[PPC_ADDR_TEXT];
+
+    if (e->what >= PPC_HW_COUNT || e->sev > PPC_NS_WARN || e->state >= PPC_HS_COUNT || !mac_ok(e->mac) || !mac_ok(e->mac2)) {
+        return -1;
+    }
+    port_text(a, sizeof(a), e->a, sizeof(e->a));
+    port_text(b, sizeof(b), e->b, sizeof(e->b));
+    return fmt(buf, n, "hist.evt\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%lld\t%s\t%s\t%s\t%s\n",
+               (unsigned)e->req, (unsigned)e->i, (unsigned)e->what, (unsigned)e->src, (unsigned)e->kind, (unsigned)e->sev,
+               (unsigned)e->state, (unsigned)e->id, (unsigned)e->t_ms, (unsigned)e->first_ms, (unsigned)e->count,
+               (unsigned)e->seq, (unsigned)e->seq2, (long long)e->value, a, b, dash(e->mac), dash(e->mac2));
+}
+
+int ppc_evt_format_hist_evts_end(char *buf, size_t n, uint32_t req, uint32_t total)
+{
+    return fmt(buf, n, "hist.evts.end\t%u\t%u\n", (unsigned)req, (unsigned)total);
+}
+
+/* A flow's end as its version says: never empty. */
+static int hflow_addr(const char *s, unsigned v6)
+{
+    return s[0] && strlen(s) < PPC_ADDR_TEXT && (v6 ? addr6_ok(s) : addr_ok(s, PPC_ADDR_TEXT, 0));
+}
+
+int ppc_evt_format_hist_flow(char *buf, size_t n, const struct ppc_evt_hist_flow *f)
+{
+    if (f->ipv6 > 1 || f->service >= PPC_SVC_COUNT || !hflow_addr(f->a, f->ipv6) || !hflow_addr(f->b, f->ipv6)) {
+        return -1;
+    }
+    return fmt(buf, n, "hist.flow\t%u\t%u\t%u\t%u\t%u\t%s\t%u\t%s\t%u\t%llu\t%llu\t%u\t%u\n", (unsigned)f->req,
+               (unsigned)f->id, (unsigned)f->l4, (unsigned)f->ipv6, (unsigned)f->service, f->a, (unsigned)f->a_port, f->b,
+               (unsigned)f->b_port, (unsigned long long)f->bytes_ab, (unsigned long long)f->bytes_ba, (unsigned)f->packets,
+               (unsigned)f->minutes);
+}
+
+int ppc_evt_format_hist_flows_end(char *buf, size_t n, uint32_t req, uint32_t minutes)
+{
+    return fmt(buf, n, "hist.flows.end\t%u\t%u\n", (unsigned)req, (unsigned)minutes);
+}
+
+static int i64_in(const char *s, int64_t *out)
+{
+    uint64_t v;
+    int neg = s[0] == '-';
+
+    if (u64(s + neg, &v) != 0 || v > (uint64_t)INT64_MAX) {
+        return -1;
+    }
+    *out = neg ? -(int64_t)v : (int64_t)v;
+    return 0;
+}
+
+static int port_no(const char *s, uint16_t *out)
+{
+    uint32_t v;
+
+    if (u32(s, &v) != 0 || v > 65535u) {
+        return -1;
+    }
+    *out = (uint16_t)v;
+    return 0;
+}
+
+/* The RECORDER lines. Each has exactly its fields. */
+static enum ppc_evt_kind rec_evt_parse(char **f, int n, struct ppc_evt *e)
+{
+    if (strcmp(f[0], "rec") == 0) {
+        struct ppc_evt_rec *r = &e->u.rec;
+        int phase;
+        int roll;
+        int why;
+
+        if (n != 19) {
+            return PPC_EVT_BAD;
+        }
+        phase = word_in(f[1], rec_phase_words, PPC_RECP_COUNT);
+        roll = word_in(f[3], rec_full_words, PPC_REC_FULLS);
+        why = word_in(f[4], rec_end_words, PPC_REC_ENDS);
+        if (phase < 0 || roll < 0 || why < 0 || !ppc_rec_name_ok(f[2]) || copy(r->name, sizeof(r->name), f[2]) != 0 ||
+            u32(f[5], &r->elapsed_ms) != 0 || u32(f[6], &r->limit_s) != 0 || u64(f[7], &r->budget) != 0 ||
+            u64(f[8], &r->bytes_kept) != 0 || u64(f[9], &r->bytes_written) != 0 || u64(f[10], &r->free_bytes) != 0 ||
+            u32(f[11], &r->segs) != 0 || u32(f[12], &r->segs_gone) != 0 || u32(f[13], &r->segs_protected) != 0 ||
+            u64(f[14], &r->packets_kept) != 0 || u64(f[15], &r->packets_written) != 0 ||
+            u64(f[16], &r->packets_unwritten) != 0 || u32(f[17], &r->kept_from_ms) != 0 || u32(f[18], &r->behind) != 0 ||
+            r->behind > 1000u) {
+            return PPC_EVT_BAD;
+        }
+        r->phase = (uint8_t)phase;
+        r->roll = (uint8_t)roll;
+        r->why = (uint8_t)why;
+        return PPC_EVT_REC;
+    }
+    if (strcmp(f[0], "rec.info") == 0) {
+        struct ppc_evt_rec_info *r = &e->u.rec_info;
+        int cf;
+
+        if (n != 19) {
+            return PPC_EVT_BAD;
+        }
+        cf = ppc_cfilter_parse(f[4]);
+        if (cf < 0 || u64(f[1], &r->start_wall_s) != 0 || u32(f[2], &r->dur_ms) != 0 ||
+            (strcmp(f[3], "-") != 0 && (!ppc_iface_ok(f[3]) || copy(r->iface, sizeof(r->iface), f[3]) != 0)) ||
+            u8in(f[5], &r->live, 1) != 0 || u8in(f[6], &r->wireless, 1) != 0 || u8in(f[7], &r->recovered, 1) != 0 ||
+            u8in(f[8], &r->losses_known, 1) != 0 || u64(f[9], &r->seen) != 0 || u64(f[10], &r->lost) != 0 ||
+            u64(f[11], &r->shed) != 0 || u64(f[12], &r->held) != 0 || u32(f[13], &r->marks) != 0 ||
+            u32(f[14], &r->events) != 0 || u32(f[15], &r->events_lost) != 0 || u32(f[16], &r->salvaged_packets) != 0 ||
+            u32(f[17], &r->cut_bytes) != 0 || u32(f[18], &r->missing) != 0) {
+            return PPC_EVT_BAD;
+        }
+        r->cfilter = (uint8_t)cf;
+        return PPC_EVT_REC_INFO;
+    }
+    if (strcmp(f[0], "rec.window") == 0) {
+        struct ppc_evt_rec_window *w = &e->u.rec_window;
+
+        if (n != 8 || u32(f[1], &w->from_ms) != 0 || u32(f[2], &w->to_ms) != 0 || w->to_ms < w->from_ms ||
+            u32(f[3], &w->packets) != 0 || u32(f[4], &w->files) != 0 || u32(f[5], &w->seq) != 0 ||
+            u8in(f[6], &w->cut, 1) != 0 || u8in(f[7], &w->state, PPC_HS_COUNT - 1u) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_REC_WINDOW;
+    }
+    if (strcmp(f[0], "hist.begin") == 0) {
+        struct ppc_evt_hist_head *h = &e->u.hist_head;
+
+        if (n != 7 || u32(f[1], &h->req) != 0 || u32(f[2], &h->from_ms) != 0 || u32(f[3], &h->to_ms) != 0 ||
+            h->to_ms < h->from_ms || u32(f[4], &h->cols) != 0 || h->cols > PPC_HIST_COLS || u32(f[5], &h->dur_ms) != 0 ||
+            u32(f[6], &h->bucket_ms) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_HIST_BEGIN;
+    }
+    if (strcmp(f[0], "hist.col") == 0) {
+        struct ppc_evt_hist_col *c = &e->u.hist_col;
+        uint32_t *tail[5] = { &c->peak_bps, &c->lost, &c->unwritten, &c->findings, &c->events };
+        unsigned i;
+
+        if (n != 5 + PPC_CLASS_COUNT + 9 || u32(f[1], &c->req) != 0 || u32(f[2], &c->i) != 0 || c->i >= PPC_HIST_COLS ||
+            u32(f[3], &c->frames) != 0 || u64(f[4], &c->bytes) != 0) {
+            return PPC_EVT_BAD;
+        }
+        for (i = 0; i < PPC_CLASS_COUNT; i++) {
+            if (u64(f[5 + i], &c->cls_bytes[i]) != 0) {
+                return PPC_EVT_BAD;
+            }
+        }
+        for (i = 0; i < 5; i++) {
+            if (u32(f[5 + PPC_CLASS_COUNT + i], tail[i]) != 0) {
+                return PPC_EVT_BAD;
+            }
+        }
+        f += 10 + PPC_CLASS_COUNT;
+        if (u8in(f[0], &c->marks, 255) != 0 || u8in(f[1], &c->warns, 255) != 0 ||
+            u8in(f[2], &c->state, PPC_HS_COUNT - 1u) != 0 || u8in(f[3], &c->flags, 255) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_HIST_COL;
+    }
+    if (strcmp(f[0], "hist.end") == 0) {
+        return n == 2 && u32(f[1], &e->u.hist_head.req) == 0 ? PPC_EVT_HIST_END : PPC_EVT_BAD;
+    }
+    if (strcmp(f[0], "hist.evt") == 0) {
+        struct ppc_evt_hist_evt *x = &e->u.hist_evt;
+
+        if (n != 19) {
+            return PPC_EVT_BAD;
+        }
+        none_dash(f[17]);
+        none_dash(f[18]);
+        if (u32(f[1], &x->req) != 0 || u32(f[2], &x->i) != 0 || u8in(f[3], &x->what, PPC_HW_COUNT - 1u) != 0 ||
+            u8in(f[4], &x->src, 2) != 0 || u8in(f[5], &x->kind, 255) != 0 || u8in(f[6], &x->sev, PPC_NS_WARN) != 0 ||
+            u8in(f[7], &x->state, PPC_HS_COUNT - 1u) != 0 || u32(f[8], &x->id) != 0 || u32(f[9], &x->t_ms) != 0 ||
+            u32(f[10], &x->first_ms) != 0 || u32(f[11], &x->count) != 0 || u32(f[12], &x->seq) != 0 ||
+            u32(f[13], &x->seq2) != 0 || i64_in(f[14], &x->value) != 0 || port_text_in(x->a, sizeof(x->a), f[15]) != 0 ||
+            port_text_in(x->b, sizeof(x->b), f[16]) != 0 || !mac_ok(f[17]) || !mac_ok(f[18]) ||
+            copy(x->mac, sizeof(x->mac), f[17]) != 0 || copy(x->mac2, sizeof(x->mac2), f[18]) != 0) {
+            return PPC_EVT_BAD;
+        }
+        /* a kind past its list is a newer helper's: never a wrong title */
+        if (x->what == PPC_HW_EVENT && (x->src == 0 || x->kind == 0 ||
+                                        x->kind >= (x->src == 1 ? (unsigned)PPC_NK_COUNT : (unsigned)PPC_PK_COUNT))) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_HIST_EVT;
+    }
+    if (strcmp(f[0], "hist.evts.end") == 0 || strcmp(f[0], "hist.flows.end") == 0) {
+        if (n != 3 || u32(f[1], &e->u.hist_total.req) != 0 || u32(f[2], &e->u.hist_total.total) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return f[0][5] == 'e' ? PPC_EVT_HIST_EVTS_END : PPC_EVT_HIST_FLOWS_END;
+    }
+    if (strcmp(f[0], "hist.flow") == 0) {
+        struct ppc_evt_hist_flow *x = &e->u.hist_flow;
+
+        if (n != 14 || u32(f[1], &x->req) != 0 || u32(f[2], &x->id) != 0 || u8in(f[3], &x->l4, 255) != 0 ||
+            u8in(f[4], &x->ipv6, 1) != 0 || u8in(f[5], &x->service, PPC_SVC_COUNT - 1u) != 0 ||
+            !hflow_addr(f[6], x->ipv6) || copy(x->a, sizeof(x->a), f[6]) != 0 || port_no(f[7], &x->a_port) != 0 ||
+            !hflow_addr(f[8], x->ipv6) || copy(x->b, sizeof(x->b), f[8]) != 0 || port_no(f[9], &x->b_port) != 0 ||
+            u64(f[10], &x->bytes_ab) != 0 || u64(f[11], &x->bytes_ba) != 0 || u32(f[12], &x->packets) != 0 ||
+            u32(f[13], &x->minutes) != 0) {
+            return PPC_EVT_BAD;
+        }
+        return PPC_EVT_HIST_FLOW;
     }
     return PPC_EVT_NONE;
 }

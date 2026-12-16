@@ -71,8 +71,8 @@ check "PORT: the memberships are made in the source's open, on wired Ethernet on
                       END { exit n == 1 ? 0 : 1 }' &&
        code $P | grep -qE 'if \(!ps->air && pcap_datalink\(ps->p\) == DLT_EN10MB && !iface_wireless\(o->iface\)\)' &&
        [ -n "$open_at" ] && [ -n "$drop_at" ] && [ "$open_at" -lt "$drop_at" ] && echo 1 || echo 0)"
-check "protocol 13 (EVIDENCE OUT): vexpr, xcount, export and save's format (12 brought FLOW)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 13 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 14 (RECORDER): start ... rec, hopen, hwindow, hist, hevents and hflows (13 brought EVIDENCE OUT)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 14 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
