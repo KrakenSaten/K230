@@ -10202,6 +10202,7 @@ static void recorder_part(bool portrait)
     struct psk_model *m;
     uint32_t at;
     uint32_t from;
+    int32_t scroll;
     int ok;
     int k;
     unsigned i;
@@ -10508,6 +10509,7 @@ static void recorder_part(bool portrait)
         k = m->hevts.e[i].seq == 88104 ? (int)i : k;
     }
     tap_obj(k >= 0 ? a->tl.evt[k] : NULL);
+    scroll = lv_obj_get_scroll_y(a->tl.page);
     ok = r_wait_window(6000);
     CHECK("an event's line: its stretch read, its own packet in INSPECT, without a question",
           ok && m->rw.seq == 7 && a->insp_seq == 7 && psk_inspect_visible(a) && m->rw.from_ms <= 17872000 && m->rw.to_ms > 17872000);
@@ -10515,7 +10517,11 @@ static void recorder_part(bool portrait)
     app_packetshark.back(app_priv);
     pump(200);
     r_wait_hist(2500);
-    CHECK("Back: the timeline as it was, its zoom and its moment", psk_tlp_shown(a) && a->tl.v.zoom == PSK_RZ_MINUTES && a->tl.from_ms == from);
+    if (lv_obj_get_scroll_y(a->tl.page) != scroll) {
+        printf("     the timeline was scrolled to %d, now %d\n", (int)scroll, (int)lv_obj_get_scroll_y(a->tl.page));
+    }
+    CHECK("Back: the timeline as it was, its zoom, its moment and its scroll",
+          psk_tlp_shown(a) && a->tl.v.zoom == PSK_RZ_MINUTES && a->tl.from_ms == from && scroll > 0 && lv_obj_get_scroll_y(a->tl.page) == scroll);
     tap_obj(part("tlzoom0"));
     r_wait_hist(2500);
     CHECK("the whole length is one tap away", a->tl.v.zoom == PSK_RZ_WHOLE && m->hist.head.from_ms == 0 && m->hist.head.to_ms >= FR_DUR);
