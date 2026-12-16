@@ -9507,13 +9507,17 @@ static void r_source(const char *source, bool hooks)
     setenv("POCKETOS_CAPTURE_SOURCE", source, 1);
 }
 
-/* Setup's choice and START RECORDING, by the taps a person makes. budget: a
- * chip's index, -1 as the sheet has it; stop: WHEN FULL: STOP. */
-static bool r_record(int budget, bool stop)
+/* Setup's choice and START RECORDING, by the taps a person makes. dur and
+ * budget: a chip's index, -1 as the sheet has it; stop: WHEN FULL: STOP. */
+static bool r_record(int dur, int budget, bool stop)
 {
     char name[16];
 
     tap_obj(part("recrow"));
+    if (dur >= 0) {
+        snprintf(name, sizeof(name), "recdur%d", dur);
+        tap_obj(part(name));
+    }
     if (budget >= 0) {
         snprintf(name, sizeof(name), "recbud%d", budget);
         tap_obj(part(name));
@@ -9853,7 +9857,7 @@ static void recorder_night(char *night, size_t n)
     app_start();
     a = app();
     m = a->model;
-    ok = r_record(1, false); /* 250 MB, KEEP THE NEWEST */
+    ok = r_record(-1, 1, false); /* 250 MB, KEEP THE NEWEST */
     tap_obj(part("recgo"));
     r_wait_hist(2000);
     r_until(2400000, 4000);
@@ -10222,7 +10226,7 @@ static void recorder_ends(const char *night)
     app_start();
     a = app();
     m = a->model;
-    r_record(1, false);
+    r_record(-1, 1, false);
     r_until(9000000, 8000);
     snprintf(cut, sizeof(cut), "%s", m->rc.name);
     {
@@ -10269,7 +10273,7 @@ static void recorder_ends(const char *night)
     app_start();
     a = app();
     m = a->model;
-    r_record(1, true);
+    r_record(-1, 1, true);
     ok = r_wait_rec(PPC_RECP_DONE, 20000);
     pump(300);
     CHECK("its storage ended it: the panel, the header and the summary; nothing was lost or removed",
@@ -10284,6 +10288,35 @@ static void recorder_ends(const char *night)
     app_stop();
     r_clear();
 
+    /* ---- the clock set while it runs ---- */
+    r_source("synth:200:1:step=12000,3600:own", true);
+    app_start();
+    a = app();
+    m = a->model;
+    r_record(0, 1, false);
+    ok = r_wait_rec(PPC_RECP_DONE, 20000);
+    pump(200);
+    tap_obj(part("recgo"));
+    ok = ok && r_wait_hist(3000);
+    r_drag(45000, 45000, true);
+    ok = ok && r_wait_hist(2000);
+    {
+        unsigned i;
+        int at = -1;
+
+        for (i = 0; i < m->hevts.n && i < PSK_TL_EVTS; i++) {
+            at = m->hevts.e[i].what == PPC_HW_NOTE ? (int)i : at;
+        }
+        CHECK("a clock that was set an hour on: a note at its moment, by how much, and which clock the timeline goes by",
+              ok && at >= 0 && strcmp(lv_label_get_text(a->tl.evt_title[at]), "THE CLOCK WAS STEPPED") == 0 &&
+                  x_says_label(a->tl.evt_sub[at], "BY +3600.") && x_says_label(a->tl.evt_sub[at], "BY THE CLOCK AS IT WAS AT START") &&
+                  x_says("tlhead", "1:00:00 LONG"));
+        in_view(at >= 0 ? a->tl.evt[at] : NULL);
+        shot("recorder-timeline-clock");
+    }
+    app_stop();
+    r_clear();
+
     /* ---- a card that takes no more in the middle of a file ---- */
     r_source("synth:200:2:own", true);
     setenv("POS_CAPTURE_TEST_REC_SEG", "2000,262144,600000", 1);
@@ -10291,7 +10324,7 @@ static void recorder_ends(const char *night)
     app_start();
     a = app();
     m = a->model;
-    r_record(1, false);
+    r_record(-1, 1, false);
     tap_obj(part("recgo"));
     ok = r_wait_rec(PPC_RECP_FAILED, 20000);
     {
@@ -10331,7 +10364,7 @@ static void recorder_ends(const char *night)
     app_start();
     a = app();
     m = a->model;
-    r_record(-1, false);
+    r_record(-1, -1, false);
     pump(4000);
     snprintf(name, sizeof(name), "%s", m->rc.name);
     kill(child_pid(), SIGKILL);
@@ -10350,7 +10383,7 @@ static void recorder_ends(const char *night)
         app_start();
         a = app();
         m = a->model;
-        r_record(-1, false);
+        r_record(-1, -1, false);
         pump(3000);
         snprintf(name, sizeof(name), "%s", m->rc.name);
         if (n == 0) {
@@ -10397,7 +10430,7 @@ static void recorder_part(bool portrait)
     recorder_setup();
 
     /* ---- it runs, on the wall's clock ---- */
-    r_record(-1, false);
+    r_record(-1, -1, false);
     CHECK("START RECORDING: the helper is asked for HEADERS, 8 H, 1 GB, KEEP THE NEWEST",
           psk_model_recording(m) && a->run_rec && m->rc.limit_s == 28800 && m->rc.budget == 954ull * 1024 * 1024 && m->rc.roll == PPC_REC_ROLL &&
               !a->run_full && a->run_limit_s == 28800);
@@ -10549,7 +10582,7 @@ static void recorder_part(bool portrait)
     m = a->model;
     printf("     objects: the timeline %d, its sheet %d, LIVE's panel %d\n", r_objects(a->tl.page), r_objects(a->ru.sheet),
            r_objects(a->ru.panel));
-    r_record(-1, false);
+    r_record(-1, -1, false);
     {
         int64_t poll_us = 0;
         int64_t frame_us = 0;

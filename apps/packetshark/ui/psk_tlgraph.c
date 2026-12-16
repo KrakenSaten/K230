@@ -236,7 +236,7 @@ static void chart_draw(lv_event_t *e)
              * which says nothing where something is told all night */
             psk_graph_rect(layer, x1 - gap, evts + EVT_H - 4, x2, evts + EVT_H - 3, pos_theme_color(POS_COLOR_STATUS_WARN));
         } else if (c->warns) {
-            triangle(layer, cx, evts, 4, EVT_H - 2, false, pos_theme_color(POS_COLOR_STATUS_WARN));
+            triangle(layer, LV_CLAMP(area.x1 + 4, cx, area.x2 - 4), evts, 4, EVT_H - 2, false, pos_theme_color(POS_COLOR_STATUS_WARN));
         } else if (c->events > c->marks) {
             psk_graph_rect(layer, cx, evts + 1, cx + 1, evts + EVT_H - 2, pos_theme_color(POS_COLOR_TEXT_SECONDARY));
         }
@@ -248,7 +248,7 @@ static void chart_draw(lv_event_t *e)
 
         if (s->h.col[i].marks) {
             psk_graph_rect(layer, cx, marks + MARK_H - 1, cx, base - 1, pos_theme_color(POS_COLOR_ACCENT_PRIMARY));
-            triangle(layer, cx, marks, 5, MARK_H - 1, true, pos_theme_color(POS_COLOR_ACCENT_PRIMARY));
+            triangle(layer, LV_CLAMP(area.x1 + 5, cx, area.x2 - 5), marks, 5, MARK_H - 1, true, pos_theme_color(POS_COLOR_ACCENT_PRIMARY));
         }
     }
     /* the cursor: its outline, and a head a finger finds */
