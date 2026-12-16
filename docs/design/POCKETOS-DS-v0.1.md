@@ -6383,8 +6383,8 @@ changes and at most every ten seconds while a recording runs and the timeline
 shows; the events and the flows of a chosen stretch once the finger has
 lifted. Each second of a running recording writes the panel's figures, or the
 timeline's one head line. Host, the app's poll at 8,000 pps with a recording
-running (the app test's figures): LIVE 0.8 to 2.0 ms at worst, the timeline with its
-refresh 1.2 to 2.8 ms (six runs). Not a K230 figure.
+running (the app test's figures): LIVE 0.8 to 2.0 ms at worst, the timeline
+with its refresh 1.2 to 2.8 ms (eight runs). Not a K230 figure.
 
 **Validation.** Host only: `tests/psk_rec_test.c` (every word and figure, both
 kinds of listing and deleting on a folder the test fills; the words shared

@@ -475,9 +475,9 @@ tests/packetshark_shell_test.sh`, about six minutes for both shapes):
 tapped through, against the helper of this tree. A recording on the wall's
 clock with the shipped helper; everything that needs hours, or a card that
 fails, with the test build on the synthetic source's own clock. It wants some
-700 MB under `out/` while it runs (three copies of a night). Not tested: a live interface; a START
-refused for want of room through the app (the sheet that offers none is); a
-unit.
+700 MB beside where it runs (three copies of a night), and removes them. Not
+tested: a live interface; a START refused for want of room through the app
+(the sheet that offers none is); a unit.
 
 ### The recorder and the helper
 
