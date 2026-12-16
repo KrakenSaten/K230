@@ -35,4 +35,12 @@ int64_t psk_graph_tap(lv_obj_t *graph, int32_t x);
 int64_t psk_graph_selected(lv_obj_t *graph);
 void psk_graph_clear(lv_obj_t *graph);
 
+/* Shared with the timeline's chart (RECORDER, ui/psk_tlgraph.c), so both
+ * draw traffic alike: a filled rectangle by its corners (none when empty), a
+ * class's hue (DS §59.2), and a column's height shared between its classes
+ * in proportion, every class present getting at least one pixel. */
+void psk_graph_rect(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2, lv_color_t color);
+lv_color_t psk_graph_class_color(unsigned cls);
+void psk_graph_split(const uint64_t count[PPC_CLASS_COUNT], int32_t h, int32_t px[PPC_CLASS_COUNT]);
+
 #endif

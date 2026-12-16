@@ -81,6 +81,13 @@ enum psk_exit {
                              PSK_CHANGED_TALKERS | PSK_CHANGED_SERVICES)
 #define PSK_CHANGED_VEXPR 0x40000000u   /* the view's expression: vexpr.ok or vexpr.bad (protocol 13) */
 #define PSK_CHANGED_EXPORT 0x80000000u  /* an export's count, progress or outcome (xcount, export.*) */
+/* RECORDER (protocol 14): past 32 bits, so what changed is a uint64_t. */
+#define PSK_CHANGED_REC 0x100000000ull     /* a recording's figures, its end, or what one that was opened is (rec, rec.info) */
+#define PSK_CHANGED_RECWIN 0x200000000ull  /* a stretch of a recording was read into the buffer (rec.window) */
+#define PSK_CHANGED_HIST 0x400000000ull    /* the timeline's columns arrived whole */
+#define PSK_CHANGED_HEVTS 0x800000000ull   /* a page of its events and marks arrived whole */
+#define PSK_CHANGED_HFLOWS 0x1000000000ull /* a stretch's busiest flows arrived whole */
+#define PSK_CHANGED_HISTANY (PSK_CHANGED_HIST | PSK_CHANGED_HEVTS | PSK_CHANGED_HFLOWS)
 
 /* An export as the app follows it (EVIDENCE OUT, protocol 13): asked, being
  * written, written, or refused (export.fail and its code). */
@@ -204,6 +211,28 @@ struct psk_flow_svcs {
     struct ppc_evt_flows_head head;
     uint32_t n;
     struct ppc_evt_flow_svc s[PPC_FLOW_WIRE_SVC];
+};
+
+/* RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md §5): the timeline
+ * as the helper last told it - the columns of one whole answer to `hist`, a
+ * page of a stretch's events and marks, its busiest flows. Counts, addresses
+ * and times only: no packet is in them. */
+struct psk_hist {
+    struct ppc_evt_hist_head head;    /* as answered: whole buckets */
+    uint32_t n;                       /* columns filled, each at its own index */
+    struct ppc_evt_hist_col col[PPC_HIST_COLS];
+};
+
+struct psk_hist_evts {
+    uint32_t n;
+    uint32_t total;                   /* in the stretch, shown or not */
+    struct ppc_evt_hist_evt e[PPC_HIST_EVT_PAGE];
+};
+
+struct psk_hist_flows {
+    uint32_t n;
+    uint32_t minutes;                 /* minutes read: the eight busiest of each */
+    struct ppc_evt_hist_flow f[PPC_HIST_FLOW_MAX];
 };
 
 /* A mark's evidence as the helper last told it (N1.0, docs/apps/
@@ -426,7 +455,47 @@ struct psk_model {
     uint32_t want_export;
     uint8_t xp_phase;         /* enum psk_xp */
     struct ppc_evt_export xp; /* the last export.* line of the newest export */
+
+    /* RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md): the
+     * recording this helper makes or has opened (its `rec` line, once a
+     * second while it runs), what one that was opened is (rec.info) and the
+     * stretch of it in the buffer (rec.window). The figures stay when the
+     * helper goes, for the panel that says how it ended: what they count is
+     * on the card. */
+    bool have_rec;
+    struct ppc_evt_rec rc;
+    bool have_rinfo;
+    struct ppc_evt_rec_info ri;
+    bool have_rwin;
+    struct ppc_evt_rec_window rw;
+    /* The timeline: each answer whole, for the newest request of its kind
+     * only. It is of a recording on the card and outlives a helper: the app
+     * lets it go when another recording is opened or one is started
+     * (psk_model_clear_hist). */
+    uint32_t want_hist;
+    bool hist_open;
+    bool have_hist;
+    struct psk_hist hist;
+    struct psk_hist hist_next;
+    uint32_t want_hevts;
+    bool have_hevts;
+    struct psk_hist_evts hevts;
+    struct psk_hist_evts hevts_next;
+    uint32_t hevts_req;       /* the request hevts_next is filled for */
+    uint32_t want_hflows;
+    bool have_hflows;
+    struct psk_hist_flows hflows;
+    struct psk_hist_flows hflows_next;
+    uint32_t hflows_req;
 };
+
+/* Forget the timeline: another recording is opened, or one is started. */
+void psk_model_clear_hist(struct psk_model *m);
+
+/* This helper records now (its recording runs, or is closing its last
+ * file); it is recording packets (not only closing). */
+bool psk_model_rec_alive(const struct psk_model *m);
+bool psk_model_recording(const struct psk_model *m);
 
 /* Forget everything of FLOW: a new capture, a helper gone. */
 void psk_model_clear_flow(struct psk_model *m);
@@ -439,7 +508,7 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms);
 void psk_model_helper_stopped(struct psk_model *m, enum psk_exit why, int value, int64_t now_ms);
 
 /* Apply one parsed line. Returns PSK_CHANGED_* bits. */
-unsigned psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t now_ms);
+uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t now_ms);
 
 /* Forget the rows and the inspected packet (a new capture, a helper gone). */
 void psk_model_clear_packets(struct psk_model *m);

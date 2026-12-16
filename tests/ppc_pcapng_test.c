@@ -16,6 +16,8 @@
  *   - the reader on what the writer made: the packets, stamps, lengths and
  *     directions (a record's PPC_F_DIRKNOWN and PPC_F_OUT to epb_flags and
  *     back to pkttype);
+ *   - a packet's number (epb_packetid, RECORDER): written when asked for,
+ *     the block as it was to the byte when not, and read back;
  *   - files built by hand, as another tool writes them: the default
  *     microsecond resolution, every if_tsresol form (powers of 10 and 2)
  *     and if_tsoffset, Simple and obsolete Packet Blocks, blocks to skip;
@@ -551,6 +553,73 @@ static void test_round_trip(void)
     check("round trip: a radiotap interface (AIR) reads as link type 127", g.open == 0 && rd.linktype == 127 && g.n == 1);
 }
 
+/* ---- a packet's number (RECORDER) --------------------------------------------------------------- */
+
+static void test_packet_id(void)
+{
+    static uint8_t plain[256];
+    struct ppc_pcapng_section s = { "Doors 0.6.0", NULL, NULL, 0 };
+    struct ppc_pcapng_iface ifc = { 1, 65535, NULL, "HEADERS", NULL };
+    const char *cm[1] = { "PacketShark: a comment" };
+    struct ppc_frame f;
+    struct opt_find o;
+    uint64_t ids[4] = { 0, 0, 0, 0 };
+    uint8_t data[61];
+    unsigned i;
+    int n;
+    int p;
+
+    memset(data, 0x33, sizeof(data));
+    p = ppc_pcapng_packet(plain, sizeof(plain), 77, data, sizeof(data), 70, PPC_PCAPNG_DIR_OUT, cm, 1);
+    n = ppc_pcapng_packet_id(blk, sizeof(blk), 77, data, sizeof(data), 70, PPC_PCAPNG_DIR_OUT, 0, cm, 1);
+    check("epb_packetid: none asked for, the block is the one before it to the byte (SAVE's, EXPORT's)",
+          n == p && n > 0 && memcmp(blk, plain, (size_t)n) == 0);
+    n = ppc_pcapng_packet_id(blk, sizeof(blk), 77, data, sizeof(data), 70, PPC_PCAPNG_DIR_OUT, 0x1122334455667788ull, cm,
+                             1);
+    o = opt_in(blk, 28 + 64, 5, 0);
+    check("epb_packetid: option 5, 8 bytes little-endian, 12 bytes more and nothing else moved",
+          block_ok(blk, n, 6) && n == p + 12 && o.ok && o.count == 1 && o.len == 8 && le32(o.v) == 0x55667788u &&
+              le32(o.v + 4) == 0x11223344u && opt_in(blk, 28 + 64, 2, 0).count == 1 &&
+              text_is(opt_in(blk, 28 + 64, 1, 0), cm[0]));
+    F.n = 0;
+    w_put(ppc_pcapng_section(blk, sizeof(blk), &s));
+    w_put(ppc_pcapng_iface(blk, sizeof(blk), &ifc));
+    w_put(ppc_pcapng_packet_id(blk, sizeof(blk), 1, data, 60, 60, PPC_PCAPNG_DIR_UNKNOWN, 41, NULL, 0));
+    w_put(ppc_pcapng_packet(blk, sizeof(blk), 2, data, 60, 60, PPC_PCAPNG_DIR_UNKNOWN, NULL, 0));
+    w_put(ppc_pcapng_packet_id(blk, sizeof(blk), 3, data, 60, 60, PPC_PCAPNG_DIR_IN, 0xffffffffffull, cm, 1));
+    store(&F, F.n);
+    n = open(path, O_RDONLY);
+    i = 0;
+    if (ppc_pcapng_open(&rd, n) == 0) {
+        while (i < 4 && ppc_pcapng_next(&rd, &f) == 1) {
+            ids[i++] = rd.packet_id;
+        }
+    }
+    close(n);
+    check("epb_packetid: read back beside each packet, 0 for one without",
+          i == 3 && ids[0] == 41 && ids[1] == 0 && ids[2] == 0xffffffffffull);
+    /* another length is not a number */
+    n = ppc_pcapng_packet_id(blk, sizeof(blk), 3, data, 60, 60, PPC_PCAPNG_DIR_UNKNOWN, 9, NULL, 0);
+    blk[28 + 60 + 2] = 4; /* the option says 4 bytes; what follows reads as another option */
+    F.n = 0;
+    b_raw(&F, blk, (size_t)n);
+    n = ppc_pcapng_section(blk, sizeof(blk), &s);
+    {
+        static struct bb G;
+
+        G.n = 0;
+        b_raw(&G, blk, (size_t)n);
+        n = ppc_pcapng_iface(blk, sizeof(blk), &ifc);
+        b_raw(&G, blk, (size_t)n);
+        b_raw(&G, F.b, F.n);
+        store(&G, G.n);
+    }
+    n = open(path, O_RDONLY);
+    check("epb_packetid: one of another length is not taken",
+          ppc_pcapng_open(&rd, n) == 0 && ppc_pcapng_next(&rd, &f) == 1 && rd.packet_id == 0);
+    close(n);
+}
+
 /* ---- by hand, as other tools write ---------------------------------------------------------- */
 
 static uint8_t frame[1600];
@@ -943,6 +1012,7 @@ int main(void)
     snprintf(path, sizeof(path), "/tmp/ppc_pcapng_test-%ld.pcapng", (long)getpid());
     test_writer();
     test_round_trip();
+    test_packet_id();
     test_resolutions();
     test_other_blocks();
     test_damaged();

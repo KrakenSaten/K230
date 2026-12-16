@@ -5,7 +5,7 @@
 # no helper left when it closes.
 #
 # Requires: SHELL_BIN (the CMake-built pocketos-shell) and make's
-# tools/capture/pos-capture. PACKETSHARK_SHOTS=<dir> keeps the screenshots.
+# tools/capture/pos-capture and tests/pos-capture-testhooks. PACKETSHARK_SHOTS=<dir> keeps the screenshots.
 # With make's tests/ppc_evid_mkfixtures built, MARK's evidence is also shown
 # for the replayed fixtures (N1.0). PACKETSHARK_ONLY=n1 runs MARK and its
 # evidence alone, in both shapes, and nothing of the rest;
@@ -14,8 +14,10 @@
 # PACKETSHARK_ONLY=flows the FLOWS tab alone (protocol 12);
 # PACKETSHARK_ONLY=evidence EVIDENCE OUT alone (protocol 13: CAPTURES, the
 # EXPORT sheet and its ways in, the filter's EXPRESSION, SAVE's format).
-# PACKETSHARK_SHAPE=portrait or landscape runs one shape of n1, port, flows
-# or evidence.
+# PACKETSHARK_ONLY=recorder RECORDER alone (protocol 14: the setup's choice, a
+# recording that runs and ends, the timeline, recordings in CAPTURES).
+# PACKETSHARK_SHAPE=portrait or landscape runs one shape of n1, port, flows,
+# evidence or recorder.
 #
 # Copyright (c) 2026 PocketOS authors.
 # SPDX-License-Identifier: Apache-2.0
@@ -37,11 +39,19 @@ if [ -x tests/ppc_evid_mkfixtures ]; then
     FIX=$(mktemp -d)
     ./tests/ppc_evid_mkfixtures "$FIX" >/dev/null || FIX=""
 fi
+# RECORDER's night passes on the synthetic source's own clock, which only the
+# helper's test build has (tools/capture/pos_capture.c).
+HOOKS=$(pwd)/tests/pos-capture-testhooks
+if [ ! -x "$HOOKS" ]; then
+    echo "FAIL build the helper's test build first: make tests/pos-capture-testhooks"
+    exit 1
+fi
 BIN=${PACKETSHARK_APP_TEST:-$(dirname "$SHELL_BIN")/packetshark_app_test}
 if [ -x "$BIN" ]; then
-    # the whole run takes about 15 minutes on the build host since EVIDENCE
+    # the whole run takes about 25 minutes on the build host since RECORDER's part
+    # (about 1,500 s, 2026-12-16); it took about 15 since EVIDENCE
     # OUT's part (875 s alone, 2026-12-15); 900 s cut a run short on a busy host
-    log=$(PACKETSHARK_HELPER="$HELPER" PACKETSHARK_FIXTURES="$FIX" SDL_VIDEODRIVER=dummy timeout 1500 "$BIN" 2>&1); rc=$?
+    log=$(PACKETSHARK_HELPER="$HELPER" PACKETSHARK_HOOKS="$HOOKS" PACKETSHARK_FIXTURES="$FIX" SDL_VIDEODRIVER=dummy timeout 2400 "$BIN" 2>&1); rc=$?
     printf '%s\n' "$log" | grep -E '^FAIL|packetshark_app_test|^note|^     '
     check "PacketShark end to end, tapped, in portrait and landscape, and every fault" \
         "$([ "$rc" = "0" ] && echo 1 || echo 0)"

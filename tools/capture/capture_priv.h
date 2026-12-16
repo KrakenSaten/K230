@@ -73,9 +73,21 @@ int capture_drop(struct capture_priv *out);
  *   - any other system call, or another ABI's, ends the helper (killed by
  *     the kernel, which logs it).
  * capture_fd is the open capture socket (-1 without one); it must not be a
- * standard descriptor. Proved from /proc (Seccomp 2) and by a refused
- * socket(). 0, or -1 with p->why: the caller must refuse the capture. */
-int capture_confine(int capture_fd, struct capture_priv *p);
+ * standard descriptor. opens_recording: this helper opens a recording and
+ * captures nothing, and may also shorten a file (ftruncate), to close one
+ * that was interrupted (ADR-016 amendment 10, rule 68); for every other
+ * helper that call too is fatal. Proved from /proc (Seccomp 2) and by a
+ * refused socket(). 0, or -1 with p->why: the caller must refuse the
+ * capture. */
+int capture_confine(int capture_fd, int opens_recording, struct capture_priv *p);
+
+/* The same for the recording's writer (capture_rec.h; ADR-016 amendment 10,
+ * rule 65), after its capture_drop(): a list of its own, shorter. It reads
+ * its pipe, writes, syncs, names, shortens and removes files, asks for the
+ * room left, waits and ends. No socket call of any kind (socket() itself is
+ * refused, every other ends it), no new process, no memory asked for, no
+ * descriptor copied. 0, or -1 with p->why: the caller must not write. */
+int capture_confine_writer(struct capture_priv *p);
 
 /* After the capture socket is closed (STOP), keep its number taken by a
  * read-only descriptor of the root folder, so no file opened later (a save) gets the number the
@@ -85,8 +97,9 @@ int capture_reserve_fd(int fd);
 
 #if POS_CAPTURE_TEST_HOOKS
 /* Test builds only: 1 makes capture_drop() fail its last check, 2 makes
- * capture_confine() fail its last check, as a kernel that did not apply a
- * step would (tests/capture_priv_test.c, tests/pos_capture_priv_test.sh).
+ * capture_confine() fail its last check, 3 capture_confine_writer(), as a
+ * kernel that did not apply a step would (tests/capture_priv_test.c,
+ * tests/pos_capture_priv_test.sh, tests/capture_rec_test.c).
  * The shipped helper has no such switch. */
 void capture_priv_test_fail(int on);
 #endif

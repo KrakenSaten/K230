@@ -17,9 +17,14 @@
  *       name, .json (R1.0, ppc_report.h; ADR-016 amendment 5, accepted
  *       2026-12-01).
  *       SPEC: an interface (the default: the one `start` names), file:PATH,
- *       or synth:PPS[:SEED][:crash=N][:step=N,S][:mirror] (ppc_source.h;
- *       mirror: FLOW's fixture of what a mirror port delivers, for tests).
+ *       or synth:PPS[:SEED][:crash=N][:step=N,S][:mirror][:own]
+ *       (ppc_source.h; mirror: FLOW's fixture of what a mirror port
+ *       delivers; own: a clock of its own; both for tests).
  *       $POCKETOS_CAPTURE_SOURCE is the default for SPEC.
+ *       RECORDER (protocol 14, ADR-016 amendment 10): `start ...
+ *       rec` also writes the stored packets to the card as they come, in a
+ *       folder of the recording's own, through a process that does nothing
+ *       else (capture_rec.h); `hopen` and `hwindow` read a recording back.
  *   pos-capture decode FILE [--keep headers|full]
  *       One tab-separated row per frame of a .pcapng or .pcap, as the app
  *       would show it, built only from the bytes the stored-bytes rule keeps.
@@ -71,6 +76,9 @@
 #include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_proto.h"
 #include "pocketpcap/ppc_net.h"
+#include "pocketpcap/ppc_hist.h"
+#include "pocketpcap/ppc_hist_answer.h"
+#include "pocketpcap/ppc_rec.h"
 #include "pocketpcap/ppc_report.h"
 #include "pocketpcap/ppc_reread.h"
 #include "pocketpcap/ppc_signals.h"
@@ -79,6 +87,7 @@
 #include "pocketpcap/ppc_store.h"
 #include "pocketpcap/ppc_view.h"
 #include "capture_priv.h"
+#include "capture_rec.h"
 #include "capture_tune.h"
 
 #include <dirent.h>
@@ -109,8 +118,10 @@
  * reading of the drop counters from <from> ms after START until <to> ms (0:
  * to the end), as a source that cannot be read does, the readings after it
  * <lost> higher, as if that many frames had been dropped meanwhile:
- * POS_CAPTURE_TEST_STATS_FAIL=<from>,<to>[,<lost>]. The shipped helper has
- * neither switch. */
+ * POS_CAPTURE_TEST_STATS_FAIL=<from>,<to>[,<lost>]. And its clocks can be
+ * the synthetic source's own (synth:...:own) from START to STOP, so that a
+ * recording of hours is one of seconds: POS_CAPTURE_TEST_CLOCK=source. The
+ * shipped helper has none of these switches. */
 #ifndef POS_CAPTURE_TEST_HOOKS
 #define POS_CAPTURE_TEST_HOOKS 0
 #endif
@@ -157,6 +168,10 @@
 #define TUNER_READY_MS 6000
 #define TUNER_REAP_MS 3000 /* a refused tuner's time to put the adapter back and end */
 #define AIR_EVERY_MS 1000
+/* RECORDER (protocol 14) */
+#define REC_LEAVE_MS 200   /* a helper that is leaving waits this long at most for its recording's end to go */
+#define REC_START_FREE (PPC_REC_RESERVE + 2ull * PPC_REC_SEG_BYTES) /* a recording is not begun with less on the card */
+#define REC_SETTLE_MS 100  /* an ending recording is looked at this often */
 
 static volatile sig_atomic_t stop_flag;
 
@@ -166,7 +181,7 @@ static void on_signal(int sig)
     stop_flag = 1;
 }
 
-static uint64_t clock_ns(clockid_t id)
+static uint64_t real_ns(clockid_t id)
 {
     struct timespec t;
 
@@ -174,9 +189,45 @@ static uint64_t clock_ns(clockid_t id)
     return (uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec;
 }
 
+#if POS_CAPTURE_TEST_HOOKS
+/* POS_CAPTURE_TEST_CLOCK=source: both clocks stand where they were at START
+ * and go on as the synthetic source's own does; after STOP they go on from
+ * there as clocks do. */
+static struct {
+    const struct ppc_source *src; /* while the capture runs */
+    uint64_t wall0, mono0;        /* at START */
+    int64_t ahead;                /* after STOP: what the source's clock gained */
+} test_clock;
+#endif
+
+static uint64_t clock_ns(clockid_t id)
+{
+#if POS_CAPTURE_TEST_HOOKS
+    if (test_clock.src) {
+        return (id == CLOCK_REALTIME ? test_clock.wall0 : test_clock.mono0) + ppc_synth_own_ns(test_clock.src);
+    }
+    return real_ns(id) + (uint64_t)test_clock.ahead;
+#else
+    return real_ns(id);
+#endif
+}
+
 static uint64_t mono_ms(void)
 {
     return clock_ns(CLOCK_MONOTONIC) / 1000000u;
+}
+
+/* The source is about to be closed: the test's clocks go on without it. */
+static void test_clock_stop(void)
+{
+#if POS_CAPTURE_TEST_HOOKS
+    if (test_clock.src) {
+        int64_t ahead = (int64_t)(clock_ns(CLOCK_MONOTONIC) - real_ns(CLOCK_MONOTONIC));
+
+        test_clock.src = NULL;
+        test_clock.ahead = ahead;
+    }
+#endif
 }
 
 /* ---- the session ------------------------------------------------------------------- */
@@ -309,6 +360,23 @@ struct helper {
     uint32_t limit_s;
     uint64_t start_ms;        /* monotonic, at start */
     uint64_t frozen_ms;       /* elapsed when it stopped */
+    /* RECORDER (protocol 14, docs/apps/packetshark/RECORDER.md): what a
+     * `start ... rec` keeps beside the capture. rcd NULL: no recording */
+    struct ppc_rec *rcd;      /* the recorder: segments, WHEN FULL, the journal */
+    struct capture_rec *rcw;  /* the queue to the writer process; NULL once it has left */
+    char rcd_name[PPC_REC_NAME]; /* the recording's folder: being made, or opened */
+    uint8_t rcd_phase;        /* enum ppc_rec_phase */
+    uint8_t rcd_card_failed;  /* the writer failed: hist is what the card has (rcd_as_written) */
+    uint32_t rcd_sec;         /* the session's second the recorder was last told */
+    struct ppc_hist *hist;    /* the recording's whole length: as it runs, or as it was read */
+    /* a recording opened (hopen, hwindow): as a reopened capture, of the
+     * packets of a stretch or of none */
+    uint8_t hread;            /* enum hread */
+    int hr_dirfd;             /* its folder; -1: none */
+    uint32_t hr_journal;      /* its journal's bytes */
+    uint32_t hr_missing;      /* files the journal says are kept that are not there, and their packets */
+    uint64_t hr_missing_packets;
+    struct ppc_seg_feed hr_feed; /* what the source reads */
     int lock_fd;
     int shed;
     int full_batches;
@@ -507,7 +575,7 @@ static int drop_privileges(struct helper *h, char *why, size_t whylen)
         snprintf(why, whylen, "the shell went away");
         return -1;
     }
-    if (capture_confine(sfd, &p) != 0) {
+    if (capture_confine(sfd, h->hread != 0, &p) != 0) {
         snprintf(why, whylen, "%s", p.why);
         LOG_ERROR("capture: system call filter failed (%s): capture refused", p.why);
         return -1;
@@ -561,6 +629,8 @@ static void release_lock(struct helper *h)
 static void close_inherited(void);
 static void stop_capture(struct helper *h, enum ppc_reason why, const char *detail);
 static void say_reopened(struct helper *h);
+static void rcd_note(struct helper *h, enum ppc_rj_note note, int64_t value);
+static int rec_line(struct helper *h, char *line, size_t n);
 
 /* One status line from the tuner. Its lines carry no address or name, and
  * none is logged (ADR-016 amendment 4, rule 30). */
@@ -860,6 +930,7 @@ static void clock_check(struct helper *h)
 
     if (ppc_timebase_sample(&h->tb, wall, clock_ns(CLOCK_MONOTONIC))) {
         LOG_INFO("capture: clock-step of %lld s corrected", (long long)(h->tb.last_step_ns / 1000000000LL));
+        rcd_note(h, PPC_RJN_CLOCK_STEP, h->tb.last_step_ns / 1000000LL);
         say_note(h, "clock-step", h->tb.last_step_ns > 0 ? "forward" : "back");
         say_state(h); /* clock_set may have changed */
     }
@@ -1002,7 +1073,7 @@ static int say_flow(struct helper *h, int snapshot)
  * would have the second dropped as unread behind the first. */
 static int say_figures(struct helper *h)
 {
-    char line[4 * PPC_LINE_MAX];
+    char line[5 * PPC_LINE_MAX];
     struct ppc_diag d;
     struct ppc_net_totals t;
     int len = 0;
@@ -1030,6 +1101,10 @@ static int say_figures(struct helper *h)
 
         ppc_flow_totals(h->flow, &ft);
         k = ppc_evt_format_flow_totals(line + len, PPC_LINE_MAX, &ft);
+        len += k > 0 ? k : 0;
+    }
+    if (h->rcd) {
+        k = rec_line(h, line + len, PPC_LINE_MAX);
         len += k > 0 ? k : 0;
     }
     if (h->air_ready && len == 0) {
@@ -1175,6 +1250,427 @@ static void on_said(void *ctx, const struct ppc_net_said *s)
     }
 }
 
+/* ---- RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md; ADR-016 amendment 10) ------ *
+ *
+ * `start ... rec`: an ordinary HEADERS capture whose stored packets also go
+ * to the card as they come. The recorder (ppc_rec.h) decides what is
+ * written; the writer, a process of its own started before the privilege
+ * drop (capture_rec.h), writes it; between them is a queue in memory that
+ * never blocks, so nothing here waits for the card. The history
+ * (ppc_hist.h) is fed each journal record as it is made.
+ *
+ * The recorder is told every second of the session's clock at its edge:
+ * by the first frame after it, before that one is counted, or by the loop
+ * when nothing comes. It ends with the capture, whatever ends that; a
+ * budget or a card that is full ends the capture (PPC_REASON_STORAGE).
+ * What is left to do then - the last file closed, synced and named, the
+ * journal's last records - goes on in the loop beside everything a stopped
+ * capture answers (phase `ending`, then `done` or `failed`).
+ *
+ * The recording's folder is never named in the log (rule 12). */
+
+/* A recording opened: its history alone, or a stretch of its packets too. */
+enum hread { HREAD_NONE = 0, HREAD_OPEN, HREAD_WINDOW };
+
+static void hread_status(struct helper *h, struct ppc_evt_rec *r);
+static int rcd_as_written(struct helper *h);
+static int hread_load(struct helper *h);
+static void say_rec_info(struct helper *h);
+static void say_rec_window(struct helper *h);
+
+/* Whether the capture is being recorded now. */
+static int recording(const struct helper *h)
+{
+    return h->rcd != NULL && h->rcw != NULL && h->rcd_phase == PPC_RECP_ON && h->state != PPC_STATE_IDLE;
+}
+
+/* The `rec` line as it stands; its length, or -1. */
+static int rec_line(struct helper *h, char *line, size_t n)
+{
+    struct ppc_evt_rec r;
+
+    if (h->hread) {
+        hread_status(h, &r);
+    } else {
+        ppc_rec_status(h->rcd, &r);
+        if (h->rcd_card_failed) {
+            uint8_t why = r.why;
+
+            hread_status(h, &r); /* what the card has of it, and not what was sent there */
+            r.why = why;
+        }
+        if (h->rcw) {
+            uint32_t waiting = 0;
+
+            capture_rec_queue(h->rcw, &waiting, NULL, NULL);
+            r.behind = waiting >= CAPTURE_REC_QUEUE ? 1000u : (uint32_t)((uint64_t)waiting * 1000u / CAPTURE_REC_QUEUE);
+        }
+    }
+    r.phase = h->rcd_phase;
+    snprintf(r.name, sizeof(r.name), "%s", h->rcd_name);
+    return ppc_evt_format_rec(line, n, &r);
+}
+
+static void say_rec(struct helper *h)
+{
+    char line[PPC_LINE_MAX];
+
+    out_line(h, line, rec_line(h, line, sizeof(line)), 0);
+}
+
+/* What the recorder is told at t_ms. */
+static void rcd_now(struct helper *h, uint32_t t_ms, struct ppc_rec_now *now, struct ppc_rec_card *card)
+{
+    memset(now, 0, sizeof(*now));
+    memset(card, 0, sizeof(*card));
+    now->t_ms = t_ms;
+    now->lead_ms = h->ev_lead_set ? h->ev_lead_ms : 0;
+    now->st = &h->st;
+    now->losses_known = !h->ev.failing;
+    now->net = h->net_ready ? &h->net : NULL;
+    now->port = h->port;
+    now->flow = h->flow;
+    if (h->rcw) {
+        capture_rec_card(h->rcw, card);
+        if (!card->failed && capture_rec_done(h->rcw) != 0) {
+            card->failed = PPC_REC_END_IO; /* the writer left without being told to */
+        }
+        now->card = card;
+    }
+}
+
+/* The session's clock has come to t_ms: the recorder is told once a second,
+ * at the second's edge. */
+static void rcd_second(struct helper *h, uint32_t t_ms)
+{
+    struct ppc_rec_now now;
+    struct ppc_rec_card card;
+
+    if (!recording(h) || t_ms / 1000u <= h->rcd_sec) {
+        return;
+    }
+    h->rcd_sec = t_ms / 1000u;
+    rcd_now(h, h->rcd_sec * 1000u, &now, &card);
+    (void)ppc_rec_tick(h->rcd, &now); /* whether it has to end: rcd_over(), outside the source */
+    ppc_hist_now(h->hist, now.t_ms);
+}
+
+/* Something that happened to the recording itself, now. */
+static void rcd_note(struct helper *h, enum ppc_rj_note note, int64_t value)
+{
+    if (recording(h)) {
+        ppc_rec_note(h->rcd, note, h->ev_last_ms, value);
+    }
+}
+
+/* Whether the recording has to end, for its time, its budget or the card:
+ * then the capture does. Never from within the source's dispatch. */
+static int rcd_over(struct helper *h)
+{
+    unsigned why = recording(h) ? ppc_rec_ending(h->rcd) : PPC_REC_END_NONE;
+
+    if (why == PPC_REC_END_NONE) {
+        return 0;
+    }
+    stop_capture(h, why == PPC_REC_END_LIMIT ? PPC_REASON_LIMIT : PPC_REASON_STORAGE, ppc_rec_end_name(why));
+    return 1;
+}
+
+/* The writer's pipes, and whether an ending recording has ended. Never
+ * blocks. */
+static void rcd_turn(struct helper *h)
+{
+    uint32_t high = 0;
+    uint64_t refused = 0;
+    int done;
+
+    if (!h->rcw) {
+        return;
+    }
+    capture_rec_pump(h->rcw);
+    done = capture_rec_done(h->rcw);
+    if (h->rcd_phase != PPC_RECP_ENDING || done == 0) {
+        return;
+    }
+    capture_rec_queue(h->rcw, NULL, &high, &refused);
+    capture_rec_free(h->rcw);
+    h->rcw = NULL;
+    /* A card that failed has less than it was sent: from here on the line
+     * and the history are of what it has. All of it, when what failed cost
+     * nothing (a journal that came to its end: NO ROOM). */
+    h->rcd_phase = done > 0 || rcd_as_written(h) ? PPC_RECP_DONE : PPC_RECP_FAILED;
+    LOG_INFO("capture: recording %s, queue at most %u B, refused %llu",
+             h->rcd_phase == PPC_RECP_DONE ? "whole on the card" : "not all on the card", (unsigned)high,
+             (unsigned long long)refused);
+    say_rec(h);
+    say_rec_info(h); /* what the history could not keep, its losses: as when it is opened */
+}
+
+/* The capture stops, and the recording with it. Called while the capture's
+ * clock still runs. */
+static void rcd_stop(struct helper *h, enum ppc_reason why)
+{
+    struct ppc_rec_now now;
+    struct ppc_rec_card card;
+    struct ppc_evt_rec r;
+    enum ppc_rec_end end;
+
+    if (!recording(h)) {
+        return;
+    }
+    switch (why) {
+    case PPC_REASON_USER:
+        end = PPC_REC_END_USER;
+        break;
+    case PPC_REASON_LIMIT:
+        end = PPC_REC_END_LIMIT;
+        break;
+    case PPC_REASON_LINK:
+        end = PPC_REC_END_LINK;
+        break;
+    case PPC_REASON_STORAGE:
+        end = (enum ppc_rec_end)ppc_rec_ending(h->rcd);
+        break;
+    case PPC_REASON_NONE: /* no stop: the helper is leaving */
+        end = PPC_REC_END_LEFT;
+        break;
+    default:
+        end = PPC_REC_END_SOURCE;
+        break;
+    }
+    rcd_now(h, ev_tick(h), &now, &card);
+    ppc_rec_end(h->rcd, &now, end);
+    ppc_hist_now(h->hist, now.t_ms);
+    h->rcd_phase = PPC_RECP_ENDING;
+    capture_rec_finish(h->rcw); /* no more comes: it closes, names, says the end, and leaves */
+    ppc_rec_status(h->rcd, &r);
+    LOG_INFO("capture: recording ended (%s) files=%u removed=%u written=%llu unwritten=%llu", ppc_rec_end_name(r.why),
+             (unsigned)r.segs, (unsigned)r.segs_gone, (unsigned long long)r.packets_written,
+             (unsigned long long)r.packets_unwritten);
+    say_rec(h);
+    rcd_turn(h);
+}
+
+/* Wait at most ms for the writer's pipes to have something. */
+static void rcd_wait(struct helper *h, int ms)
+{
+    struct pollfd p[2];
+    int want = 0;
+
+    p[1].fd = -1;
+    p[0].fd = capture_rec_fd(h->rcw, &p[1].fd, &want);
+    p[0].events = POLLIN;
+    p[1].events = POLLOUT;
+    p[0].revents = p[1].revents = 0;
+    poll(p, want ? 2 : 1, ms);
+}
+
+/* The helper is leaving (PacketShark left, the shell gone, a signal): what
+ * the recording still has to say goes to the writer if that takes no
+ * longer than REC_LEAVE_MS. The writer closes what it has either way, and
+ * finishes alone. */
+static void rcd_leave(struct helper *h)
+{
+    uint64_t t0 = real_ns(CLOCK_MONOTONIC) / 1000000u;
+    int out = -1;
+
+    if (recording(h)) {
+        read_drops(h);
+        rcd_stop(h, PPC_REASON_NONE);
+    }
+    while (h->rcw && real_ns(CLOCK_MONOTONIC) / 1000000u - t0 < REC_LEAVE_MS) {
+        capture_rec_fd(h->rcw, &out, NULL);
+        if (out < 0) {
+            break; /* it has all of it */
+        }
+        rcd_wait(h, 10);
+        capture_rec_pump(h->rcw);
+    }
+    capture_rec_free(h->rcw);
+    h->rcw = NULL;
+}
+
+/* First of a START: the recording's folder and its writer. 0, or -1 when it
+ * is refused (said why), and nothing is left. */
+static int rcd_prepare(struct helper *h)
+{
+    char dirbuf[POCKETOS_PATH_MAX];
+    const char *why = "io";
+    char text[96] = "the recording could not be started";
+    struct statvfs vfs;
+
+    if (h->cap_dirfd < 0) {
+        h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    }
+    if (h->cap_dirfd < 0) {
+        say_error(h, "nodir", "the captures folder cannot be used");
+        return -1;
+    }
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_REC_FAULT=<step>,<nth>,<errno>: the writer's nth
+         * step of a kind (capture_rec.h) fails, and every later one */
+        const char *t = getenv("POS_CAPTURE_TEST_REC_FAULT");
+        static char step[24];
+        struct capture_rec_fault f;
+
+        memset(&f, 0, sizeof(f));
+        if (t && sscanf(t, "%23[a-z-],%u,%d", step, &f.nth, &f.err) == 3) {
+            f.what = step;
+            f.half = 1;
+            f.stays = 1;
+            capture_rec_test_fault(&f);
+        }
+    }
+#endif
+    if (fstatvfs(h->cap_dirfd, &vfs) == 0 && (uint64_t)vfs.f_bavail * vfs.f_frsize < REC_START_FREE) {
+        say_error(h, "nospace", "not enough room on the card for a recording");
+        return -1;
+    }
+    h->rcw = capture_rec_start(h->cap_dirfd, h->rcd_name, &why, text, sizeof(text));
+    if (!h->rcw) {
+        h->rcd_name[0] = '\0';
+        LOG_WARN("capture: no recording (%s)", why);
+        say_error(h, why, text);
+        return -1;
+    }
+    return 0;
+}
+
+/* A START refused, after the folder was made or before. Nothing was
+ * recorded, so the writer ends and its folder goes (capture_rec_free). */
+static void rcd_undo(struct helper *h)
+{
+    capture_rec_free(h->rcw);
+    h->rcw = NULL;
+    ppc_rec_free(h->rcd);
+    h->rcd = NULL;
+    ppc_hist_free(h->hist);
+    h->hist = NULL;
+}
+
+/* In the test-hooks build, POS_CAPTURE_TEST_REC_BEHIND=<from>,<to>: from
+ * that ms of the session to that one the queue takes no packet, as with a
+ * card that stands still. */
+static int rcd_refuses(const struct helper *h)
+{
+#if POS_CAPTURE_TEST_HOOKS
+    const char *t = getenv("POS_CAPTURE_TEST_REC_BEHIND");
+    char *end = NULL;
+    uint32_t from = t ? (uint32_t)strtoul(t, &end, 10) : 0;
+
+    return t && end && *end == ',' && h->ev_last_ms >= from && h->ev_last_ms < (uint32_t)strtoul(end + 1, NULL, 10);
+#else
+    (void)h;
+    return 0;
+#endif
+}
+
+/* The recorder's sink: the writer's queue, and whether that has room. Once
+ * it refused a packet the queue takes none until it is half empty, so one
+ * gap is a long one and not a thousand short ones. */
+static struct ppc_rec_sink rcd_queue;
+static int rcd_behind;
+
+static int rcd_room(void *ctx, uint32_t len)
+{
+    struct helper *h = ctx;
+    uint32_t waiting = 0;
+
+    if (rcd_refuses(h)) {
+        return 0;
+    }
+    capture_rec_queue(h->rcw, &waiting, NULL, NULL);
+    if (rcd_behind && waiting > CAPTURE_REC_QUEUE / 2u) {
+        return 0;
+    }
+    /* 256: more than the queue adds to a file's begin and its first piece,
+     * the journal's record with them */
+    rcd_behind = (uint64_t)waiting + len + 256u + CAPTURE_REC_ROOM > CAPTURE_REC_QUEUE;
+    return !rcd_behind;
+}
+
+static int rcd_file(void *ctx, uint32_t n)
+{
+    (void)ctx;
+    return rcd_queue.open(rcd_queue.ctx, n);
+}
+
+static int rcd_data(void *ctx, const uint8_t *p, uint32_t len)
+{
+    rcd_behind = rcd_refuses(ctx) || rcd_queue.data(rcd_queue.ctx, p, len) != 0;
+    return rcd_behind ? -1 : 0;
+}
+
+static int rcd_close(void *ctx, uint32_t n, const uint8_t *p, uint32_t len)
+{
+    (void)ctx;
+    return rcd_queue.close(rcd_queue.ctx, n, p, len);
+}
+
+static int rcd_drop(void *ctx, uint32_t n)
+{
+    (void)ctx;
+    return rcd_queue.drop(rcd_queue.ctx, n);
+}
+
+static int rcd_journal(void *ctx, const uint8_t *p, uint32_t len)
+{
+    (void)ctx;
+    return rcd_queue.journal(rcd_queue.ctx, p, len);
+}
+
+/* The capture has begun: the recorder too, its journal's first record the
+ * session's. 0, or -1. */
+static int rcd_begin(struct helper *h, const struct ppc_cmd *c)
+{
+    struct ppc_rec_sink sink = { h, rcd_room, rcd_file, rcd_data, rcd_close, rcd_drop, rcd_journal };
+    struct ppc_rec_cfg cfg;
+    struct ppc_rj_session s;
+    char os[64];
+    char appl[80];
+
+    memset(&rcd_queue, 0, sizeof(rcd_queue));
+    rcd_behind = 0;
+    capture_rec_sink(h->rcw, &rcd_queue);
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.limit_s = c->limit_s;
+    cfg.budget = (uint64_t)c->rec_budget_mib << 20;
+    cfg.reserve = PPC_REC_RESERVE;
+    cfg.roll = c->rec_roll;
+#if POS_CAPTURE_TEST_HOOKS
+    {
+        /* POS_CAPTURE_TEST_REC_SEG=<packets>,<bytes>,<ms>: small files;
+         * POS_CAPTURE_TEST_REC_SHARE=<bytes>: what they may take together */
+        const char *t = getenv("POS_CAPTURE_TEST_REC_SEG");
+        unsigned long v[3] = { 0, 0, 0 };
+
+        if (t && sscanf(t, "%lu,%lu,%lu", &v[0], &v[1], &v[2]) == 3) {
+            cfg.seg_packets = (uint32_t)v[0];
+            cfg.seg_bytes = v[1];
+            cfg.seg_ms = (uint32_t)v[2];
+        }
+        t = getenv("POS_CAPTURE_TEST_REC_SHARE");
+        if (t && *t) {
+            cfg.budget = PPC_REC_JOURNAL_MAX + strtoull(t, NULL, 10);
+        }
+    }
+#endif
+    memset(&s, 0, sizeof(s));
+    s.start_wall_ns = h->start_wall_s ? clock_ns(CLOCK_REALTIME) : 0;
+    s.proto = PPC_PROTO_VERSION;
+    s.cfilter = (uint8_t)h->cfilter;
+    s.live = h->src.live != 0;
+    s.wireless = h->wireless != 0;
+    snprintf(s.iface, sizeof(s.iface), "%s", h->src.live && ppc_iface_ok(h->iface) ? h->iface : "");
+    snprintf(s.version, sizeof(s.version), "%s", pocketlog_version());
+    snprintf(os, sizeof(os), "Doors %s", pocketlog_version());
+    snprintf(appl, sizeof(appl), "PacketShark %s (protocol %d)", pocketlog_version(), PPC_PROTO_VERSION);
+    h->rcd_phase = PPC_RECP_ON;
+    h->rcd_sec = 0;
+    return ppc_rec_begin(h->rcd, &cfg, &sink, h->hist, &s, h->rcd_name, &h->st, os, appl);
+}
+
 static void on_frame(void *ctx, const struct ppc_frame *f)
 {
     struct helper *h = ctx;
@@ -1254,6 +1750,11 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
             }
         }
     }
+    /* RECORDER: a second of the recording is over before this frame, which
+     * is counted in the next */
+    if (h->rcd && t_ms / 1000u > h->rcd_sec) {
+        rcd_second(h, t_ms);
+    }
     if (h->in_ready) {
         ppc_intel_frame(&h->intl, t_ms, f->pkttype, h->shed);
     }
@@ -1300,8 +1801,12 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
             h->flow_last_ns = r.rel_ns;
         }
     }
-    ppc_store_add(&h->store, &r, f->data, ppc_store_len(&r, pay, f->cap_len, h->keep));
+    ppc_store_add(&h->store, &r, f->data, ppc_store_len(&r, pay, f->cap_len, h->hread ? PPC_KEEP_FULL : h->keep));
     ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_STORED);
+    if (recording(h)) {
+        /* what the buffer took goes to the card too: the same bytes */
+        ppc_rec_packet(h->rcd, &r, f->data, r.cap_len, ppc_timebase_wall(&h->tb, r.rel_ns), t_ms);
+    }
 }
 
 static void stop_capture(struct helper *h, enum ppc_reason why, const char *detail)
@@ -1323,6 +1828,8 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
         if (h->flow && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
             flow_tick(h);
         }
+        rcd_stop(h, why); /* a recording ends where its capture does */
+        test_clock_stop();
         ppc_source_close(&h->src);
         h->src_open = 0;
         tuner_stop(h); /* the radio goes back once nothing reads it */
@@ -1357,12 +1864,55 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
     if (h->reopen) {
         say_reopened(h);
     }
+    if (h->hread == HREAD_WINDOW) {
+        say_rec_window(h);
+    }
+}
+
+/* POS_CAPTURE_TEST_CLOCK=source (see test_clock): from here on time is the
+ * synthetic source's own. */
+static void test_clock_start(struct helper *h, const char *spec)
+{
+#if POS_CAPTURE_TEST_HOOKS
+    const char *t = getenv("POS_CAPTURE_TEST_CLOCK");
+
+    if (t && strcmp(t, "source") == 0 && spec && strncmp(spec, "synth:", 6) == 0 && strstr(spec, ":own")) {
+        test_clock.wall0 = real_ns(CLOCK_REALTIME);
+        test_clock.mono0 = real_ns(CLOCK_MONOTONIC);
+        test_clock.src = &h->src;
+    }
+#else
+    (void)h;
+    (void)spec;
+#endif
+}
+
+/* ... and it stands still while the writer catches up: a test of hours is
+ * not one of how fast this machine's disk is. */
+static void test_clock_wait(struct helper *h)
+{
+#if POS_CAPTURE_TEST_HOOKS
+    uint32_t waiting = 0;
+    int i;
+
+    for (i = 0; test_clock.src && h->rcw && i < 500; i++) {
+        capture_rec_queue(h->rcw, &waiting, NULL, NULL);
+        if (waiting < CAPTURE_REC_QUEUE / 4u) {
+            break;
+        }
+        rcd_wait(h, 10);
+        capture_rec_pump(h->rcw);
+    }
+#else
+    (void)h;
+#endif
 }
 
 static void ingest(struct helper *h)
 {
     int round;
 
+    test_clock_wait(h);
     clock_check(h);
     for (round = 0; round < DISPATCH_ROUNDS && h->src_open; round++) {
         int n;
@@ -1386,12 +1936,19 @@ static void ingest(struct helper *h)
             stop_capture(h, h->src.live ? PPC_REASON_LINK : PPC_REASON_ERROR, h->src.err);
             return;
         }
+        if (recording(h)) {
+            rcd_turn(h); /* to the writer what its pipe takes: the queue is for when it takes nothing */
+            if (rcd_over(h)) {
+                return;
+            }
+        }
         if (n < BATCH) {
             h->full_batches = 0;
             if (h->shed) {
                 ev_tick(h); /* up to here the capture only counted */
                 h->shed = 0;
                 ev_tick(h); /* and from here it watches again */
+                rcd_note(h, PPC_RJN_SHED_OFF, 0);
                 LOG_INFO("capture: storing again after shedding %llu", (unsigned long long)h->st.shed);
                 say_note(h, "shed", "0");
             }
@@ -1406,6 +1963,7 @@ static void ingest(struct helper *h)
             ev_tick(h); /* up to here the capture was watching */
             h->shed = 1;
             ev_tick(h); /* and from here it only counts */
+            rcd_note(h, PPC_RJN_SHED_ON, 0);
             if (h->sig_ready) {
                 ppc_signals_blind(&h->sig);
             }
@@ -1427,7 +1985,6 @@ static void ingest(struct helper *h)
     }
 }
 
-/* Give back what a refused start had taken: tables, the source, the lock. */
 /* ---- abandoned part files (R3) ------------------------------------------------------------- *
  *
  * A save writes `.capture-X.pcapng.part` (or `.pcap.part`) and `.capture-X.json.part` and
@@ -1523,8 +2080,15 @@ static unsigned parts_sweep(int dirfd)
     return removed;
 }
 
+/* Give back what a refused start had taken: a recording's folder and its
+ * writer, tables, the source, the lock. */
 static void start_undo(struct helper *h)
 {
+    rcd_undo(h); /* through the captures folder's descriptor, which goes below */
+    if (h->hr_dirfd >= 0) {
+        close(h->hr_dirfd);
+        h->hr_dirfd = -1;
+    }
     if (h->src_open) {
         ppc_source_close(&h->src);
         h->src_open = 0;
@@ -1580,13 +2144,28 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "state", "this helper has captured once; a new capture is a new helper");
         return;
     }
+    if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->promisc || c->air || !c->limit_s)) {
+        /* (the line's reader refuses these already) */
+        say_error(h, "badarg", "a recording keeps headers, of an interface as it is, for a time chosen for it");
+        return;
+    }
     h->lock_fd = take_lock();
     if (h->lock_fd < 0) {
         say_error(h, "busy", h->lock_fd == -1 ? "another capture is running" : "cannot open the lock");
         h->lock_fd = -1;
         return;
     }
+    /* RECORDER: the recording's folder and the process that writes to it,
+     * before anything else is made. It is a fork: what this helper's tables
+     * hold by then it would hold too, and it never has the capture's source.
+     * A START that cannot record is refused: it was a recording that was
+     * asked for. Whatever fails after this takes the folder away again. */
+    if (c->rec && rcd_prepare(h) != 0) {
+        release_lock(h);
+        return;
+    }
     if (ppc_store_init(&h->store, PPC_STORE_SUMMARIES, PPC_STORE_RING_BYTES) != 0) {
+        rcd_undo(h);
         release_lock(h);
         say_error(h, "nomem", "not enough memory for the capture buffer");
         return;
@@ -1595,6 +2174,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     if (ppc_view_init(&h->view, PPC_STORE_SUMMARIES) != 0) {
         ppc_store_free(&h->store);
         h->store_ready = 0;
+        rcd_undo(h);
         release_lock(h);
         say_error(h, "nomem", "not enough memory for the packet list");
         return;
@@ -1676,6 +2256,18 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     if (h->ev_ready && h->net_ready) {
         ppc_net_listen(&h->net, on_said, h);
     }
+    /* RECORDER: the recorder and the history, one allocation each, here,
+     * before the drop. Without them, or the session's clock, which the
+     * evidence keeps, there is no recording. */
+    if (c->rec || h->hread) {
+        h->rcd = c->rec ? ppc_rec_new() : NULL;
+        h->hist = ppc_hist_new();
+        if ((c->rec && (!h->rcd || !h->ev_ready)) || !h->hist) {
+            say_error(h, "nomem", "not enough memory for the recording");
+            start_undo(h);
+            return;
+        }
+    }
     memset(&o, 0, sizeof(o));
     o.iface = c->iface;
     o.keep = (enum ppc_keep)c->keep;
@@ -1732,7 +2324,11 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         }
         o.iface = h->src_iface;
     }
-    if (h->reopen) {
+    if (h->hread) {
+        /* RECORDER: a recording's files, once its journal is read (hread_load) */
+        memset(&h->src, 0, sizeof(h->src));
+        e = ppc_source_open_segs(&h->src, &h->hr_feed);
+    } else if (h->reopen) {
         /* R5: the saved capture, as checked and opened by cmd_reopen; the
          * source owns the descriptor from here */
         memset(&h->src, 0, sizeof(h->src));
@@ -1798,6 +2394,11 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         return;
     }
     h->src_open = 1;
+    if (h->air && c->rec) {
+        say_error(h, "badarg", "a recording is of Ethernet frames, not of AIR");
+        start_undo(h);
+        return;
+    }
     h->used = 1;
     if (h->port) {
         /* What the source joined for PORT (ADR-016 amendment 7, rule 42),
@@ -1855,6 +2456,11 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->promisc = c->promisc ? 1 : 0;
     ppc_stats_init(&h->st);
     ppc_timebase_init(&h->tb);
+    if (h->hread && hread_load(h) != 0) {
+        start_undo(h); /* it said why */
+        return;
+    }
+    test_clock_start(h, spec);
     clock_check(h);
     h->start_ms = mono_ms();
     h->start_wall_s = wall_s_now();
@@ -1883,6 +2489,26 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
 
         snprintf(fb, sizeof(fb), "%u", (unsigned)ppc_flow_bytes());
         say_note(h, "flow.bytes", fb);
+    }
+    if (c->rec) {
+        if (rcd_begin(h, c) != 0) {
+            /* a writer gone before its first record: ends as a drop that
+             * failed does */
+            start_undo(h);
+            say_error(h, "io", "the recording's journal could not be begun");
+            out_flush(h);
+            _exit(3);
+        }
+        LOG_INFO("capture: recording to the card, budget %u MiB, when full %s", (unsigned)c->rec_budget_mib,
+                 c->rec_roll == PPC_REC_ROLL ? "keep the newest" : "stop");
+        say_rec(h);
+    } else if (h->hread) {
+        say_rec(h);
+        say_rec_info(h);
+        if (h->hread == HREAD_OPEN) {
+            stop_capture(h, PPC_REASON_END, NULL); /* its history alone: no packet comes */
+            return;
+        }
     }
     say_state(h);
 }
@@ -1915,6 +2541,7 @@ static void cmd_hold(struct helper *h, int on)
         return;
     }
     ev_tick(h); /* and from here on it is what it now is */
+    rcd_note(h, h->state == PPC_STATE_HOLD ? PPC_RJN_HOLD_ON : PPC_RJN_HOLD_OFF, 0);
     say_state(h);
 }
 
@@ -3082,6 +3709,392 @@ static void say_reopened(struct helper *h)
     out_line(h, line, ppc_evt_format_reopened(line, sizeof(line), &r), 0);
 }
 
+/* ---- opening a recording (protocol 14; RECORDER.md §4, §5) ------------------------------------------- *
+ *
+ * `hopen` and `hwindow`: a recording, by its folder's name, read into this
+ * helper as a reopened capture is (amendment 6): before the drop only its
+ * folder is opened, checked as capture_rec_open_dir() says; the journal is
+ * read, an interrupted recording closed (rule 68) and every segment opened
+ * only by the confined helper, through that descriptor. Then the history
+ * answers, and the packets a stretch still has fill the buffer, its first
+ * packet never pushed out: what was read is said (`rec.window`). SAVE and
+ * MARK are refused as for a reopened capture; an export works. The tables
+ * are the stretch's own. */
+
+static struct ppc_rj_seg hr_segs[PPC_HIST_SEGS];
+
+static const char *hread_text(const char *code)
+{
+    return strcmp(code, "nofile") == 0     ? "the recording is not there"
+           : strcmp(code, "notours") == 0  ? "not a recording PacketShark made"
+           : strcmp(code, "unsafe") == 0   ? "not a plain folder only PacketShark may write"
+           : strcmp(code, "busy") == 0     ? "the recording is still being written"
+           : strcmp(code, "badfile") == 0  ? "its journal cannot be read"
+           : strcmp(code, "toolarge") == 0 ? "its journal is larger than a recording's can be"
+                                           : "the recording could not be read";
+}
+
+static void cmd_hread(struct helper *h, const struct ppc_cmd *c)
+{
+    char dirbuf[POCKETOS_PATH_MAX];
+    const char *code = "nofile";
+    struct ppc_cmd start;
+
+    if (h->used) {
+        say_error(h, "state", "this helper has captured once; a new capture is a new helper");
+        return;
+    }
+    h->cap_dirfd = capture_captures_dir(ppc_captures_dir(dirbuf, sizeof(dirbuf)));
+    if (h->cap_dirfd < 0) {
+        say_error(h, "nodir", "the captures folder cannot be used");
+        return;
+    }
+    h->hr_dirfd = capture_rec_open_dir(h->cap_dirfd, c->rec_name, &code);
+    if (h->hr_dirfd < 0) {
+        LOG_WARN("capture: a recording not opened (%s)", code);
+        say_error(h, code, hread_text(code));
+        close(h->cap_dirfd);
+        h->cap_dirfd = -1;
+        return;
+    }
+    h->hread = c->kind == PPC_CMD_HWINDOW ? HREAD_WINDOW : HREAD_OPEN;
+    h->rcd_phase = PPC_RECP_READ;
+    snprintf(h->rcd_name, sizeof(h->rcd_name), "%s", c->rec_name);
+    h->reopen = 1;      /* a replay of what is saved: no SAVE, no MARK, nothing shed, named in an export */
+    h->reopen_said = 1; /* (`rec` and `rec.window` say what it is: it has no session record) */
+    snprintf(h->reopen_name, sizeof(h->reopen_name), "%s", c->rec_name);
+    memset(&h->hr_feed, 0, sizeof(h->hr_feed));
+    h->hr_feed.from_ms = c->h_from;
+    h->hr_feed.to_ms = c->h_to;
+    h->hr_feed.seq = c->seq;
+    h->hr_feed.max_packets = PPC_STORE_SUMMARIES;
+    h->hr_feed.max_ring = PPC_STORE_RING_BYTES;
+    memset(&start, 0, sizeof(start));
+    start.kind = PPC_CMD_START;
+    snprintf(start.iface, sizeof(start.iface), "saved");
+    start.keep = PPC_KEEP_HEADERS; /* what a recording keeps; every byte its files hold is read */
+    start.cfilter = PPC_CFILTER_ALL;
+    cmd_start(h, &start);
+    if (h->state == PPC_STATE_IDLE) { /* refused: it said why */
+        h->hread = HREAD_NONE;
+        h->reopen = 0;
+    }
+}
+
+static int hread_file(void *ctx, uint32_t n)
+{
+    const struct helper *h = ctx;
+    uint64_t bytes = 0;
+
+    return capture_rec_seg_fd(h->hr_dirfd, n, &bytes);
+}
+
+/* What the wall clock was stepped by after each file was begun: packets are
+ * told by the clock as it was at the end, as SAVE tells them. */
+static void hread_steps(const uint8_t *j, size_t n, struct ppc_feed_seg *seg, uint32_t nsegs)
+{
+    size_t at = PPC_RJ_HEAD_LEN;
+    int64_t sum = 0;
+    struct ppc_rj_rec r;
+    uint32_t i = 0;
+    int k;
+
+    while (at < n && (k = ppc_rj_get(j + at, n - at, &r)) > 0) {
+        at += (size_t)k;
+        if (r.type == PPC_RJ_NOTE && r.u.note.note == PPC_RJN_CLOCK_STEP &&
+            r.u.note.value > -(INT64_MAX / 2000000) && r.u.note.value < INT64_MAX / 2000000) {
+            sum = (int64_t)((uint64_t)sum + (uint64_t)(r.u.note.value * 1000000));
+        } else if (r.type == PPC_RJ_SEG_OPEN) {
+            while (i < nsegs && seg[i].n < r.u.seg.n) {
+                i++;
+            }
+            if (i < nsegs && seg[i].n == r.u.seg.n) {
+                seg[i].shift_ns = sum;
+            }
+        }
+    }
+    for (i = 0; i < nsegs; i++) {
+        seg[i].shift_ns = (int64_t)((uint64_t)sum - (uint64_t)seg[i].shift_ns);
+    }
+}
+
+/* The files the journal says are kept that are not in the folder: somebody
+ * removed them, over SSH say, and nothing on the card tells. The history is
+ * told that they are gone, so their time is SUMMARY ONLY. In memory alone:
+ * opening a recording that has its end changes no byte of it. */
+static void hread_missing(struct helper *h)
+{
+    uint32_t n = ppc_hist_segs(h->hist, 0, UINT32_MAX, hr_segs, PPC_HIST_SEGS);
+    uint32_t i;
+
+    h->hr_missing = 0;
+    h->hr_missing_packets = 0;
+    for (i = 0; i < n && i < PPC_HIST_SEGS; i++) {
+        int fd = hread_file(h, hr_segs[i].n);
+        struct ppc_rj_rec r;
+
+        if (fd >= 0) {
+            close(fd);
+            continue;
+        }
+        memset(&r, 0, sizeof(r));
+        r.type = PPC_RJ_SEG_GONE;
+        r.u.seg = hr_segs[i];
+        ppc_hist_feed(h->hist, &r);
+        h->hr_missing++;
+        h->hr_missing_packets += hr_segs[i].packets;
+    }
+    if (h->hr_missing) {
+        LOG_WARN("capture: %u file(s) of the recording are not there", (unsigned)h->hr_missing);
+    }
+}
+
+/* The writer said that the card failed, or went without a word. What it was
+ * sent after that is not there, and it left the records of it out of the
+ * journal, or wrote its own of a file it had to cut. So the history is read
+ * again from the journal as it is, without recovery: that is for the one who
+ * opens it. When the journal has no end, this one's is told to the history
+ * alone. 1 when the card has all the recording had, whole and with its end;
+ * else 0. */
+static int rcd_as_written(struct helper *h)
+{
+    struct ppc_hist *now = ppc_hist_new();
+    struct ppc_evt_rec live;
+    struct ppc_hist_info info;
+    const char *code;
+    uint64_t size = 0;
+    size_t have = 0;
+    uint8_t *j = NULL;
+    int torn = 1;
+    int whole;
+    int fd = -1;
+
+    ppc_rec_status(h->rcd, &live);
+    h->hr_dirfd = capture_rec_open_dir(h->cap_dirfd, h->rcd_name, &code);
+    if (h->hr_dirfd >= 0) {
+        fd = open_saved(h->hr_dirfd, PPC_REC_JOURNAL_FILE, PPC_REC_JOURNAL_MAX, &size, &code);
+    }
+    j = fd >= 0 ? malloc((size_t)size + 1u) : NULL;
+    while (j && have < size) {
+        ssize_t k = read(fd, j + have, (size_t)size - have);
+
+        if (k < 0 && errno == EINTR) {
+            continue;
+        }
+        if (k <= 0) {
+            break;
+        }
+        have += (size_t)k;
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    h->rcd_card_failed = 1;
+    if (!now || !j || ppc_hist_load(now, j, have, &torn) == 0) {
+        /* it cannot be read back either: nothing is said to be there */
+        ppc_hist_free(now);
+        now = NULL;
+    }
+    free(j);
+    if (now) {
+        ppc_hist_free(h->hist);
+        h->hist = now;
+    }
+    h->hr_journal = (uint32_t)have;
+    ppc_hist_info(h->hist, &info);
+    whole = now && info.have_end && !torn && info.packets_kept == live.packets_kept && info.segs == live.segs;
+    if (!info.have_end) {
+        struct ppc_rj_rec r;
+
+        memset(&r, 0, sizeof(r));
+        r.type = PPC_RJ_END;
+        r.u.end.t_ms = live.elapsed_ms;
+        r.u.end.why = live.why;
+        r.u.end.losses_known = !h->ev.failing;
+        r.u.end.seen = h->st.seen;
+        r.u.end.stored = h->st.stored;
+        r.u.end.held = h->st.held;
+        r.u.end.shed = h->st.shed;
+        r.u.end.kdrop = h->st.kdrop;
+        r.u.end.ifdrop = h->st.ifdrop;
+        r.u.end.written = live.packets_written;
+        r.u.end.unwritten = live.packets_unwritten;
+        r.u.end.removed = live.packets_written - live.packets_kept;
+        r.u.end.segments_gone = live.segs_gone;
+        ppc_hist_feed(h->hist, &r);
+    }
+    hread_missing(h);
+    return whole && h->hr_missing == 0;
+}
+
+/* After the drop: the journal into the history, and for a stretch which
+ * files it is in. 0, or -1 (said why). */
+static int hread_load(struct helper *h)
+{
+    static struct ppc_feed_seg feed[PPC_HIST_SEGS];
+    struct ppc_seg_feed *d = &h->hr_feed;
+    struct ppc_hist_info info;
+    const char *code = "io";
+    size_t len = 0;
+    size_t good = 0;
+    uint8_t *j = capture_rec_load(h->hr_dirfd, &len, &code);
+    int torn = 0;
+    uint32_t n = 0;
+    uint32_t i;
+
+    if (j) {
+        good = ppc_hist_load(h->hist, j, len, &torn);
+        code = "badfile";
+    }
+    ppc_hist_info(h->hist, &info);
+    if (!good || !info.have_session) {
+        free(j);
+        LOG_WARN("capture: a recording not read (%s)", code);
+        say_error(h, code, hread_text(code));
+        return -1;
+    }
+    h->hr_journal = (uint32_t)good;
+    hread_missing(h);
+    if (info.s.cfilter < PPC_CFILTER_COUNT) {
+        h->cfilter = (enum ppc_cfilter)info.s.cfilter; /* what an export says of it */
+    }
+    if (h->hread == HREAD_WINDOW) {
+        n = ppc_hist_segs(h->hist, d->from_ms, d->to_ms, hr_segs, PPC_HIST_SEGS);
+        n = n < PPC_HIST_SEGS ? n : PPC_HIST_SEGS;
+        for (i = 0; i < n; i++) {
+            memset(&feed[i], 0, sizeof(feed[i]));
+            feed[i].n = hr_segs[i].n;
+            feed[i].t0_ms = hr_segs[i].t0_ms;
+        }
+        hread_steps(j, good, feed, n);
+    }
+    free(j);
+    d->segs = feed;
+    d->nsegs = n;
+    d->open = hread_file;
+    d->ctx = h;
+    LOG_INFO("capture: opening a recording of %u s, %u file(s) in the stretch%s", (unsigned)(info.dur_ms / 1000u),
+             (unsigned)n, info.have_recovered ? ", it was interrupted" : "");
+    return 0;
+}
+
+/* An opened recording as the `rec` line says it. */
+static void hread_status(struct helper *h, struct ppc_evt_rec *r)
+{
+    struct ppc_hist_info info;
+    struct statvfs vfs;
+    uint32_t n;
+    uint32_t i;
+
+    memset(r, 0, sizeof(*r));
+    ppc_hist_info(h->hist, &info);
+    r->roll = info.s.roll;
+    r->why = info.have_end ? info.end.why : PPC_REC_END_NONE;
+    r->elapsed_ms = info.dur_ms;
+    r->limit_s = info.s.limit_s;
+    r->budget = info.s.budget;
+    r->bytes_kept = info.bytes_kept + h->hr_journal;
+    r->bytes_written = (info.end.bytes_written > info.bytes_kept ? info.end.bytes_written : info.bytes_kept) + h->hr_journal;
+    if (h->hr_dirfd >= 0 && fstatvfs(h->hr_dirfd, &vfs) == 0) {
+        r->free_bytes = (uint64_t)vfs.f_bavail * vfs.f_frsize;
+    }
+    r->segs = info.segs;
+    r->segs_gone = info.segs_gone;
+    n = ppc_hist_segs(h->hist, 0, UINT32_MAX, hr_segs, PPC_HIST_SEGS);
+    for (i = 0; i < n && i < PPC_HIST_SEGS; i++) {
+        r->segs_protected += (hr_segs[i].flags & PPC_RJS_PROTECTED) != 0;
+    }
+    r->packets_kept = info.packets_kept;
+    r->packets_written = info.packets_written;
+    r->packets_unwritten = info.packets_unwritten;
+    if (info.have_end) {
+        /* An end counts as written what was sent. When the card failed not
+         * all of that got there: what neither stands nor was removed. */
+        uint64_t there = info.packets_kept + info.end.removed + h->hr_missing_packets;
+
+        if (r->packets_written > there) {
+            r->packets_unwritten += r->packets_written - there;
+            r->packets_written = there;
+        }
+    }
+    r->kept_from_ms = info.kept_from_ms;
+}
+
+static void say_rec_info(struct helper *h)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_rec_info r;
+
+    if (ppc_hist_rec_info(h->hist, &r) == 0) {
+        r.missing += h->hr_missing; /* beside those recovery found */
+        out_line(h, line, ppc_evt_format_rec_info(line, sizeof(line), &r), 0);
+    }
+}
+
+/* `hist`, `hevents` and `hflows`: a recording's history, while it runs,
+ * after it, or of one that was opened. Built first and queued whole. */
+struct hist_text {
+    char buf[40 * 1024]; /* more than PPC_HIST_COLS of the longest lines */
+    size_t len;
+};
+
+static int hist_put(void *ctx, const char *line, int len)
+{
+    struct hist_text *t = ctx;
+
+    if (len <= 0 || t->len + (size_t)len > sizeof(t->buf)) {
+        return -1;
+    }
+    memcpy(t->buf + t->len, line, (size_t)len);
+    t->len += (size_t)len;
+    return 0;
+}
+
+static void cmd_hist(struct helper *h, const struct ppc_cmd *c)
+{
+    static struct hist_text t;
+
+    t.len = 0;
+    if (!h->hist || ppc_hist_answer(h->hist, c, hist_put, &t) < 0) {
+        say_error(h, "nohist", "there is no recording to answer for");
+        return;
+    }
+    if (sizeof(h->out) - h->out_len < t.len) {
+        say_error(h, "busy", "the answer does not fit now; ask again");
+        return;
+    }
+    memcpy(h->out + h->out_len, t.buf, t.len);
+    h->out_len += t.len;
+    out_flush(h);
+}
+
+/* The stretch is in the buffer, or as much of it as goes in. */
+static void say_rec_window(struct helper *h)
+{
+    char line[PPC_LINE_MAX];
+    const struct ppc_seg_feed *d = &h->hr_feed;
+    struct ppc_evt_rec_window w;
+    struct ppc_evt_hist_col col;
+    struct ppc_hist_info info;
+    uint32_t from = d->from_ms;
+    uint32_t to = d->to_ms;
+    uint32_t last = d->packets ? d->last_ms + 1u : d->from_ms; /* just past its last packet */
+
+    ppc_hist_info(h->hist, &info);
+    memset(&w, 0, sizeof(w));
+    w.cut = d->cut || h->reason != PPC_REASON_END; /* full, or stopped part of the way */
+    w.from_ms = d->from_ms;
+    w.to_ms = w.cut ? last : d->to_ms <= info.dur_ms ? d->to_ms : last > info.dur_ms ? last : info.dur_ms;
+    w.packets = d->packets;
+    w.files = d->files;
+    w.seq = d->found;
+    memset(&col, 0, sizeof(col));
+    ppc_hist_cols(h->hist, &from, &to, 1, &col);
+    w.state = d->missing && col.state == PPC_HS_KEPT ? PPC_HS_PARTLY : col.state; /* (gone since hread_missing() looked) */
+    LOG_INFO("capture: a stretch read, packets %u files %u%s", (unsigned)w.packets, (unsigned)w.files, w.cut ? ", cut" : "");
+    out_line(h, line, ppc_evt_format_rec_window(line, sizeof(line), &w), 0);
+}
+
 /* ---- pcapng (EVIDENCE OUT, protocol 13; docs/apps/packetshark/EVIDENCE.md §1) ------------------ *
  *
  * SAVE's default format. What the file says beside its packets is in
@@ -3917,6 +4930,7 @@ static void xp_view_fill(struct helper *h)
     v->reopened = h->reopen;
     v->version = pocketlog_version();
     v->view = h->view_ready ? &h->view : NULL; /* SHOWN: what the list shows, by its own filter */
+    v->hist = h->hist; /* a recording's: HISTORY and EVENTS */
 }
 
 static void export_fail(struct helper *h, uint32_t req, const char *code)
@@ -4751,6 +5765,9 @@ static void cmd_mark(struct helper *h)
     if (h->in_ready) {
         ppc_intel_mark(&h->intl, m->id, m->at_ms);
     }
+    if (recording(h)) {
+        ppc_rec_mark(h->rcd, m->id, m->at_ms); /* said in the files, and the packets around it kept */
+    }
     ppc_evid_ids(&h->ev, &first, &last);
     memset(&e, 0, sizeof(e));
     e.id = m->id;
@@ -5091,6 +6108,15 @@ static int command(struct helper *h, const char *line)
     case PPC_CMD_REOPEN:
         cmd_reopen(h, &c);
         return 0;
+    case PPC_CMD_HOPEN:
+    case PPC_CMD_HWINDOW:
+        cmd_hread(h, &c);
+        return 0;
+    case PPC_CMD_HIST:
+    case PPC_CMD_HEVENTS:
+    case PPC_CMD_HFLOWS:
+        cmd_hist(h, &c);
+        return 0;
     case PPC_CMD_DISCARD:
         LOG_INFO("capture: discarded by the app");
         return 1;
@@ -5176,6 +6202,10 @@ static void tick(struct helper *h, uint64_t now)
         if (now >= h->next_ev_ms) {
             h->next_ev_ms = now + STATS_EVERY_MS;
             ev_tick(h);
+            rcd_second(h, h->ev_last_ms); /* a second in which nothing came */
+        }
+        if (rcd_over(h)) {
+            return;
         }
         if (h->limit_s && el >= (uint64_t)h->limit_s * 1000u) {
             stop_capture(h, PPC_REASON_LIMIT, NULL);
@@ -5257,6 +6287,7 @@ static int run_session(const char *source_spec)
     h.save_fd = -1;
     h.xp_fd = -1;
     h.cap_dirfd = -1;
+    h.hr_dirfd = -1;
     h.reopen_fd = -1;
     h.conf_fd = -1;
     h.tune_w = -1;
@@ -5282,7 +6313,7 @@ static int run_session(const char *source_spec)
     say_state(&h);
 
     while (!stop_flag && !leave && !h.peer_gone) {
-        struct pollfd p[3];
+        struct pollfd p[5];
         int np = 1;
         int ti = -1;
         uint64_t now = mono_ms();
@@ -5295,6 +6326,9 @@ static int run_session(const char *source_spec)
             wait = 1000;
         } else if (wait > STATS_EVERY_MS) {
             wait = STATS_EVERY_MS;
+        }
+        if (h.rcw && h.rcd_phase == PPC_RECP_ENDING && wait > REC_SETTLE_MS) {
+            wait = REC_SETTLE_MS;
         }
         p[0].fd = STDIN_FILENO;
         p[0].events = POLLIN | (h.out_len ? POLLOUT : 0);
@@ -5312,6 +6346,18 @@ static int run_session(const char *source_spec)
             p[ti].revents = 0;
             np++;
         }
+        if (h.rcw) {
+            /* RECORDER: what the writer says, and its pipe while the queue
+             * waits for it; both are looked after below, each turn */
+            int want = 0;
+
+            p[np + 1].fd = -1;
+            p[np].fd = capture_rec_fd(h.rcw, &p[np + 1].fd, &want);
+            p[np].events = POLLIN;
+            p[np + 1].events = POLLOUT;
+            p[np].revents = p[np + 1].revents = 0;
+            np += want ? 2 : 1;
+        }
         pr = poll(p, (nfds_t)np, wait);
         if (pr < 0 && errno != EINTR) {
             break;
@@ -5328,6 +6374,7 @@ static int run_session(const char *source_spec)
         if (pr > 0 && (p[0].revents & (POLLIN | POLLHUP | POLLERR))) {
             leave = read_commands(&h);
         }
+        rcd_turn(&h);
         if (h.save_fd >= 0 && !leave) {
             save_step(&h);
         }
@@ -5338,6 +6385,8 @@ static int run_session(const char *source_spec)
     }
     save_abort(&h, NULL); /* a save cut short leaves no part file */
     export_abort(&h, NULL); /* nor does an export */
+    rcd_leave(&h); /* a recording is left whole: its writer sees to that */
+    test_clock_stop();
     if (h.src_open) {
         ppc_source_close(&h.src);
         h.src_open = 0;
@@ -5376,6 +6425,14 @@ static int run_session(const char *source_spec)
         ppc_store_free(&h.store);
         h.store_ready = 0;
     }
+    if (h.hr_dirfd >= 0) {
+        close(h.hr_dirfd);
+        h.hr_dirfd = -1;
+    }
+    ppc_rec_free(h.rcd);
+    h.rcd = NULL;
+    ppc_hist_free(h.hist);
+    h.hist = NULL;
     out_line(&h, line, ppc_evt_format_bye(line, sizeof(line)), 0);
     out_flush(&h);
     LOG_INFO("capture: session end (%s)", stop_flag ? "signal" : h.peer_gone ? "app gone" : "asked");

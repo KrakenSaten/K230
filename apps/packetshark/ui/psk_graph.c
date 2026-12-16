@@ -21,7 +21,7 @@ struct graph_state {
     int64_t selected; /* absolute second, -1 none */
 };
 
-static void fill(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2, lv_color_t color)
+void psk_graph_rect(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t y2, lv_color_t color)
 {
     lv_draw_rect_dsc_t dsc;
     lv_area_t a;
@@ -40,7 +40,7 @@ static void fill(lv_layer_t *layer, int32_t x1, int32_t y1, int32_t x2, int32_t 
     lv_draw_rect(layer, &dsc, &a);
 }
 
-static lv_color_t class_color(unsigned cls)
+lv_color_t psk_graph_class_color(unsigned cls)
 {
     int hue = psk_class_hue(cls);
 
@@ -50,7 +50,7 @@ static lv_color_t class_color(unsigned cls)
 /* A column's height shared between the classes in it, in proportion, every
  * class present getting at least one pixel taken from the largest
  * (rift_graph.c's split, DS §59.5). */
-static void split(const uint32_t count[PPC_CLASS_COUNT], int32_t h, int32_t px[PPC_CLASS_COUNT])
+void psk_graph_split(const uint64_t count[PPC_CLASS_COUNT], int32_t h, int32_t px[PPC_CLASS_COUNT])
 {
     uint64_t total = 0;
     int32_t given = 0;
@@ -68,7 +68,7 @@ static void split(const uint32_t count[PPC_CLASS_COUNT], int32_t h, int32_t px[P
         if (total == 0 || count[c] == 0) {
             continue;
         }
-        px[c] = (int32_t)(((int64_t)h * count[c] + (int64_t)(total / 2)) / (int64_t)total);
+        px[c] = (int32_t)(((uint64_t)h * count[c] + total / 2) / total);
         if (px[c] < 1) {
             px[c] = 1;
         }
@@ -108,13 +108,14 @@ static void graph_draw(lv_event_t *e)
         static const uint64_t decade[] = { 1, 10, 100, 1000, 10000 };
         int32_t y = base - psk_graph_height_of(decade[k]);
 
-        fill(layer, area.x1, y, area.x1 + PSK_GRAPH_W - 1, y, pos_theme_color(POS_COLOR_SURFACE_RAISED));
+        psk_graph_rect(layer, area.x1, y, area.x1 + PSK_GRAPH_W - 1, y, pos_theme_color(POS_COLOR_SURFACE_RAISED));
     }
     if (!s->have) {
         return;
     }
     x = area.x1;
     for (i = 0; i < PSK_GRAPH_SECONDS; i++, x += PSK_GRAPH_COL_W + PSK_GRAPH_COL_GAP) {
+        uint64_t cls[PPC_CLASS_COUNT];
         int32_t px[PPC_CLASS_COUNT];
         uint64_t total = 0;
         int32_t top = base - 1;
@@ -126,23 +127,24 @@ static void graph_draw(lv_event_t *e)
         }
         /* A baseline tick under every watched second: a quiet second was
          * watched, not missed (DS §59.5). */
-        fill(layer, x, base, x + PSK_GRAPH_COL_W - 1, base, pos_theme_color(POS_COLOR_LINE));
+        psk_graph_rect(layer, x, base, x + PSK_GRAPH_COL_W - 1, base, pos_theme_color(POS_COLOR_LINE));
         for (c = 0; c < PPC_CLASS_COUNT; c++) {
-            total += s->w.cls[i][c];
+            cls[c] = s->w.cls[i][c];
+            total += cls[c];
         }
         h = psk_graph_height_of(total);
         if (h > 0) {
-            split(s->w.cls[i], h, px);
+            psk_graph_split(cls, h, px);
             for (c = 0; c < PPC_CLASS_COUNT; c++) {
                 if (px[c] <= 0) {
                     continue;
                 }
-                fill(layer, x, top - px[c] + 1, x + PSK_GRAPH_COL_W - 1, top, class_color((unsigned)c));
+                psk_graph_rect(layer, x, top - px[c] + 1, x + PSK_GRAPH_COL_W - 1, top, psk_graph_class_color((unsigned)c));
                 top -= px[c];
             }
         } else if (s->w.held[i] > 0) {
             /* Held (HOLD, SAVING): counted, not stored. */
-            fill(layer, x + 1, base - 1 - HELD_MARK_H, x + HELD_MARK_W, base - 2,
+            psk_graph_rect(layer, x + 1, base - 1 - HELD_MARK_H, x + HELD_MARK_W, base - 2,
                  pos_theme_color(POS_COLOR_TEXT_MUTED));
         }
         if (column_second(s, i) == s->selected) {

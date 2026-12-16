@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 13 /* EVIDENCE OUT: vexpr, xcount, export, save <format> */
+#define PPC_PROTO_VERSION 14 /* RECORDER: start ... rec, hopen, hwindow, hist, hevents, hflows */
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -317,6 +317,7 @@ enum ppc_reason {
     PPC_REASON_LINK,   /* the interface went down or lost its carrier */
     PPC_REASON_END,    /* a replayed file ended */
     PPC_REASON_ERROR,  /* the source failed */
+    PPC_REASON_STORAGE, /* protocol 14: a recording ended it (its budget, the card): the `rec` line says which */
 };
 
 /* Capture-filter presets (ARCHITECTURE §7.1). Fixed strings, whose text
@@ -387,6 +388,11 @@ enum ppc_cmd_kind {
     PPC_CMD_VEXPR,    /* protocol 13: a view's filter as an expression: view_id, sort, expr */
     PPC_CMD_XCOUNT,   /* what an export of a scope would hold: req, xs */
     PPC_CMD_EXPORT,   /* an export: req, xs */
+    PPC_CMD_HOPEN,    /* protocol 14 (RECORDER): a recording's history, by its folder's name: rec_name */
+    PPC_CMD_HWINDOW,  /* a stretch of a recording's packets into the buffer: rec_name, h_from, h_to, seq */
+    PPC_CMD_HIST,     /* the timeline's columns: req, h_from, h_to, h_n */
+    PPC_CMD_HEVENTS,  /* its events and marks: req, h_from, h_to, h_skip */
+    PPC_CMD_HFLOWS,   /* its busiest flows: req, h_from, h_to */
 };
 
 /* ---- AIR's channel plan (protocol 8; ADR-016 amendment 4, rule 28) ----------------- */
@@ -698,6 +704,8 @@ enum ppc_export_table {
     PPC_XT_FINDINGS,
     PPC_XT_PORT,        /* PORT's neighbours, bridges, routers and events */
     PPC_XT_SERVICES,    /* the service distribution (FLOW): bytes, packets, flows by the service a port is taken for */
+    PPC_XT_HISTORY,     /* RECORDER: a recording's ten seconds, one row each; scope ALL, the whole recording */
+    PPC_XT_EVENTS,      /* RECORDER: its events, marks and notes, one row an occurrence; the same */
     PPC_XT_COUNT
 };
 
@@ -743,6 +751,222 @@ struct ppc_evt_export {
     char name[PPC_EXPORT_NAME]; /* done: the file's name; fail: the code (nospace, io, empty, toolarge, state, badscope, view) */
 };
 
+/* ---- RECORDER (protocol 14; docs/apps/packetshark/RECORDER.md; ADR-016 amendment 10,
+ * proposed) ------------------------------------------------------------------------
+ *
+ * A recording is a capture whose stored packets also go to the card as they
+ * come, in a folder of its own, with a history of its whole length. Started
+ * by a person at START and by nothing else, HEADERS only, never AIR, always
+ * with a duration and a storage budget.
+ *
+ * Commands:
+ *   start <iface> headers 0 <cfilter> <limit_s> rec <budget_mib> <roll|stop>
+ *                         limit_s PPC_REC_LIMIT_MIN_S .. PPC_REC_LIMIT_MAX_S;
+ *                         full, promisc 1, air or no limit with rec: refused
+ *   hopen <name>          a new helper: the recording's journal read (and the
+ *                         recording recovered when it was interrupted), then
+ *                         `rec` (phase read) and `rec.info`, then `state
+ *                         stopped end`: a stopped capture of no packet
+ *   hwindow <name> <from_ms> <to_ms> <seq>
+ *                         a new helper: as hopen, and the packets kept of
+ *                         [from, to) read into the buffer as a reopened
+ *                         capture is, until it is full; then `rec.window`.
+ *                         seq: a packet of the session to find again, 0 none
+ *                         (a recording that is refused: `error` nofile,
+ *                         notours, unsafe, busy, badfile, toolarge or io)
+ *   hist <req> <from_ms> <to_ms> <cols>
+ *   hevents <req> <from_ms> <to_ms> <skip>
+ *   hflows <req> <from_ms> <to_ms>
+ *                         answered while a recording runs, after it, and
+ *                         after hopen or hwindow; `error nohist` otherwise
+ * Events:
+ *   rec ...               struct ppc_evt_rec, in its order: once a second
+ *                         while it runs, and when its phase changes
+ *   rec.info ...          struct ppc_evt_rec_info
+ *   rec.window ...        struct ppc_evt_rec_window
+ *   hist.begin, hist.col (one a column), hist.end
+ *   hist.evt (at most PPC_HIST_EVT_PAGE), hist.evts.end <req> <total>
+ *   hist.flow (at most PPC_HIST_FLOW_MAX), hist.flows.end <req> <minutes>
+ */
+
+#define PPC_REC_LIMIT_MIN_S 60u
+#define PPC_REC_LIMIT_MAX_S 86400u   /* 24 hours */
+#define PPC_REC_BUDGET_MIN_MIB 64u
+#define PPC_REC_BUDGET_MAX_MIB 4096u
+/* What a recording always leaves free on the card. Provisional: the card is
+ * the system's too (the root file system); the unit decides the final value. */
+#define PPC_REC_RESERVE (64ull * 1024u * 1024u)
+
+#define PPC_REC_NAME 40              /* "recording-20261216-081500-12" */
+#define PPC_REC_SEG_NAME 24          /* "seg-000123.pcapng" */
+#define PPC_REC_JOURNAL_FILE "journal.psj"
+
+#define PPC_HIST_COLS 120u
+#define PPC_HIST_EVT_PAGE 32u
+#define PPC_HIST_FLOW_MAX 12u
+
+/* WHEN FULL. */
+enum ppc_rec_full {
+    PPC_REC_STOP = 0,   /* the recording ends: its beginning is what is kept */
+    PPC_REC_ROLL,       /* KEEP THE NEWEST: its own oldest packets go, never anything else */
+    PPC_REC_FULLS
+};
+
+/* Why a recording ended. */
+enum ppc_rec_end {
+    PPC_REC_END_NONE = 0,     /* it runs, or nothing is known */
+    PPC_REC_END_USER,         /* STOP */
+    PPC_REC_END_LIMIT,        /* its duration */
+    PPC_REC_END_BUDGET,       /* its storage, WHEN FULL: STOP */
+    PPC_REC_END_NOSPACE,      /* the card's reserve was reached and nothing of its own could go */
+    PPC_REC_END_IO,           /* the card could not be written */
+    PPC_REC_END_LINK,         /* the link went */
+    PPC_REC_END_LEFT,         /* PacketShark was left, or the shell went */
+    PPC_REC_END_HELPER,       /* the capture helper ended without a word; the writer closed what it had */
+    PPC_REC_END_SOURCE,       /* the source failed, or a replay ended */
+    PPC_REC_END_INTERRUPTED,  /* no end was written: a power cut or a kill (recovery says so) */
+    PPC_REC_ENDS
+};
+
+enum ppc_rec_phase {
+    PPC_RECP_ON = 0,          /* it runs */
+    PPC_RECP_ENDING,          /* it ended; the last file is being closed */
+    PPC_RECP_DONE,            /* every file is whole, synced and named */
+    PPC_RECP_FAILED,          /* it ended and something could not be written: what was synced stands */
+    PPC_RECP_READ,            /* a recording opened (hopen, hwindow) */
+    PPC_RECP_COUNT
+};
+
+/* What is left of a moment of a recording (RECORDER.md §5). */
+enum ppc_hist_state {
+    PPC_HS_NOT_RECORDED = 0,  /* nothing was watched then */
+    PPC_HS_SUMMARY,           /* counted; its packets are not on the card (removed, or never written) */
+    PPC_HS_PARTLY,            /* some of its packets are */
+    PPC_HS_KEPT,              /* its packets are on the card */
+    PPC_HS_COUNT
+};
+
+struct ppc_evt_rec {
+    uint8_t phase;            /* enum ppc_rec_phase */
+    uint8_t roll;             /* enum ppc_rec_full */
+    uint8_t why;              /* enum ppc_rec_end */
+    char name[PPC_REC_NAME];
+    uint32_t elapsed_ms;
+    uint32_t limit_s;
+    uint64_t budget;          /* bytes */
+    uint64_t bytes_kept;      /* on the card now, the journal included */
+    uint64_t bytes_written;   /* ever, what was removed since included */
+    uint64_t free_bytes;      /* of the card, for PacketShark; 0 not known */
+    uint32_t segs;            /* files kept */
+    uint32_t segs_gone;
+    uint32_t segs_protected;  /* kept for a mark */
+    uint64_t packets_kept;
+    uint64_t packets_written;
+    uint64_t packets_unwritten; /* stored in memory, not written: the card was behind */
+    uint32_t kept_from_ms;    /* the oldest packet kept, marks' apart; UINT32_MAX none */
+    uint32_t behind;          /* per mille of the queue to the writer in use */
+};
+
+struct ppc_evt_rec_info {
+    uint64_t start_wall_s;    /* 0: the clock was not set */
+    uint32_t dur_ms;
+    char iface[PPC_IFACE_MAX];
+    uint8_t cfilter;
+    uint8_t live;
+    uint8_t wireless;
+    uint8_t recovered;        /* it was interrupted, and closed when it was opened (now or before) */
+    uint8_t losses_known;
+    uint64_t seen;
+    uint64_t lost;            /* the drops it could count */
+    uint64_t shed;
+    uint64_t held;
+    uint32_t marks;
+    uint32_t events;
+    uint32_t events_lost;
+    uint32_t salvaged_packets; /* recovered: in the file that was open */
+    uint32_t cut_bytes;       /* recovered: torn bytes cut */
+    uint32_t missing;         /* files the journal names that are not there */
+};
+
+struct ppc_evt_rec_window {
+    uint32_t from_ms;         /* what was read, which may end before what was asked */
+    uint32_t to_ms;
+    uint32_t packets;
+    uint32_t files;
+    uint32_t seq;             /* the packet asked for, by its number in this buffer; 0 not kept, or none asked */
+    uint8_t cut;              /* the buffer was full before `to` */
+    uint8_t state;            /* enum ppc_hist_state of the stretch */
+};
+
+struct ppc_evt_hist_head {
+    uint32_t req;
+    uint32_t from_ms;         /* as answered: whole buckets */
+    uint32_t to_ms;
+    uint32_t cols;
+    uint32_t dur_ms;          /* the recording's length so far */
+    uint32_t bucket_ms;
+};
+
+struct ppc_evt_hist_col {
+    uint32_t req;
+    uint32_t i;
+    uint32_t frames;
+    uint64_t bytes;
+    uint64_t cls_bytes[PPC_CLASS_COUNT];
+    uint32_t peak_bps;        /* bits a second of its busiest second */
+    uint32_t lost;            /* kernel and interface drops, frames only counted or held */
+    uint32_t unwritten;
+    uint32_t findings;
+    uint32_t events;          /* events and marks in it */
+    uint8_t marks;            /* of them, marks (255 at most) */
+    uint8_t warns;            /* of them, warnings (255 at most) */
+    uint8_t state;            /* enum ppc_hist_state */
+    uint8_t flags;            /* PPC_RJB_* (ppc_rjournal.h) of its buckets together, and PPC_HCF_REPEAT */
+};
+/* A column narrower than a bucket that no bucket starts in: its figures are
+ * the bucket's it lies in, drawn again and never added up. Its events, marks
+ * and warns are its own. */
+#define PPC_HCF_REPEAT 0x80u
+
+enum ppc_hist_what { PPC_HW_EVENT = 0, PPC_HW_MARK, PPC_HW_NOTE, PPC_HW_COUNT };
+
+struct ppc_evt_hist_evt {
+    uint32_t req;
+    uint32_t i;               /* its place among the stretch's, from 0 */
+    uint8_t what;             /* enum ppc_hist_what */
+    uint8_t src;              /* EVENT: 1 NETWORK, 2 PORT */
+    uint8_t kind;             /* EVENT: enum ppc_net_kind or ppc_port_kind; NOTE: enum ppc_rj_note */
+    uint8_t sev;              /* enum ppc_net_sev */
+    uint8_t state;            /* enum ppc_hist_state of its moment: can its packets be opened */
+    uint32_t id;              /* EVENT: the same event seen again has the same; MARK: the mark's */
+    uint32_t t_ms;
+    uint32_t first_ms;
+    uint32_t count;
+    uint32_t seq;             /* the packet, by its number in the session; 0 none */
+    uint32_t seq2;
+    int64_t value;            /* NOTE */
+    char a[PPC_ADDR_TEXT];
+    char b[PPC_ADDR_TEXT];
+    char mac[18];
+    char mac2[18];
+};
+
+struct ppc_evt_hist_flow {
+    uint32_t req;
+    uint32_t id;              /* FLOW's id in the session */
+    uint8_t l4;
+    uint8_t ipv6;
+    uint8_t service;          /* enum ppc_flow_service (INFERRED) */
+    uint16_t a_port;
+    uint16_t b_port;
+    char a[PPC_ADDR_TEXT];
+    char b[PPC_ADDR_TEXT];
+    uint64_t bytes_ab;        /* in the minutes it was among the busiest */
+    uint64_t bytes_ba;
+    uint32_t packets;
+    uint32_t minutes;
+};
+
 struct ppc_cmd {
     enum ppc_cmd_kind kind;
     char iface[PPC_IFACE_MAX];
@@ -776,6 +1000,15 @@ struct ppc_cmd {
     char expr[PPC_EXPR_LINE];   /* vexpr: the expression, the line's last field (may hold spaces) */
     struct ppc_export_spec xs;  /* xcount, export */
     uint8_t save_format;        /* save [pcapng|pcap]: enum ppc_export_format, PPC_XF_PCAPNG when not given */
+    /* recorder (protocol 14) */
+    uint8_t rec;                /* start ... rec: record it */
+    uint8_t rec_roll;           /* enum ppc_rec_full */
+    uint32_t rec_budget_mib;
+    char rec_name[PPC_REC_NAME]; /* hopen, hwindow */
+    uint32_t h_from;            /* ms on the session's clock */
+    uint32_t h_to;
+    uint32_t h_n;               /* hist: columns */
+    uint32_t h_skip;            /* hevents */
     /* inspect */
     int8_t step;
     /* marks */
@@ -902,6 +1135,16 @@ enum ppc_evt_kind {
     PPC_EVT_SVC_BEGIN,   /* u.flows_head (req, total) */
     PPC_EVT_SVC_ROW,     /* u.flow_svc */
     PPC_EVT_SVC_END,     /* u.flows_head (req only) */
+    PPC_EVT_REC,         /* protocol 14 (RECORDER): u.rec */
+    PPC_EVT_REC_INFO,    /* u.rec_info */
+    PPC_EVT_REC_WINDOW,  /* u.rec_window */
+    PPC_EVT_HIST_BEGIN,  /* u.hist_head */
+    PPC_EVT_HIST_COL,    /* u.hist_col */
+    PPC_EVT_HIST_END,    /* u.hist_head (req only) */
+    PPC_EVT_HIST_EVT,    /* u.hist_evt */
+    PPC_EVT_HIST_EVTS_END, /* u.hist_total */
+    PPC_EVT_HIST_FLOW,   /* u.hist_flow */
+    PPC_EVT_HIST_FLOWS_END, /* u.hist_total */
     PPC_EVT_VEXPR,       /* protocol 13: u.vexpr */
     PPC_EVT_XCOUNT,      /* u.xcount */
     PPC_EVT_EXPORT,      /* u.export */
@@ -1809,6 +2052,17 @@ struct ppc_evt {
         struct ppc_evt_vexpr vexpr;
         struct ppc_evt_xcount xcount;
         struct ppc_evt_export export_;
+        struct ppc_evt_rec rec;
+        struct ppc_evt_rec_info rec_info;
+        struct ppc_evt_rec_window rec_window;
+        struct ppc_evt_hist_head hist_head;
+        struct ppc_evt_hist_col hist_col;
+        struct ppc_evt_hist_evt hist_evt;
+        struct ppc_evt_hist_flow hist_flow;
+        struct {
+            uint32_t req;
+            uint32_t total; /* events in the stretch; minutes read */
+        } hist_total;
     } u;
 };
 
@@ -1980,9 +2234,41 @@ int ppc_evt_format_export(char *buf, size_t n, const struct ppc_evt_export *x);
 int ppc_export_name_ok(const char *name);
 /* Short words for the screens and the files: "ALL", "SHOWN", ... and
  * "PCAPNG", "PCAP", "CSV", "REPORT"; "FLOWS", "TALKERS", "DEVICES",
- * "FINDINGS", "PORT", "SERVICES". */
+ * "FINDINGS", "PORT", "SERVICES", "HISTORY", "EVENTS". */
 const char *ppc_export_scope_word(unsigned scope);
 const char *ppc_export_format_word(unsigned format);
 const char *ppc_export_table_word(unsigned table);
+
+/* RECORDER (protocol 14): the lines of the section above. */
+int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+                             uint32_t budget_mib, unsigned roll);
+int ppc_cmd_format_hopen(char *buf, size_t n, const char *name);
+int ppc_cmd_format_hwindow(char *buf, size_t n, const char *name, uint32_t from_ms, uint32_t to_ms, uint32_t seq);
+int ppc_cmd_format_hist(char *buf, size_t n, uint32_t req, uint32_t from_ms, uint32_t to_ms, uint32_t cols);
+int ppc_cmd_format_hevents(char *buf, size_t n, uint32_t req, uint32_t from_ms, uint32_t to_ms, uint32_t skip);
+int ppc_cmd_format_hflows(char *buf, size_t n, uint32_t req, uint32_t from_ms, uint32_t to_ms);
+int ppc_evt_format_rec(char *buf, size_t n, const struct ppc_evt_rec *r);
+int ppc_evt_format_rec_info(char *buf, size_t n, const struct ppc_evt_rec_info *r);
+int ppc_evt_format_rec_window(char *buf, size_t n, const struct ppc_evt_rec_window *w);
+int ppc_evt_format_hist_begin(char *buf, size_t n, const struct ppc_evt_hist_head *h);
+int ppc_evt_format_hist_col(char *buf, size_t n, const struct ppc_evt_hist_col *c);
+int ppc_evt_format_hist_end(char *buf, size_t n, uint32_t req);
+int ppc_evt_format_hist_evt(char *buf, size_t n, const struct ppc_evt_hist_evt *e);
+int ppc_evt_format_hist_evts_end(char *buf, size_t n, uint32_t req, uint32_t total);
+int ppc_evt_format_hist_flow(char *buf, size_t n, const struct ppc_evt_hist_flow *f);
+int ppc_evt_format_hist_flows_end(char *buf, size_t n, uint32_t req, uint32_t minutes);
+
+/* A recording's folder: "recording-" then digits and dashes as a capture's
+ * name has them, never a slash or a dot. */
+int ppc_rec_name_ok(const char *name);
+/* "seg-000123.pcapng" for n 1..999999; "" otherwise. */
+const char *ppc_rec_seg_name(uint32_t n, char *buf, size_t len);
+/* The n of a segment's name, or of its part name (".seg-000123.pcapng.part")
+ * with *part set; 0 for any other name. */
+uint32_t ppc_rec_seg_of(const char *name, int *part);
+/* "user", "limit", "budget", "nospace", "io", "link", "left", "helper",
+ * "source", "interrupted"; "none". -1 for another word. */
+const char *ppc_rec_end_name(unsigned why);
+int ppc_rec_end_parse(const char *word);
 
 #endif

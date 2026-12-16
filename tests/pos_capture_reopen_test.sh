@@ -63,7 +63,7 @@ check "a capture and its record to reopen (${pcap:-none}, pcapng)" \
 packets=$(grep -P '^saved\tdone\t' "$T/s1" | head -1 | cut -f3)
 sums > "$T/before"
 reopen "$T/r1" "$pcap" stats save mark 'flows 9 0 0 0 0 0 - 0 24'
-check "reopen: the protocol is 13" "$(grep -qP '^hello\t13\t' "$T/r1" && echo 1 || echo 0)"
+check "reopen: the protocol is 14" "$(grep -qP '^hello\t14\t' "$T/r1" && echo 1 || echo 0)"
 # FLOW follows a replay too; its clock is the file's, never the wall clock
 check "reopen: FLOW follows the replayed file, its clock where the file ends ($(grep -P '^flows.begin\t9\t' "$T/r1" | cut -f3) flows)" \
     "$(awk -F'\t' '$1 == "flows.begin" && $2 == 9 { now = $5; total = $3 } $1 == "flows.row" { n++; if ($18 > last) last = $18 }

@@ -788,7 +788,8 @@ int pocketos_shell_set_debug_overlay(int on)
  * this table, so the apps themselves do not change. PacketShark and Wave for
  * privacy: screen-off is not sleep here, so a capture, or Wave's microphone
  * (it listens for as long as it is open), would go on behind a dark panel
- * with nothing on screen saying so (ADR-016 rule 14). */
+ * with nothing on screen saying so (ADR-016 rule 14). The power key is the
+ * other way to a dark panel: it asks the open app (app.h screen_off). */
 static const char *const awake_apps[] = { "video", "camera", "vision", "deskbuddy", "packetshark", "wave" };
 
 static bool power_hold(void)
@@ -821,6 +822,30 @@ static bool power_urgent(void)
     return shell_alarm_visible() != 0;
 }
 
+/* The open app hears that the screen is back (app.h screen_on): on the next
+ * timer pass, as the touch that woke it may still be in its event. Only the
+ * app that was open then; one opened since was not under the cover. */
+static void screen_on_requested(void *user)
+{
+    if (sh.app && sh.app == (const struct pocketos_app *)user && sh.app->screen_on && !shell_power_screen_off()) {
+        sh.app->screen_on(sh.app_priv);
+    }
+}
+
+static void power_woke(void)
+{
+    if (sh.app && sh.app->screen_on) {
+        lv_async_call_cancel(screen_on_requested, (void *)sh.app);
+        lv_async_call(screen_on_requested, (void *)sh.app);
+    }
+}
+
+/* A notice that is only to be read: a tap puts it away and opens nothing. */
+static void notice_read(void *user)
+{
+    (void)user;
+}
+
 /* The board's two keys (shell_evkey.h): the power key here, the BOOT key
  * with the hardware actions further down. */
 static struct shell_evkey power_key_dev = SHELL_EVKEY_INIT;
@@ -832,14 +857,19 @@ static struct shell_evkey back_key_dev = SHELL_EVKEY_INIT;
  * goes dark - the same cover as Screen off after, and the lock left to Lock
  * after, which keeps counting under it, so a lock that is up stays up and
  * one that is not comes down when its setting says. While an alarm rings the
- * screen stays on: the alarm is stopped on its own panel.
+ * screen stays on: the alarm is stopped on its own panel. It also stays on
+ * when the open app says why it must (app.h screen_off).
  *
  * A hold of about a second: the screen wakes if it was dark, and the power
  * menu opens over whatever is there, the lock included, which it leaves as
  * it is. The release that ends the hold does nothing.
  */
+#define SCREEN_STAYS "The screen stays on"
+
 static void on_power_short(void)
 {
+    const char *stays;
+
     if (shell_power_menu_visible()) {
         shell_power_menu_close("power key");
         return;
@@ -850,6 +880,18 @@ static void on_power_short(void)
     }
     if (shell_alarm_visible()) {
         LOG_INFO("power key: an alarm is ringing; the screen stays on");
+        return;
+    }
+    stays = sh.app && sh.app->screen_off ? sh.app->screen_off(sh.app_priv) : NULL;
+    if (stays) {
+        LOG_INFO("power key: %s keeps the screen on: %s", sh.app->id, stays);
+        /* A second press while it is said does not queue it again. */
+        if (!shell_notice_visible() || strcmp(shell_notice_title(), SCREEN_STAYS) != 0) {
+            struct pocketos_notice n = { .app_id = sh.app->id, .source = sh.app->name, .title = SCREEN_STAYS,
+                                         .body = stays, .accent = -1, .on_open = notice_read };
+
+            shell_notice_post(&n);
+        }
         return;
     }
     shell_power_off_now("power key");
@@ -4682,7 +4724,7 @@ int main(int argc, char **argv)
      * but the cover. */
     {
         static const struct shell_power_hooks power_hooks = { power_hold, power_locked, power_lock,
-                                                              power_urgent };
+                                                              power_urgent, power_woke };
         static const struct shell_evkey_config power_cfg = { "power key", SHELL_POWER_KEY_ENV, KEY_POWER,
                                                              "KEY_POWER", "for the menu" };
         static const struct shell_evkey_hooks power_key_hooks = { NULL, on_power_short, on_power_long };

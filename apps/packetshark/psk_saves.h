@@ -62,10 +62,10 @@ const char *psk_saves_age(int64_t mtime, int64_t now, char *buf, size_t buflen);
  * dates are read, no byte of a file. A capture is deleted with its session
  * record; an export alone (it has none). */
 
-enum psk_file_kind { PSK_FILE_CAPTURE = 0, PSK_FILE_EXPORT };
+enum psk_file_kind { PSK_FILE_CAPTURE = 0, PSK_FILE_EXPORT, PSK_FILE_RECORDING };
 
-/* What the workspace shows: every file, captures only, or exports only. */
-enum psk_files_show { PSK_FILES_ALL = 0, PSK_FILES_CAPTURES, PSK_FILES_EXPORTS, PSK_FILES_SHOWS };
+/* What the workspace shows: everything, or one kind. */
+enum psk_files_show { PSK_FILES_ALL = 0, PSK_FILES_CAPTURES, PSK_FILES_EXPORTS, PSK_FILES_RECORDINGS, PSK_FILES_SHOWS };
 
 struct psk_file {
     char name[PPC_EXPORT_NAME];
@@ -75,19 +75,25 @@ struct psk_file {
     bool record;    /* a capture whose session record (.json) is beside it */
     uint64_t bytes;
     int64_t mtime;  /* seconds since 1970 */
+    /* a recording's (RECORDER, below), from names, sizes and dates alone */
+    uint32_t segs;    /* its packet files, whole ones and one still open */
+    uint32_t dur_s;   /* about how long it is; 0 not known */
+    bool unclosed;    /* a file of it is still open: it is being written, or was interrupted */
 };
 
 struct psk_files_totals {
     uint32_t captures;   /* every capture in the folder, shown or not */
     uint32_t exports;
-    uint64_t bytes;      /* both kinds together */
+    uint32_t recordings;
+    uint64_t bytes;      /* all kinds together */
+    uint64_t rec_bytes;  /* of them, the recordings' */
     bool free_known;     /* the folder exists and its file system said */
     uint64_t free_bytes; /* what an unprivileged writer may still use */
 };
 
-/* What a name is: a capture or an export the helper makes, its format and
- * (an export's) scope; the size and date are not read. 0, or -1 when the
- * name is neither. */
+/* What a name is: a capture, an export or a recording the helper makes, its
+ * format and (an export's) scope; the size and date are not read. 0, or -1
+ * when the name is none of them. */
 int psk_file_of(const char *name, struct psk_file *out);
 
 /* The newest `max` files of `show` (enum psk_files_show), newest first;
@@ -96,7 +102,49 @@ int psk_file_of(const char *name, struct psk_file *out);
 int psk_files_list(struct psk_file *out, int max, unsigned show, struct psk_files_totals *t);
 
 /* Delete one file of the workspace by name: a capture with its session
- * record (psk_saves_delete), an export alone. 0, or -1 as psk_saves_delete. */
+ * record (psk_saves_delete), an export alone. 0, or -1 as psk_saves_delete.
+ * A recording is not deleted by this: psk_rec_delete(). */
 int psk_files_delete(const char *name);
+
+/* ---- recordings (RECORDER, protocol 14; docs/apps/packetshark/RECORDER.md
+ * §2; ADR-016 amendment 10, rules 61 and 70) --------------------------------
+ *
+ * The third kind: a folder of its own, "recording-..." (ppc_rec_name_ok), a
+ * real one, never through a link, holding packet files and a journal by the
+ * names ppc_proto.h gives (ppc_rec_seg_of, PPC_REC_JOURNAL_FILE). The shell
+ * reads names, sizes and dates and opens none of them; whether a recording
+ * was interrupted is the helper's to say when it opens it.
+ *
+ * How long one is follows from its name (the start, UTC) and from when its
+ * newest packet file was last written. A file is closed within ten minutes,
+ * so a newest file dated much later than the one before it was touched since
+ * (a recording that was interrupted is closed when it is first opened), and
+ * then the length is not known from here. */
+
+#define PSK_REC_SCAN 2048    /* entries of one recording's folder looked at, at most */
+#define PSK_REC_SEG_S 600    /* a packet file is closed after this long at most (PPC_REC_SEG_MS) */
+#define PSK_REC_WRITING_S 30 /* one with an open file written this lately is being written */
+
+/* The start a recording's name carries, seconds since 1970 (UTC): 0 when it
+ * carries none (the clock was not set). */
+int64_t psk_rec_name_start(const char *name);
+
+/* A recording deleted whole: the packet files and the journal, by the names
+ * this code makes and only those, then its folder. */
+enum psk_rec_del {
+    PSK_RDEL_GONE = 0,  /* nothing of it is left */
+    PSK_RDEL_LEFT,      /* something in the folder is not the recorder's: that and the folder stay */
+    PSK_RDEL_WRITING,   /* it is being written: nothing was removed */
+    PSK_RDEL_FAILED     /* not a recording, or a file of it could not be removed */
+};
+/* writing: the recording this app's helper writes now, "" or NULL none.
+ * foreign (may be NULL) gets the first name that is not the recorder's, as
+ * far as it is plain text. */
+unsigned psk_rec_delete(const char *name, const char *writing, int64_t now, char *foreign, size_t foreignlen);
+
+/* The free space of the file system the captures folder is on, or will be
+ * on: the folder is made by the first save or recording. false when it
+ * cannot be told. */
+bool psk_saves_free(uint64_t *bytes);
 
 #endif

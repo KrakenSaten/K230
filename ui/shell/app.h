@@ -159,6 +159,24 @@ struct pocketos_app {
      * decision of its own (ADR-016 amendment 1). Only the simulator's probe
      * (app_probe.c) uses it. */
     const char *const *ipc_opens;
+    /* ---- the screen put out by hand ---- *
+     *
+     * A short press of the power key is about to put the screen out while
+     * this app is the open one (also under the lock). Screen off is not
+     * sleep here: what the app does goes on under the cover. Return NULL and
+     * the screen goes dark; return a sentence that outlives the call and the
+     * screen stays on, and the shell shows the sentence. For an app whose
+     * work must not go on unseen (ADR-016 rule 14: a capture). It decides
+     * nothing about Screen off after, which is shell.c's awake_apps. Called
+     * on the LVGL thread, outside any LVGL event; nothing is to be built or
+     * closed in it. NULL: the screen always goes dark. Appended and zero, so
+     * the API version stays. */
+    const char *(*screen_off)(void *priv);
+    /* The screen is back on, whatever woke it, with this app still the open
+     * one: the place to say what went on meanwhile. Called from a timer pass
+     * after the cover went, never inside the touch that woke it. NULL:
+     * nothing is said. */
+    void (*screen_on)(void *priv);
 };
 
 /* Shell services available to apps. */

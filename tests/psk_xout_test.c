@@ -316,6 +316,51 @@ static void test_sheet(void)
     check("from PORT: a REPORT, and CSV's table PORT", x.format == PPC_XF_REPORT && x.table == PPC_XT_PORT);
     psk_xo_open(&x, PSK_XO_SUMMARY, NULL, 0, true, PPC_KEEP_HEADERS, NULL);
     check("AIR: DEVICES alone", psk_xo_tables(&x) == (1u << PPC_XT_DEVICES) && x.table == PPC_XT_DEVICES);
+    psk_xo_recording(&x, true);
+    check("AIR is not recorded: no table of a recording", psk_xo_tables(&x) == (1u << PPC_XT_DEVICES));
+    {
+        /* RECORDER: a recording is open */
+        struct psk_xo_sheet r;
+        struct ppc_export_spec rs;
+        struct psk_xo_scope flow;
+        struct ppc_evt_flow_row row;
+        char rh[PSK_XO_LINE];
+        char rd[PSK_XO_LINE];
+        char rn[PSK_XO_LINE];
+        char rl[6][PSK_XO_LINE];
+        bool rw[6];
+        unsigned k;
+
+        memset(&row, 0, sizeof(row));
+        row.id = 9;
+        row.l4 = 6;
+        snprintf(row.a, sizeof(row.a), "192.0.2.10");
+        snprintf(row.b, sizeof(row.b), "198.51.100.7");
+        psk_xo_scope_flow(&flow, &row);
+        psk_xo_open(&r, PSK_XO_FLOW, &flow, 0, false, PPC_KEEP_HEADERS, NULL);
+        check("no recording open: HISTORY and EVENTS are not offered",
+              !(psk_xo_tables(&r) & ((1u << PPC_XT_HISTORY) | (1u << PPC_XT_EVENTS))));
+        psk_xo_recording(&r, true);
+        psk_xo_format(&r, PPC_XF_CSV);
+        check("a recording open: both, after the entry's own tables", r.table == PPC_XT_FLOWS &&
+                  psk_xo_tables(&r) == ((1u << PPC_XT_FLOWS) | (1u << PPC_XT_TALKERS) | (1u << PPC_XT_HISTORY) | (1u << PPC_XT_EVENTS)));
+        for (k = PPC_XT_HISTORY; k <= PPC_XT_EVENTS; k++) {
+            psk_xo_table(&r, k);
+            psk_xo_what(&r, rh, sizeof(rh), rd, sizeof(rd), rn, sizeof(rn));
+            check("asked for the whole recording, and said to be, not only what is in memory",
+                  psk_xo_spec(&r, &rs) && rs.scope == PPC_XS_ALL && rs.format == PPC_XF_CSV && rs.table == k &&
+                      strcmp(rh, "THE WHOLE RECORDING") == 0 && strstr(rd, psk_xo_table_word(k)) && strstr(rn, "NOT ONLY OF WHAT IS IN MEMORY") &&
+                      psk_xo_table_sub(k)[0]);
+        }
+        psk_model_init(&M);
+        M.want_xcount = 1;
+        M.have_xcount = true;
+        M.xc.bytes = 640000;
+        k = psk_xo_holds(&r, &M, rl, rw, 6);
+        check("what they hold: counts and events, never the packets, and about how large",
+              k == 3 && strstr(rl[0], "NOT THE PACKETS") && strstr(rl[1], "SUMMARY ONLY") && strcmp(rl[2], "ABOUT 640 KB") == 0 && !rw[0] &&
+                  psk_xo_can_export(&r, &M));
+    }
     psk_xo_scope_finding(&s, "port:5:1204", "A SECOND IPV6 ROUTER ADVERTISES", "");
     psk_xo_open(&x, PSK_XO_FINDING, &s, 0, false, PPC_KEEP_HEADERS, NULL);
     check("a PORT finding: FINDINGS and PORT", psk_xo_tables(&x) == ((1u << PPC_XT_FINDINGS) | (1u << PPC_XT_PORT)) &&

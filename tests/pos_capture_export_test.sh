@@ -306,6 +306,8 @@ ask 'export 303 4 0 0 0 0 0 sig:9 -'
 ask 'export 304 0 0 0 0 0 0 - tcp and port 443'
 ask 'export 311 1 0 0 41 0 0 - -'
 ask 'xcount 312 1 0 0 0 0 0 - -'
+ask 'export 313 0 2 6 0 0 0 - -'
+ask 'xcount 314 0 2 7 0 0 0 - -'
 ask 'export 305 5 0 0 0 5000 1000 - -'
 ask 'xcount 306 2 0 0 999999 0 0 - -'
 ask 'xcount 307 5 0 0 0 999000000 999001000 - -'
@@ -317,10 +319,10 @@ wait_for "$A" '^export\.(done|fail)\t310\t' 10
 close_helper
 
 ok=1
-for r in 300 301 302 303 304 305 306; do
+for r in 300 301 302 303 304 305 306 313 314; do
     reply "$A" $r | grep -qP "^export\.fail\t$r\tbadscope$" || ok=0
 done
-check "a flow the table does not hold, a device that is no address, an unknown event, a finding past six, a scope with an expression beside it, a time backwards: badscope" "$ok"
+check "a flow the table does not hold, a device that is no address, an unknown event, a finding past six, a scope with an expression beside it, a time backwards, a recording's tables of a capture that is none: badscope" "$ok"
 check "SHOWN of a view the list no longer shows, or of none: refused (view), no file" \
     "$(reply "$A" 311 | grep -qP '^export\.fail\t311\tview$' && reply "$A" 312 | grep -qP '^export\.fail\t312\tview$' && echo 1 || echo 0)"
 check "a scope with nothing in it: xcount 0, export empty (TIME past the end; PINNED without a pin, pcapng and report)" \

@@ -71,6 +71,12 @@ int ppc_pcapng_iface(uint8_t *buf, size_t cap, const struct ppc_pcapng_iface *i)
  * PPC_PCAPNG_COMMENT_MAX). */
 int ppc_pcapng_packet(uint8_t *buf, size_t cap, uint64_t ts_ns, const uint8_t *data, uint32_t caplen,
                       uint32_t origlen, unsigned dir, const char *const *comments, uint32_t ncomments);
+/* The same with the packet's number (RECORDER): an epb_packetid option of
+ * id, after its direction; id 0 writes none, and the block is then
+ * ppc_pcapng_packet()'s to the byte. */
+int ppc_pcapng_packet_id(uint8_t *buf, size_t cap, uint64_t ts_ns, const uint8_t *data, uint32_t caplen,
+                         uint32_t origlen, unsigned dir, uint64_t id, const char *const *comments,
+                         uint32_t ncomments);
 int ppc_pcapng_stats(uint8_t *buf, size_t cap, uint64_t ts_ns, const struct ppc_pcapng_stats *st);
 /* A record's direction as epb_flags give it (PPC_PCAPNG_DIR_*), from its
  * flags (struct ppc_record's): when the source knew it (PPC_F_DIRKNOWN),
@@ -91,8 +97,9 @@ unsigned ppc_pcapng_dir_of(uint16_t record_flags);
  * interface's if_tsresol (default microseconds; any power of 10 up to
  * 10^19 or of 2 up to 2^63) and if_tsoffset; a time past the year 2554 is
  * refused. epb_flags' direction gives pkttype: inbound PPC_PKT_HOST,
- * outbound PPC_PKT_OUTGOING, else PPC_PKT_UNKNOWN. The fields below are
- * the reader's own. */
+ * outbound PPC_PKT_OUTGOING, else PPC_PKT_UNKNOWN. An epb_packetid is
+ * kept beside the packet (packet_id). The fields below are the reader's
+ * own. */
 struct ppc_pcapng_reader {
     int fd;                       /* not owned: the caller closes it */
     uint16_t linktype;
@@ -103,6 +110,7 @@ struct ppc_pcapng_reader {
     uint64_t last_ns;             /* the time of the last packet: a Simple Packet Block's */
     uint64_t blocks;              /* blocks read */
     uint64_t packets;             /* packets returned */
+    uint64_t packet_id;           /* the last one's epb_packetid; 0 when its block gave none */
     int8_t state;                 /* 0 reading, 1 ended, -1 damaged */
     uint8_t buf[PPC_PCAPNG_BLOCK_MAX];
     char why[96];

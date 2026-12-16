@@ -309,6 +309,9 @@ static const int allow_plain[] = {
 #ifdef SYS_getrandom
     SYS_getrandom,
 #endif
+#if defined(__SANITIZE_ADDRESS__)
+    SYS_sigaltstack, /* sanitizer builds only: asked for before every _exit() */
+#endif
 };
 
 /* Refused with EPERM, not fatal: the network side of a socket the helper
@@ -340,7 +343,7 @@ static const int deny_quiet[] = {
 
 /* Build the filter into f (max instructions). Returns its length, or 0 if
  * it does not fit. */
-static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd, pid_t self)
+static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd, int opens_recording, pid_t self)
 {
     uint32_t cap = (uint32_t)capture_fd; /* -1 (no socket) matches no real descriptor */
     unsigned n = 0;
@@ -358,6 +361,15 @@ static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd
 #endif
     for (i = 0; i < ALLOW_N; i++) {
         EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)allow_plain[i], 0, 1));
+        EMIT(F_RET(SECCOMP_RET_ALLOW));
+    }
+    if (opens_recording) {
+        /* RECORDER, rule 68 (ADR-016 amendment 10): closing an interrupted
+         * recording shortens its last file and its journal to their last
+         * whole block and record. Only the helper that opens a recording has
+         * this call: one that captures, records, saves, exports or reopens a
+         * capture is ended by it. Which file is capture_rec.c's rec_cut(). */
+        EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_ftruncate, 0, 1));
         EMIT(F_RET(SECCOMP_RET_ALLOW));
     }
     for (i = 0; i < DENY_N; i++) {
@@ -429,57 +441,64 @@ int __lsan_is_turned_off(void)
 }
 #endif
 
+/* Read with open() and read() alone: the writer's filter, proved by this
+ * too, leaves no system call that the C library's streams may need. */
 static int read_seccomp(int *mode, int *filters)
 {
-    char line[160];
-    FILE *f = fopen("/proc/self/status", "re");
+    char text[8192];
+    const char *at;
+    size_t have = 0;
+    ssize_t n = 0;
+    int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
 
     *mode = -1;
     *filters = -1;
-    if (!f) {
+    if (fd < 0) {
         return -1;
     }
-    while (fgets(line, sizeof(line), f)) {
-        if (sscanf(line, "Seccomp: %d", mode) != 1) {
-            sscanf(line, "Seccomp_filters: %d", filters);
-        }
+    while (have < sizeof(text) - 1 && (n = read(fd, text + have, sizeof(text) - 1 - have)) > 0) {
+        have += (size_t)n;
     }
-    fclose(f);
-    return *mode < 0 ? -1 : 0;
+    close(fd);
+    text[have] = '\0';
+    at = strstr(text, "\nSeccomp:");
+    if (n < 0 || !at || sscanf(at, "\nSeccomp: %d", mode) != 1) {
+        *mode = -1;
+        return -1;
+    }
+    at = strstr(text, "\nSeccomp_filters:");
+    if (at) {
+        sscanf(at, "\nSeccomp_filters: %d", filters);
+    }
+    return 0;
 }
 
-int capture_confine(int capture_fd, struct capture_priv *p)
-{
 #ifdef CONFINE_ARCH
-    struct sock_filter f[PROG_MAX];
+/* The end both filters have: install the program of n instructions for this
+ * process for good, and prove it from /proc and by asking for what it
+ * refuses. 0 or -1 with p->why. */
+static int install_filter(struct sock_filter *f, unsigned n, struct capture_priv *p)
+{
     struct sock_fprog prog;
     int mode;
     int filters;
     int probe;
 
-    p->why[0] = '\0';
     errno = 0;
-    if (capture_fd >= 0 && capture_fd <= 2) {
-        /* a standard descriptor must stay writable: the capture socket
-         * cannot be one of them */
-        return fail(p, "filter: the capture socket is a standard descriptor");
+    if (n == 0) {
+        return fail(p, "filter: the program does not fit");
     }
     if (read_seccomp(&mode, &filters) != 0 || mode != 0) {
         errno = 0;
         return fail(p, "filter: already filtered or unreadable");
     }
     memset(&prog, 0, sizeof(prog));
-    prog.len = (unsigned short)build_filter(f, PROG_MAX, capture_fd, getpid());
+    prog.len = (unsigned short)n;
     prog.filter = f;
-    if (prog.len == 0) {
-        errno = 0;
-        return fail(p, "filter: the program does not fit");
-    }
     errno = 0;
     if (syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &prog) != 0) {
         return fail(p, "filter: install");
     }
-    p->seccomp_fd = capture_fd;
 #if defined(__SANITIZE_ADDRESS__)
     confined = 1;
 #endif
@@ -499,6 +518,26 @@ int capture_confine(int capture_fd, struct capture_priv *p)
         return fail(p, "filter check: a socket could be made");
     }
     errno = 0;
+    return 0;
+}
+#endif
+
+int capture_confine(int capture_fd, int opens_recording, struct capture_priv *p)
+{
+#ifdef CONFINE_ARCH
+    struct sock_filter f[PROG_MAX];
+
+    p->why[0] = '\0';
+    errno = 0;
+    if (capture_fd >= 0 && capture_fd <= 2) {
+        /* a standard descriptor must stay writable: the capture socket
+         * cannot be one of them */
+        return fail(p, "filter: the capture socket is a standard descriptor");
+    }
+    if (install_filter(f, build_filter(f, PROG_MAX, capture_fd, opens_recording, getpid()), p) != 0) {
+        return -1;
+    }
+    p->seccomp_fd = capture_fd;
 #if POS_CAPTURE_TEST_HOOKS
     if (test_fail == 2) {
         return fail(p, "test: forced filter failure");
@@ -507,6 +546,81 @@ int capture_confine(int capture_fd, struct capture_priv *p)
     return 0;
 #else
     (void)capture_fd;
+    (void)opens_recording;
+    errno = 0;
+    return fail(p, "filter: no filter for this architecture");
+#endif
+}
+
+/* ---- the recording's writer (capture_rec.h; ADR-016 amendment 10, rule 65) ------------- */
+
+/* What the writer does once it is confined, and nothing else: read its
+ * pipe, put its files in its folder, sync, name, shorten and remove them,
+ * ask how much room there is, wait, end. It allocates nothing after this.
+ * A filter cannot say which file: that its names are a recording's own is
+ * the writer's code's to hold (tests/packetshark_lint.sh). */
+static const int writer_plain[] = {
+    SYS_read, SYS_write, SYS_close, SYS_openat, SYS_lseek, SYS_fsync, SYS_fstatfs, SYS_unlinkat,
+    /* a block or a record the card took only half of is cut, so what follows
+     * it can be read */
+    SYS_ftruncate,
+    /* naming without replacing, and where the file system cannot, a look
+     * and a rename, as SAVE does */
+    SYS_renameat2, SYS_newfstatat,
+#ifdef SYS_renameat
+    SYS_renameat,
+#endif
+    SYS_ppoll, SYS_clock_gettime, SYS_rt_sigreturn, SYS_restart_syscall, SYS_exit, SYS_exit_group,
+#if defined(__SANITIZE_ADDRESS__)
+    SYS_sigaltstack, /* sanitizer builds only, as above */
+#endif
+};
+
+#define WRITER_N (sizeof(writer_plain) / sizeof(writer_plain[0]))
+
+#ifdef CONFINE_ARCH
+static unsigned build_writer_filter(struct sock_filter *f, unsigned max)
+{
+    unsigned n = 0;
+    unsigned i;
+
+    EMIT(F_LD(offsetof(struct seccomp_data, arch)));
+    EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CONFINE_ARCH, 1, 0));
+    EMIT(F_RET(SECCOMP_RET_KILL_PROCESS));
+    EMIT(F_LD(offsetof(struct seccomp_data, nr)));
+#if defined(__x86_64__)
+    EMIT(BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 0x40000000u, 0, 1));
+    EMIT(F_RET(SECCOMP_RET_KILL_PROCESS));
+#endif
+    for (i = 0; i < WRITER_N; i++) {
+        EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)writer_plain[i], 0, 1));
+        EMIT(F_RET(SECCOMP_RET_ALLOW));
+    }
+    /* refused, not fatal: how the filter is proved */
+    EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 1));
+    EMIT(F_RET(DENY_EPERM));
+    EMIT(F_RET(SECCOMP_RET_KILL_PROCESS));
+    return n;
+}
+#endif
+
+int capture_confine_writer(struct capture_priv *p)
+{
+#ifdef CONFINE_ARCH
+    struct sock_filter f[2 * WRITER_N + 16];
+
+    p->why[0] = '\0';
+    p->seccomp_fd = -1;
+    if (install_filter(f, build_writer_filter(f, sizeof(f) / sizeof(f[0])), p) != 0) {
+        return -1;
+    }
+#if POS_CAPTURE_TEST_HOOKS
+    if (test_fail == 3) {
+        return fail(p, "test: forced filter failure");
+    }
+#endif
+    return 0;
+#else
     errno = 0;
     return fail(p, "filter: no filter for this architecture");
 #endif
