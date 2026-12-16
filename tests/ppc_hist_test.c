@@ -1507,9 +1507,33 @@ static void test_columns(void)
 
 /* ---- room --------------------------------------------------------------------------------- */
 
+/* The events of a whole day's columns together, the fewest in one, and the
+ * marks of the fullest. */
+static uint32_t room_cols(struct ppc_hist *h, uint32_t cols, uint32_t *least, uint32_t *marks)
+{
+    struct ppc_evt_hist_col c[PPC_HIST_COLS];
+    uint32_t from = 0;
+    uint32_t to = 86400000u;
+    uint32_t sum = 0;
+    uint32_t i;
+    uint32_t n = ppc_hist_cols(h, &from, &to, cols, c);
+
+    *least = UINT32_MAX;
+    for (i = 0; i < n; i++) {
+        sum += c[i].events;
+        *least = c[i].events < *least ? c[i].events : *least;
+        if (marks && c[i].marks > *marks) {
+            *marks = c[i].marks;
+        }
+    }
+    return sum;
+}
+
 static void test_room(void)
 {
     struct ppc_hist *h = begun();
+    uint32_t least = 0;
+    uint32_t marks = 0;
     struct ppc_hist_info in;
     struct ppc_evt_hist_evt e[PPC_HIST_EVT_PAGE];
     struct ppc_rj_seg s[2];
@@ -1533,6 +1557,8 @@ static void test_room(void)
     check("the first of each stays", total == 40 && e[0].id == 1 && e[0].count == 1);
     ppc_hist_events(h, 1439u * 60000u, UINT32_MAX, 0, e, 1, &total);
     check("and the newest are all there", total == 40 && e[0].count == 1440);
+    check("a column counts those that went too: no hour looks quiet for want of room",
+          room_cols(h, 24, &least, NULL) == 57600u && least == 2400u && room_cols(h, 7, &least, NULL) == 57600u);
     ppc_hist_free(h);
 
     h = begun();
@@ -1543,6 +1569,7 @@ static void test_room(void)
     ppc_hist_info(h, &in);
     check("different events past their room are counted, not kept; one already there still is",
           in.events == PPC_HIST_IDS + 1u && in.events_lost == 700u - PPC_HIST_IDS && in.bad == 0);
+    check("and are in their columns", room_cols(h, 1, &least, NULL) == 701u);
     ppc_hist_free(h);
 
     h = begun();
@@ -1570,6 +1597,8 @@ static void test_room(void)
     first = i < 8 ? e[i].id : 0;
     check("marks and notes past their room: the oldest go, counted", in.marks == PPC_HIST_MARKS && in.events_lost == 15 &&
                                                                          total == PPC_HIST_MARKS + PPC_HIST_NOTES && first == 11);
+    check("the marks that went are in their columns, as marks", room_cols(h, 120, &least, &marks) == PPC_HIST_MARKS + 10u &&
+                                                                     marks == 255u);
     put_note(h, PPC_RJN_LEAD, 5, 5);
     put_note(h, PPC_RJN_LOSS_UNKNOWN, 5, 0);
     put_note(h, 200, 5, 0);

@@ -274,8 +274,9 @@ than that, the minute it lies in.
 the limit is looked at once a second; 2,048 times an event was told, of 512
 different events; 256 marks; 256 notes; 1,024 files. When the first is full
 the oldest of events *seen again* go, the first of each stays. Whatever is not
-kept is counted and said (`events_lost`); the buckets' own counts are never
-touched by it.
+kept is counted and said (`events_lost`), and counted where it was: a column
+of the timeline still has it, so no hour looks quiet for want of room. Only the
+list does not have it. The buckets' own counts are never touched by it.
 
 **A journal may hold anything** that passes its CRC. A number past the day, a
 second session, a removal without its close or a record after the end is
@@ -386,7 +387,7 @@ START, and their first lines say what a summary is and is not.
 ### Capture and analysis
 
 What a recording adds to the helper's memory, all of it allocated at START:
-the recorder 216 KiB, the history 1.70 MiB, the queue 2 MiB; FLOW's tables
+the recorder 216 KiB, the history 1.73 MiB, the queue 2 MiB; FLOW's tables
 grow by 96 KiB for a minute's busiest flows, recording or not. The queue's
 pages are used only as far as it fills. Figures of the code.
 
@@ -414,7 +415,7 @@ A journal of four synthetic hours at 20 packets a second was 268 KB.
 
 ### The history
 
-`ppc_hist_bytes()` is 1,783,872 bytes (1.70 MiB), allocated once, whatever the
+`ppc_hist_bytes()` is 1,818,456 bytes (1.73 MiB), allocated once, whatever the
 recording's length: 830 KB of it the buckets, 657 KB the flows of each minute,
 the rest events, files and room to sort in. A figure of the code, the same on
 any 64-bit build.

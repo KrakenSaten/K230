@@ -10172,7 +10172,7 @@ static void recorder_ends(const char *night)
               ok && m->ri.missing == 1 && x_says("tlnote0", "! 1 FILE IT NAMES IS NOT IN ITS FOLDER") && x_says("tlnote0", "ITS TIME IS SUMMARY ONLY") &&
                   r_state_at(at) == PPC_HS_SUMMARY && r_state_at(at + 900000u) == PPC_HS_KEPT && r_state_at(at - 900000u) == PPC_HS_KEPT);
         CHECK("and how many events are not on it, so a gap among them is no quiet",
-              m->ri.events_lost == 0 || x_says("tlnote2", "NOT ON IT FOR WANT OF ROOM"));
+              m->ri.events_lost == 0 || x_says("tlnote2", "NOT LISTED FOR WANT OF ROOM"));
         r_drag(at, at, true);
         r_wait_hist(2000);
         lv_obj_scroll_to_y(a->tl.page, 0, LV_ANIM_OFF);

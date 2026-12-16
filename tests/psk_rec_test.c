@@ -946,15 +946,16 @@ static void test_events(void)
               psk_rec_anchor(&M.hevts, 0, 1500, 4000) == 1000 && psk_rec_anchor(&M.hevts, 3500, 5000, 4000) == 4000);
     M.hevts.n = 0;
     M.have_hevts = false;
-    ok = has(psk_rec_evts_head(&M, 0, 8, a, sizeof(a)), "READING");
+    ok = has(psk_rec_evts_head(&M, 0, 8, 0, a, sizeof(a)), "READING");
     M.have_hevts = true;
-    ok = ok && is(psk_rec_evts_head(&M, 0, 8, a, sizeof(a)), "NONE IN THIS STRETCH");
+    ok = ok && is(psk_rec_evts_head(&M, 0, 8, 0, a, sizeof(a)), "NONE IN THIS STRETCH");
+    ok = ok && is(psk_rec_evts_head(&M, 0, 8, 12, a, sizeof(a)), "12 REPEATS WERE COUNTED THEN" DOT "NOT LISTED FOR WANT OF ROOM");
     M.hevts.n = 32;
     M.hevts.total = 40;
-    ok = ok && is(psk_rec_evts_head(&M, 8, 8, a, sizeof(a)), "9 TO 16 OF 40");
+    ok = ok && is(psk_rec_evts_head(&M, 8, 8, 0, a, sizeof(a)), "9 TO 16 OF 40");
     M.hevts.n = M.hevts.total = 3;
     check("the list's head: reading, none, a page of them, or nothing to add",
-          ok && psk_rec_evts_head(&M, 0, 8, a, sizeof(a))[0] == '\0' && is(psk_rec_near_text(START, 17860000, a, sizeof(a)), "THE NEAREST IS AT 02:12"));
+          ok && psk_rec_evts_head(&M, 0, 8, 0, a, sizeof(a))[0] == '\0' && is(psk_rec_near_text(START, 17860000, a, sizeof(a)), "THE NEAREST IS AT 02:12"));
 
     memset(&f, 0, sizeof(f));
     f.l4 = 6;
@@ -1043,7 +1044,7 @@ static void test_heads(void)
     check("an interruption and what it cost, files that are not there, packets not written, losses not known, events without room",
           n == 6 && has(l[0], "! INTERRUPTED" DOT "NO END WAS WRITTEN") && has(l[1], "CLOSED WITH 1 204 PACKETS, 312 B CUT OFF") &&
               is(l[2], "! 2 FILES IT NAMES ARE NOT IN ITS FOLDER" DOT "THEIR TIME IS SUMMARY ONLY") && has(l[3], "9 PACKETS NOT WRITTEN") &&
-              has(l[4], "LOSSES COULD NOT BE COUNTED") && has(l[5], "5 EVENTS ARE NOT ON IT") && warn[0] && !warn[1] && warn[2]);
+              has(l[4], "LOSSES COULD NOT BE COUNTED") && has(l[5], "5 EVENTS ARE COUNTED BUT NOT LISTED") && warn[0] && !warn[1] && warn[2]);
     check("never more than asked for", psk_rec_tl_notes(&M, l, warn, 2) == 2);
     i.losses_known = 1;
     i.lost = 312;

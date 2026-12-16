@@ -368,7 +368,10 @@ void psk_rec_evt_stretch(const struct ppc_evt_hist_evt *e, uint64_t frames, uint
 const char *psk_rec_reading(uint64_t packets, char *buf, size_t buflen);
 /* Over the list: "NONE IN THIS STRETCH", "1 TO 8 OF 14", ""; and the way to
  * the nearest: "THE NEAREST IS AT 03:12". */
-const char *psk_rec_evts_head(const struct psk_model *m, uint32_t first, unsigned rows, char *buf, size_t buflen);
+/* counted: the events of the stretch's columns, which also count those the
+ * list has no room for. */
+const char *psk_rec_evts_head(const struct psk_model *m, uint32_t first, unsigned rows, uint32_t counted, char *buf,
+                              size_t buflen);
 const char *psk_rec_near_text(int64_t start_wall, uint32_t at_ms, char *buf, size_t buflen);
 
 /* The busiest flows are of whole minutes, so they are asked from the start of

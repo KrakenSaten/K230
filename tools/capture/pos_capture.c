@@ -1403,6 +1403,7 @@ static void rcd_turn(struct helper *h)
              h->rcd_phase == PPC_RECP_DONE ? "whole on the card" : "not all on the card", (unsigned)high,
              (unsigned long long)refused);
     say_rec(h);
+    say_rec_info(h); /* what the history could not keep, its losses: as when it is opened */
 }
 
 /* The capture stops, and the recording with it. Called while the capture's

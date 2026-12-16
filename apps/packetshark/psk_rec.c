@@ -1263,8 +1263,8 @@ unsigned psk_rec_tl_notes(const struct psk_model *m, char lines[][PSK_REC_LINE],
                  count_of(i->lost, "FRAME WAS", "FRAMES WERE", a, sizeof(a)));
     }
     if (m->have_rinfo && i->events_lost) {
-        /* a gap among the events is then no quiet */
-        n = note(lines, warn, n, max, true, "%s NOT ON IT FOR WANT OF ROOM" DOT "THE OLDEST REPEATS GO FIRST",
+        /* its columns count them (ppc_hist.h); the list does not have them */
+        n = note(lines, warn, n, max, true, "%s COUNTED BUT NOT LISTED FOR WANT OF ROOM" DOT "THE OLDEST REPEATS GO FIRST",
                  count_of(i->events_lost, "EVENT IS", "EVENTS ARE", a, sizeof(a)));
     }
     return n;
@@ -1524,13 +1524,18 @@ void psk_rec_evt_stretch(const struct ppc_evt_hist_evt *e, uint64_t frames, uint
     *to_ms = e->t_ms + (uint32_t)half;
 }
 
-const char *psk_rec_evts_head(const struct psk_model *m, uint32_t first, unsigned rows, char *buf, size_t buflen)
+const char *psk_rec_evts_head(const struct psk_model *m, uint32_t first, unsigned rows, uint32_t counted, char *buf,
+                              size_t buflen)
 {
+    char c[48];
     const struct psk_hist_evts *v = &m->hevts;
     uint32_t n = v->n < rows ? v->n : rows;
 
     if (!m->have_hevts) {
         snprintf(buf, buflen, "READING WHAT HAPPENED THEN");
+    } else if (v->total == 0 && counted) {
+        snprintf(buf, buflen, "%s COUNTED THEN" DOT "NOT LISTED FOR WANT OF ROOM",
+                 count_of(counted, "REPEAT WAS", "REPEATS WERE", c, sizeof(c)));
     } else if (v->total == 0) {
         snprintf(buf, buflen, "NONE IN THIS STRETCH");
     } else if (v->total > n) {

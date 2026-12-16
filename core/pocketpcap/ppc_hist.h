@@ -85,7 +85,8 @@ struct ppc_hist_info {
     uint32_t dur_ms;                /* how long the recording is, as far as the journal knows */
     uint32_t buckets;
     uint32_t events;                /* occurrences kept */
-    uint32_t events_lost;           /* of events, marks and notes, not kept for want of room */
+    uint32_t events_lost;           /* of events, marks and notes, not kept for want of room; columns still count the
+                                     * events and marks where they were */
     uint32_t marks;
     uint32_t segs;                  /* kept on the card */
     uint32_t segs_gone;

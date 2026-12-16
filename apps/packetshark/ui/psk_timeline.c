@@ -769,10 +769,15 @@ static void paint_events(struct psk_app *a)
     uint32_t total = m->have_hevts ? m->hevts.total : 0;
     uint32_t at = m->have_hist ? psk_rec_near(&m->hist, t->from_ms, t->to_ms) : UINT32_MAX;
     bool near = m->have_hevts && total == 0 && at != UINT32_MAX;
+    struct psk_rec_sum s;
     char b[PSK_REC_LINE];
     unsigned i;
 
-    say(t->evt_head, psk_rec_evts_head(m, t->evt_first, PSK_TL_EVTS, b, sizeof(b)));
+    memset(&s, 0, sizeof(s));
+    if (m->have_hist) {
+        psk_rec_add_up(&m->hist, psk_rec_now(m), t->from_ms, t->to_ms, &s);
+    }
+    psk_fit_words(t->evt_head, psk_rec_evts_head(m, t->evt_first, PSK_TL_EVTS, s.events, b, sizeof(b)));
     for (i = 0; i < PSK_TL_EVTS; i++) {
         bool on = m->have_hevts && i < m->hevts.n;
         struct psk_rec_evt v;

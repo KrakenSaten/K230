@@ -135,6 +135,11 @@ struct ppc_hist {
     struct occ o[PPC_HIST_EVENTS];
     uint32_t no;
     uint32_t events_lost;
+    struct {
+        uint16_t events;
+        uint8_t warns;
+        uint8_t marks;
+    } let[NB];                   /* let go for want of room, by the bucket they were in: a column still counts them */
     struct event e[PPC_HIST_IDS];
     uint32_t ne;
     uint16_t head[ID_HASH];      /* 1 + an entry's place; 0 none */
@@ -402,6 +407,18 @@ static unsigned event_of(struct ppc_hist *h, const struct ppc_rj_event *r, int *
     return h->ne - 1u;
 }
 
+/* An event or a mark at t_ms is not kept: counted, and where it was, so a
+ * column of the timeline does not look quiet for it. */
+static void let_go(struct ppc_hist *h, uint32_t t_ms, int warn, int mark)
+{
+    uint32_t i = min32(t_ms / BMS, NB - 1u);
+
+    h->events_lost = add32(h->events_lost, 1);
+    h->let[i].events = (uint16_t)(h->let[i].events + (h->let[i].events < UINT16_MAX));
+    h->let[i].warns = warn ? inc8(h->let[i].warns) : h->let[i].warns;
+    h->let[i].marks = mark ? inc8(h->let[i].marks) : h->let[i].marks;
+}
+
 /* Room for an occurrence: the oldest of events seen again go, an eighth of
  * the table at a time, so that a long recording does not move the whole of
  * it for each. There are always as many: an entry's first stays, and there
@@ -415,7 +432,7 @@ static void evict(struct ppc_hist *h)
     for (i = 0; i < h->no; i++) {
         if (left && h->o[i].again) {
             left--;
-            h->events_lost = add32(h->events_lost, 1);
+            let_go(h, h->o[i].t_ms, h->e[h->o[i].ev].sev == PPC_NS_WARN, 0);
         } else {
             h->o[n++] = h->o[i];
         }
@@ -437,7 +454,7 @@ static int feed_event(struct ppc_hist *h, const struct ppc_rj_event *r)
     h->known_ms = max32(h->known_ms, r->t_ms);
     ev = event_of(h, r, &made);
     if (ev == NONE) {
-        h->events_lost = add32(h->events_lost, 1);
+        let_go(h, r->t_ms, r->sev == PPC_NS_WARN, 0);
         return 0;
     }
     if (h->no >= PPC_HIST_EVENTS) {
@@ -458,9 +475,13 @@ static void point_in(struct ppc_hist *h, struct point *v, uint32_t *n, uint32_t 
     uint32_t at;
 
     if (*n >= max) {
+        if (v == h->mk) {
+            let_go(h, v[0].t_ms, 0, 1);
+        } else {
+            h->events_lost = add32(h->events_lost, 1); /* a note: no column counts them */
+        }
         memmove(v, v + 1, (max - 1u) * sizeof(*v));
         *n = max - 1u;
-        h->events_lost = add32(h->events_lost, 1);
     }
     for (at = *n; at > 0 && v[at - 1u].t_ms > p->t_ms; at--) {
         v[at] = v[at - 1u];
@@ -1139,6 +1160,11 @@ uint32_t ppc_hist_cols(const struct ppc_hist *h, uint32_t *from_ms, uint32_t *to
             unsigned s = state_of(h, i, &nr, &w);
 
             col_add(&out[c], &h->b[i]);
+            if (!(out[c].flags & PPC_HCF_REPEAT)) {
+                out[c].events = add32(out[c].events, h->let[i].events);
+                out[c].warns = (uint8_t)min32((uint32_t)out[c].warns + h->let[i].warns, UINT8_MAX);
+                out[c].marks = (uint8_t)min32((uint32_t)out[c].marks + h->let[i].marks, UINT8_MAX);
+            }
             what |= w;
             if (w & W_QUIET) {
                 quiet = s == PPC_HS_KEPT ? s : quiet;

@@ -4,8 +4,9 @@ Status: **Proposed**, 2026-12-16, for the product owner's decision. **Nothing
 in it is in force.** The code that needs it stays on
 `feature/packetshark-recorder` until it is decided.
 
-It is kept in its own file. It changes rules 6, 8, 9 and 10 for a recording
-only, adds rules 58 to 71, and leaves every other rule as it is.
+It is kept in its own file. It changes rules 6, 8, 9, 10 and 19 for a recording
+only, adds rules 58 to 71 and one system call to the helper's filter (rule 68),
+and leaves every other rule as it is.
 
 Design: [docs/apps/packetshark/RECORDER.md](../apps/packetshark/RECORDER.md).
 
@@ -41,6 +42,7 @@ memory of those hours, and the packets of the minute that mattered.
 | 6. A capture stops after 15 minutes unless the person chose otherwise for that session | The person chooses the duration at START: 1, 4, 8 or 24 hours. 24 hours is the longest. There is no "no limit" for a recording |
 | 8. Packets are held in memory, bounded (32 MiB), and are gone when the app is left | The buffer is as it was. The packets that pass it are also in the recording's files, which stay. The memory's bound: the helper's tables, the history and the queue, and the writer process, together at most what §Consequences gives |
 | 9. A file is written only by SAVE or an export a person asks for | **A recording a person started also writes, continuously, from START to its end**, in a folder of its own |
+| 19 (amendment 1). A paired companion may HOLD and STOP a running capture | Not a recording: both are refused while one runs (rule 71). An ordinary capture is as before |
 | 10. The app lists saved captures and deletes them on request, with a confirmation | The same for recordings, whole. **While it runs, a recording may remove its own oldest packets** when the person chose KEEP THE NEWEST |
 
 ## The added rules
@@ -127,8 +129,10 @@ a confirmation that says how long and how large it is. No age, no count and no
 quota deletes one. Setup says how much recordings already take.
 
 **71. Not from elsewhere.** A companion, the API and the Terminal can read
-that a recording runs, as they read a capture's state today, and can not
-start, stop, extend, open or fetch one.
+that a capture runs, as they read its state today, and can not start, hold,
+stop, extend, open or fetch a recording. For HOLD and STOP this is narrower
+than rule 19: hours of recording should not end by a tap on a phone in another
+room.
 
 ## What has to be decided
 
@@ -147,7 +151,11 @@ start, stop, extend, open or fetch one.
    change. For a recording of hours the proposal is to allow it: the panel
    dark by the person's own key, the recording still PacketShark's in the
    foreground, and said on the first screen after waking.
-5. **FULL and AIR recordings**: not proposed. Say so if they are wanted.
+5. **HOLD and STOP from a paired phone** (rule 71 against rule 19): refused
+   while a recording runs. The other choice is to keep rule 19 as it is.
+6. **One system call more for the helper** (rule 68): `ftruncate`, to cut the
+   torn end of an interrupted recording.
+7. **FULL and AIR recordings**: not proposed. Say so if they are wanted.
 
 ## Consequences
 
