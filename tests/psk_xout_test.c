@@ -623,6 +623,15 @@ static void test_folder(void)
     check("and the list says how many more", strcmp(psk_xo_files_more(PSK_FILES_ALL, &t, 1, b, sizeof(b)),
                                                     "THE NEWEST 1 OF 4 ARE LISTED") == 0 &&
                                                  psk_xo_files_more(PSK_FILES_ALL, &t, 4, b, sizeof(b))[0] == '\0');
+    /* Audit M4: a capture saved while the clock was not set is dated 1970;
+     * with the list full it must still be shown, first. */
+    touch("capture-0001.pcap", "saved with no clock", 600);
+    n = psk_files_list(list, 2, PSK_FILES_ALL, &t);
+    check("M4: a file saved while the clock was not set comes first, not last and out of a full list",
+          n == 2 && strcmp(list[0].name, "capture-0001.pcap") == 0 &&
+              strcmp(list[1].name, "export-20261214-120000-all.html") == 0);
+    check("M4: and it is counted", t.captures == 3);
+    check("M4: removed again", psk_files_delete("capture-0001.pcap") == 0 && !exists("capture-0001.pcap"));
     check("an export is deleted alone", psk_files_delete("export-20261213-110000-flow.csv") == 0 &&
                                             !exists("export-20261213-110000-flow.csv") &&
                                             exists("capture-20261210-090000.json"));
