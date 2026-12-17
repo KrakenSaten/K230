@@ -1343,7 +1343,11 @@ static void rcd_now(struct helper *h, uint32_t t_ms, struct ppc_rec_now *now, st
     now->port = h->port;
     now->flow = h->flow;
     if (h->rcw) {
+        uint32_t waiting = 0;
+
         capture_rec_card(h->rcw, card);
+        capture_rec_queue(h->rcw, &waiting, NULL, NULL);
+        card->pending_bytes = waiting; /* queued, not on the card yet: the reserve counts it (audit M1) */
         if (!card->failed && capture_rec_done(h->rcw) != 0) {
             card->failed = PPC_REC_END_IO; /* the writer left without being told to */
         }
