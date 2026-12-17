@@ -110,9 +110,13 @@ there are Windows file handling, identical on `f855baef`). The file-based
 suites (pcapfile, pcapng, intel's replays, the helper's shell suites, the
 app test) do not run on Windows: CI runs them.
 
-**GitHub CI (Linux, ubuntu-24.04)** on the pull request: the four jobs and
-their results are listed in the pull request description, with the commit
-each ran on.
+**GitHub CI (Linux, ubuntu-24.04)**, final run on `04cfdcfa`
+([50028966605](https://github.com/KrakenSaten/K230/actions/runs/50028966605)):
+engine 4,007 checks, privileged (root, libpcap) 370, sanitizers 3,770, app
+1,735; 0 failed. The engine job's root-only skips are what the privileged job
+runs; the privileged job skips only the live-interface path (no interface on
+a runner). Six runs before it found only test-timing defects (§9); no product
+code changed after `8ae1e370`.
 
 ## 6. Unit A: not run
 
@@ -235,7 +239,15 @@ managed switch, SPAN.
   stretch that the mark's early place (about 50 ms in, while the generator's
   clock runs fast) clipped to 5.05 s, all 505 of which were read (the floor
   now follows the stretch as clipped, and every packet the files hold in it
-  must be read). Both pass on `336f6d51`.
+  must be read). Both pass on `336f6d51`. Two more of the same kind showed
+  in the next runs and were corrected the same way, the assertions kept:
+  the writer's report of a failed sync came after the story's last step
+  under the sanitizers (it is now waited for, at most 5 s, and must still
+  say IO); and the app test pressed BACK in the card-failed scenario when the
+  timeline was not in front, so "Leave PacketShark?" covered what followed
+  (BACK only from the timeline; LIVE with no sheet is checked). **CI on
+  `04cfdcfa`: all four jobs green** (engine 4,007 checks, privileged 370,
+  sanitizers 3,770, app 1,735; 0 failed).
 - WSL found unable to start for want of the Host Compute Service, probably
   since the Windows upgrade; needs the owner (§6).
 - To resume: §6's two items, then its handover and §8.
