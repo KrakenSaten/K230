@@ -3532,9 +3532,13 @@ static int save_pick_name(struct helper *h)
         }
         /* Every name of the stem free - the capture in either format and
          * the record they share: a record never lands beside another
-         * capture, and no stem holds two captures. */
+         * capture, and no stem holds two captures. Their part files too
+         * (audit M3): one left by a save a power cut ended, while the
+         * clock is not set, is not old enough to be swept, and O_EXCL
+         * would refuse this name on every SAVE. */
         if (name_free(h->cap_dirfd, h->save_path) && name_free(h->cap_dirfd, other) &&
-            name_free(h->cap_dirfd, h->rec_name)) {
+            name_free(h->cap_dirfd, h->rec_name) && name_free(h->cap_dirfd, h->save_part) &&
+            name_free(h->cap_dirfd, h->rec_part)) {
             return ppc_save_name_ok(h->save_name) && ppc_record_name_ok(h->rec_name) ? 0 : -1;
         }
     }
