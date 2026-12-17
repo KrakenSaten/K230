@@ -653,11 +653,13 @@ ask 'save'
 wait_for "$H" '^saved\tdone\t' 20
 close_helper
 savedf=$(grep -P '^saved\tdone\t' "$H" | head -1 | cut -f6)
-{ printf 'reopen %s\n' "$savedf"; sleep 1.5; printf 'export 90 0 0 0 0 0 0 - -\nexport 91 2 0 0 0 0 0 - -\n'; sleep 1.5; printf 'quit\n'; } |
+{ printf 'reopen %s\n' "$savedf"; sleep 1.5; printf 'export 90 0 0 0 0 0 0 - -\n'; sleep 1.5; printf 'export 91 0 3 0 0 0 0 - -\n'; sleep 1.5
+  printf 'quit\n'; } |
     "$HELPER" session > "$T/hf2" 2>&1
 nf=$(reply "$T/hf2" 90 | cut -f7)
 nr=$(reply "$T/hf2" 91 | cut -f7)
 python3 -I "$T/walk.py" "$SV/$nf" > "$T/w-hf" 2>&1
+grep -P '^export\.(done|fail)\t9[01]\t' "$T/hf2" | cut -f1-3 | sed 's/^/     /'
 check "H2: a capture made under IP AND ARP and reopened says so, in the section and in the report ($savedf)" \
     "$([ -n "$savedf" ] && grep -q '^shb=PacketShark: capture filter: IP AND ARP$' "$T/w-hf" &&
        ! grep -q '^shb=PacketShark: capture filter: EVERYTHING' "$T/w-hf" && grep -q 'capture filter: IP AND ARP' "$SV/$nr" &&
