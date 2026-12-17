@@ -842,7 +842,7 @@ check "exports: bytes leave the engine in one place, a write to its descriptor (
     "$([ "$(code $XE | grep -cE '\bwrite\(')" = "1" ] && code $XE | grep -q 'w = write(x->out.fd, b, n);' &&
        [ "$(code $XE | grep -cE 'ppc_pcap_write_(record|header_linktype)\(x->out\.fd, ')" = "2" ] && echo 1 || echo 0)"
 hits=$(code $XE | grep -nE '(->|\.)name\b|qname|ppc_dns_name|ppc_dissect|ppc_format_row|->data\b' | grep -vF 'named ? nb.name : ""' |
-       grep -vF 'ifc.name = v->live && plain(v->iface, 15) ? v->iface : NULL;')
+       grep -vF 'ifc.name = d.live == 1 && plain(d.iface, 15) ? d.iface : NULL;')
 check "exports: no DNS name, no DHCP host name, no packet text but a neighbour's names where rule 44 lets them" \
     "$([ -z "$hits" ] && sed -n -E '/^static int row_port\(/,/^}/p' $XE |
          grep -q 'named = (nb.caps & PPC_CAP_INFRA) != 0 || x->v->keep == PPC_KEEP_FULL;' &&
