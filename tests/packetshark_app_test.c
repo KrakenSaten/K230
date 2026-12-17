@@ -3413,7 +3413,7 @@ static void m7_m9(bool portrait)
         }
         char sum[96];
         unsigned sev = psk_diag_summary(a->model, i, sum, sizeof(sum));
-        const char *word = sev == PSK_SEV_WARN ? "! CHECK" : sev == PSK_SEV_NOTE ? "NOTE" : "OK";
+        const char *word = psk_sev_word(sev); /* audit M10: NO FINDINGS or NOT SEEN, never OK */
         int good;
 
         /* A dots-mode label cuts its own text: the line is read from the

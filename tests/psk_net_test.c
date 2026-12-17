@@ -298,15 +298,20 @@ static void test_words(void)
 
     psk_model_init(&M);
     feed("state\tcapturing\tnone\teth0\t100\t1\n");
-    check("before anything was seen: OK, and it says so",
-          psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_OK && strcmp(b, "NO DHCP SEEN YET") == 0 &&
-              psk_diag_summary(&M, PSK_DIAG_ARP, b, sizeof(b)) == PSK_SEV_OK && strcmp(b, "NO ARP SEEN YET") == 0 &&
-              psk_diag_summary(&M, PSK_DIAG_NET, b, sizeof(b)) == PSK_SEV_OK && strcmp(b, "NO DEVICE SEEN YET") == 0);
+    /* Audit M10: this expected OK before 2026-12-17; nothing seen is no
+     * verdict, and is never drawn as health. */
+    check("before anything was seen: NOT SEEN (neutral), never OK, and it says so",
+          psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO DHCP SEEN YET") == 0 &&
+              psk_diag_summary(&M, PSK_DIAG_ARP, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO ARP SEEN YET") == 0 &&
+              psk_diag_summary(&M, PSK_DIAG_NET, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO DEVICE SEEN YET") == 0 &&
+              strcmp(psk_finding_sev_word(PSK_SEV_NONE), "NOT SEEN") == 0);
     n = psk_diag_lines(&M, PSK_DIAG_DHCP, dl, PSK_DIAG_LINES);
-    check("the DHCP sheet then has one line that explains why", n == 1 && strcmp(dl[0].text, "NO DHCP SEEN") == 0 &&
-                                                                    whole(dl[0].why, sizeof(dl[0].why)));
+    check("the DHCP sheet then has one line that explains why, neutral (M10)",
+          n == 1 && strcmp(dl[0].text, "NO DHCP SEEN") == 0 && dl[0].sev == PSK_SEV_NONE &&
+              whole(dl[0].why, sizeof(dl[0].why)));
     n = psk_diag_lines(&M, PSK_DIAG_ARP, dl, PSK_DIAG_LINES);
-    check("and the ARP sheet", n == 1 && strcmp(dl[0].text, "NO ARP SEEN") == 0 && whole(dl[0].why, sizeof(dl[0].why)));
+    check("and the ARP sheet", n == 1 && strcmp(dl[0].text, "NO ARP SEEN") == 0 && dl[0].sev == PSK_SEV_NONE &&
+                                   whole(dl[0].why, sizeof(dl[0].why)));
 
     memset(&t, 0, sizeof(t));
     t.hosts = 14;

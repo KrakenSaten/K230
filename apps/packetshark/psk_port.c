@@ -1984,7 +1984,7 @@ static unsigned events_sev(const struct psk_model *m, const char **word)
         *word = "NOTE";
         return PSK_SEV_NOTE;
     }
-    *word = "OK";
+    *word = psk_sev_word(PSK_SEV_OK); /* "NO FINDINGS": never a verdict of health (audit M10) */
     return PSK_SEV_OK;
 }
 

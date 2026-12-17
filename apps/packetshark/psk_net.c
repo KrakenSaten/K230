@@ -170,7 +170,7 @@ unsigned psk_net_summary(const struct psk_model *m, unsigned kind, char *buf, si
 
         if (!m->have_net || msgs == 0) {
             snprintf(buf, buflen, "NO DHCP SEEN YET");
-            return PSK_SEV_OK;
+            return PSK_SEV_NONE; /* absence is not health (M10) */
         }
         /* What needs a look first, so a narrow line still shows it. */
         if (t->dhcp_servers >= 2) {
@@ -194,7 +194,7 @@ unsigned psk_net_summary(const struct psk_model *m, unsigned kind, char *buf, si
     if (kind == PSK_DIAG_ARP) {
         if (!m->have_net || t->arp_requests + t->arp_replies + t->arp_other == 0) {
             snprintf(buf, buflen, "NO ARP SEEN YET");
-            return PSK_SEV_OK;
+            return PSK_SEV_NONE;
         }
         if (t->arp_flips) {
             part(buf, buflen, "%s DUPLICATE CLAIM%s", count(t->arp_flips, a, sizeof(a)), plural(t->arp_flips));
@@ -212,7 +212,7 @@ unsigned psk_net_summary(const struct psk_model *m, unsigned kind, char *buf, si
     /* The overview. */
     if (!m->have_net || t->hosts == 0) {
         snprintf(buf, buflen, "NO DEVICE SEEN YET");
-        return PSK_SEV_OK;
+        return PSK_SEV_NONE;
     }
     if (t->events_warn) {
         part(buf, buflen, "%s TO CHECK", count(t->events_warn, a, sizeof(a)));
@@ -244,6 +244,7 @@ static unsigned dhcp_lines(const struct psk_model *m, struct psk_diag_line *out,
 
     l = add_line(out, &n, max, PSK_SEV_OK);
     if (l && msgs == 0) {
+        l->sev = PSK_SEV_NONE;
         snprintf(l->text, sizeof(l->text), "NO DHCP SEEN");
         snprintf(l->why, sizeof(l->why),
                  "No DHCP message has passed this interface. Devices ask when they join the network and when half "
@@ -384,6 +385,7 @@ static unsigned arp_lines(const struct psk_model *m, struct psk_diag_line *out, 
 
     l = add_line(out, &n, max, PSK_SEV_OK);
     if (l && t->arp_requests + t->arp_replies + t->arp_other == 0) {
+        l->sev = PSK_SEV_NONE;
         snprintf(l->text, sizeof(l->text), "NO ARP SEEN");
         snprintf(l->why, sizeof(l->why),
                  "No ARP message has passed this interface. On a quiet network they come every few minutes, as "
@@ -1075,7 +1077,7 @@ const char *psk_findings_state(const struct psk_model *m, unsigned total, char *
 
 const char *psk_finding_sev_word(unsigned sev)
 {
-    return sev == PSK_SEV_WARN ? "! CHECK" : sev == PSK_SEV_NOTE ? "NOTE" : "OK";
+    return psk_sev_word(sev);
 }
 
 /* ---- a device's observations (R4) ------------------------------------------------------- */

@@ -558,8 +558,8 @@ static void heard(void)
           strcmp(h.from, "ADVERTISED BY LLDP \xc2\xb7 12 S AGO \xc2\xb7 PACKET 1 204") == 0 && h.seq == 1204);
     check("heard: two neighbours are pointed at", strstr(h.note, "2 NEIGHBOURS") != NULL);
     sev = psk_port_live(&M, PPC_CFILTER_ALL, b, 96, &word);
-    check("heard: LIVE's line (name, port, VLAN), OK with nothing to check",
-          strcmp(b, "SW-ACCESS-12 \xc2\xb7 Gi1/0/14 \xc2\xb7 VLAN 20") == 0 && strcmp(word, "OK") == 0 &&
+    check("heard: LIVE's line (name, port, VLAN), NO FINDINGS with nothing to check, never OK (audit M10)",
+          strcmp(b, "SW-ACCESS-12 \xc2\xb7 Gi1/0/14 \xc2\xb7 VLAN 20") == 0 && strcmp(word, "NO FINDINGS") == 0 &&
               sev == PSK_SEV_OK);
     psk_port_chips(&M, chips);
     check("heard: the chips VLAN, VOICE and POE; no 802.1X chip without EAPOL",
