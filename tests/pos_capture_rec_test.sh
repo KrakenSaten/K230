@@ -475,9 +475,15 @@ stretch "$N3" 600000 "$gone_to" 0
 check "hwindow of a time whose files were removed: what a mark left or nothing, never a packet of another time ($(win 4), state $(win 8))" \
     "$([ "$(field same "$T/cw")" = "1" ] && [ "$(win 4)" = "$(field want "$T/cw")" ] && [ "$(win 8)" != "3" ] && echo 1 || echo 0)"
 at=$(grep -P '^mark\t' "$T/r3" | cut -f4)
-stretch "$N3" "$((at > 5000 ? at - 5000 : 0))" "$((at + 5000))" 0
-check "hwindow of a mark's own moment, hours of files removed since: its packets are all there ($(win 4), state $(win 8))" \
-    "$([ "$(win 8)" = "3" ] && [ "$(win 4)" -ge 900 ] && [ "$(field same "$T/cw")" = "1" ] && echo 1 || echo 0)"
+from=$((at > 5000 ? at - 5000 : 0))
+# 100 packets a second over the stretch as it is: the mark is sent 0.15 s
+# after START, and the generator's own clock may have moved on only a few
+# milliseconds by then, so the stretch can begin at 0 and last ~5 s (CI on
+# 0146b710: 505 packets for a mark at ~50 ms). 90 % of the rate, as before.
+least=$(((at + 5000 - from) * 9 / 100))
+stretch "$N3" "$from" "$((at + 5000))" 0
+check "hwindow of a mark's own moment, hours of files removed since: its packets are all there ($(win 4) of at least $least, mark at $at ms, state $(win 8))" \
+    "$([ "$(win 8)" = "3" ] && [ "$(win 4)" -ge "$least" ] && [ "$(win 4)" = "$(field want "$T/cw")" ] && [ "$(field same "$T/cw")" = "1" ] && echo 1 || echo 0)"
 SHARE=8388608 small "$T/r6" '120 rec 64 roll' synth:200:1:step=9000,3600:own 20
 N6=$(rname "$T/r6")
 read_rec "$N6" "$T/c6"

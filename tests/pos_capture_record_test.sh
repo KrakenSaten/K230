@@ -451,18 +451,28 @@ check "M3: a part file left under the name SAVE would take does not refuse SAVE:
 rm -rf "$SV"
 
 # ---- R3: what a helper killed mid-save leaves, a later START removes once abandoned ------------
-POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/k1" 2>&1 &
-hp=$!
-exec 7> "$T/cmd"
-printf 'start synth0 full 0 all 0\n' >&7; sleep 2
-printf 'stop\nsave\n' >&7
-for _ in $(seq 1 40); do
-    grep -qP '^saved\trun\t[1-9]' "$T/k1" && break
-    sleep 0.05
+# The kill has to land while the save runs. On a fast host the save can end
+# between its first progress line and the kill (audit follow-up, CI on
+# 0146b710): that attempt shows nothing about a cut save, so it is made again
+# from nothing, at most three times; what is checked below is unchanged.
+for attempt in 1 2 3; do
+    rm -rf "$SV" "$T/cmd"
+    mkfifo "$T/cmd"
+    POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/k1" 2>&1 &
+    hp=$!
+    exec 7> "$T/cmd"
+    printf 'start synth0 full 0 all 0\n' >&7; sleep 2
+    printf 'stop\nsave\n' >&7
+    for _ in $(seq 1 40); do
+        grep -qP '^saved\trun\t[1-9]' "$T/k1" && break
+        sleep 0.05
+    done
+    kill -9 "$hp" 2> /dev/null
+    wait "$hp" 2> /dev/null
+    exec 7>&-
+    grep -qP '^saved\tdone\t' "$T/k1" || break
+    echo "     attempt $attempt: the save ended before the kill; made again"
 done
-kill -9 "$hp" 2> /dev/null
-wait "$hp" 2> /dev/null
-exec 7>&-
 left=$(find "$SV" -maxdepth 1 -name '.*.part' | wc -l)
 start_run "$T/k2"
 check "killed mid-save: its part is not removed while it could still be a save in progress (${left} left)" \
