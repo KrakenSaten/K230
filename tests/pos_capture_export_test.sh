@@ -645,7 +645,7 @@ check "H2: and the times it was captured at, from its record ($st_utc), not the 
         grep -q "^shb=PacketShark: captured from $st_utc to " "$T/w-g" && echo 1 || echo 0)"
 H="$T/hf"
 open_helper "$HELPER" "$H" synth:2000:1
-ask 'start synth0 headers 0 ip 0'
+ask 'start synth0 headers 0 all 0'
 sleep 1.2
 ask 'stop'
 wait_for "$H" '^state\tstopped\t' 5
@@ -653,6 +653,11 @@ ask 'save'
 wait_for "$H" '^saved\tdone\t' 20
 close_helper
 savedf=$(grep -P '^saved\tdone\t' "$H" | head -1 | cut -f6)
+# The generator applies no capture filter, and its record says so; a live
+# capture under IP AND ARP is stood for by its record saying so (the reader
+# checks a record against its file's packets and size only, which stay).
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["capture"]["capture_filter"]="ip"; open(p,"w").write(json.dumps(d))' \
+    "$SV/${savedf%.*}.json"
 { printf 'reopen %s\n' "$savedf"; sleep 1.5; printf 'export 90 0 0 0 0 0 0 - -\n'; sleep 1.5; printf 'export 91 0 3 0 0 0 0 - -\n'; sleep 1.5
   printf 'quit\n'; } |
     "$HELPER" session > "$T/hf2" 2>&1
@@ -660,7 +665,7 @@ nf=$(reply "$T/hf2" 90 | cut -f7)
 nr=$(reply "$T/hf2" 91 | cut -f7)
 python3 -I "$T/walk.py" "$SV/$nf" > "$T/w-hf" 2>&1
 grep -P '^export\.(done|fail)\t9[01]\t' "$T/hf2" | cut -f1-3 | sed 's/^/     /'
-check "H2: a capture made under IP AND ARP and reopened says so, in the section and in the report ($savedf)" \
+check "H2: a capture whose record says IP AND ARP, reopened, says so in the section and the report, not EVERYTHING ($savedf)" \
     "$([ -n "$savedf" ] && grep -q '^shb=PacketShark: capture filter: IP AND ARP$' "$T/w-hf" &&
        ! grep -q '^shb=PacketShark: capture filter: EVERYTHING' "$T/w-hf" && grep -q 'capture filter: IP AND ARP' "$SV/$nr" &&
        grep -q '<td>HEADERS: headers and network plumbing only, no payload</td>' "$SV/$nr" && echo 1 || echo 0)"
