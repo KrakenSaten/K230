@@ -1398,7 +1398,7 @@ enum ppc_ev_kind {
     PPC_EV_ARP_PROBE,    /* a request with no sender address (RFC 5227) */
     PPC_EV_ARP_ANNOUNCE, /* sender and target address the same */
     PPC_EV_ARP_CHANGED,  /* an address answered for by another MAC than before */
-    PPC_EV_ARP_TWO_MACS, /* two MACs claimed one address in turn, or during a probe */
+    PPC_EV_ARP_TWO_MACS, /* two MACs claimed one address in turn; a claim answering a probe is not one (audit M14) */
     PPC_EV_DNS_QUERY,
     PPC_EV_DNS_RETRY,    /* the same query sent again */
     PPC_EV_DNS_ANSWER,
