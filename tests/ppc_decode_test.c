@@ -466,6 +466,75 @@ static void test_words(void)
     }
 }
 
+/* Audit 2026-12-17, M15: a capture cut by a small snap length (tcpdump -s 64)
+ * is truncated, not malformed: a SYN cut inside its options is still TCP
+ * with its ports and flags, a DNS query cut inside its question still DNS.
+ * A whole frame whose TCP header length lies is malformed, and under
+ * HEADERS keeps its fixed header only (the audit's LOW: it kept its payload). */
+static void test_snaplen(void)
+{
+    static const char payload[] = "secret payload bytes that are not a header";
+    struct ppc_record r;
+    struct ppc_frame f;
+    uint32_t ip;
+    uint32_t udp;
+    uint32_t pay;
+    uint32_t i;
+
+    fb_reset(&F);
+    fb_eth(&F, MAC_B, MAC_A, 0x0800);
+    ip = fb_ip4(&F, 6, IP_A, IP_B, 0x4000, 1);
+    fb_tcp(&F, 50200, 443, 1000, 0, 0x02);
+    F.b[ip + 20 + 12] = (uint8_t)(10u << 4); /* 40 bytes: 20 of options */
+    for (i = 0; i < 20; i++) {
+        fb_u8(&F, i == 0 ? 2 : 1); /* MSS's kind, then NOPs: their bytes need not be a valid list here */
+    }
+    fb_ip4_end(&F, ip);
+    f.data = F.b;
+    f.cap_len = 64;
+    f.wire_len = F.n;
+    f.ts_ns = 0;
+    f.pkttype = PPC_PKT_UNKNOWN;
+    pay = ppc_decode(&f, &r);
+    check("M15: a SYN cut at 64 bytes inside its options: TCP, its ports and SYN, truncated and not malformed",
+          r.info == PPC_INFO_TCP && r.cls == PPC_CLASS_TCP && r.sport == 50200 && r.dport == 443 && r.tcp_flags == 0x02 &&
+              (r.flags & PPC_F_TRUNCATED) && !(r.flags & PPC_F_MALFORMED) && pay <= 64);
+
+    fb_reset(&F);
+    fb_eth(&F, MAC_B, MAC_A, 0x0800);
+    ip = fb_ip4(&F, 17, IP_A, IP_DNS, 0, 1);
+    udp = fb_udp(&F, 5300, 53);
+    fb_dns(&F, 7, 0x0100, "a-rather-long-name.example.net", 1, 0);
+    fb_udp4_end(&F, ip, udp);
+    f.data = F.b;
+    f.cap_len = 14 + 20 + 8 + 12 + 4; /* the DNS header and a little of its question */
+    f.wire_len = F.n;
+    ppc_decode(&f, &r);
+    check("M15: a DNS query cut inside its question: still DNS, not malformed",
+          r.info == PPC_INFO_DNS && r.cls == PPC_CLASS_DNS && !(r.flags & PPC_F_MALFORMED));
+    f.cap_len = 14 + 20 + 8 + 6; /* inside the DNS header: UDP to port 53, cut */
+    ppc_decode(&f, &r);
+    check("M15: cut inside the DNS header: UDP of DNS's class, truncated, not malformed",
+          r.info == PPC_INFO_UDP && r.cls == PPC_CLASS_DNS && (r.flags & PPC_F_TRUNCATED) && !(r.flags & PPC_F_MALFORMED));
+
+    /* a whole frame whose data offset says 60 bytes of header */
+    fb_reset(&F);
+    fb_eth(&F, MAC_B, MAC_A, 0x0800);
+    ip = fb_ip4(&F, 6, IP_A, IP_B, 0x4000, 1);
+    fb_tcp(&F, 50300, 80, 1, 1, 0x18);
+    F.b[ip + 20 + 12] = (uint8_t)(15u << 4);
+    fb_put(&F, payload, 30);
+    fb_ip4_end(&F, ip);
+    pay = decode(&r);
+    check("a whole frame whose TCP header length runs past its end is malformed, and only its fixed header is one",
+          (r.flags & PPC_F_MALFORMED) && pay == 54 && ppc_store_len(&r, pay, F.n, PPC_KEEP_HEADERS) == 54 &&
+              !memmem(F.b, ppc_store_len(&r, pay, F.n, PPC_KEEP_HEADERS), "secret", 6));
+    F.b[ip + 20 + 12] = (uint8_t)(3u << 4); /* 12: less than a TCP header */
+    pay = decode(&r);
+    check("a TCP header length under 20 is malformed, and HEADERS keeps no payload (audit LOW)",
+          (r.flags & PPC_F_MALFORMED) && pay == 54 && !memmem(F.b, ppc_store_len(&r, pay, F.n, PPC_KEEP_HEADERS), "secret", 6));
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -477,6 +546,7 @@ int main(void)
     test_fragments();
     test_arp_icmp();
     test_outgoing_and_runt();
+    test_snaplen();
     test_every_cut();
     test_no_allocation();
     test_words();

@@ -43,6 +43,17 @@ static void malformed(struct ppc_record *r)
     r->flags |= PPC_F_MALFORMED;
 }
 
+/* A header that runs past the captured bytes. In a frame the capture cut
+ * short (a snap length: PPC_F_TRUNCATED) that is the cut, not a fault of
+ * the frame: it is not called malformed (audit 2026-12-17, M15). In a whole
+ * frame the lengths lied, and it is. */
+static void cut(struct ppc_record *r)
+{
+    if (!(r->flags & PPC_F_TRUNCATED)) {
+        malformed(r);
+    }
+}
+
 /* ---- application protocols, by port ------------------------------------------ */
 
 static int either(uint16_t s, uint16_t d, uint16_t port)
@@ -86,7 +97,7 @@ static enum ppc_app port_app(uint16_t s, uint16_t d, int udp)
 static void dns_header(const uint8_t *d, uint32_t off, uint32_t end, struct ppc_record *r)
 {
     if (end < off + 12) {
-        malformed(r);
+        cut(r);
         return;
     }
     r->info = PPC_INFO_DNS;
@@ -104,7 +115,7 @@ static void dhcp_message(const uint8_t *d, uint32_t off, uint32_t end, struct pp
      * there: until then the row stays the UDP one, whose arguments a and b
      * still hold. */
     if (end < off + DHCP_FIXED) {
-        malformed(r);
+        cut(r);
         return;
     }
     r->info = PPC_INFO_DHCP;
@@ -136,7 +147,7 @@ static void dhcp_message(const uint8_t *d, uint32_t off, uint32_t end, struct pp
 static void dhcp6_message(const uint8_t *d, uint32_t off, uint32_t end, struct ppc_record *r)
 {
     if (end < off + 4) {
-        malformed(r);
+        cut(r);
         return;
     }
     r->info = PPC_INFO_DHCP6;
@@ -147,11 +158,11 @@ static void dhcp6_message(const uint8_t *d, uint32_t off, uint32_t end, struct p
 static void ntp_message(const uint8_t *d, uint32_t off, uint32_t end, struct ppc_record *r)
 {
     if (end < off + 2) {
-        malformed(r);
+        cut(r);
         return;
     }
     if (end < off + 48) {
-        malformed(r);
+        cut(r);
     }
     r->info = PPC_INFO_NTP;
     r->a = (uint32_t)((d[off] >> 3) & 7u) << 8 | (d[off] & 7u);
@@ -187,7 +198,7 @@ static uint32_t transport(const uint8_t *d, uint32_t off, uint32_t end, uint8_t 
 
         r->cls = PPC_CLASS_TCP;
         if (end < off + 20) {
-            malformed(r);
+            cut(r);
             return end;
         }
         r->info = PPC_INFO_TCP;
@@ -197,9 +208,18 @@ static uint32_t transport(const uint8_t *d, uint32_t off, uint32_t end, uint8_t 
         r->b = rd32(d + off + 8);
         r->tcp_flags = d[off + 13] & 0x3fu;
         doff = (uint32_t)(d[off + 12] >> 4) * 4u;
-        if (doff < 20 || off + doff > end) {
+        if (doff < 20) {
+            /* a header length that lies: only the fixed header is a
+             * header, the rest is not kept as one under HEADERS */
             malformed(r);
-            return end;
+            return off + 20;
+        }
+        if (off + doff > end) {
+            if (!(r->flags & PPC_F_TRUNCATED)) {
+                malformed(r);
+                return off + 20;
+            }
+            /* cut inside its options: still TCP, with its ports and flags */
         }
         r->app = (uint8_t)port_app(r->sport, r->dport, 0);
         app_class(r);
@@ -209,14 +229,14 @@ static uint32_t transport(const uint8_t *d, uint32_t off, uint32_t end, uint8_t 
              * DNS. */
             r->info = PPC_INFO_TCP;
         }
-        return off + doff;
+        return min_u32(off + doff, end);
     }
     case 17: {
         uint32_t pay = off + 8;
 
         r->cls = PPC_CLASS_UDP;
         if (end < off + 8) {
-            malformed(r);
+            cut(r);
             return end;
         }
         r->info = PPC_INFO_UDP;
@@ -252,7 +272,7 @@ static uint32_t transport(const uint8_t *d, uint32_t off, uint32_t end, uint8_t 
         }
         r->cls = PPC_CLASS_ICMP;
         if (end < off + 4) {
-            malformed(r);
+            cut(r);
             return end;
         }
         r->info = PPC_INFO_ICMP;
@@ -267,7 +287,7 @@ static uint32_t transport(const uint8_t *d, uint32_t off, uint32_t end, uint8_t 
         }
         r->cls = PPC_CLASS_IPV6;
         if (end < off + 4) {
-            malformed(r);
+            cut(r);
             return end;
         }
         r->info = PPC_INFO_ICMP6;
@@ -279,7 +299,7 @@ static uint32_t transport(const uint8_t *d, uint32_t off, uint32_t end, uint8_t 
     case 2:
         r->cls = v6 ? PPC_CLASS_IPV6 : PPC_CLASS_OTHER;
         if (end < off + 1) {
-            malformed(r);
+            cut(r);
             return end;
         }
         r->info = PPC_INFO_IGMP;
