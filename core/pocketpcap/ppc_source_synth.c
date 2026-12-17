@@ -37,6 +37,7 @@ struct synth_src {
     uint64_t crash_after;  /* 0: never */
     uint64_t step_after;   /* 0: never */
     int64_t step_ns;
+    uint64_t step_queue;   /* step=<n>,<s>,<q>: the clock steps q frames before the stamps do */
     uint64_t burst_n;      /* burst=<n>,<ms>: n frames more, all due at once */
     uint64_t burst_ms;     /* that long after the start, stamped then */
     uint64_t burst_made;
@@ -1577,7 +1578,10 @@ static uint64_t synth_wall(struct ppc_source *s)
     struct synth_src *g = s->impl;
     uint64_t w = g->own ? g->start_wall + g->own_ns : clock_ns(CLOCK_REALTIME);
 
-    if (g->step_after && g->made >= g->step_after) {
+    /* The clock is stepped step_queue frames before the stamps show it:
+     * those frames stand for what the kernel stamped before the step and
+     * the helper reads after it (audit H3). */
+    if (g->step_after && g->made + g->step_queue >= g->step_after) {
         w = (uint64_t)((int64_t)w + g->step_ns);
     }
     return w;
@@ -1689,7 +1693,9 @@ uint64_t ppc_synth_own_ns(const struct ppc_source *s)
     return g && g->own ? g->own_ns : 0;
 }
 
-/* synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>][:burst=<n>,<ms>][:mirror][:own]
+/* synth:<pps>[:<seed>][:crash=<n>][:step=<n>,<s>[,<q>]][:burst=<n>,<ms>][:mirror][:own]
+ * step: from frame n on the stamps are s seconds off; with q, the clock is
+ * so q frames earlier, while frames stamped before it still wait.
  * mirror: FLOW's fixture of what a mirror port delivers (flow_frame()).
  * own: its clock is its own and moves on as it is read, so hours pass in
  * seconds (RECORDER's tests; only a test build of the helper follows it).
@@ -1725,6 +1731,12 @@ enum ppc_open_err ppc_source_open_synth(struct ppc_source *s, const char *arg)
             g->step_after = strtoull(tok + 5, &end, 10);
             if (end && *end == ',') {
                 g->step_ns = strtoll(end + 1, &end, 10) * 1000000000LL;
+                if (end && *end == ',') {
+                    g->step_queue = strtoull(end + 1, &end, 10);
+                    if (g->step_queue >= g->step_after) {
+                        end = tok; /* refused below */
+                    }
+                }
             } else {
                 end = tok; /* refused below */
             }

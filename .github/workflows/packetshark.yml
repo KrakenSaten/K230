@@ -86,7 +86,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential libcjson-dev libpcap-dev python3 iproute2
       - name: Build with the live source
-        run: make CC=gcc PACKETSHARK_PCAP=1 -j"$(nproc)" tools/capture/pos-capture tests/pos-capture-testhooks \
+        run: make CC=gcc PACKETSHARK_PCAP=1 tools/capture/pos-capture tests/pos-capture-testhooks \
                tests/capture_priv_test tests/ppc_join_drv tests/ppc_mkfixtures
       - name: Privilege and membership checks as root
         run: |

@@ -87,6 +87,10 @@ int ppc_stats_bin(const struct ppc_stats *st, uint64_t sec, uint32_t cls[PPC_CLA
  * so relative times stay continuous across the step (DESIGN_DECISIONS D12).
  */
 #define PPC_STEP_NS 1000000000LL
+/* A packet the kernel stamped before a step can still be waiting when the
+ * step is seen (audit 2026-12-17, H3). For this long after a step, a stamp
+ * that only makes sense by the clock as it was is read by that clock. */
+#define PPC_STEP_GRACE_NS (10LL * PPC_STEP_NS)
 
 struct ppc_timebase {
     int started;           /* origin set by the first packet */
@@ -95,14 +99,29 @@ struct ppc_timebase {
     int64_t offset_ns;     /* wall - monotonic at the last sample */
     uint32_t steps;
     int64_t last_step_ns;  /* size of the last step */
+    uint64_t step_mono_ns; /* monotonic time the last step was seen; 0 none */
+    uint64_t last_rel_ns;  /* the latest relative time a live packet was given */
+    uint32_t pre_step;     /* packets read by the clock before a step */
+    uint32_t clamped;      /* packets stamped after the time they were read, held to it */
 };
 
 void ppc_timebase_init(struct ppc_timebase *tb);
 /* Returns 1 when this sample found a step (and corrected the origin). */
 int ppc_timebase_sample(struct ppc_timebase *tb, uint64_t wall_ns, uint64_t mono_ns);
 /* Time since the first packet; the first call sets the origin. A stamp
- * before the origin (reordering inside a batch) is 0. */
+ * before the origin (reordering inside a batch) is 0. For times read from
+ * the wall clock now, and for packets of a replayed file. */
 uint64_t ppc_timebase_rel(struct ppc_timebase *tb, uint64_t ts_ns);
+/* The same for a packet stamped by this machine's clock as it arrived (a
+ * live interface, the generator), read at monotonic time mono_ns:
+ *  - within PPC_STEP_GRACE_NS of a step, a stamp that only fits between the
+ *    latest packet and now by the clock before the step is read by that
+ *    clock (it waited in the kernel across the step);
+ *  - no packet is placed later than now: one that would be, by more than
+ *    half PPC_STEP_NS, is held to now and counted in `clamped`.
+ * Its wall time (ppc_timebase_wall) is then by the clock as it is now, as
+ * every other packet's. */
+uint64_t ppc_timebase_pkt(struct ppc_timebase *tb, uint64_t ts_ns, uint64_t mono_ns);
 /* Wall time of a relative time, with the origin as it is now. */
 uint64_t ppc_timebase_wall(const struct ppc_timebase *tb, uint64_t rel_ns);
 

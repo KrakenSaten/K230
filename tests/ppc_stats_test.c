@@ -130,11 +130,119 @@ static void test_time(void)
     check("a stamp before the origin is 0, not a wrap", ppc_timebase_rel(&tb, 1) == 0);
 }
 
+/* Audit 2026-12-17, H3: packets the kernel stamped before a step of the wall
+ * clock and that are read after it. 600 s at 100 a second, the step seen,
+ * then five frames stamped before it, then 30 s more by the new clock. */
+static void step_run(int64_t step, uint64_t *queued_rel, uint64_t *queued_wall, uint64_t *after_rel,
+                     struct ppc_timebase *tb)
+{
+    uint64_t mono = 100 * S;
+    uint64_t wall = 1780000000ull * S;
+    uint64_t old;
+    uint64_t r = 0;
+    int i;
+
+    ppc_timebase_init(tb);
+    ppc_timebase_sample(tb, wall, mono);
+    for (i = 0; i < 60000; i++) {
+        mono += S / 100;
+        wall += S / 100;
+        ppc_timebase_sample(tb, wall, mono);
+        r = ppc_timebase_pkt(tb, wall, mono);
+    }
+    (void)r;
+    old = wall;
+    mono += S / 20;
+    wall = (uint64_t)((int64_t)wall + step) + S / 20;
+    ppc_timebase_sample(tb, wall, mono);
+    for (i = 1; i <= 5; i++) {
+        queued_rel[i - 1] = ppc_timebase_pkt(tb, old + (uint64_t)i * S / 100, mono);
+        queued_wall[i - 1] = ppc_timebase_wall(tb, queued_rel[i - 1]);
+    }
+    for (i = 0; i < 3000; i++) {
+        mono += S / 100;
+        wall += S / 100;
+        ppc_timebase_sample(tb, wall, mono);
+        *after_rel = ppc_timebase_pkt(tb, wall, mono);
+    }
+}
+
+static void test_step_queue(void)
+{
+    struct ppc_timebase tb;
+    uint64_t q[5];
+    uint64_t qw[5];
+    uint64_t after = 0;
+    const int64_t h2 = 7200LL * (int64_t)S;
+    const uint64_t q0 = 1780000000ull * S + 600 * S + S / 100; /* the first waiting packet's stamp */
+    int ok;
+    int i;
+
+    step_run(-h2, q, qw, &after, &tb);
+    ok = 1;
+    for (i = 0; i < 5; i++) {
+        ok &= q[i] == 600 * S + (uint64_t)i * S / 100;
+    }
+    check("H3 back 2 h: the five packets stamped before the step keep their place (600.00 s on), not 7,800 s", ok);
+    check("H3 back 2 h: and are counted as read by the clock before it", tb.pre_step == 5 && tb.clamped == 0);
+    check("H3 back 2 h: their wall time is by the clock as it is now, as every other packet's",
+          qw[0] == q0 - (uint64_t)h2);
+    check("H3 back 2 h: the packets after it go on from 600.04 s, the session clock never ahead of the monotonic one",
+          after == 630 * S + 4 * (S / 100));
+
+    step_run(h2, q, qw, &after, &tb);
+    ok = 1;
+    for (i = 0; i < 5; i++) {
+        ok &= q[i] == 600 * S + (uint64_t)i * S / 100;
+    }
+    check("H3 forward 2 h: the five packets keep their place, not 0 s", ok && tb.pre_step == 5);
+    check("H3 forward 2 h: their wall time is the new clock's, two hours on from the stamp",
+          qw[0] == q0 + (uint64_t)h2);
+    check("H3 forward 2 h: the packets after it go on from 600.04 s", after == 630 * S + 4 * (S / 100));
+
+    /* No step: a stamp later than now (a clock that went wrong without a
+     * step being seen) is held to now and counted, never ahead of it. */
+    {
+        uint64_t mono = 10 * S;
+        uint64_t wall = 1780000000ull * S;
+        uint64_t r;
+
+        ppc_timebase_init(&tb);
+        ppc_timebase_sample(&tb, wall, mono);
+        (void)ppc_timebase_pkt(&tb, wall, mono);
+        mono += S;
+        wall += S;
+        ppc_timebase_sample(&tb, wall, mono);
+        r = ppc_timebase_pkt(&tb, wall + 3600 * S, mono);
+        check("a live stamp an hour ahead of now is held to now (1 s) and counted", r == S && tb.clamped == 1);
+        r = ppc_timebase_pkt(&tb, wall - S / 100, mono);
+        check("an ordinary stamp a little before now is its own", r == S - S / 100 && tb.clamped == 1 && tb.pre_step == 0);
+        /* long after a step, a stamp is not read by the old clock any more */
+        wall -= 7200 * S;
+        mono += S / 10;
+        wall += S / 10;
+        ppc_timebase_sample(&tb, wall, mono);
+        mono += 60 * S;
+        wall += 60 * S;
+        ppc_timebase_sample(&tb, wall, mono);
+        r = ppc_timebase_pkt(&tb, wall + 7200 * S, mono);
+        check("a minute after the step the old clock is not used: held to now", tb.pre_step == 0 && tb.clamped == 2 &&
+              r == ppc_timebase_rel(&tb, wall));
+    }
+    /* A replayed file is told by ppc_timebase_rel, as before: its stamps are
+     * its own, however far from now. */
+    ppc_timebase_init(&tb);
+    ppc_timebase_sample(&tb, 1780000000ull * S, 5 * S);
+    (void)ppc_timebase_rel(&tb, 1000 * S);
+    check("a replay's stamps are its own (ppc_timebase_rel unchanged)", ppc_timebase_rel(&tb, 4600 * S) == 3600 * S);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_counters();
     test_time();
+    test_step_queue();
     printf("ppc_stats_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

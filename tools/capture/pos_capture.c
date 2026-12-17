@@ -936,6 +936,17 @@ static void clock_check(struct helper *h)
     }
 }
 
+/* A packet's place on the capture's clock. A live interface and the
+ * generator stamp by this machine's clock as frames arrive, so a step of it
+ * is handled for them (audit H3); a replayed file's stamps are its own. */
+static uint64_t pkt_rel(struct helper *h, uint64_t ts_ns)
+{
+    if (h->src.live || (h->src.ops && h->src.ops->wall_ns)) {
+        return ppc_timebase_pkt(&h->tb, ts_ns, h->disp_mono_ns);
+    }
+    return ppc_timebase_rel(&h->tb, ts_ns);
+}
+
 static void count_signals(struct helper *h, uint16_t bits)
 {
     int i;
@@ -1703,7 +1714,7 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         /* Decoding pseudonymises the frame's stations in the copy it
          * stores (rule 24): nothing below sees a real station address. */
         ppc_air_decode(&h->airt, f->data, f->cap_len, f->wire_len, &r, &af);
-        r.rel_ns = ppc_timebase_rel(&h->tb, f->ts_ns);
+        r.rel_ns = pkt_rel(h, f->ts_ns);
         if (h->ev_ready && !h->ev_lead_set) {
             h->ev_lead_set = 1;
             h->ev_lead_ms = h->src.live ? (uint32_t)(mono_ms() - h->start_ms) : 0;
@@ -1728,7 +1739,7 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         return;
     }
     pay = ppc_decode(f, &r);
-    r.rel_ns = ppc_timebase_rel(&h->tb, f->ts_ns);
+    r.rel_ns = pkt_rel(h, f->ts_ns);
     if (h->ev_ready) {
         if (!h->ev_lead_set) {
             /* The first packet: where it stands on the session's clock. */
