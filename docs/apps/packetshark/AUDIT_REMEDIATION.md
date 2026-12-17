@@ -1,0 +1,195 @@
+# PacketShark: remediation of the independent audit of 2026-12-17
+
+**Branch** `claude/packetshark-audit-remediation-8d537e`, pull request
+[#239](https://github.com/KrakenSaten/K230/pull/239), against `master`
+`f855baef`. **Status: host-tested; not run on a unit (see §6); not merged;
+no owner acceptance yet.**
+
+The audit itself (`PACKETSHARK_AUDIT_2026-12-17.md`, read-only, made on
+`f855baef`) is not published here, by the owner's rule. Its finding IDs
+(H1 to H4, M1 to M20, the LOW table and the suspected risks) are used below
+so the two can be read side by side. No new feature was added.
+
+Evidence words as in the rest of these pages: **host-tested** (run here or
+by GitHub CI on x86), **hardware-tested** (on a unit), **owner-accepted**.
+
+## 1. Owner decisions that bound this work (2026-12-17)
+
+- **H1 (names in exports of a reopened HEADERS capture) is deferred**, as
+  accepted technical debt. It is **not resolved**. The naming rule in exports
+  still follows the way the replay reads the file (whole, `keep` FULL), so a
+  reopened HEADERS capture's PORT neighbours can be named in its CSV and
+  report. What changed is only that the export now *says* so (§2, H2).
+  Workaround until it is fixed: do not hand out a CSV or report made from a
+  *reopened* capture; export before closing the live capture.
+- Unit A only, passive Ethernet, no promiscuous mode, no MIRROR or SPAN, no
+  scanning, no firmware, no permanent install, no power cuts.
+- Priorities: protocol correctness, diagnostic accuracy, data integrity,
+  recorder reliability, performance, CI.
+
+## 2. Remediation matrix
+
+Classification: **C** confirmed defect, **P** probable defect, **R**
+already resolved, **X** incorrect or unsupported, **I** improvement
+opportunity, **D** deferred by owner decision. Every fix has a test that
+fails on `f855baef`'s code and passes now, unless the row says otherwise.
+
+| ID | Class | Outcome | Where | Test |
+| --- | --- | --- | --- | --- |
+| **H1** | C, **D** | **Deferred by the owner.** Naming unchanged; the privacy lines of the CSV and report now say a reopened capture is read whole and may name neighbours | `ppc_export.c` | none (deferred) |
+| **H2** | C | **Fixed.** An export of a reopened capture or of a stretch opened from a recording takes mode, source and interface, capture filter, start, stop, duration, losses, counted-only and held from the record or journal (`struct ppc_export_orig`); what is not known is written *not known*. Every export says when it was exported; a reopened one when it was reopened. pcapng section text, IDB description, name and filter, ISB times and drop counts, CSV limits, report | `ppc_export.[ch]`, `ppc_reread.[ch]`, `pos_capture.c` | `ppc_export_test` H2 (9 checks, all fail before), `pos_capture_export_test.sh` H2 (HEADERS + times, IP AND ARP) |
+| **H3** | C | **Fixed.** `ppc_timebase_pkt`: a live or generated packet stamped by the clock before a step, read after it, is placed by the clock before it (within 10 s of the step, only when that clock alone puts it between the latest packet and now); no packet is placed later than now. Replays keep their own stamps. Its wall time is the corrected clock's, like every other packet's, and a recording's files stay one clock each (a step still closes the file) | `ppc_stats.[ch]`, `pos_capture.c`, `ppc_source_synth.c` (`step=n,s,q`) | `ppc_stats_test` (8 of 33 fail before), `pos_capture_rec_test.sh` both directions with 5 queued frames |
+| **H4** | C | **Fixed.** `.github/workflows/packetshark.yml`: engine (`make packetshark-test`, tcpdump present), privileged (libpcap, as root), sanitizers, app (the shell's app test). Each job prints its skips and fails on any `FAIL` line. Branch protection not changed (owner's) | workflow | CI itself (§5) |
+| **M1** | C | **Fixed.** KEEP THE NEWEST gives back files until their bytes cover the reserve's shortfall plus the writer's queued bytes plus the last second's rate for the wait, then waits for the card; it used to give back one file per 2 s whatever its size | `ppc_rec.[ch]`, `pos_capture.c` | `ppc_rec_test` M1 (2 fail before) |
+| **M2** | C | **Fixed.** A CSV text cell that begins with `= + - @` and is not a number is written with a leading `'` (OWASP); the header says so | `ppc_export.c` | `ppc_export_test` M2 |
+| **M3** | P→C (code) | **Fixed.** SAVE passes over a name whose part files are still there | `pos_capture.c` | `pos_capture_record_test.sh` M3 |
+| **M4** | C | **Partly fixed.** A file dated before 2025 (saved while the clock was unset) sorts first instead of falling off a full list. **Paging deferred**: a new control | `psk_saves.c` | `psk_xout_test` M4 |
+| **M5** | Suspected | **Deferred.** Not reproduced; whether the kernel serves a failed write's pages from cache depends on the kernel and file system and has to be seen on the unit before a fix (`POSIX_FADV_DONTNEED` would also need the helper's call filter widened) | — | — |
+| **M6** | C | **Fixed.** PVST+ originating-VLAN TLV at offset 36 for STP and RSTP, decoder and inspector. Verified against Wireshark `packet-bpdu.c` (`BPDU_PVST_TLV 36`, TLV type 0, length 2). The fixture had the same error and was corrected | `ppc_l2ctl.[ch]`, `ppc_dissect.c`, `tests/ppc_portframes.h` | `ppc_l2ctl_test` (3 fail before) |
+| **M7** | C | **Fixed.** CDP 0x001a Power Available read (request id, management id, mW values) and shown as allocated; 0x0010 is the sender's Power Consumption, never an allocation (Wireshark `packet-cdp.c`). INSPECT names both | `ppc_l2ctl.c`, `ppc_dissect.c` | `ppc_l2ctl_test`, `ppc_port_test`, `psk_port_test` |
+| **M8** | C | **Fixed.** Each spanning-tree sender's last root in a fixed 64-entry table; 4, 5 and 12 PVST VLANs each report every root change | `ppc_port.c` | `ppc_port_test` (2 fail before) |
+| **M9** | C | **Fixed.** NO REPLY also 5 s after the first of at least 3 unanswered ARP requests, once, while the asking goes on | `ppc_net.[ch]` | `ppc_net_test` M9 |
+| **M10** | C | **Fixed.** New untoned level NOT SEEN for nothing observed; NO FINDINGS instead of OK; on LIVE, NETWORK, the sheets and PORT. Two tests that expected OK for absence were corrected | `psk_model`, `psk_net`, `psk_live`, `psk_netview`, `psk_port` | `psk_model_test`, `psk_net_test`, `psk_port_test` |
+| **M11** | C | **Fixed.** PORT's warnings and notes reach LIVE and the summary while no switch is heard | `psk_port.c` | `psk_port_test` (3 fail before) |
+| **M12** | C | **Fixed.** Reorder window from the latest SYN, capped at 200 ms (Linux `TCP_RTO_MIN`); connect time still from the first SYN | `ppc_signals.[ch]` | `ppc_signals_test` |
+| **M13** | C (code) | **Fixed.** A rise of the kernel or interface drop counters blinds the signals and the network intelligence as HOLD does; the counters are read just before anything waiting is judged. **Helper path code-reviewed only** (no generator can drop) | `pos_capture.c` | existing `ppc_signals`/`ppc_net` blind tests |
+| **M14** | C | **Fixed.** A claim answering an RFC 5227 probe is not TWO MACS in a mark's evidence; the probe row is worded as NETWORK words it | `ppc_evid.c`, `psk_ev.c` | `ppc_evid_test`, `psk_ev_test` |
+| **M15** | C | **Fixed.** A frame cut by the snap length (TRUNCATED) is not called malformed by the transport and application parsers; TCP analysis kept when the fixed header is there. The `truncated` fixture's expectation held the defect and was corrected | `ppc_decode.c` | `ppc_decode_test` (3 fail before), `truncated.expected` |
+| **M16** | C | **Fixed.** Status 76, 126, 127 (IEEE 802.11-2020 Table 9-50) are steps of a WPA3 join | `psk_ev.c` | `psk_ev_test` |
+| **M17** | C | **Fixed** within the contract: an AIR capture sends zero for the Ethernet classes (a beacon is never TCP). Adding a `medium` key would change the gateway contract: left to the owner | `psk_remote.c` | `psk_remote_test` |
+| **M18** | C / P | **Fixed.** PACKETS: the 4 ms limit is held to the poll's own thread processor time (the wall time printed beside it). Recorder: every wait for the recording's clock is a named check. The simulated clock is not yet stopped at set times (a larger change) | `psk_app.[ch]`, `packetshark_app_test.c` | CI app job |
+| **M19** | C | **Deferred.** A battery notice before an eight-hour START is new wording on a new condition, and what Doors says of the battery waits for H-REC-5 (acceptance plan §8). Owner decision | — | — |
+| **M20** | C | **Fixed.** `packetshark-san-test` builds and runs psk_air, psk_in, psk_xout, capture_priv, capture_tune; `packetshark-test` runs the join test | `Makefile` | CI sanitizers job |
+| LOW: TCP header length that lies keeps its payload | C | **Fixed** (HEADERS keeps the fixed header only) | `ppc_decode.c` | `ppc_decode_test` |
+| LOW: unknown DNS rcode reads "no error"; IGMPv3 false group | C | **Fixed** | `ppc_dissect.c` | `ppc_dissect_test` |
+| LOW: helper accepts the promiscuous flag | C | **Deferred**: part E's test kit needs it; refusing it is amendment 8's decision | — | — |
+| LOW: NOT MY SSH covers one IPv4 address | C | **Deferred**: a filter behaviour change; the file's wording to be corrected with it | — | — |
+| LOW: a removed file can return after a power cut | P | **Deferred**: needs H-REC-6 (power cuts), not authorized here | — | — |
+| LOW: AIR stale bytes, cut WPA2 beacon as WEP, "(success)", joins counted 4 times | P | **Deferred**: AIR is outside this Ethernet session; not reproduced | — | — |
+| LOW: >2 GiB skipped in HOLD; FLOW initiator from SYN-ACK, ENDED after any reset, 250 peers shown as 117 | P/I | **Deferred**: FLOW semantics; each needs its own words | — | — |
+| LOW: ARP failback wording; WHEN retry timing, ARP rate wrap; jumbo frames marked GRO; DEVICE scope IPv4 only | I | **Deferred** | — | — |
+| LOW: status pages contradict each other | C | **Fixed** in STATUS.md and the acceptance plan | docs | — |
+| §3.6 suspected (one-way mirror, `and`/`or` precedence, one damaged block, DHCP overload, WHEN verdicts) | Suspected | **Deferred**: unconfirmed; MIRROR not built; WHEN verdicts stay off | — | — |
+
+## 3. What changed for a person using it
+
+- An export of a reopened capture states HEADERS or FULL as it was
+  captured, the times it was captured at, its filter and its losses; then
+  when it was reopened and exported. Missing record: *not known*.
+- Absence is NOT SEEN (untoned); a clean summary is NO FINDINGS, never a
+  green OK.
+- PORT: PVST+ VLANs read right; a CDP switch's power is no longer "none
+  advertised"; root changes on trunks with many VLANs are reported; PORT's
+  warnings show on LIVE while no switch is heard.
+- NETWORK: a dead gateway is reported while the unit is still asking; a
+  switch's ARP probe is not a duplicate address; a reply lost to a counted
+  drop is not a "not answered" warning; a resent SYN no longer hides loss.
+- A recording that starts just before NTP sets the clock keeps its packets
+  in place; KEEP THE NEWEST protects the reserve during a burst.
+
+## 4. Recorder budgets: recommendation
+
+| Budget | Now | Evidence | Recommendation |
+| --- | --- | --- | --- |
+| Ordinary capture | 32 MiB | Unit A FULL at 8,000/s: 27,136 KiB (26.5 MiB), flat (H-REC-2) | **Keep**, provisional |
+| Recording (helper + writer) | 36 MiB | Unit A one hour at 8,000/s: 31,508 KiB (30.8 MiB) at most, +128 KiB from minute 5; host worst case with every table full 34.9 MiB; after a card failure the helper may load a second history and the journal (up to ~18 MiB more, audit §4.3, code) | **Keep 36 MiB provisional; do not lower.** The proven margin on the worst case is ~1 MiB, not 5. This work adds ~2 KB (M8's root table) and some bytes; nothing that moves it. Measure the card-failure path (H-REC-7 with a full table) before making it final |
+| Card reserve | 64 MiB | H-REC-4 passed on a 700 MB ext4 in a file; M1 showed the mechanism could fail whatever the number | **Keep 64 MiB provisional.** M1 is fixed now; repeat H-REC-4 (both parts) with this build before it is final |
+| Writer queue | 2 MiB | 2.4 s at 8,000/s (111.3 B a packet); worst stall seen 1.4 s, a 2.6 s sync seen once | **Keep.** Losses past it are counted and named (correct behaviour); revisit only with H-REC-8 |
+
+No budget was changed.
+
+## 5. Validation
+
+**Host (MinGW, with the audit's POSIX shim, on this Windows workstation;
+WSL cannot start here: virtualization is disabled).** The engine and model
+suites touched by this work, each before and after its fix: ppc_stats 33,
+ppc_export 137, ppc_decode 43, ppc_dissect 33, ppc_l2ctl 120, ppc_port 97,
+ppc_net, ppc_signals, ppc_evid, psk_model 92, psk_net 94, psk_port 96,
+psk_ev 152, psk_summary, psk_flow 96, ppc_rec (the M1 part: the 11 failures
+there are Windows file handling, identical on `f855baef`). The file-based
+suites (pcapfile, pcapng, intel's replays, the helper's shell suites, the
+app test) do not run on Windows: CI runs them.
+
+**GitHub CI (Linux, ubuntu-24.04)** on the pull request: the four jobs and
+their results are listed in the pull request description, with the commit
+each ran on.
+
+## 6. Unit A: not run
+
+The owner authorized one consolidated session on Unit A over its Ethernet
+cable. It **could not be done from this workstation**:
+
+1. **No K230 build.** The cross toolchain and the development image are built
+   in WSL, and WSL 2 does not start here ("virtualization is not enabled on
+   this machine"; `Wsl/Service/CreateInstance/CreateVm/HCS/
+   HCS_E_SERVICE_NOT_AVAILABLE`). Enabling it is a firmware and Windows
+   feature change and a reboot: the owner's to make. So there is no tested
+   K230 build of this branch.
+2. **Unit A was not reachable.** Its last recorded addresses did not answer
+   and it is not in this PC's neighbour table; the session that ran
+   PACKETSHARK_ACCEPTANCE.md §10 on 2026-12-16 was not run from this
+   workstation. No address was guessed and no network was scanned.
+
+Unit A's installed system and data were not touched. What the session must
+cover, once a build exists, is §8's checklist; the earlier measurements of
+§10 of the acceptance plan stand for the code they were made on (`6c1d8287`)
+and are reused, not repeated.
+
+## 7. Release readiness after this work
+
+| Use | Before (audit) | Now |
+| --- | --- | --- |
+| Continued development | READY | READY |
+| Internal professional troubleshooting | READY WITH CONDITIONS | READY WITH CONDITIONS: H1 still applies (do not hand out a CSV or report of a *reopened* capture); confirm PoE and root-bridge statements on the switch; USB power for long recordings |
+| A new DOORS release | NOT READY | **NOT READY.** Left: H1 (deferred); a K230 build of this branch run on Unit A (§8); the pulled cable (P2); power cuts (H-REC-6); the long run (H-REC-5); H-REC-4 again after M1; a managed switch (P4) before PORT is called supported; a booted image |
+| Broader production use | NOT READY | NOT READY (as the audit says, plus the above) |
+
+## 8. Manual acceptance checklist for the owner (short, in order)
+
+Needs: WSL working (or the usual build machine), Unit A's address, the
+cable on the owner's LAN. Run the shell and `pos-capture` of **one** build of
+this branch beside the installed Doors, as on 2026-12-16; nothing flashed.
+
+1. **Build identity.** `doors version`; sha256 of both binaries; `pos-capture
+   --version` protocol equals the shell's (14). `df -k /`, `MemAvailable`,
+   `ip link show eth0` (no PROMISC), `dmesg | tail`. Rollback: stop the test
+   shell; the installed one was never replaced.
+2. **Capture.** START on eth0, LIVE counts rise; PACKETS, a row opens in
+   INSPECT; HOLD and RESUME; STOP. `cat /proc/net/dev_mcast` afterwards: no
+   group left (P1, P2).
+3. **NOT SEEN.** Before any DHCP or DNS is seen, the lines say NOT SEEN,
+   untoned, never OK; after traffic, NO FINDINGS when nothing is wrong.
+4. **PORT.** Whatever the LAN's switch says (or LISTENING). If it speaks
+   CDP with PoE: the power tile shows the allocation, not NONE ADVERTISED.
+5. **FLOW.** The map and EXPAND; select a flow; its packets open.
+6. **EVIDENCE OUT, the H2 check.** A HEADERS capture under IP AND ARP; SAVE;
+   close; reopen it from CAPTURES; EXPORT pcapng and REPORT. On a PC: the
+   section says `HEADERS`, `captured from <the capture's times>`, `reopened
+   …`, `exported …`, `capture filter: IP AND ARP`; never FULL. Wireshark
+   opens it with no warning; *Statistics > Capture File Properties* shows the
+   capture's start and end, not the reopening's.
+7. **RECORDER, short.** Two to five minutes, KEEP THE NEWEST; a mark; STOP;
+   open the timeline, open a KEPT stretch, export it: its section says
+   `a recording opened again` and HEADERS. `VmRSS` of helper + writer under 36
+   MiB; nothing left running after leaving PacketShark.
+8. **Portrait and landscape**, text Large: the top row, capture controls,
+   the filter EXPRESSION, the map and EXPAND, the timeline and the export
+   sheet are whole and hit on the first tap.
+
+Not part of this checklist: power cuts, the pulled cable, eight hours, a
+managed switch, SPAN.
+
+## 9. Journal
+
+- 2026-12-17 07:20: baseline `f855baef`; audit found in a scratch workspace
+  of the audit session (not in the repository); WSL down (virtualization
+  off); Unit A not reachable from here.
+- CI workflow first, to get a Linux test host (H4).
+- H3, H2, M1, M2, M3, M4, M13, M15 here; M6–M8, M11 and M9, M10, M12, M14,
+  M16 in two parallel sub-tasks on disjoint files, reviewed and committed
+  here; then M17, M18, M20, the LOW inspector items, the CDP labels.
+- CI found: a YAML line continuation that gave make a target with a leading
+  space; the lint's pinned IDB line (H2 rewrote it); the `truncated`
+  fixture's `[malformed]` DNS rows (M15).
+- To resume: the pull request description lists the last CI run; §6 and §8
+  are what is left.

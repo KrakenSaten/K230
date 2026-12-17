@@ -271,3 +271,15 @@ that is the first 8.2 s of a minute. It says it was cut.
 - A recording is whole up to 20,000 packets a second in a minute's run, with
   the queue nearly full there. **8,000 is what an hour has shown.**
 - PORT's rule 42 needs the cable pulled, five times, beside the above.
+
+### 10.3 After the audit remediation (2026-12-17, not run)
+
+The remediation of the independent audit (pull request #239,
+`docs/apps/packetshark/AUDIT_REMEDIATION.md`) changes code that §10.1 ran:
+timekeeping, the reserve, exports of reopened captures, PORT and the
+diagnosis. **None of it has run on a unit.** Before it is merged or released:
+its §8 checklist on Unit A with one build of it; then **H-REC-4 again** (the
+reserve's mechanism changed, audit M1), and the check of §10.1 that are not run
+(P2's cable, H-REC-5, H-REC-6, H-REC-8, P4 to P14). The figures of §10.1 stand
+for `6c1d8287` and are not repeated.
+

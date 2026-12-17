@@ -243,6 +243,18 @@ An export is made from a **stopped or reopened** capture (a reopened one once it
 
 pcapng is quicker than classic pcap here for the reason SAVE's is (one write a block, against a record header and its bytes in two). A step of 1,024 rows of the FLOWS table costs about 15 ms on this host (its pages are sorted again for each 64 rows); `xcount` of a table or a report is the dearest answer the helper gives at once. With the decoder's 5 to 8 times the host's cost on the C908, a FLOWS table or a report's count could take a few hundred milliseconds on the unit, during which the helper does not answer: **not measured on the K230**.
 
+**A reopened capture, or a stretch of a recording (audit 2026-12-17, H2).**
+The replay reads such a file whole and from `saved`, but its exports describe
+the capture as it was made, from its session record (a recording's: its
+journal): HEADERS or FULL, the source and interface, the capture filter, when
+it started and stopped, its duration, its losses, counted-only and HOLD. The
+section adds `a saved capture reopened` (or `a recording opened again`),
+`captured from … to …`, `reopened …` and, for every export, `exported …`; the
+interface description, filter and statistics block follow the record. A figure
+the record does not give is written *not known*, never a default. The naming of
+PORT neighbours in such an export still follows the replay's FULL reading: that
+is audit H1, **deferred by the owner**, and the privacy lines say so.
+
 **Interoperability (host).** The host's tcpdump 4.99.1 (libpcap 1.10.1) reads every pcapng and pcap export of `tests/pos_capture_export_test.sh` (nine scopes, AIR, a reopened capture) without a complaint and counts `whole` packets; the ALL export prints the same packets at the same nanosecond as SAVE's pcapng of the same capture, and its classic pcap the same again. Python's `csv` reads every CSV once the `# ` lines are dropped: one header, every row its width, as many rows as `export.done` says, a kind in its column. Python's HTML parser reads every report; none holds `<script`, `http://`, `https://`, `@import`, `url(`, a `src` or `href`, a DNS name or a DHCP host name. Wireshark and tshark are not installed here: **not verified**.
 
 ## 4. CAPTURES, the EXPORT sheet and the ways to it

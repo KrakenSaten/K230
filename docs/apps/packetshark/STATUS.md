@@ -9,6 +9,14 @@ the owner's LAN): results and what is left are in
 [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §10. Where
 this page says "not run" or that no figure is the K230's, that section is right.
 
+**2026-12-17: the independent audit's remediation** is on a branch, pull
+request #239, not merged: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). It
+corrects H2, H3, H4, M1 to M4, M6 to M18 and M20, defers H1 (the owner's
+decision) and M5, M19, and was not run on a unit. PacketShark's suites now run
+on GitHub for every pull request that touches it (`.github/workflows/
+packetshark.yml`), so §4's second list, point 2, is no longer true once it is
+merged.
+
 ## 1. In short
 
 - **Everything planned through RECORDER is on master**: the capture, the
