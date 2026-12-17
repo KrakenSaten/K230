@@ -731,12 +731,30 @@ int ppc_cdp_parse(const uint8_t *p, uint32_t n, struct ppc_cdp *out)
                 out->voice_vlan = rd16(v + 1) & 0x0fffu;
             }
             break;
-        case 0x0010: /* power, in milliwatts */
+        case 0x0010: /* Power Consumption: what the sender itself draws, mW. It
+                      * says nothing of power the switch gives this port (audit M7). */
             if (vl < 2) {
                 out->flags |= PPC_L2C_F_BAD;
             } else {
+                out->power_used_mw = rd16(v);
+            }
+            break;
+        case 0x001a: /* Power Available: request id, management id, then the power
+                      * available to the port and the most available, each 4 bytes
+                      * in mW (Wireshark packet-cdp.c, TYPE_POWER_AVAILABLE). The
+                      * switch's answer in Cisco's power negotiation: what it set
+                      * aside for this port. */
+            if (vl < 8) {
+                out->flags |= PPC_L2C_F_BAD;
+            } else {
+                uint32_t mw = rd32(v + 4);
+
                 out->poe |= PPC_POE_ADVERTISED | PPC_POE_ALLOC;
-                out->poe_alloc_dw = (uint16_t)(rd16(v) / 100u);
+                out->poe_avail_mw = mw;
+                out->poe_alloc_dw = (uint16_t)(mw / 100u > 0xffffu ? 0xffffu : mw / 100u);
+                if (vl >= 12) {
+                    out->poe_avail_max_mw = rd32(v + 8);
+                }
             }
             break;
         default:
@@ -806,10 +824,14 @@ int ppc_stp_parse(const uint8_t *p, uint32_t n, int pvst, struct ppc_stp *out)
         return -1;
     }
     if (pvst) {
-        /* Cisco's originating VLAN TLV right after the BPDU. */
-        if (n - need >= 6 && rd16(p + need) == 0 && rd16(p + need + 2) == 2) {
-            out->pvst_vlan = rd16(p + need + 4) & 0x0fffu;
-        } else if (n - need < 6) {
+        /* Cisco's originating VLAN TLV (type 0, length 2, the VLAN) is at
+         * offset 36 of the BPDU whatever its type: a classic configuration
+         * BPDU of 35 bytes is followed by one pad byte, an RST BPDU by its
+         * version 1 length. Wireshark's packet-stp.c reads it there for
+         * both (audit 2026-12-17, M6: it was read one byte early for STP). */
+        if (n >= PPC_STP_PVST_TLV + 6u && rd16(p + PPC_STP_PVST_TLV) == 0 && rd16(p + PPC_STP_PVST_TLV + 2) == 2) {
+            out->pvst_vlan = rd16(p + PPC_STP_PVST_TLV + 4) & 0x0fffu;
+        } else if (n < PPC_STP_PVST_TLV + 6u) {
             out->flags |= PPC_L2C_F_TRUNC;
         }
     } else if (out->type == PPC_STP_TYPE_RST && out->version >= 3) {

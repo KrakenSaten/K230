@@ -1988,6 +1988,27 @@ static unsigned events_sev(const struct psk_model *m, const char **word)
     return PSK_SEV_OK;
 }
 
+/* PORT's own findings while no switch is heard (IPv6 routers, DHCPv6, two
+ * claims of one address come with no switch at all): said on LIVE's line and
+ * in the summary as they are when one is (audit 2026-12-17, M11). sev: what
+ * the line was. */
+static unsigned unheard_events(const struct psk_model *m, char *buf, size_t buflen, const char **word, unsigned sev)
+{
+    const char *w = "";
+
+    if (events_sev(m, &w) == PSK_SEV_WARN) {
+        part(buf, buflen, "%u TO CHECK", (unsigned)m->pt.events_warn);
+        if (word) {
+            *word = w;
+        }
+        return PSK_SEV_WARN;
+    }
+    if (m->have_port && m->pt.events_note) {
+        part(buf, buflen, "%u NOTE%s", (unsigned)m->pt.events_note, plural(m->pt.events_note));
+    }
+    return sev;
+}
+
 unsigned psk_port_live(const struct psk_model *m, unsigned cfilter, char *buf, size_t buflen, const char **word)
 {
     const struct ppc_evt_port_id *id = &m->pid;
@@ -2014,10 +2035,10 @@ unsigned psk_port_live(const struct psk_model *m, unsigned cfilter, char *buf, s
         return sev;
     case PSK_PS_FILTERED:
         snprintf(buf, buflen, "NOT CAPTURED" DOT "FILTER %s", psk_cfilter_label((enum ppc_cfilter)cf));
-        return PSK_SEV_NOTE;
+        return unheard_events(m, buf, buflen, word, PSK_SEV_NOTE);
     case PSK_PS_LISTENING:
         snprintf(buf, buflen, "LISTENING FOR THE SWITCH" DOT "%s", psk_fmt_elapsed(psk_port_listened_ms(m), a, sizeof(a)));
-        return PSK_SEV_NOTE;
+        return unheard_events(m, buf, buflen, word, PSK_SEV_NOTE);
     default:
         return PSK_SEV_OK;
     }
@@ -2049,11 +2070,11 @@ unsigned psk_port_summary(const struct psk_model *m, unsigned cfilter, char *buf
         break;
     case PSK_PS_FILTERED:
         snprintf(buf, buflen, "SWITCH PROTOCOLS NOT CAPTURED (FILTER %s)", psk_cfilter_label((enum ppc_cfilter)cf));
-        return PSK_SEV_NOTE;
+        return unheard_events(m, buf, buflen, NULL, PSK_SEV_NOTE);
     case PSK_PS_LISTENING:
         snprintf(buf, buflen, "NOTHING HEARD FROM A SWITCH IN %s" DOT "A SWITCH MAY ANNOUNCE NOTHING",
                  psk_fmt_elapsed(psk_port_listened_ms(m), a, sizeof(a)));
-        return PSK_SEV_NOTE;
+        return unheard_events(m, buf, buflen, NULL, PSK_SEV_NOTE);
     default:
         return PSK_SEV_OK;
     }

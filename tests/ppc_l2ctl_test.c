@@ -694,9 +694,12 @@ static void test_cdp(void)
               strcmp(c.platform, "example-platform") == 0 && strcmp(c.vtp_domain, "example-vtp") == 0);
     check("capabilities: a switch is a bridge", c.caps == PPC_CAP_BRIDGE);
     check("the first address, IPv4", c.mgmt_af == PPC_L2C_AF_IPV4 && c.mgmt[0] == 192 && c.mgmt[3] == 2);
-    check("native VLAN 20, voice VLAN 30, full duplex, 15.4 W",
-          c.native_vlan == 20 && c.voice_vlan == 30 && c.duplex == 2 && c.poe == (PPC_POE_ADVERTISED | PPC_POE_ALLOC) &&
-              c.poe_alloc_dw == 154);
+    /* Audit M7: 0x0010 is Power Consumption, the sender's own draw (Wireshark
+     * packet-cdp.c TYPE_POWER, "Power Consumption"): it was read as power the
+     * switch allocates this port. It is no power advertised for the port. */
+    check("native VLAN 20, voice VLAN 30, full duplex; 15.4 W is what the switch itself draws, not an allocation (M7)",
+          c.native_vlan == 20 && c.voice_vlan == 30 && c.duplex == 2 && c.power_used_mw == 15400 && c.poe == 0 &&
+              c.poe_alloc_dw == 0);
     decode(F.b, F.n, &r);
     check("the decoder: CDP, version and TTL in b, the PDU after SNAP",
           r.info == PPC_INFO_L2CTL && r.a == PPC_L2C_CDP && r.b == (2u << 8 | 180u) &&
@@ -753,6 +756,31 @@ static void test_cdp(void)
                                                                       (c.flags & PPC_L2C_F_BAD) && c.mgmt_af == 0);
     check("a header cut short is refused", ppc_cdp_parse(F.b, 3, &c) == -1 && (c.flags & PPC_L2C_F_TRUNC) &&
                                                c.version == 2);
+    /* Audit M7: Power Available (0x001a), the switch's answer in Cisco's
+     * power negotiation, byte by byte as Wireshark's packet-cdp.c reads it:
+     * request id (2), management id (2), power available (4, mW), then the
+     * most it could give (4, mW). */
+    fb_reset(&F);
+    fb_put(&F, PF_CDP_DST, 6);
+    fb_put(&F, m, 6);
+    len_at = F.n;
+    fb_u16(&F, 0);
+    fb_put(&F, "\xaa\xaa\x03\x00\x00\x0c\x20\x00", 8);
+    fb_u8(&F, 2);
+    fb_u8(&F, 180);
+    fb_u16(&F, 0xbeef);
+    pf_cdp_tlv(&F, 0x0001, "sw-access-12.example.net", 24);
+    pf_cdp_tlv(&F, 0x001a, "\x00\x05\x00\x01\x00\x00\x3c\x28\x00\x00\x75\x30", 12); /* 15400 of 30000 mW */
+    fb_set16(&F, len_at, F.n - len_at - 2u);
+    fb_pad(&F);
+    ppc_l2c_classify(F.b, F.n, &pdu);
+    check("M7: Power Available: advertised, allocated 15.4 W of at most 30 W",
+          ppc_cdp_parse(F.b + pdu, F.n - pdu, &c) == 0 && c.flags == 0 && c.poe == (PPC_POE_ADVERTISED | PPC_POE_ALLOC) &&
+              c.poe_alloc_dw == 154 && c.poe_avail_mw == 15400 && c.poe_avail_max_mw == 30000 && c.power_used_mw == 0);
+    F.b[pdu + 4 + 28 + 2] = 0;
+    F.b[pdu + 4 + 28 + 3] = 4 + 6; /* six bytes: too short to hold a figure */
+    check("M7: a Power Available too short is BAD, and no power is made of it",
+          ppc_cdp_parse(F.b + pdu, 4 + 28 + 10, &c) == 0 && (c.flags & PPC_L2C_F_BAD) && c.poe == 0);
 }
 
 /* ---- spanning tree ----------------------------------------------------------------------- */
@@ -846,6 +874,54 @@ static void test_stp(void)
     check("its row and INSPECT name the VLAN", strstr(t.info, ", PVST+ VLAN 20") != NULL && S.bad == 0 &&
                                                    is("RSTP", "PVST+ VLAN", "20"));
     check("every cut of it, on the heap", all_cuts(F.b, F.n));
+
+    /* Audit M6: a classic (802.1D) PVST+ configuration BPDU, made byte by
+     * byte as a Cisco switch sends it and not by pf_bpdu_frame(): the SNAP
+     * header, the 35-byte BPDU, one pad byte, then the originating VLAN TLV
+     * (type 0x0000, length 2, VLAN 30) at offset 36 of the BPDU, where
+     * Wireshark's packet-stp.c reads it for STP and RSTP alike. */
+    {
+        static const uint8_t cisco[] = {
+            0x01, 0x00, 0x0c, 0xcc, 0xcc, 0xcd,             /* PVST+ group address */
+            0x00, 0x00, 0x5e, 0x00, 0x53, 0x01,             /* source */
+            0x00, 0x32,                                     /* 802.3 length: 8 + 36 + 6 */
+            0xaa, 0xaa, 0x03, 0x00, 0x00, 0x0c, 0x01, 0x0b, /* SNAP, OUI 00000c, PID 010b */
+            0x00, 0x00, 0x00, 0x00,                         /* BPDU 0: protocol 0, version 0, type 0 (config) */
+            0x00,                                           /* 4: flags */
+            0x80, 0x1e, 0x00, 0x00, 0x5e, 0x00, 0x53, 0x01, /* 5: root, priority 32768 + VLAN 30 */
+            0x00, 0x00, 0x00, 0x04,                         /* 13: root path cost */
+            0x80, 0x1e, 0x00, 0x00, 0x5e, 0x00, 0x53, 0x01, /* 17: bridge */
+            0x80, 0x01,                                     /* 25: port */
+            0x01, 0x00, 0x14, 0x00, 0x02, 0x00, 0x0f, 0x00, /* 27: message age, max age, hello, forward delay */
+            0x00,                                           /* 35: PVST+'s pad */
+            0x00, 0x00, 0x00, 0x02, 0x00, 0x1e,             /* 36: originating VLAN TLV: 30 */
+            0x00, 0x00, 0x00, 0x00,                         /* to 60 bytes */
+        };
+
+        memset(&s, 0, sizeof(s));
+        decode(cisco, sizeof(cisco), &r);
+        check("M6: a Cisco PVST+ configuration BPDU: its VLAN is read at offset 36 (30), not one byte early (0)",
+              ppc_stp_parse(cisco + 22, sizeof(cisco) - 22, 1, &s) == 0 && s.pvst && s.pvst_vlan == 30 &&
+                  !(s.flags & PPC_L2C_F_TRUNC) && (r.b & 0x1000000u));
+        row(cisco, sizeof(cisco), &t);
+        dissect(cisco, sizeof(cisco));
+        check("M6: its row and INSPECT name VLAN 30", strstr(t.info, ", PVST+ VLAN 30") != NULL && S.bad == 0 &&
+                                                         is("STP", "PVST+ VLAN", "30"));
+        check("M6: a PVST+ configuration BPDU cut before its TLV is truncated, never VLAN 0",
+              ppc_stp_parse(cisco + 22, 36 + 3, 1, &s) == 0 && s.pvst_vlan == 0 && (s.flags & PPC_L2C_F_TRUNC));
+    }
+    {
+        struct pf_bpdu cb;
+
+        memset(&cb, 0, sizeof(cb));
+        cb.src = 1;
+        cb.root = 1;
+        cb.bridge = 1;
+        cb.pvst_vlan = 40;
+        pf_bpdu_frame(&F, &cb);
+    }
+    check("M6: the fixture's PVST+ configuration BPDU is Cisco's layout too (VLAN 40 at 36)",
+          ppc_stp_parse(F.b + 22, F.n - 22, 1, &s) == 0 && s.pvst_vlan == 40 && F.b[22 + 36 + 5] == 40);
 
     bp.type = 0x80;
     bp.version = 0;

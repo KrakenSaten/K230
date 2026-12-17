@@ -1555,7 +1555,7 @@ static void stp_layer(struct walk *w, uint32_t off, const char *summary)
     stp_time_field(w, "HELLO TIME", off + 31);
     stp_time_field(w, "FORWARD DELAY", off + 33);
     if (w->r->b & 0x1000000u) {
-        uint32_t tlv = off + (type == PPC_STP_TYPE_RST ? 36u : 35u);
+        uint32_t tlv = off + PPC_STP_PVST_TLV; /* STP and RSTP alike (audit M6) */
 
         if (have(w, tlv, 6) && rd16(w->b + tlv) == 0 && rd16(w->b + tlv + 2) == 2) {
             field(w, "PVST+ VLAN", (int32_t)tlv, 6, NULL, "%u", rd16(w->b + tlv + 4) & 0x0fffu);

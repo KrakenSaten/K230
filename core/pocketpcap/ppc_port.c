@@ -241,9 +241,25 @@ struct pevt {
     char b[PPC_ADDR_TEXT];
 };
 
+/* The last root each BPDU sender (bridge id and port) named, kept apart
+ * from the PPC_PORT_BRIDGES the screen lists: a trunk with more PVST+ VLANs
+ * or MSTIs than that list holds turned every BPDU into a new entry and no
+ * root change was ever seen (audit 2026-12-17, M8). Fixed size; when full
+ * the sender heard least recently gives up its place, and is counted. */
+#define PORT_ROOTS 64u
+struct rootmem {
+    uint8_t used;
+    uint8_t bridge[8];
+    uint16_t port_id;
+    uint8_t root[8];
+    uint32_t seq;
+    uint64_t last_ns;
+};
+
 struct ppc_port {
     struct nbr nbrs[PPC_PORT_NBRS];
     struct brg bridges[PPC_PORT_BRIDGES];
+    struct rootmem roots[PORT_ROOTS];
     struct vlan vlans[PPC_PORT_VLANS];
     struct dot1x x;
     struct auth auths[PORT_AUTHS];
@@ -999,8 +1015,37 @@ static struct brg *brg_of(struct ppc_port *pt, const uint8_t *bridge, uint16_t p
     return spare;
 }
 
+static struct rootmem *root_of(struct ppc_port *pt, const uint8_t *bridge, uint16_t port_id, int *fresh)
+{
+    struct rootmem *spare = NULL;
+    unsigned i;
+
+    *fresh = 0;
+    for (i = 0; i < PORT_ROOTS; i++) {
+        struct rootmem *r = &pt->roots[i];
+
+        if (r->used && r->port_id == port_id && memcmp(r->bridge, bridge, 8) == 0) {
+            return r;
+        }
+        if (!spare || (spare->used && (!r->used || r->last_ns < spare->last_ns))) {
+            spare = r;
+        }
+    }
+    if (spare->used) {
+        pt->st.replaced++;
+    }
+    memset(spare, 0, sizeof(*spare));
+    spare->used = 1;
+    memcpy(spare->bridge, bridge, 8);
+    spare->port_id = port_id;
+    *fresh = 1;
+    return spare;
+}
+
 static void stp_frame(struct ppc_port *pt, const struct ppc_stp *s, const uint8_t *mac, uint64_t now, uint32_t seq)
 {
+    struct rootmem *rm;
+    int rfresh;
     char t1[PPC_BRIDGE_TEXT];
     char t2[PPC_BRIDGE_TEXT];
     int tc = s->type == PPC_STP_TYPE_TCN || (s->bflags & PPC_STP_FLAG_TC);
@@ -1034,11 +1079,15 @@ static void stp_frame(struct ppc_port *pt, const struct ppc_stp *s, const uint8_
         return;
     }
     b = brg_of(pt, s->bridge, s->port_id, &fresh);
-    if (!fresh && memcmp(b->root, s->root, 8) != 0) {
+    rm = root_of(pt, s->bridge, s->port_id, &rfresh);
+    if (!rfresh && memcmp(rm->root, s->root, 8) != 0) {
         bridge_text(s->root, t1);
-        bridge_text(b->root, t2);
-        event(pt, PPC_PK_STP_ROOT, t1, t2, mac, NULL, 0, 0, now, seq, b->seq);
+        bridge_text(rm->root, t2);
+        event(pt, PPC_PK_STP_ROOT, t1, t2, mac, NULL, 0, 0, now, seq, rm->seq);
     }
+    memcpy(rm->root, s->root, 8);
+    rm->seq = seq;
+    rm->last_ns = now;
     if (fresh) {
         for (i = 0; i < PPC_PORT_BRIDGES; i++) {
             const struct brg *o = &pt->bridges[i];
