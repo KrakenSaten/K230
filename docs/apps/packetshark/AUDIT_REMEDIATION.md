@@ -117,23 +117,59 @@ each ran on.
 ## 6. Unit A: not run
 
 The owner authorized one consolidated session on Unit A over its Ethernet
-cable. It **could not be done from this workstation**:
+cable (2026-12-17, twice). It has **not been possible yet**:
 
-1. **No K230 build.** The cross toolchain and the development image are built
-   in WSL, and WSL 2 does not start here ("virtualization is not enabled on
-   this machine"; `Wsl/Service/CreateInstance/CreateVm/HCS/
-   HCS_E_SERVICE_NOT_AVAILABLE`). Enabling it is a firmware and Windows
-   feature change and a reboot: the owner's to make. So there is no tested
-   K230 build of this branch.
-2. **Unit A was not reachable.** Its last recorded addresses did not answer
-   and it is not in this PC's neighbour table; the session that ran
-   PACKETSHARK_ACCEPTANCE.md §10 on 2026-12-16 was not run from this
-   workstation. No address was guessed and no network was scanned.
+1. **No K230 build.** The established build host is this workstation's WSL
+   (docs/BUILD_ENVIRONMENT.md: `Ubuntu-22.04`, user `dolby`, SDK checkout
+   `/home/dolby/work/t-display-k230`, Xuantie toolchain in `/opt/toolchain`).
+   The distribution is still registered (`wsl -l -v`: Ubuntu-22.04, version
+   2, stopped) but does not start: `Wsl/Service/CreateInstance/CreateVm/HCS/
+   HCS_E_SERVICE_NOT_AVAILABLE`, "cannot detect support for nested
+   virtualization". The machine is a physical ASUS board; firmware
+   virtualization is on and a hypervisor is present, but the Host Compute
+   Service WSL 2 needs (`vmcompute`) is not installed. BUILD_ENVIRONMENT.md
+   was recorded on Windows 10.0.26200; the machine now runs 10.0.26300 (last
+   boot 2026-12-10), so the likely cause is the Windows upgrade dropping the
+   Virtual Machine Platform feature (ASSUMED). Re-enabling it is an
+   administrator change and a reboot: **the owner's approval is needed**
+   (`wsl.exe --install --no-distribution`, as administrator, then reboot). The
+   SDK, toolchain and Buildroot output inside the distribution's disk are not
+   touched by that.
+2. **Unit A's address is not known here.** Its last recorded addresses
+   (172.16.5.208 on Wi-Fi, 192.168.10.157/.171 earlier) do not answer and it
+   is not in this PC's neighbour table; no USB serial port is attached (only
+   the board's COM1). The SSH key `~/.ssh/doors_unitA_ed25519` exists. No
+   address was guessed and nothing was scanned.
 
-Unit A's installed system and data were not touched. What the session must
-cover, once a build exists, is §8's checklist; the earlier measurements of
-§10 of the acceptance plan stand for the code they were made on (`6c1d8287`)
-and are reused, not repeated.
+Unit A's installed system and data were not touched.
+
+### Handover: the build and the session, once 1 and 2 are settled
+
+On the build host (WSL as `dolby`, clean PATH as BUILD_ENVIRONMENT.md says):
+
+1. In the K230 checkout the SDK builds from, `git fetch` and check out this
+   branch's head (the commit this page was last changed with, or newer);
+   `git status` clean. Record `git rev-parse HEAD`.
+2. Rebuild only the `pocketos` Buildroot package (platforms/k230/package/
+   pocketos: it builds with `PACKETSHARK_PCAP=1`), not the image:
+   `make -C <sdk output dir> pocketos-dirclean pocketos-rebuild` (the SDK's
+   own make wrapper, as for the development images). Take from the target
+   tree `usr/bin/doors-shell`, `usr/bin/pos-capture` and the `liblvgl.so*`
+   it links.
+3. Check: `file` says RISC-V 64 ELF for both; `riscv64-unknown-linux-gnu-
+   readelf -d` lists only libraries the unit has (libc, libcjson, libpcap,
+   libdrm, the kit's liblvgl); both report protocol 14; sha256 of each.
+4. On Unit A, as on 2026-12-16 and as the NEON gate's kit scripts do
+   (docs/hardware/NEON_THEME_GATE.md: `neon-start.sh`, `neon-restore.sh`): a
+   kit folder under `/root`, the installed `S90doors-shell` stopped through
+   its init script, the test shell started with `LD_LIBRARY_PATH=<kit>/lib`
+   and `POCKETOS_CAPTURE_HELPER=<kit>/pos-capture`, and a restore script that
+   brings the installed shell back with its hashes checked. Nothing in
+   `/usr` is replaced.
+5. Then §8's checklist, and **H-REC-4** as the acceptance plan describes it,
+   on an ext4 image file of about 700 MB (never the root file system): 70 MiB
+   free refused; with another file growing, the recording gives back its own
+   files and ends with NO ROOM, the other file staying above 64 MiB free.
 
 ## 7. Release readiness after this work
 
@@ -191,5 +227,15 @@ managed switch, SPAN.
 - CI found: a YAML line continuation that gave make a target with a leading
   space; the lint's pinned IDB line (H2 rewrote it); the `truncated`
   fixture's `[malformed]` DNS rows (M15).
-- To resume: the pull request description lists the last CI run; §6 and §8
-  are what is left.
+- Closeout (same day): the run on `0146b710` (documentation only; the same
+  code had passed on `8ae1e370`) failed two recorder checks. Both were the
+  tests' timing, not the product: *killed mid-save* could kill after the
+  save had ended (the attempt is now made again, at most three times, when
+  the save said done first); *a mark's own moment* expected 900 packets of a
+  stretch that the mark's early place (about 50 ms in, while the generator's
+  clock runs fast) clipped to 5.05 s, all 505 of which were read (the floor
+  now follows the stretch as clipped, and every packet the files hold in it
+  must be read). Both pass on `336f6d51`.
+- WSL found unable to start for want of the Host Compute Service, probably
+  since the Windows upgrade; needs the owner (§6).
+- To resume: §6's two items, then its handover and §8.
