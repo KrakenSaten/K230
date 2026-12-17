@@ -1612,8 +1612,21 @@ static void failure_said(void)
             capture_rec_pump(cr);
             capture_rec_card(cr, &card);
         }
+        /* pump_until() returns once the queue is handed over, not once the
+         * writer has synced: on a slow host (the sanitizers, CI on
+         * 336f6d51) its report of a failed sync can come after the last
+         * step. It is waited for, at most 5 s, and must still come. */
+        {
+            uint64_t until = now_ms() + 5000u;
+
+            while (!card.failed && now_ms() < until) {
+                nap(10);
+                capture_rec_pump(cr);
+                capture_rec_card(cr, &card);
+            }
+        }
         /* the recorder ends then, as ppc_rec_tick() tells the helper to */
-        ok = card.failed == cases[i].failed && s < STORY_STEPS - 1;
+        ok = card.failed == cases[i].failed;
         ok = ok || bad("after %d steps: %s", s, ppc_rec_end_name(card.failed));
         if (t.n) {
             tape_close(&t);
