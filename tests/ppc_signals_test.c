@@ -535,6 +535,52 @@ static void test_handshake(void)
     ppc_signals_diag(&sg, &d);
     check("TCP: a connection whose SYN was sent twice is timed from the first (1010.1 ms)",
           d.tcp_hs_max_us == 1010100 && d.tcp_hs_max_seq == 24);
+    /* Audit M12: the SYN resent after 1 s, then a hundred gaps, each filled
+     * 50 ms after it opened. 50 ms is far longer than the round trip from
+     * the latest SYN (10.1 ms): every one is a loss whose original never
+     * came by, not reordering. */
+    {
+        struct ppc_diag d0;
+        uint32_t sq = 101;
+        uint64_t at = 2100000;
+        int i;
+
+        ppc_signals_diag(&sg, &d0);
+        for (i = 0; i < 50; i++) {
+            r = tcpa(1, 40004, sq + 100, 501, PPC_TCP_ACK, at);
+            ppc_signals_frame(&sg, &r, 100, 100 + i * 2);
+            r = tcpa(1, 40004, sq, 501, PPC_TCP_ACK, at + 50000);
+            ppc_signals_frame(&sg, &r, 100, 101 + i * 2);
+            sq += 200;
+            at += 100000;
+        }
+        ppc_signals_diag(&sg, &d);
+        check("M12: after a resent SYN, 50 gaps filled 50 ms later are 50 losses, not reordering",
+              d.tcp_retrans_unseen - d0.tcp_retrans_unseen == 50 && d.tcp_ooo == d0.tcp_ooo);
+    }
+    /* ... and a handshake of a whole second does not make a 300 ms wait
+     * reordering: the window is capped at PPC_TCP_REORDER_MAX_NS. */
+    {
+        struct ppc_diag d0;
+        struct ppc_signals sg2;
+
+        ppc_signals_init(&sg2, 64);
+        ppc_signals_diag(&sg2, &d0);
+        r = tcpa(1, 40006, 100, 0, PPC_TCP_SYN, 4000000);
+        ppc_signals_frame(&sg2, &r, 0, 300);
+        r = tcpa(0, 40006, 500, 101, PPC_TCP_SYN | PPC_TCP_ACK, 5000000);
+        ppc_signals_frame(&sg2, &r, 0, 301);
+        r = tcpa(1, 40006, 101, 501, PPC_TCP_ACK, 5000100);
+        ppc_signals_frame(&sg2, &r, 0, 302);
+        r = tcpa(1, 40006, 201, 501, PPC_TCP_ACK, 5100000);
+        ppc_signals_frame(&sg2, &r, 100, 303);
+        r = tcpa(1, 40006, 101, 501, PPC_TCP_ACK, 5400000);
+        s = ppc_signals_frame(&sg2, &r, 100, 304);
+        ppc_signals_diag(&sg2, &d);
+        check("M12: a gap filled 300 ms later on a 1 s handshake: a loss (the window is capped at 200 ms)",
+              diag_of(s) == PPC_DIAG_TCP_RETRANS_UNSEEN && d.tcp_ooo == d0.tcp_ooo);
+        ppc_signals_free(&sg2);
+    }
     r = tcpa(0, 40005, 600, 77, PPC_TCP_SYN | PPC_TCP_ACK, 3000000);
     check("TCP: a SYN-ACK whose SYN was not seen: mid-stream", diag_of(ppc_signals_frame(&sg, &r, 0, 25)) ==
                                                                PPC_DIAG_TCP_MIDSTREAM);
