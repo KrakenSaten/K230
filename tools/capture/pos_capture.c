@@ -1228,9 +1228,21 @@ static int read_drops(struct helper *h)
     if (ok) {
         h->st.kdrop = kd;
         h->st.ifdrop = ifd;
-        /* FLOW: frames the kernel or the interface dropped passed it unseen */
-        if (h->flow && kd + ifd > h->flow_drops && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
-            ppc_flow_blind(h->flow);
+        /* Frames the kernel or the interface dropped passed unseen: FLOW,
+         * and every question waiting for its answer (audit M13). A reply
+         * this unit itself lost must not become "not answered": the DNS
+         * queries, SYNs, DHCP requests and ARP requests waiting now are not
+         * judged, as on HOLD and when shedding. */
+        if (kd + ifd > h->flow_drops && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
+            if (h->flow) {
+                ppc_flow_blind(h->flow);
+            }
+            if (h->sig_ready) {
+                ppc_signals_blind(&h->sig);
+            }
+            if (h->net_ready) {
+                ppc_net_blind(&h->net);
+            }
         }
         h->flow_drops = kd + ifd;
     }
@@ -6299,6 +6311,13 @@ static void tick(struct helper *h, uint64_t now)
         if (h->limit_s && el >= (uint64_t)h->limit_s * 1000u) {
             stop_capture(h, PPC_REASON_LIMIT, NULL);
         }
+    }
+    /* The drop counters are read before anything waiting is judged: a
+     * reply lost here since the last reading makes it unjudged (M13). */
+    if (h->src_open && h->src.live && h->tb.started && h->state == PPC_STATE_CAPTURING && !h->shed &&
+        ((h->sig_ready && ppc_signals_pending(&h->sig) && now >= h->next_signal_ms) ||
+         (h->net_ready && ppc_net_pending(&h->net) && now >= h->next_net_ms))) {
+        read_drops(h);
     }
     if (h->sig_ready && ppc_signals_pending(&h->sig) && h->tb.started && now >= h->next_signal_ms &&
         h->state == PPC_STATE_CAPTURING && !h->shed) {
