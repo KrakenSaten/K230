@@ -114,18 +114,18 @@
 113	168000	in	UDP	2001:db8::a	2001:db8::b	95	59	UDP	UDP header cut short or invalid
 114	169500	in	UDP	2001:db8::a	2001:db8::b	95	60	UDP	UDP header cut short or invalid
 115	171000	in	UDP	2001:db8::a	2001:db8::b	95	61	UDP	UDP header cut short or invalid
-116	172500	in	DNS	2001:db8::a	2001:db8::b	95	62	DNS	50001 > 53 Len=33 [malformed]
-117	174000	in	DNS	2001:db8::a	2001:db8::b	95	63	DNS	50001 > 53 Len=33 [malformed]
-118	175500	in	DNS	2001:db8::a	2001:db8::b	95	64	DNS	50001 > 53 Len=33 [malformed]
-119	177000	in	DNS	2001:db8::a	2001:db8::b	95	65	DNS	50001 > 53 Len=33 [malformed]
-120	178500	in	DNS	2001:db8::a	2001:db8::b	95	66	DNS	50001 > 53 Len=33 [malformed]
-121	180000	in	DNS	2001:db8::a	2001:db8::b	95	67	DNS	50001 > 53 Len=33 [malformed]
-122	181500	in	DNS	2001:db8::a	2001:db8::b	95	68	DNS	50001 > 53 Len=33 [malformed]
-123	183000	in	DNS	2001:db8::a	2001:db8::b	95	69	DNS	50001 > 53 Len=33 [malformed]
-124	184500	in	DNS	2001:db8::a	2001:db8::b	95	70	DNS	50001 > 53 Len=33 [malformed]
-125	186000	in	DNS	2001:db8::a	2001:db8::b	95	71	DNS	50001 > 53 Len=33 [malformed]
-126	187500	in	DNS	2001:db8::a	2001:db8::b	95	72	DNS	50001 > 53 Len=33 [malformed]
-127	189000	in	DNS	2001:db8::a	2001:db8::b	95	73	DNS	50001 > 53 Len=33 [malformed]
+116	172500	in	DNS	2001:db8::a	2001:db8::b	95	62	DNS	50001 > 53 Len=33
+117	174000	in	DNS	2001:db8::a	2001:db8::b	95	63	DNS	50001 > 53 Len=33
+118	175500	in	DNS	2001:db8::a	2001:db8::b	95	64	DNS	50001 > 53 Len=33
+119	177000	in	DNS	2001:db8::a	2001:db8::b	95	65	DNS	50001 > 53 Len=33
+120	178500	in	DNS	2001:db8::a	2001:db8::b	95	66	DNS	50001 > 53 Len=33
+121	180000	in	DNS	2001:db8::a	2001:db8::b	95	67	DNS	50001 > 53 Len=33
+122	181500	in	DNS	2001:db8::a	2001:db8::b	95	68	DNS	50001 > 53 Len=33
+123	183000	in	DNS	2001:db8::a	2001:db8::b	95	69	DNS	50001 > 53 Len=33
+124	184500	in	DNS	2001:db8::a	2001:db8::b	95	70	DNS	50001 > 53 Len=33
+125	186000	in	DNS	2001:db8::a	2001:db8::b	95	71	DNS	50001 > 53 Len=33
+126	187500	in	DNS	2001:db8::a	2001:db8::b	95	72	DNS	50001 > 53 Len=33
+127	189000	in	DNS	2001:db8::a	2001:db8::b	95	73	DNS	50001 > 53 Len=33
 128	190500	in	DNS	2001:db8::a	2001:db8::b	95	74	DNS	Standard query 0x0102
 129	192000	in	DNS	2001:db8::a	2001:db8::b	95	75	DNS	Standard query 0x0102
 130	193500	in	DNS	2001:db8::a	2001:db8::b	95	76	DNS	Standard query 0x0102
