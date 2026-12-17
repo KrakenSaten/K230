@@ -10614,8 +10614,15 @@ static void recorder_ends(const char *night)
         char size[32];
 
         pump(400);
-        app_packetshark.back(app_priv);
-        pump(200);
+        /* back from the timeline to LIVE. When the timeline is not in front
+         * (on a slow host it may not have opened yet), BACK on LIVE would ask
+         * to leave PacketShark and its sheet would cover what follows (CI
+         * on a9ff794d): BACK only from the timeline */
+        if (psk_tlp_shown(a)) {
+            app_packetshark.back(app_priv);
+            pump(200);
+        }
+        CHECK("the card failed: LIVE in front, no sheet open over it", !psk_tlp_shown(a) && !shown("Leave PacketShark?"));
         printf("     the card failed: %s %s, %llu packets kept, %llu not written, %llu bytes\n", ppc_rec_end_name(m->rc.why),
                m->rc.phase == PPC_RECP_FAILED ? "failed" : "?", (unsigned long long)m->rc.packets_kept, (unsigned long long)m->rc.packets_unwritten,
                (unsigned long long)m->rc.bytes_kept);
