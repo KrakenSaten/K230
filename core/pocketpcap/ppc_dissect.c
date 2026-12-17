@@ -1491,8 +1491,26 @@ static void cdp_layer(struct walk *w, uint32_t off, const char *summary)
             }
             break;
         case 0x0010:
+            /* the sender's own draw (Wireshark: Power consumption), never
+             * what the switch gives (audit M7) */
             if (vl >= 2) {
-                field(w, "POWER", (int32_t)off, len, NULL, "%u mW", rd16(v));
+                field(w, "POWER CONSUMPTION", (int32_t)off, len, NULL, "%u mW", rd16(v));
+            }
+            break;
+        case 0x001a:
+            /* Power Available: request id, management id, then mW values */
+            if (vl >= 8) {
+                uint32_t a = (uint32_t)rd16(v + 4) << 16 | rd16(v + 6);
+
+                if (vl >= 12) {
+                    uint32_t b = (uint32_t)rd16(v + 8) << 16 | rd16(v + 10);
+
+                    field(w, "POWER AVAILABLE", (int32_t)off, len, NULL, "%u mW (most %u mW)", a, b);
+                } else {
+                    field(w, "POWER AVAILABLE", (int32_t)off, len, NULL, "%u mW", a);
+                }
+            } else {
+                field(w, "POWER AVAILABLE", (int32_t)off, len, NULL, "%u bytes, too short", (unsigned)vl);
             }
             break;
         default:

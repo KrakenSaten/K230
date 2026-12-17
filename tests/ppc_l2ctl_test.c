@@ -713,7 +713,7 @@ static void test_cdp(void)
               is("CDP", "VERSION", "2") && is("CDP", "TTL", "180 s") && is("CDP", "DEVICE ID", "sw-access-12.example.net") &&
               is("CDP", "ADDRESSES", "2 \xc2\xb7 192.0.2.2") && is("CDP", "PORT ID", "GigabitEthernet1/0/14") &&
               is("CDP", "CAPABILITIES", "switch, IGMP") && is("CDP", "NATIVE VLAN", "20") &&
-              is("CDP", "DUPLEX", "full") && is("CDP", "VOICE VLAN", "30") && is("CDP", "POWER", "15400 mW") &&
+              is("CDP", "DUPLEX", "full") && is("CDP", "VOICE VLAN", "30") && is("CDP", "POWER CONSUMPTION", "15400 mW") &&
               at("CDP", "DEVICE ID", 26, 28));
     check("every cut of it, on the heap", all_cuts(F.b, F.n));
 
@@ -777,6 +777,9 @@ static void test_cdp(void)
     check("M7: Power Available: advertised, allocated 15.4 W of at most 30 W",
           ppc_cdp_parse(F.b + pdu, F.n - pdu, &c) == 0 && c.flags == 0 && c.poe == (PPC_POE_ADVERTISED | PPC_POE_ALLOC) &&
               c.poe_alloc_dw == 154 && c.poe_avail_mw == 15400 && c.poe_avail_max_mw == 30000 && c.power_used_mw == 0);
+    dissect(F.b, F.n);
+    check("M7: INSPECT names Power Available as the switch sends it",
+          is("CDP", "POWER AVAILABLE", "15400 mW (most 30000 mW)"));
     F.b[pdu + 4 + 28 + 2] = 0;
     F.b[pdu + 4 + 28 + 3] = 4 + 6; /* six bytes: too short to hold a figure */
     check("M7: a Power Available too short is BAD, and no power is made of it",
