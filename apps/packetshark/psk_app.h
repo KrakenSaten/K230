@@ -1249,6 +1249,7 @@ struct psk_app {
      * paint) and the worst display refresh while the app is open, in
      * microseconds, logged once a minute at debug level. */
     int64_t worst_poll_us;
+    int64_t worst_poll_cpu_us; /* the same poll's own processor time: what the app costs, whatever the host does */
     int64_t worst_frame_us;
     int64_t frame_start_us;
     int64_t next_cost_log_ms;
@@ -1298,6 +1299,10 @@ struct psk_app {
  * "flowall", "flowsheetlimits", "flowclose". */
 lv_obj_t *psk_app_part(void *priv, const char *name);
 void psk_app_cost(void *priv, int64_t *worst_poll_us, int64_t *worst_frame_us, int reset);
+/* The worst poll's own thread processor time since the last reset of
+ * psk_app_cost (audit M18: a test holds the app to this, and reports the
+ * wall time beside it). */
+int64_t psk_app_cost_cpu(void *priv);
 
 /* psk_app.c */
 int64_t psk_now(void);

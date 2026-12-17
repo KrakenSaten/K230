@@ -3057,8 +3057,14 @@ static void m5_m6(bool portrait)
     psk_app_cost(app_priv, NULL, NULL, 1);
     pump(3000);
     psk_app_cost(app_priv, &poll_us, NULL, 0);
-    printf("     PACKETS at 8,000 pps: worst poll %lld us\n", (long long)poll_us);
-    CHECK("PACKETS following 8,000 pps: the poll's work stays under 4 ms", poll_us > 0 && poll_us < 4000);
+    /* Audit M18: the single worst poll on the wall clock measured the host
+     * as much as the app (the helper and the generator share its
+     * processors; one preemption failed it). The limit is held to the
+     * poll's own processor time; the wall time is reported beside it. */
+    printf("     PACKETS at 8,000 pps: worst poll %lld us of processor time, %lld us on the wall clock\n",
+           (long long)psk_app_cost_cpu(app_priv), (long long)poll_us);
+    CHECK("PACKETS following 8,000 pps: the poll's work stays under 4 ms of processor time",
+          psk_app_cost_cpu(app_priv) > 0 && psk_app_cost_cpu(app_priv) < 4000);
     app_stop();
 }
 
@@ -9724,7 +9730,7 @@ static int r_tl_targets(void)
 }
 
 /* Waits until the recording is at ms of its own time, or has ended. */
-static bool r_until(uint32_t ms, int wait)
+static bool r_until_(uint32_t ms, int wait)
 {
     const struct psk_model *m = app()->model;
     int64_t end = mono_ms() + wait;
@@ -9734,6 +9740,22 @@ static bool r_until(uint32_t ms, int wait)
     }
     return m->have_rec && m->rc.elapsed_ms >= ms;
 }
+
+/* Every wait for the recording's clock is checked where it is made (audit
+ * 2026-12-17, M18): a slow host that does not reach the moment fails here,
+ * by name, and not later as an unrelated check. */
+#define r_until(ms, wait)                                                                                              \
+    do {                                                                                                               \
+        uint32_t want_ = (uint32_t)(ms);                                                                               \
+        bool got_ = r_until_(want_, (wait));                                                                           \
+        if (!got_) {                                                                                                   \
+            printf("     the recording's clock stood at %u ms, waited for %u\n", (unsigned)app()->model->rc.elapsed_ms, \
+                   (unsigned)want_);                                                                                   \
+        }                                                                                                              \
+        CHECK("RECORDER: the recording's clock reached " #ms " within " #wait " ms (line " R_STR(__LINE__) ")", got_);  \
+    } while (0)
+#define R_STR_(x) #x
+#define R_STR(x) R_STR_(x)
 
 /* The helper the next captures are given, and its source: the shipped one on
  * the wall's clock, or, for a source with a clock of its own (":own"), the
