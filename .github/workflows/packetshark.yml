@@ -1,0 +1,166 @@
+# Copyright (c) 2026 PocketOS authors. SPDX-License-Identifier: Apache-2.0
+#
+# PacketShark's own suites (audit 2026-12-17, H4 and M20). Before this file the
+# only check on a PacketShark pull request was RotorTerror's `host` job.
+#
+#   engine      make packetshark-test: every engine, model and helper suite,
+#               the recorder, the exports and tests/packetshark_lint.sh, with
+#               tcpdump present so the interoperability checks run too.
+#   privileged  the same helper built with libpcap, as root: the identity
+#               switch, the confinement, the writer's identity, and the
+#               multicast memberships on a dummy interface in a namespace.
+#   sanitizers  make packetshark-san-test (address and undefined behaviour).
+#   app         the shell's packetshark_app_test end to end (about 25 min).
+#
+# Every job prints the lines its suites mark `skip`, so a green run says what
+# it did not cover. No assertion is loosened here; a timing-dependent check is
+# reported by the suite that owns it (tests/packetshark_app_test.c).
+name: PacketShark
+on:
+  pull_request:
+    paths:
+      - 'apps/packetshark/**'
+      - 'core/pocketpcap/**'
+      - 'tools/capture/**'
+      - 'tests/ppc_*'
+      - 'tests/psk_*'
+      - 'tests/pos_capture_*'
+      - 'tests/pos-capture*'
+      - 'tests/capture_*'
+      - 'tests/packetshark_*'
+      - 'tests/data/packetshark/**'
+      - 'Makefile'
+      - '.github/workflows/packetshark.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'apps/packetshark/**'
+      - 'core/pocketpcap/**'
+      - 'tools/capture/**'
+      - 'tests/**'
+      - 'Makefile'
+      - '.github/workflows/packetshark.yml'
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: packetshark-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the build's dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libcjson-dev python3 tcpdump
+      - name: make packetshark-test
+        run: |
+          set -o pipefail
+          make CC=gcc -j"$(nproc)" tools/capture/pos-capture
+          make CC=gcc packetshark-test 2>&1 | tee packetshark-test.log
+      - name: The source-join test (not in packetshark-test; unprivileged part)
+        run: make CC=gcc packetshark-join-test
+      - name: What was skipped, and that nothing failed
+        if: always()
+        run: |
+          echo "== skipped"; grep -E '^skip' packetshark-test.log || echo "(none)"
+          if grep -E '^FAIL' packetshark-test.log; then echo "a FAIL line was printed"; exit 1; fi
+          echo "checks passed: $(grep -cE '^ok' packetshark-test.log)"
+
+  privileged:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the build's dependencies and libpcap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libcjson-dev libpcap-dev python3 iproute2
+      - name: Build with the live source
+        run: make CC=gcc PACKETSHARK_PCAP=1 -j"$(nproc)" tools/capture/pos-capture tests/pos-capture-testhooks \
+               tests/capture_priv_test tests/ppc_join_drv tests/ppc_mkfixtures
+      - name: Privilege and membership checks as root
+        run: |
+          set -o pipefail
+          sudo -E make CC=gcc PACKETSHARK_PCAP=1 packetshark-priv-test 2>&1 | tee priv.log
+          # the writer's identity, its network and its descriptors are looked at as root only
+          sudo -E bash tests/pos_capture_rec_test.sh tools/capture/pos-capture tests/pos-capture-testhooks \
+               tests/ppc_mkfixtures 2>&1 | tee -a priv.log
+      - name: What was skipped, and that nothing failed
+        if: always()
+        run: |
+          echo "== skipped"; grep -E '^skip' priv.log || echo "(none)"
+          if grep -E '^FAIL' priv.log; then echo "a FAIL line was printed"; exit 1; fi
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the build's dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential libcjson-dev python3
+      - name: make packetshark-san-test
+        run: |
+          set -o pipefail
+          # pull requests fuzz for 20 s, the nightly run for the Makefile's 60
+          fuzz=60; [ "${{ github.event_name }}" = "pull_request" ] && fuzz=20
+          make CC=gcc PACKETSHARK_SAN_FUZZ_S=$fuzz packetshark-san-test 2>&1 | tee san.log
+      - name: That nothing failed
+        if: always()
+        run: |
+          grep -E '^skip' san.log || true
+          if grep -E '^FAIL|ERROR: AddressSanitizer|runtime error:' san.log; then exit 1; fi
+
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the simulator's dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config \
+            libsdl2-dev libcjson-dev libpng-dev libjpeg-dev libcurl4-openssl-dev libasound2-dev python3
+      - name: Fetch the repository-pinned LVGL
+        run: |
+          git init vendor/lvgl
+          git -C vendor/lvgl remote add origin https://github.com/lvgl/lvgl.git
+          git -C vendor/lvgl fetch --depth 1 origin "$(cat platforms/k230/vendor_lvgl_commit.txt)"
+          git -C vendor/lvgl checkout --detach FETCH_HEAD
+      - name: Build the shell, the app test and the helper
+        run: |
+          cmake -S ui/shell -B out/psk-shell
+          cmake --build out/psk-shell --target pocketos-shell packetshark_app_test -j"$(nproc)"
+          make CC=gcc -j"$(nproc)" tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_evid_mkfixtures
+      - name: PacketShark in the running app
+        run: |
+          set -o pipefail
+          mkdir -p out/psk-shots
+          SHELL_BIN="$PWD/out/psk-shell/pocketos-shell" PACKETSHARK_SHOTS="$PWD/out/psk-shots" \
+            bash tests/packetshark_shell_test.sh 2>&1 | tee app.log
+      - name: That nothing failed
+        if: always()
+        run: |
+          grep -E '^note|^skip' app.log || true
+          if grep -E '^FAIL' app.log; then exit 1; fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: packetshark-app-shots
+          path: out/psk-shots
+          if-no-files-found: ignore
