@@ -354,6 +354,20 @@ int main(void)
         }
         check("capturing: the eight classes by name, in the protocol's order",
               ok && n(cls, "tcp") == 100 && n(cls, "other") == 107);
+        {
+            cJSON *ao;
+
+            M.air = true;
+            ao = answer(PSK_REMOTE_CAPTURE, false, 900);
+            cls = cJSON_GetObjectItem(ao, "classes");
+            ok = shape_ok(ao) && n(ao, "seen") == 48211;
+            for (i = 0; i < PPC_CLASS_COUNT; i++) {
+                ok = ok && n(cls, psk_remote_class_name(i)) == 0;
+            }
+            check("M17: an AIR capture sends no Ethernet classes (a beacon is never TCP), its counters still", ok);
+            cJSON_Delete(ao);
+            M.air = false;
+        }
         ok = 1;
         for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
             ok = ok && cJSON_GetArrayItem(found, (int)i)->valuedouble == 20 + i;

@@ -150,8 +150,11 @@ void psk_remote_take(const struct psk_model *m, enum psk_remote_phase phase, boo
             out->pps = m->c.pps;
             out->bps = m->c.bps;
         }
+        /* An AIR capture's classes are 802.11 frame kinds, which the
+         * contract's tcp, udp, dns... keys would misname (audit M17): none
+         * is sent, so a phone never calls a beacon TCP. */
         for (i = 0; i < PPC_CLASS_COUNT; i++) {
-            out->classes[i] = m->c.cls[i];
+            out->classes[i] = m->air ? 0 : m->c.cls[i];
         }
         for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
             out->findings[i] = m->c.sig[i];
