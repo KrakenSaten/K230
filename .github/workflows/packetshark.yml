@@ -65,8 +65,6 @@ jobs:
           set -o pipefail
           make CC=gcc -j"$(nproc)" tools/capture/pos-capture
           make CC=gcc packetshark-test 2>&1 | tee packetshark-test.log
-      - name: The source-join test (not in packetshark-test; unprivileged part)
-        run: make CC=gcc packetshark-join-test
       - name: What was skipped, and that nothing failed
         if: always()
         run: |

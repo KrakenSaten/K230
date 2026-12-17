@@ -2654,8 +2654,11 @@ PACKETSHARK_TEST_RUN += && ./tests/ppc_hist_test
 PACKETSHARK_TEST_RUN += && ./tests/ppc_rec_test && \
     bash tests/pos_capture_rec_test.sh tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_mkfixtures && \
     python3 tests/pos_capture_rec_memory.py tools/capture/pos-capture
-packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS)
+packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS) tests/ppc_join_drv
 	$(PACKETSHARK_TEST_RUN)
+	# the source's group memberships (audit M20: it was in no run but the
+	# privileged one); without root or libpcap it says what it skips
+	bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture
 
 # MARK and its evidence alone (N1.0, docs/apps/PACKETSHARK.md §4d): the
 # evidence history against its fixtures, the protocol's lines, the words of
@@ -2767,6 +2770,21 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_rec_test tests/psk_rec_test.c $(PSK_REC_WITH:%=$(PSK_DIR)/%.c) \
 	    $(PPC_SAN_SRCS) -lm
 	cd $(PSK_SAN_DIR) && ./tests/psk_rec_test
+	# The suites it left out (audit 2026-12-17, M20): AIR's and the
+	# intelligence's words, EVIDENCE OUT's workspace, the least privilege and
+	# the socket's tuning.
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_air_test tests/psk_air_test.c \
+	    $(PSK_DIR)/psk_air.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_in_test tests/psk_in_test.c \
+	    $(PSK_DIR)/psk_in.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_xout_test tests/psk_xout_test.c $(PSK_DIR)/psk_xout.c \
+	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/capture_priv_test tests/capture_priv_test.c \
+	    tools/capture/capture_priv.c core/pocketpaths.c
+	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -Itools/capture -o $(PSK_SAN_DIR)/tests/capture_tune_test tests/capture_tune_test.c \
+	    tools/capture/capture_tune.c $(PPC_SAN_SRCS) core/pocketpaths.c core/pocketlog/pocketlog.c -lm
+	cd $(PSK_SAN_DIR) && ./tests/psk_air_test && ./tests/psk_in_test && ./tests/psk_xout_test && \
+	    ./tests/capture_priv_test && ./tests/capture_tune_test
 
 # FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the
 # helper's answers on the synthetic source and its MIRROR fixture, the record's
