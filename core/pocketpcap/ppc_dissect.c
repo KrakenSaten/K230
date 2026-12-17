@@ -538,7 +538,14 @@ static void dns_layer(struct walk *w, uint32_t off, uint32_t end, const char *wo
     field(w, "TRANSACTION ID", (int32_t)off, 2, NULL, "0x%04x", rd16(w->b + off));
     {
         const char *rc = ppc_dns_rcode_text(flags & 15u);
+        char rcb[16];
 
+        /* an rcode with no name is said by its number, never as "no error"
+         * (audit, LOW) */
+        if (!rc && (flags & 15u) != 0) {
+            snprintf(rcb, sizeof(rcb), "rcode %u", flags & 15u);
+            rc = rcb;
+        }
         field(w, "FLAGS", (int32_t)off + 2, 2, NULL, "%s%s%s%s", (flags & 0x8000u) ? "response" : "query",
               (flags & 0x0400u) ? " · authoritative" : "", (flags & 0x8000u) ? " · " : "",
               (flags & 0x8000u) ? (rc ? rc : "no error") : "");
@@ -959,7 +966,13 @@ static void igmp_layer(struct walk *w, uint32_t off, uint32_t end)
     field(w, "TYPE", (int32_t)off, 1, NULL, "0x%02x%s%s", w->b[off], t ? " " : "", t ? t : "");
     if (end >= off + 8) {
         field(w, "CHECKSUM", (int32_t)off + 2, 2, NULL, "0x%04x", rd16(w->b + off + 2));
-        addr_field(w, "GROUP", off + 4, 4);
+        if (w->b[off] == 0x22) {
+            /* an IGMPv3 report has no group here: reserved, then its
+             * records (RFC 3376 4.2; audit, LOW) */
+            field(w, "GROUP RECORDS", (int32_t)off + 6, 2, NULL, "%u", rd16(w->b + off + 6));
+        } else {
+            addr_field(w, "GROUP", off + 4, 4);
+        }
     }
 }
 
