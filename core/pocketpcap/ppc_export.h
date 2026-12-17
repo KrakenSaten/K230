@@ -127,6 +127,33 @@ const char *ppc_export_err_code(unsigned e);
 
 /* What the export reads: the helper's tables, read only, as they stand
  * when the capture has stopped. NULL tables did not run. */
+/* What the capture was, when the packets are a reopened saved capture or a
+ * recording opened again (audit 2026-12-17, H2): taken from its session
+ * record or journal, never from the replay that read it. Each figure that
+ * the record does not give is marked unknown and written as "not known";
+ * nothing is filled in by default. */
+#define PPC_XO_UNKNOWN 0xffu
+struct ppc_export_orig {
+    uint8_t known;          /* 1: a record or journal was read; 0: nothing is known of how it was made */
+    uint8_t recording;      /* 1: a recording's journal (RECORDER), 0: a saved capture's record */
+    uint8_t keep;           /* enum ppc_keep, or PPC_XO_UNKNOWN */
+    uint8_t cfilter;        /* enum ppc_cfilter, or PPC_XO_UNKNOWN */
+    uint8_t live;           /* 1 an interface, 0 a replay or the generator, or PPC_XO_UNKNOWN */
+    uint8_t promisc;        /* 0, 1 or PPC_XO_UNKNOWN */
+    uint8_t losses_known;   /* 0, 1 or PPC_XO_UNKNOWN */
+    uint8_t have_duration;
+    char iface[PPC_IFACE_MAX]; /* a plain name, or "" */
+    uint64_t start_wall_s;  /* 0: not known, or the clock was not set */
+    uint64_t stop_wall_s;
+    uint64_t duration_ms;
+    uint64_t kernel_dropped;
+    uint64_t interface_dropped;
+    uint64_t frames_seen;   /* what its interface or source gave while it was captured */
+    uint64_t counted_only;  /* frames counted, not stored, while it was captured */
+    uint64_t held;
+    uint8_t have_counts;    /* the five above are the record's */
+};
+
 struct ppc_export_view {
     const struct ppc_store *store;
     const struct ppc_stats *st;
@@ -154,6 +181,10 @@ struct ppc_export_view {
     const char *version;             /* the helper's ("0.6.0") */
     const struct ppc_view *view;     /* the packet list: SHOWN is what it shows; NULL none */
     const struct ppc_hist *hist;     /* RECORDER: the recording's history (HISTORY, EVENTS); NULL none */
+    /* Audit H2. Set by the caller; the engine reads no clock. */
+    const struct ppc_export_orig *orig; /* how a reopened capture was made; NULL: this capture is its own */
+    uint64_t opened_wall_s;          /* when it was reopened (orig set); 0 not known */
+    uint64_t export_wall_s;          /* when this export was asked for; 0 the clock is not set */
 };
 
 /* What a scope holds (xcount). */

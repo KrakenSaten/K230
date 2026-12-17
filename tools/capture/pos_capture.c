@@ -320,6 +320,7 @@ struct helper {
     uint8_t reopen_rec;       /* enum ppc_rr before the record is parsed: NONE, UNREADABLE, TOOLARGE or OK (read) */
     size_t reopen_rec_len;    /* the record's bytes in rec_buf */
     int reopen_said;          /* `reopened` has gone */
+    struct ppc_reread reopen_rr; /* its record as read and checked; status PPC_RR_NONE until then (audit H2) */
     int conf_fd;              /* the source descriptor the system call filter keeps receive-only; -1: none */
     pid_t parent;             /* the shell that started this helper */
     pid_t self_pid;           /* this helper: the tuner checks it is still its parent */
@@ -3698,6 +3699,7 @@ static void say_reopened(struct helper *h)
         ppc_reread_matches(&rr, h->st.seen, h->reopen_bytes);
         memset(rec_buf, 0, h->reopen_rec_len);
     }
+    h->reopen_rr = rr; /* what an export says of how it was made */
     snprintf(r.name, sizeof(r.name), "%s", h->reopen_name);
     r.rec = rr.status;
     r.version = rr.version;
@@ -4911,6 +4913,68 @@ static void save_step(struct helper *h)
 static struct ppc_export xp;           /* the engine and its buffers */
 static struct ppc_export_view xp_view; /* what it reads: the helper's tables */
 
+/* How a reopened capture or an opened recording was made, for an export
+ * (audit H2): from its record or journal, each figure it lacks unknown. */
+static struct ppc_export_orig xp_orig;
+
+static void xp_orig_fill(struct helper *h)
+{
+    struct ppc_export_orig *o = &xp_orig;
+
+    memset(o, 0, sizeof(*o));
+    o->keep = o->cfilter = o->live = o->promisc = o->losses_known = PPC_XO_UNKNOWN;
+    if (h->hread != HREAD_NONE && h->hist) {
+        struct ppc_hist_info in;
+        uint64_t from = 0;
+        uint64_t to;
+
+        ppc_hist_info(h->hist, &in);
+        if (!in.have_session) {
+            return;
+        }
+        o->known = 1;
+        o->recording = 1;
+        o->keep = PPC_KEEP_HEADERS; /* a recording keeps headers only (amendment 10) */
+        o->cfilter = in.s.cfilter < PPC_CFILTER_COUNT ? in.s.cfilter : PPC_XO_UNKNOWN;
+        o->live = in.s.live ? 1 : 0;
+        snprintf(o->iface, sizeof(o->iface), "%s", in.s.iface);
+        to = in.dur_ms;
+        if (h->hread == HREAD_WINDOW) {
+            /* the stretch that was opened, inside the recording */
+            from = h->hr_feed.from_ms < to ? h->hr_feed.from_ms : to;
+            to = h->hr_feed.to_ms < to ? h->hr_feed.to_ms : to;
+        }
+        if (in.s.start_wall_ns) {
+            o->start_wall_s = (in.s.start_wall_ns + from * 1000000u) / 1000000000u;
+            o->stop_wall_s = (in.s.start_wall_ns + to * 1000000u + 999999999u) / 1000000000u;
+        }
+        o->have_duration = 1;
+        o->duration_ms = to - from;
+        /* its losses are the history's, minute by minute (HISTORY): not one figure */
+        return;
+    }
+    if (h->reopen_rr.status != PPC_RR_OK) {
+        return;
+    }
+    o->known = 1;
+    o->keep = h->reopen_rr.keep;
+    o->cfilter = h->reopen_rr.cfilter;
+    o->live = h->reopen_rr.live;
+    o->promisc = h->reopen_rr.promisc;
+    o->losses_known = h->reopen_rr.losses_known ? 1 : 0;
+    snprintf(o->iface, sizeof(o->iface), "%s", h->reopen_rr.iface);
+    o->start_wall_s = h->reopen_rr.start_wall_s;
+    o->stop_wall_s = h->reopen_rr.stop_wall_s;
+    o->have_duration = 1;
+    o->duration_ms = h->reopen_rr.duration_ms;
+    o->have_counts = 1;
+    o->frames_seen = h->reopen_rr.frames_seen;
+    o->kernel_dropped = h->reopen_rr.kernel_dropped;
+    o->interface_dropped = h->reopen_rr.interface_dropped;
+    o->counted_only = h->reopen_rr.counted_only;
+    o->held = h->reopen_rr.held;
+}
+
 static void xp_view_fill(struct helper *h)
 {
     struct ppc_export_view *v = &xp_view;
@@ -4942,6 +5006,12 @@ static void xp_view_fill(struct helper *h)
     v->version = pocketlog_version();
     v->view = h->view_ready ? &h->view : NULL; /* SHOWN: what the list shows, by its own filter */
     v->hist = h->hist; /* a recording's: HISTORY and EVENTS */
+    if (h->reopen) {
+        xp_orig_fill(h);
+        v->orig = &xp_orig;
+        v->opened_wall_s = h->start_wall_s; /* its START was the reopening */
+    }
+    v->export_wall_s = wall_s_now();
 }
 
 static void export_fail(struct helper *h, uint32_t req, const char *code)

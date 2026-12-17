@@ -104,6 +104,30 @@ static void utc_form(const char *s, char *out, size_t n)
     memcpy(out, s, sizeof(shape));
 }
 
+uint64_t ppc_utc_seconds(const char *s)
+{
+    char f[24];
+    unsigned y, mo, d, h, mi, se;
+    int64_t yy;
+    int64_t era;
+    unsigned yoe, doy, doe;
+    int64_t days;
+
+    utc_form(s, f, sizeof(f));
+    if (!f[0] || sscanf(f, "%4u-%2u-%2uT%2u:%2u:%2uZ", &y, &mo, &d, &h, &mi, &se) != 6 || y < 1970 || mo < 1 || mo > 12 ||
+        d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) {
+        return 0;
+    }
+    /* days from civil (H. Hinnant), proleptic Gregorian */
+    yy = (int64_t)y - (mo <= 2 ? 1 : 0);
+    era = yy / 400;
+    yoe = (unsigned)(yy - era * 400);
+    doy = (153u * (mo > 2 ? mo - 3u : mo + 9u) + 2u) / 5u + d - 1u;
+    doe = yoe * 365u + yoe / 4u - yoe / 100u + doy;
+    days = era * 146097 + (int64_t)doe - 719468;
+    return (uint64_t)days * 86400u + h * 3600u + mi * 60u + se;
+}
+
 static uint8_t reason_of(const char *s)
 {
     static const struct {
@@ -208,6 +232,24 @@ enum ppc_rr ppc_reread_parse(const char *buf, size_t len, const char *pcap, stru
     out->keep = strcmp(s, "full") == 0 ? PPC_KEEP_FULL : PPC_KEEP_HEADERS;
     plain_name(str(cap, "interface"), out->iface, sizeof(out->iface));
     utc_form(str(cap, "started_utc"), out->started_utc, sizeof(out->started_utc));
+    utc_form(str(cap, "stopped_utc"), out->stopped_utc, sizeof(out->stopped_utc));
+    out->start_wall_s = ppc_utc_seconds(out->started_utc);
+    out->stop_wall_s = ppc_utc_seconds(out->stopped_utc);
+    /* How it was made (audit H2): said when the record says it, else not
+     * known; none of them makes a record unreadable. */
+    s = str(cap, "capture_filter");
+    out->cfilter = PPC_RR_UNKNOWN;
+    if (s) {
+        int f = ppc_cfilter_parse(s);
+
+        out->cfilter = f >= 0 && f < PPC_CFILTER_COUNT ? (uint8_t)f : PPC_RR_UNKNOWN;
+    }
+    s = str(cap, "source");
+    out->live = s && strcmp(s, "interface") == 0 ? 1 : s && strcmp(s, "replay") == 0 ? 0 : PPC_RR_UNKNOWN;
+    v = cJSON_GetObjectItemCaseSensitive(cap, "promiscuous");
+    out->promisc = cJSON_IsBool(v) ? (uint8_t)(cJSON_IsTrue(v) ? 1 : 0) : PPC_RR_UNKNOWN;
+    (void)u64(packets, "kernel_dropped", &out->kernel_dropped);
+    (void)u64(packets, "interface_dropped", &out->interface_dropped);
     out->stopped_by = reason_of(str(cap, "stopped_by"));
     if (u64(cap, "duration_ms", &out->duration_ms) != 0) {
         goto done;
