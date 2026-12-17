@@ -143,7 +143,18 @@ cable (2026-12-17, twice). It has **not been possible yet**:
    (172.16.5.208 on Wi-Fi, 192.168.10.157/.171 earlier) do not answer and it
    is not in this PC's neighbour table; no USB serial port is attached (only
    the board's COM1). The SSH key `~/.ssh/doors_unitA_ed25519` exists. No
-   address was guessed and nothing was scanned.
+   address was guessed. Later the same day the owner said the unit was on the
+   network and had it searched: one ping to each address of the PC's own
+   subnet (172.16.5.0/24, owner-approved for that one run), then the neighbour
+   table read for Unit A's recorded MACs (wlan0 `88:3b:dc:b7:9e:c7`, eth0
+   `00:e0:4c:3a:5e:d0`). Neither answered; the only K230 interfaces there were
+   Unit B's (172.16.5.126 `88:3b:dc:b7:9e:d3`, 172.16.5.220
+   `00:e0:4c:85:b5:68`), which were not contacted. Unit A is therefore on
+   another network, or its interfaces changed (ASSUMED).
+
+**Owner decision, 2026-12-17: continue without the unit.** This work closes
+host- and CI-tested; the Unit A session (§8, H-REC-4 again) stays open for a
+later session and is not claimed done anywhere.
 
 Unit A's installed system and data were not touched.
 
@@ -250,4 +261,7 @@ managed switch, SPAN.
   sanitizers 3,770, app 1,735; 0 failed).
 - WSL found unable to start for want of the Host Compute Service, probably
   since the Windows upgrade; needs the owner (§6).
+- Unit A searched on the PC's subnet at the owner's request (one ping per
+  address, approved for one run): not there; Unit B's two interfaces were the
+  only K230s seen. The owner decided to continue without the unit (§6).
 - To resume: §6's two items, then its handover and §8.
