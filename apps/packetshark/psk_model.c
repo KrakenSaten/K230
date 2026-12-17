@@ -1411,6 +1411,14 @@ static size_t append(char *buf, size_t buflen, size_t o, const char *fmt, const 
     return o < buflen ? o : buflen - 1;
 }
 
+const char *psk_sev_word(unsigned sev)
+{
+    return sev == PSK_SEV_WARN   ? "! CHECK"
+           : sev == PSK_SEV_NOTE ? "NOTE"
+           : sev == PSK_SEV_NONE ? "NOT SEEN"
+                                 : "NO FINDINGS";
+}
+
 unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, size_t buflen)
 {
     const struct ppc_diag *d = &m->d;
@@ -1426,7 +1434,7 @@ unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, s
 
         if (d->dns_queries == 0 && d->dns_orphan == 0 && dns_failed(d) == 0) {
             snprintf(buf, buflen, "NO QUERY SEEN YET");
-            return PSK_SEV_OK;
+            return PSK_SEV_NONE; /* absence is not health (M10) */
         }
         /* What needs a look first, so a narrow line still shows it. */
         o = 0;
@@ -1445,7 +1453,7 @@ unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, s
     }
     if (d->tcp_attempts == 0 && d->tcp_connected == 0 && d->tcp_midstream == 0 && m->c.sig[1] == 0) {
         snprintf(buf, buflen, "NO CONNECTION SEEN YET");
-        return PSK_SEV_OK;
+        return PSK_SEV_NONE;
     }
     o = 0;
     buf[0] = '\0';
@@ -1500,6 +1508,7 @@ static unsigned dns_lines(const struct psk_model *m, struct psk_diag_line *out, 
 
     l = add_line(out, &n, max, d->dns_rtt_max_us >= 1000000u ? PSK_SEV_WARN : PSK_SEV_OK);
     if (l && d->dns_queries == 0) {
+        l->sev = PSK_SEV_NONE;
         snprintf(l->text, sizeof(l->text), "NO DNS QUERY SEEN");
         snprintf(l->why, sizeof(l->why),
                  "No query to a DNS server (UDP port 53) has passed this interface. mDNS and LLMNR are not judged, "
@@ -1587,6 +1596,7 @@ static unsigned tcp_lines(const struct psk_model *m, struct psk_diag_line *out, 
 
     l = add_line(out, &n, max, PSK_SEV_OK);
     if (l && d->tcp_attempts == 0 && d->tcp_connected == 0) {
+        l->sev = PSK_SEV_NONE;
         snprintf(l->text, sizeof(l->text), "NO CONNECTION ATTEMPT SEEN");
         snprintf(l->why, sizeof(l->why),
                  "No SYN has passed this interface. Connections already open are followed from their first segment.");

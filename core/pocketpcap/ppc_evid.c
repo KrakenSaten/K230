@@ -679,7 +679,12 @@ int ppc_evid_from_net(const struct ppc_net_said *s, uint32_t lead_ms, const uint
         o->kind = PPC_EV_ARP_ANNOUNCE;
         break;
     case PPC_SAID_EVENT:
-        if (s->type == PPC_NK_ARP_CONFLICT || s->type == PPC_NK_ARP_DUPLICATE) {
+        /* A claim answering an ARP probe (PPC_NK_ARP_CONFLICT) is not two
+         * MACs holding one address: switches probe so to see who is there,
+         * and NETWORK words it as a note (audit 2026-12-17, M14). The probe
+         * and the claim are observations of their own; only a prober that
+         * then claims the address anyway is two MACs (a DUPLICATE). */
+        if (s->type == PPC_NK_ARP_DUPLICATE) {
             o->kind = PPC_EV_ARP_TWO_MACS;
         } else if (s->type == PPC_NK_ARP_MOVED || s->type == PPC_NK_ARP_ROUTER_MOVED) {
             o->kind = PPC_EV_ARP_CHANGED;

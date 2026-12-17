@@ -207,6 +207,8 @@ struct pf_cdp {
     unsigned voice;        /* 0 none */
     unsigned ttl;
     unsigned mgmt4;        /* 0 none */
+    unsigned avail_mw;     /* Power Available (0x001a), mW; 0 none */
+    unsigned used_mw;      /* Power Consumption (0x0010), mW; 0 none */
 };
 
 static inline void pf_cdp_frame(struct fb *f, const struct pf_cdp *x)
@@ -254,6 +256,18 @@ static inline void pf_cdp_frame(struct fb *f, const struct pf_cdp *x)
         b[1] = (uint8_t)(x->voice >> 8);
         b[2] = (uint8_t)x->voice;
         pf_cdp_tlv(f, 0x000e, b, 3);
+    }
+    if (x->used_mw) {
+        b[0] = (uint8_t)(x->used_mw >> 8);
+        b[1] = (uint8_t)x->used_mw;
+        pf_cdp_tlv(f, 0x0010, b, 2);
+    }
+    if (x->avail_mw) {
+        /* request id, management id, available, most available (mW) */
+        const uint8_t a[12] = { 0, 1, 0, 1, (uint8_t)(x->avail_mw >> 24), (uint8_t)(x->avail_mw >> 16),
+                                (uint8_t)(x->avail_mw >> 8), (uint8_t)x->avail_mw, 0, 0, 0x75, 0x30 };
+
+        pf_cdp_tlv(f, 0x001a, a, sizeof(a));
     }
     fb_set16(f, len_at, f->n - len_at - 2u);
     fb_pad(f);
@@ -323,6 +337,8 @@ static inline void pf_bpdu_frame(struct fb *f, const struct pf_bpdu *x)
         fb_u16(f, 15 * 256);
         if (x->type == 2) {
             fb_u8(f, 0); /* version 1 length */
+        } else if (x->pvst_vlan) {
+            fb_u8(f, 0); /* PVST+ pads a 35-byte configuration BPDU: its VLAN TLV is at 36 (audit M6) */
         }
         if (x->version >= 3 && x->type == 2 && !x->pvst_vlan) {
             char name[32];

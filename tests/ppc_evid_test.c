@@ -408,6 +408,33 @@ static void fixture_loss_event(void)
     play_end(&p);
 }
 
+/* Audit M14: a switch's ARP probe (RFC 5227, sender address 0.0.0.0)
+ * answered by the station that holds the address is not two MACs claiming
+ * one address: NETWORK makes it a note; the evidence keeps the probe and the
+ * claim as what they are, and keeps TWO MACS for a real duplicate. */
+static void probe_answered(void)
+{
+    struct ppc_net_said s;
+    struct ppc_ev_obs o;
+    static const uint8_t sw[6] = { 0x02, 0, 0, 0, 0, 0x51 };
+
+    memset(&s, 0, sizeof(s));
+    s.what = PPC_SAID_EVENT;
+    s.type = PPC_NK_ARP_CONFLICT;
+    memcpy(s.mac, sw, 6);
+    s.ip[0] = 192, s.ip[3] = 77;
+    s.seq = 9;
+    check("M14: a probe answered by the address's holder is not made TWO MACS, ONE ADDRESS",
+          ppc_evid_from_net(&s, 0, NULL, &o) == 0);
+    s.type = PPC_NK_ARP_DUPLICATE;
+    check("M14: two MACs claiming one address in turn still are", ppc_evid_from_net(&s, 0, NULL, &o) == 1 &&
+                                                                     o.kind == PPC_EV_ARP_TWO_MACS);
+    s.what = PPC_SAID_ARP_PROBE;
+    s.type = 0;
+    check("M14: the probe itself is observed as a probe", ppc_evid_from_net(&s, 0, NULL, &o) == 1 &&
+                                                            o.kind == PPC_EV_ARP_PROBE);
+}
+
 static void fixture_silence(void)
 {
     static struct fx f;
@@ -1293,6 +1320,7 @@ int main(int argc, char **argv)
     fixture_dns_local();
     fixture_unseen_reply();
     fixture_loss_event();
+    probe_answered();
     fixture_silence();
     replay();
     edges();

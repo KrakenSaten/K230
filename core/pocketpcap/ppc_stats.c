@@ -122,6 +122,7 @@ int ppc_timebase_sample(struct ppc_timebase *tb, uint64_t wall_ns, uint64_t mono
         }
         tb->steps++;
         tb->last_step_ns = d;
+        tb->step_mono_ns = mono_ns ? mono_ns : 1u;
         return 1;
     }
     return 0;
@@ -134,6 +135,43 @@ uint64_t ppc_timebase_rel(struct ppc_timebase *tb, uint64_t ts_ns)
         tb->origin_ns = ts_ns;
     }
     return ts_ns > tb->origin_ns ? ts_ns - tb->origin_ns : 0;
+}
+
+uint64_t ppc_timebase_pkt(struct ppc_timebase *tb, uint64_t ts_ns, uint64_t mono_ns)
+{
+    int64_t rel;
+    int64_t now;
+    int64_t lo;
+    const int64_t slack = PPC_STEP_NS / 2;
+
+    if (!tb->started || !tb->have_offset) {
+        return ppc_timebase_rel(tb, ts_ns);
+    }
+    rel = (int64_t)(ts_ns - tb->origin_ns);
+    now = (int64_t)(mono_ns + (uint64_t)tb->offset_ns - tb->origin_ns);
+    lo = (int64_t)tb->last_rel_ns - slack;
+    if (tb->step_mono_ns && mono_ns + (uint64_t)PPC_STEP_NS >= tb->step_mono_ns &&
+        mono_ns <= tb->step_mono_ns + (uint64_t)PPC_STEP_GRACE_NS &&
+        (rel < lo || rel > now + slack)) {
+        /* By the clock before the step the origin was last_step_ns less. */
+        int64_t old = rel + tb->last_step_ns;
+
+        if (old >= lo && old <= now + slack) {
+            rel = old;
+            tb->pre_step++;
+        }
+    }
+    if (rel > now + slack) {
+        rel = now;
+        tb->clamped++;
+    }
+    if (rel < 0) {
+        rel = 0;
+    }
+    if ((uint64_t)rel > tb->last_rel_ns) {
+        tb->last_rel_ns = (uint64_t)rel;
+    }
+    return (uint64_t)rel;
 }
 
 uint64_t ppc_timebase_wall(const struct ppc_timebase *tb, uint64_t rel_ns)

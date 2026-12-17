@@ -1289,6 +1289,38 @@ static void test_reserve(void)
     packet(0, 60);
     CARD.free_bytes = 0;
     check("a card that has not said how much is free is not a full one", tick(1000) == 0);
+
+    /* Audit 2026-12-17, M1: after quiet hours the files are small; a burst
+     * from elsewhere leaves the card 100 KiB short. One file of about
+     * 32 KiB every 2 s does not keep up: enough files go at once to cover
+     * the shortfall, then the card is waited for. */
+    c.roll = PPC_REC_ROLL;
+    begin(&c);
+    for (i = 0; i < 400; i++) {
+        packet(i * 10, 900);
+    }
+    ok = tick(5000) == 0 && status().segs_gone == 0;
+    CARD.free_bytes = (64u << 20) - 100u * 1024u;
+    ok &= tick(6000) == 0;
+    {
+        uint32_t gone = status().segs_gone;
+
+        check("M1: a shortfall of 100 KiB gives back as many files as cover it at once, not one",
+              ok && gone >= 4 && gone <= 5 && sums_ok());
+        ok = tick(7000) == 0 && status().segs_gone == gone;
+        check("M1: and then waits for the card, counting what it gave back as free", ok);
+        CARD.free_bytes = 64u << 20;
+        ok = tick(9000) == 0 && status().segs_gone == gone;
+        check("M1: the card says it is clear: nothing more is given back", ok);
+        /* the card says enough is free, but the writer still holds 200 KiB
+         * that will take room: they count */
+        CARD.pending_bytes = 200u * 1024u;
+        ok = tick(10000) == 0 && status().segs_gone > gone;
+        check("M1: bytes given to the writer and not yet on the card count against the reserve", ok && sums_ok());
+        CARD.pending_bytes = 0;
+    }
+    finish(12000, PPC_REC_END_USER);
+    check("M1: the recording holds", whole_ok());
 }
 
 /* ---- the card fails, the end -------------------------------------------------------------------------------------- */

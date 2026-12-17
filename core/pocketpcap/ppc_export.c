@@ -265,6 +265,35 @@ static char printable(char c)
     return (unsigned char)c >= 0x20 && (unsigned char)c < 0x7f ? c : '.';
 }
 
+/* Audit 2026-12-17, M2: a cell a spreadsheet would take for a formula. A
+ * name a device advertised (`=HYPERLINK(...)`) must stay text: such a cell
+ * is written with a leading apostrophe (OWASP's CSV injection rule; the
+ * header says so). A number (`-1`, `+3.5`) and the lone "-" are left as
+ * they are. Tab and CR never reach a cell (printable()). */
+static int formula_like(const char *s)
+{
+    size_t i;
+    int digits = 0;
+
+    if (!(s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@')) {
+        return 0;
+    }
+    if (s[0] == '=' || s[0] == '@') {
+        return 1;
+    }
+    if (s[1] == '\0') {
+        return 0; /* "-" or "+": a placeholder */
+    }
+    for (i = 1; s[i]; i++) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            digits = 1;
+        } else if (s[i] != '.') {
+            return 1;
+        }
+    }
+    return !digits;
+}
+
 static void csv_text(struct ppc_export *x, const char *s)
 {
     size_t n = strlen(s);
@@ -274,6 +303,16 @@ static void csv_text(struct ppc_export *x, const char *s)
 
     if (x->col++ > 0) {
         put(x, ",", 1);
+    }
+    if (n > 0 && formula_like(s)) {
+        put(x, "\"'", 2);
+        for (i = 0; i < n; i++) {
+            char c = printable(s[i]);
+
+            put(x, c == '"' ? "\"\"" : &c, c == '"' ? 2u : 1u);
+        }
+        put(x, "\"", 1);
+        return;
     }
     for (i = 0; i < n; i++) {
         quote |= s[i] == ',' || s[i] == '"';
@@ -1532,44 +1571,159 @@ static void count_all(struct ppc_export *x)
 static const char *const cfilter_texts[PPC_CFILTER_COUNT] = { "EVERYTHING", "IP AND ARP", "DNS AND DHCP",
                                                               "NOT MY SSH (SSH to and from this device left out)" };
 
+/* How the capture was made (audit 2026-12-17, H2). A reopened capture or a
+ * recording opened again is described by its record or journal (v->orig),
+ * never by the replay that read it: its mode, its source, its filter, its
+ * times and its losses. What the record does not give is "not known".
+ * v->keep stays what the replay read, and the naming rules that follow it
+ * are unchanged (H1 is deferred by the owner, 2026-12-17). */
+#define XD_UNKNOWN 0xffu
+struct xdesc {
+    unsigned keep;          /* enum ppc_keep or XD_UNKNOWN */
+    unsigned cfilter;       /* enum ppc_cfilter or XD_UNKNOWN */
+    unsigned live;          /* 0, 1 or XD_UNKNOWN */
+    unsigned promisc;       /* 0, 1 or XD_UNKNOWN */
+    unsigned losses_known;  /* 0, 1 or XD_UNKNOWN */
+    const char *iface;
+    uint64_t start_s, stop_s; /* 0: not known, or the clock was not set */
+    int have_dur;
+    uint64_t dur_ms;
+    int have_counts;
+    uint64_t seen, kdrop, ifdrop, shed, held;
+    int reopened;           /* the description is a record's, not this replay's */
+    int known;              /* the record or journal was read */
+};
+
+static void desc_of(const struct ppc_export_view *v, struct xdesc *d)
+{
+    const struct ppc_export_orig *o = v->reopened ? v->orig : NULL;
+
+    memset(d, 0, sizeof(*d));
+    if (!v->reopened) {
+        d->keep = v->keep;
+        d->cfilter = v->cfilter < PPC_CFILTER_COUNT ? v->cfilter : XD_UNKNOWN;
+        d->live = v->live ? 1u : 0u;
+        d->promisc = v->promisc ? 1u : 0u;
+        d->losses_known = v->losses_known ? 1u : 0u;
+        d->iface = v->iface;
+        d->start_s = v->start_wall_s;
+        d->stop_s = v->stop_wall_s;
+        d->have_dur = 1;
+        d->dur_ms = v->duration_ms;
+        d->have_counts = 1;
+        d->seen = v->st->seen;
+        d->kdrop = v->st->kdrop;
+        d->ifdrop = v->st->ifdrop;
+        d->shed = v->st->shed;
+        d->held = v->st->held;
+        d->known = 1;
+        return;
+    }
+    d->reopened = 1;
+    d->keep = d->cfilter = d->live = d->promisc = d->losses_known = XD_UNKNOWN;
+    d->iface = "";
+    if (!o || !o->known) {
+        return;
+    }
+    d->known = 1;
+    d->keep = o->keep == PPC_KEEP_FULL || o->keep == PPC_KEEP_HEADERS ? o->keep : XD_UNKNOWN;
+    d->cfilter = o->cfilter < PPC_CFILTER_COUNT ? o->cfilter : XD_UNKNOWN;
+    d->live = o->live <= 1 ? o->live : XD_UNKNOWN;
+    d->promisc = o->promisc <= 1 ? o->promisc : XD_UNKNOWN;
+    d->losses_known = o->losses_known <= 1 ? o->losses_known : XD_UNKNOWN;
+    d->iface = o->iface;
+    d->start_s = o->start_wall_s;
+    d->stop_s = o->stop_wall_s;
+    d->have_dur = o->have_duration;
+    d->dur_ms = o->duration_ms;
+    d->have_counts = o->have_counts;
+    d->seen = o->frames_seen;
+    d->kdrop = o->kernel_dropped;
+    d->ifdrop = o->interface_dropped;
+    d->shed = o->counted_only;
+    d->held = o->held;
+}
+
 /* The capture's limits: the mode, the source, where losses are counted and
  * where not (R3), what was counted and not stored, HOLD, what left the
  * buffer, the capture filter. packets: the sentences of a packet file. */
 static unsigned limit_lines(const struct ppc_export *x, char (*l)[CLINE], unsigned max, int packets)
 {
     const struct ppc_export_view *v = x->v;
-    const struct ppc_stats *st = v->st;
     uint32_t left = v->store->first_seq > 1 ? v->store->first_seq - 1u : 0;
     unsigned n = 0;
+    struct xdesc d;
+    char a[48];
+    char b[48];
 
-    if (v->keep == PPC_KEEP_FULL) {
+    desc_of(v, &d);
+    if (d.keep == PPC_KEEP_FULL) {
         LINE("FULL: every byte captured of each frame, payload included");
-    } else {
+    } else if (d.keep == PPC_KEEP_HEADERS) {
         LINE("HEADERS: headers and network plumbing only, no payload");
+    } else {
+        LINE("mode not known: the saved capture's record could not be read; the file holds what was saved");
     }
-    if (v->air && v->keep != PPC_KEEP_FULL) {
+    if (v->air && d.keep == PPC_KEEP_HEADERS) {
         LINE("AIR: each network name is replaced by the session's pseudonym of it");
     }
-    if (!v->live) {
-        LINE("a replayed or generated source, not an interface; %s", v->air ? "802.11 with radiotap" : "Ethernet");
-        LINE("a replay: no loss is counted");
-    } else {
-        LINE("interface %s, %s", plain(v->iface, 15) ? v->iface : "-",
-             v->air        ? "AIR: 802.11 monitor with radiotap"
-             : v->wireless ? "Wi-Fi in managed mode"
-                           : "Ethernet");
-        LINE("losses are counted at the capture socket only");
-        LINE("losses before the socket are not counted: %s%sNIC, driver, bus", v->air || v->wireless ? "radio, " : "",
-             v->promisc ? "mirror source, " : "");
-        if (!v->losses_known) {
-            LINE("the last reading of the loss counters failed: losses are not known");
+    if (d.reopened) {
+        LINE("%s: these packets are read from what was saved, with the times they were captured at",
+             v->orig && v->orig->recording ? "a recording opened again" : "a saved capture reopened");
+        if (!d.known) {
+            LINE("how it was captured is not known: no readable record is beside it");
         }
     }
-    LINE("%llu %s counted but not stored: the capture fell behind", (unsigned long long)st->shed,
-         st->shed == 1 ? "frame was" : "frames were");
-    if (st->held > 0) {
-        LINE("HOLD: %llu %s counted, not stored", (unsigned long long)st->held, st->held == 1 ? "frame was" : "frames were");
+    if (d.live == 0) {
+        LINE("a replayed or generated source, not an interface; %s", v->air ? "802.11 with radiotap" : "Ethernet");
+        LINE("a replay: no loss is counted");
+    } else if (d.live == 1) {
+        if (d.reopened) {
+            LINE("interface %s when it was captured, %s", plain(d.iface, 15) ? d.iface : "-",
+                 v->air ? "AIR: 802.11 monitor with radiotap" : "Ethernet frames");
+        } else {
+            LINE("interface %s, %s", plain(d.iface, 15) ? d.iface : "-",
+                 v->air        ? "AIR: 802.11 monitor with radiotap"
+                 : v->wireless ? "Wi-Fi in managed mode"
+                               : "Ethernet");
+        }
+        LINE("losses are counted at the capture socket only");
+        LINE("losses before the socket are not counted: %s%sNIC, driver, bus", v->air || v->wireless ? "radio, " : "",
+             d.promisc == 1 ? "mirror source, " : "");
+        if (d.losses_known == 0) {
+            LINE("the last reading of the loss counters failed: losses are not known");
+        } else if (d.losses_known == XD_UNKNOWN) {
+            LINE("whether the loss counters could be read is not known");
+        }
+        if (d.reopened && d.have_counts) {
+            LINE("its record counted %llu %s lost at the capture socket (%llu by the kernel, %llu by the interface)",
+                 (unsigned long long)(d.kdrop + d.ifdrop), d.kdrop + d.ifdrop == 1 ? "frame" : "frames",
+                 (unsigned long long)d.kdrop, (unsigned long long)d.ifdrop);
+        }
+    } else {
+        LINE("the source it was captured from is not known, nor its losses");
     }
+    if (d.have_counts) {
+        LINE("%llu %s counted but not stored: the capture fell behind", (unsigned long long)d.shed,
+             d.shed == 1 ? "frame was" : "frames were");
+        if (d.held > 0) {
+            LINE("HOLD: %llu %s counted, not stored", (unsigned long long)d.held, d.held == 1 ? "frame was" : "frames were");
+        }
+    } else {
+        LINE("frames counted but not stored, or held, when it was captured: not known");
+    }
+    if (d.start_s && d.stop_s) {
+        LINE("captured from %s to %s", iso(d.start_s * NS, 0, a, sizeof(a)), iso(d.stop_s * NS, 0, b, sizeof(b)));
+    } else if (d.known) {
+        LINE("when it was captured: %s", d.reopened ? "not known (the clock was not set, or the record does not say)"
+                                                     : "the clock was not set; times are since the first packet");
+    } else {
+        LINE("when it was captured: not known");
+    }
+    if (d.reopened) {
+        LINE("reopened %s", v->opened_wall_s ? iso(v->opened_wall_s * NS, 0, a, sizeof(a)) : "while the clock was not set");
+    }
+    LINE("exported %s", v->export_wall_s ? iso(v->export_wall_s * NS, 0, a, sizeof(a)) : "while the clock was not set");
     if (packets) {
         LINE("%u %s of this capture left the buffer before this file was written: not in it", (unsigned)left,
              left == 1 ? "packet" : "packets");
@@ -1595,7 +1749,7 @@ static unsigned limit_lines(const struct ppc_export *x, char (*l)[CLINE], unsign
         LINE("%u %s no bytes stored: %s", (unsigned)x->nobytes, x->nobytes == 1 ? "packet had" : "packets had",
              packets ? "not in this file" : "counted here");
     }
-    LINE("capture filter: %s", cfilter_texts[v->cfilter < PPC_CFILTER_COUNT ? v->cfilter : 0]);
+    LINE("capture filter: %s", d.cfilter < PPC_CFILTER_COUNT ? cfilter_texts[d.cfilter] : "not known");
     return n;
 }
 
@@ -1632,6 +1786,7 @@ static void ng_head(struct ppc_export *x)
     char t[24];
     struct ppc_pcapng_section s;
     struct ppc_pcapng_iface ifc;
+    struct xdesc d;
     char src[96];
     unsigned n = 0;
     unsigned k;
@@ -1681,12 +1836,13 @@ static void ng_head(struct ppc_export *x)
     memset(&ifc, 0, sizeof(ifc));
     ifc.linktype = (uint16_t)(v->air ? PPC_PCAP_LINKTYPE_RADIOTAP : PPC_PCAP_LINKTYPE_ETHERNET);
     ifc.snaplen = SNAPLEN;
-    ifc.name = v->live && plain(v->iface, 15) ? v->iface : NULL;
-    ifc.description = v->keep == PPC_KEEP_FULL ? "FULL" : "HEADERS";
+    desc_of(v, &d);
+    ifc.name = d.live == 1 && plain(d.iface, 15) ? d.iface : NULL;
+    ifc.description = d.keep == PPC_KEEP_FULL ? "FULL" : d.keep == PPC_KEEP_HEADERS ? "HEADERS" : "MODE NOT KNOWN";
     /* the capture filter's expression when it is the one the source applied
      * (NOT MY SSH's named the address at START: the section names it) */
-    if (v->cfilter == PPC_CFILTER_IP || v->cfilter == PPC_CFILTER_NAMES) {
-        ifc.filter = ppc_cfilter_expr((enum ppc_cfilter)v->cfilter, NULL, fexpr, sizeof(fexpr));
+    if (d.cfilter == PPC_CFILTER_IP || d.cfilter == PPC_CFILTER_NAMES) {
+        ifc.filter = ppc_cfilter_expr((enum ppc_cfilter)d.cfilter, NULL, fexpr, sizeof(fexpr));
     }
     ng_put(x, ppc_pcapng_iface(x->blk, sizeof(x->blk), &ifc));
 }
@@ -1757,16 +1913,21 @@ static void ng_end(struct ppc_export *x)
 {
     const struct ppc_export_view *v = x->v;
     struct ppc_pcapng_stats st;
-    int clock = v->start_wall_s != 0 && v->stop_wall_s != 0;
+    struct xdesc d;
+    int clock;
 
+    desc_of(v, &d);
+    clock = d.start_s != 0 && d.stop_s != 0;
     memset(&st, 0, sizeof(st));
-    st.start_ns = clock ? v->start_wall_s * NS : 0;
-    st.end_ns = clock ? v->stop_wall_s * NS : 0;
-    st.ifrecv = v->st->seen;
-    st.have_ifrecv = 1;
-    if (v->live && v->losses_known) {
-        st.ifdrop = v->st->ifdrop;
-        st.osdrop = v->st->kdrop;
+    st.start_ns = clock ? d.start_s * NS : 0;
+    st.end_ns = clock ? d.stop_s * NS : 0;
+    /* a reopened capture: what its interface gave when it was captured,
+     * when the record says; otherwise left out, never the replay's count */
+    st.ifrecv = d.have_counts ? d.seen : 0;
+    st.have_ifrecv = d.have_counts;
+    if (d.live == 1 && d.losses_known == 1 && d.have_counts) {
+        st.ifdrop = d.ifdrop;
+        st.osdrop = d.kdrop;
         st.have_ifdrop = 1;
         st.have_osdrop = 1;
     }
@@ -2862,7 +3023,9 @@ static row_fn table_fn(unsigned table)
 /* ---- CSV ------------------------------------------------------------------------------------ */
 
 static const char format_line[] = "# format: RFC 4180 after these lines; lines that start with '# ' are comments: a strict "
-                                  "reader skips them; pandas reads the file with comment='#'\r\n";
+                                  "reader skips them; pandas reads the file with comment='#'\r\n"
+                                  "# format: a text cell that begins with = + - or @ (and is not a number) is written "
+                                  "with a leading ' so a spreadsheet keeps it as text\r\n";
 static const char kinds_line[] = "# kinds: ADVERTISED = what a device says of itself (it may be wrong or stale); SEEN = what "
                                  "arrived here; INFERRED = a correlation of the two (it may be)\r\n";
 
@@ -2964,7 +3127,10 @@ static void csv_head(struct ppc_export *x)
     puts_(x, kinds_line);
     putf(x, "# privacy: no DNS name, no DHCP host name, no EAP identity, no text taken from a packet; PORT neighbours "
             "named only when they advertise an infrastructure capability%s\r\n",
-         v->keep == PPC_KEEP_FULL ? " or, as here, the capture kept FULL" : "");
+         v->keep != PPC_KEEP_FULL ? ""
+         : v->reopened            ? " or, as here, the capture is a reopened one, read whole: its neighbours may be named "
+                                    "whatever mode it was captured in"
+                                  : " or, as here, the capture kept FULL");
     puts_(x, "# times: *_t_s are seconds since the capture's first packet; *_utc are ISO 8601 UTC, empty while the "
              "clock was not set\r\n");
     puts_(x, format_line);
@@ -3163,32 +3329,53 @@ static void sect_capture(struct ppc_export *x)
     static char lim[SHB_LINES][CLINE];
     const struct ppc_export_view *v = x->v;
     const struct ppc_stats *st = v->st;
+    struct xdesc d;
     char a[48];
     unsigned n;
     unsigned i;
 
     puts_(x, "<table class=\"kv\">\n");
+    desc_of(v, &d);
     kv(x, "Capture", v->source && plain(v->source, 63) ? v->source : "not saved");
     kv(x, "Medium", v->air ? "AIR: 802.11 with radiotap" : "Ethernet");
-    kv(x, "Source", !v->live ? "a replayed or generated source, not an interface"
-                    : plain(v->iface, 15) ? v->iface
-                                          : "an interface");
-    kv(x, "Mode", v->keep == PPC_KEEP_FULL ? "FULL: every byte captured of each frame, payload included"
-                                           : "HEADERS: headers and network plumbing only, no payload");
-    if (v->start_wall_s && v->stop_wall_s) {
-        kv(x, "Started (UTC)", iso(v->start_wall_s * NS, 0, a, sizeof(a)));
-        kv(x, "Stopped (UTC)", iso(v->stop_wall_s * NS, 0, a, sizeof(a)));
-    } else {
+    kv(x, "Source", d.live == 0  ? "a replayed or generated source, not an interface"
+                    : d.live == 1 ? (plain(d.iface, 15) ? d.iface : "an interface")
+                                  : "not known: no readable record");
+    kv(x, "Mode", d.keep == PPC_KEEP_FULL      ? "FULL: every byte captured of each frame, payload included"
+                  : d.keep == PPC_KEEP_HEADERS ? "HEADERS: headers and network plumbing only, no payload"
+                                               : "not known: no readable record");
+    if (d.start_s && d.stop_s) {
+        kv(x, "Started (UTC)", iso(d.start_s * NS, 0, a, sizeof(a)));
+        kv(x, "Stopped (UTC)", iso(d.stop_s * NS, 0, a, sizeof(a)));
+    } else if (d.known && !d.reopened) {
         kv(x, "Clock", "not set while capturing: times are since the first packet only");
+    } else {
+        kv(x, "Captured (UTC)", "not known");
     }
-    kvf(x, "Duration", "%llu.%03llu s", (unsigned long long)(v->duration_ms / 1000u),
-        (unsigned long long)(v->duration_ms % 1000u));
-    kvf(x, "Frames seen", "%llu", (unsigned long long)st->seen);
-    kvf(x, "Frames stored", "%llu", (unsigned long long)st->stored);
-    if (v->live) {
-        kvf(x, "Frames lost (counted)", "%llu by the kernel, %llu by the interface", (unsigned long long)st->kdrop,
-            (unsigned long long)st->ifdrop);
+    if (d.have_dur) {
+        kvf(x, "Duration", "%llu.%03llu s", (unsigned long long)(d.dur_ms / 1000u), (unsigned long long)(d.dur_ms % 1000u));
+    } else {
+        kv(x, "Duration", "not known");
     }
+    if (d.reopened) {
+        kv(x, "Reopened (UTC)", v->opened_wall_s ? iso(v->opened_wall_s * NS, 0, a, sizeof(a)) : "the clock was not set");
+        kvf(x, "Packets in the saved file", "%llu", (unsigned long long)st->seen);
+        if (d.have_counts) {
+            kvf(x, "Frames seen when captured", "%llu", (unsigned long long)d.seen);
+        }
+    } else {
+        kvf(x, "Frames seen", "%llu", (unsigned long long)st->seen);
+        kvf(x, "Frames stored", "%llu", (unsigned long long)st->stored);
+    }
+    if (d.live == 1) {
+        if (d.have_counts && d.losses_known == 1) {
+            kvf(x, "Frames lost (counted)", "%llu by the kernel, %llu by the interface", (unsigned long long)d.kdrop,
+                (unsigned long long)d.ifdrop);
+        } else {
+            kv(x, "Frames lost (counted)", "not known");
+        }
+    }
+    kv(x, "Exported (UTC)", v->export_wall_s ? iso(v->export_wall_s * NS, 0, a, sizeof(a)) : "the clock was not set");
     puts_(x, "</table>\n<ul>\n");
     n = limit_lines(x, lim, SHB_LINES, 0);
     for (i = 0; i < n; i++) {
@@ -3239,6 +3426,7 @@ static void sect_scope(struct ppc_export *x)
 static void sect_left(struct ppc_export *x)
 {
     const struct ppc_export_view *v = x->v;
+    struct xdesc d;
     char b[CLINE];
     uint32_t left = v->store->first_seq > 1 ? v->store->first_seq - 1u : 0;
 
@@ -3248,7 +3436,9 @@ static void sect_left(struct ppc_export *x)
     if (!v->air) {
         snprintf(b, sizeof(b), "%s",
                  v->keep == PPC_KEEP_FULL
-                     ? "PORT neighbours: named as the FULL capture file names them."
+                     ? (v->reopened ? "PORT neighbours: a reopened capture is read whole, so they are named as its "
+                                      "file names them, whatever mode it was captured in."
+                                    : "PORT neighbours: named as the FULL capture file names them.")
                      : "PORT neighbours: named only when they advertise an infrastructure capability (bridge, router, "
                        "access point and the like); other neighbours' names and port ids are withheld.");
         li(x, b);
@@ -3261,19 +3451,27 @@ static void sect_left(struct ppc_export *x)
                                        : "AIR network names: by the session's pseudonym of each.");
         li(x, "Findings: none. No conclusion is drawn from 802.11 frames.");
     }
-    if (v->keep != PPC_KEEP_FULL) {
+    desc_of(v, &d);
+    if (d.keep == PPC_KEEP_HEADERS) {
         li(x, "Payload: HEADERS kept headers and network plumbing only.");
+    } else if (d.keep != PPC_KEEP_FULL) {
+        li(x, "Payload: whether it was kept is not known (no readable record).");
     }
     snprintf(b, sizeof(b), "Packets that left the buffer before this report: %u; only the tables' counts remain of "
                            "them%s.",
              (unsigned)left, !x->all && left ? ", and the scope was not checked against them" : "");
     li(x, b);
-    snprintf(b, sizeof(b), "Frames counted but not stored: %llu when the capture fell behind, %llu on HOLD.",
-             (unsigned long long)v->st->shed, (unsigned long long)v->st->held);
+    if (d.have_counts) {
+        snprintf(b, sizeof(b), "Frames counted but not stored: %llu when the capture fell behind, %llu on HOLD.",
+                 (unsigned long long)d.shed, (unsigned long long)d.held);
+    } else {
+        snprintf(b, sizeof(b), "Frames counted but not stored when it was captured: not known.");
+    }
     li(x, b);
-    li(x, v->live ? "Losses before the capture socket (radio, a mirror port's source, the NIC, its driver and bus) "
-                    "are not counted."
-                  : "A replay counts no loss.");
+    li(x, d.live == 1   ? "Losses before the capture socket (radio, a mirror port's source, the NIC, its driver and bus) "
+                          "are not counted."
+          : d.live == 0 ? "A replay counts no loss."
+                        : "Losses when it was captured: not known.");
     snprintf(b, sizeof(b), "Lists cut: flows to the top %u by bytes, talkers to the top %u, devices to %u; the CSV "
                            "tables list every row.",
              (unsigned)PPC_EXPORT_REPORT_FLOWS, (unsigned)PPC_EXPORT_REPORT_TALKERS,

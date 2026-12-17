@@ -852,10 +852,93 @@ static void test_api(void)
     check("an AIR record, a runt and no bytes are not looked at", T().lldp == 1 && T().untagged == 1);
 }
 
+/* Audit M7: a port that speaks CDP alone. Power Available (0x001a) is power
+ * the switch allocated this port; Power Consumption (0x0010) is the switch's
+ * own draw and no power advertised for the port. */
+static void test_cdp_power(void)
+{
+    struct ppc_evt_port_id id;
+    struct ppc_evt_port_nbr nb;
+    struct pf_cdp x;
+
+    fresh();
+    memset(&x, 0, sizeof(x));
+    x.src = 5;
+    x.device = "sw-b.example.net";
+    x.port = "GigabitEthernet1/0/3";
+    x.caps = 0x08;
+    x.native = 30;
+    x.mgmt4 = 3;
+    x.avail_mw = 15400;
+    pf_cdp_frame(&F, &x);
+    feed(1 * S);
+    ppc_port_identity(P, &id);
+    check("M7: CDP's Power Available: power ADVERTISED, 15.4 W allocated to the port",
+          id.src == PPC_PS_CDP && (id.poe & PPC_POE_ADVERTISED) && (id.poe & PPC_POE_ALLOC) && id.poe_alloc_dw == 154 &&
+              ppc_port_nbr(P, 0, &nb) == 0 && (nb.poe & PPC_POE_ALLOC) && nb.poe_alloc_dw == 154);
+    fresh();
+    x.avail_mw = 0;
+    x.used_mw = 15400;
+    pf_cdp_frame(&F, &x);
+    feed(1 * S);
+    ppc_port_identity(P, &id);
+    check("M7: CDP's Power Consumption alone: no power advertised for the port, nothing allocated",
+          id.src == PPC_PS_CDP && id.poe == 0 && id.poe_alloc_dw == 0);
+}
+
+/* Audit M8: a trunk where one switch sends PVST+ BPDUs for more VLANs than
+ * the bridge list holds (PPC_PORT_BRIDGES), each VLAN's root id carrying the
+ * VLAN in its priority, as PVST+ does. Every VLAN's root then changes. */
+static int pvst_roots(unsigned vlans)
+{
+    struct pf_bpdu b;
+    unsigned round;
+    unsigned v;
+    uint64_t at = 0;
+
+    fresh();
+    for (round = 0; round < 3; round++) {
+        for (v = 1; v <= vlans; v++) {
+            memset(&b, 0, sizeof(b));
+            b.src = 20;
+            b.version = 0;
+            b.type = 0;
+            b.root_prio = 0x8000 + 10 * v;
+            b.root = round < 2 ? 1 : 2; /* the third round: a new root on every VLAN */
+            b.cost = 4;
+            b.bridge_prio = 0x8000 + 10 * v;
+            b.bridge = 20;
+            b.port_id = 0x8001;
+            b.pvst_vlan = 10 * v;
+            pf_bpdu_frame(&F, &b);
+            feed(at);
+            at += S / 10;
+        }
+    }
+    return events(PPC_PK_STP_ROOT, NULL);
+}
+
+static void test_stp_many_vlans(void)
+{
+    struct ppc_evt_port_event e;
+    int n4 = pvst_roots(4);
+    int n5 = pvst_roots(5);
+    int n12 = pvst_roots(12);
+
+    check("M8: PVST+ on 4 VLANs: 4 root changes", n4 == 4);
+    check("M8: on 5 VLANs, more than the bridge list holds: still 5 root changes, not 0", n5 == 5);
+    check("M8: on 12 VLANs: 12 root changes, each naming its VLAN's new and old root",
+          n12 == 12 && events(PPC_PK_STP_ROOT, &e) == 12 && strncmp(e.a, e.b, 5) == 0 && strcmp(e.a, e.b) != 0 &&
+              e.seq2 != 0 && e.seq2 < e.seq);
+    check("M8: and the bridge list stays as long as it is, one bridge", T().bridges == PPC_PORT_BRIDGES);
+}
+
 int main(void)
 {
     test_neighbours();
     test_primary();
+    test_cdp_power();
+    test_stp_many_vlans();
     test_many_and_vlans();
     test_stp();
     test_dot1x();

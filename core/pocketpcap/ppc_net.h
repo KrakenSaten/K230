@@ -60,6 +60,10 @@
  * long since the last one (Linux sends three, a second apart). */
 #define PPC_NET_ARP_TRIES 3u
 #define PPC_NET_ARP_WAIT_NS 2000000000ull
+/* ... or, while it keeps asking, this long after the first copy with no
+ * reply (audit 2026-12-17, M9: a device that asks a dead gateway once a
+ * second must not wait for the asking to stop to be told). */
+#define PPC_NET_ARP_ASK_NS 5000000000ull
 #define PPC_NET_ARP_FORGET_NS 10000000000ull
 /* A station that asks for this many of 64 address buckets within the window
  * is sweeping the subnet. */
@@ -167,7 +171,9 @@ struct ppc_net_wait {
     uint8_t ip[4];
     uint8_t used;
     uint8_t tries;
+    uint8_t judged;      /* called unanswered while it still asks: said once */
     uint32_t seq;        /* the first request */
+    uint64_t first_ns;   /* the first request */
     uint64_t last_ns;
 };
 

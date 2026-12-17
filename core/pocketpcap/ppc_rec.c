@@ -125,7 +125,12 @@ struct ppc_rec {
     uint64_t removed;             /* packets */
     uint64_t seg_bytes_ever;      /* of every segment closed */
     uint32_t reserve_until_ms;    /* a file was removed for the reserve: wait for what the card says */
+    uint64_t freed_wait;          /* bytes removed for it that the card has not shown yet */
     uint64_t free_bytes;
+    uint64_t pending_bytes;       /* given to the writer, not on the card yet */
+    uint64_t given;               /* bytes given to the sink, ever */
+    uint64_t given_tick;          /* ... at the last tick */
+    uint64_t rate;                /* bytes given in the last second */
     /* packets */
     uint64_t written;
     uint64_t unwritten;
@@ -552,7 +557,11 @@ static void not_written(struct ppc_rec *rc, uint32_t t_ms)
 /* Write len bytes at buf + at as one piece. 1 when taken. */
 static int give(struct ppc_rec *rc, uint32_t at, uint32_t len)
 {
-    return !rc->broken && rc->sink.data(rc->sink.ctx, rc->buf + at, len) == 0;
+    if (rc->broken || rc->sink.data(rc->sink.ctx, rc->buf + at, len) != 0) {
+        return 0;
+    }
+    rc->given += len;
+    return 1;
 }
 
 /* Open a segment with the packet at buf + HEAD_MAX, n bytes long. 1 when
@@ -1180,19 +1189,55 @@ int ppc_rec_begin(struct ppc_rec *rc, const struct ppc_rec_cfg *cfg, const struc
 
 /* The card is filling, from here or elsewhere: KEEP THE NEWEST gives its
  * own oldest files back, a mark's last; with none to give, or with STOP,
- * the recording ends. One file, then what the card says of it. */
+ * the recording ends.
+ *
+ * Audit 2026-12-17, M1: it used to give back one file and then wait 2 s for
+ * the card, whatever the file's size, so after quiet hours (small files) a
+ * burst used the reserve up. Now what the card is short of is covered at
+ * once: the reserve less what is free, plus what the writer has been given
+ * and not written yet, plus what the recording will write while the card
+ * catches up (the last second's bytes, for RESERVE_WAIT_MS). Files are
+ * given back until their bytes cover that; then the card is waited for,
+ * and what was given back meanwhile is counted as freed. */
 static void reserve_keep(struct ppc_rec *rc)
 {
-    if (rc->failed || rc->free_bytes == 0 || rc->free_bytes >= rc->cfg.reserve || rc->now_ms < rc->reserve_until_ms) {
+    uint64_t free_now;
+    uint64_t want;
+    uint64_t freed = 0;
+    int dropped = 0;
+
+    if (rc->failed || rc->free_bytes == 0) {
+        return;
+    }
+    if (rc->now_ms >= rc->reserve_until_ms) {
+        rc->freed_wait = 0; /* the card has had time to show it */
+    }
+    free_now = rc->free_bytes + rc->freed_wait;
+    free_now = free_now > rc->pending_bytes ? free_now - rc->pending_bytes : 0;
+    if (free_now >= rc->cfg.reserve) {
         return;
     }
     if (rc->cfg.roll == PPC_REC_ROLL) {
-        if (drop_oldest(rc, 0) == 0 || (!closing(rc) && drop_oldest(rc, 1) == 0)) {
+        want = rc->cfg.reserve - free_now + rc->rate * (RESERVE_WAIT_MS / 1000u);
+        while (freed < want) {
+            uint64_t before = rc->kept_bytes;
+
+            if (drop_oldest(rc, 0) != 0 && (closing(rc) || drop_oldest(rc, 1) != 0)) {
+                break;
+            }
+            freed += before - rc->kept_bytes;
+            dropped = 1;
+        }
+        if (dropped) {
+            rc->freed_wait += freed;
             rc->reserve_until_ms = rc->now_ms + RESERVE_WAIT_MS;
             return;
         }
         if (closing(rc)) {
             return; /* there is one to give once it has its name */
+        }
+        if (rc->now_ms < rc->reserve_until_ms) {
+            return; /* what was given back has not been seen by the card yet */
         }
     }
     if (!rc->must) {
@@ -1206,6 +1251,7 @@ static void card_says(struct ppc_rec *rc, const struct ppc_rec_card *card)
         return;
     }
     rc->free_bytes = card->free_bytes;
+    rc->pending_bytes = card->pending_bytes;
     confirm(rc, card->closed);
     if (card->failed && !rc->failed) {
         rc->failed = 1;
@@ -1224,6 +1270,8 @@ unsigned ppc_rec_tick(struct ppc_rec *rc, const struct ppc_rec_now *now)
         t.t_ms = rc->now_ms; /* time never goes back */
     }
     rc->now_ms = t.t_ms;
+    rc->rate = rc->given - rc->given_tick; /* ticks come once a second */
+    rc->given_tick = rc->given;
     card_says(rc, t.card);
     take(rc, &t);
     time_to(rc, &t);

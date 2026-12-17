@@ -613,7 +613,16 @@ static void row_of(const struct psk_evidence *ev, const struct ppc_evt_ev_obs *o
         } else if (o->kind == PPC_EV_AIR_LEAVE) {
             part(r->what, sizeof(r->what), "EVERY STATION");
         }
-        if (o->kind == PPC_EV_AIR_JOIN && code) {
+        if (o->kind == PPC_EV_AIR_JOIN && (code == 76 || code == 126 || code == 127)) {
+            /* WPA3 SAE: steps of a join, not refusals (IEEE 802.11-2020
+             * Table 9-50; audit 2026-12-17, M16) */
+            more(r->sub, sizeof(r->sub), "%s",
+                 code == 76    ? "Status 76: the access point asks for an anti-clogging token (WPA3 SAE); the "
+                                 "station tries again with it. Not a refusal. "
+                 : code == 126 ? "Status 126: SAE with hash-to-element (WPA3). A step of the join, not a refusal. "
+                               : "Status 127: SAE with a public key (SAE-PK, WPA3). A step of the join, not a "
+                                 "refusal. ");
+        } else if (o->kind == PPC_EV_AIR_JOIN && code) {
             more(r->sub, sizeof(r->sub), "Status %u: refused. ", code);
         } else if (o->kind == PPC_EV_AIR_LEAVE && code) {
             more(r->sub, sizeof(r->sub), "Reason %u. ", code);
@@ -702,7 +711,9 @@ static void row_of(const struct psk_evidence *ev, const struct ppc_evt_ev_obs *o
         break;
     case PPC_EV_ARP_PROBE:
         part(r->what, sizeof(r->what), "FOR %s", o->ip2[0] ? o->ip2 : "AN ADDRESS");
-        more(r->sub, sizeof(r->sub), "%s checks that nobody uses the address before taking it.", who_lower(o));
+        more(r->sub, sizeof(r->sub),
+             "%s asks whether the address is in use: a device before taking it, or a switch that only looks.",
+             who_lower(o));
         break;
     case PPC_EV_ARP_ANNOUNCE:
         part(r->what, sizeof(r->what), "%s IS AT %s", o->ip[0] ? o->ip : "AN ADDRESS", o->mac[0] ? o->mac : "A MAC");

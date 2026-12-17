@@ -307,7 +307,7 @@ void psk_net_build(struct psk_app *a, lv_obj_t *page)
         if (hue >= 0) {
             lv_obj_add_style(w, pos_style_identity((unsigned)hue), 0);
         }
-        a->nv_diag_sev[i] = pocketui_label(top, "OK", POS_STYLE_CAPTION);
+        a->nv_diag_sev[i] = pocketui_label(top, psk_sev_word(PSK_SEV_NONE), POS_STYLE_CAPTION);
         a->nv_diag_text[i] = one_line(left, POS_STYLE_CAPTION);
     }
 
@@ -503,7 +503,8 @@ static void air_paint(struct psk_app *a)
 
 static void sev_word(lv_obj_t *lb, unsigned sev)
 {
-    psk_text(lb, sev == PSK_SEV_WARN ? "! CHECK" : sev == PSK_SEV_NOTE ? "NOTE" : "OK");
+    /* NOT SEEN is no finding and no health: untoned (audit M10) */
+    psk_text(lb, psk_sev_word(sev));
     psk_tone(lb, sev == PSK_SEV_WARN ? (int)POS_STYLE_STATUS_WARN_TEXT : sev == PSK_SEV_OK ? (int)POS_STYLE_STATUS_OK_TEXT : -1,
              false);
 }

@@ -320,6 +320,7 @@ struct helper {
     uint8_t reopen_rec;       /* enum ppc_rr before the record is parsed: NONE, UNREADABLE, TOOLARGE or OK (read) */
     size_t reopen_rec_len;    /* the record's bytes in rec_buf */
     int reopen_said;          /* `reopened` has gone */
+    struct ppc_reread reopen_rr; /* its record as read and checked; status PPC_RR_NONE until then (audit H2) */
     int conf_fd;              /* the source descriptor the system call filter keeps receive-only; -1: none */
     pid_t parent;             /* the shell that started this helper */
     pid_t self_pid;           /* this helper: the tuner checks it is still its parent */
@@ -936,6 +937,17 @@ static void clock_check(struct helper *h)
     }
 }
 
+/* A packet's place on the capture's clock. A live interface and the
+ * generator stamp by this machine's clock as frames arrive, so a step of it
+ * is handled for them (audit H3); a replayed file's stamps are its own. */
+static uint64_t pkt_rel(struct helper *h, uint64_t ts_ns)
+{
+    if (h->src.live || (h->src.ops && h->src.ops->wall_ns)) {
+        return ppc_timebase_pkt(&h->tb, ts_ns, h->disp_mono_ns);
+    }
+    return ppc_timebase_rel(&h->tb, ts_ns);
+}
+
 static void count_signals(struct helper *h, uint16_t bits)
 {
     int i;
@@ -1216,9 +1228,21 @@ static int read_drops(struct helper *h)
     if (ok) {
         h->st.kdrop = kd;
         h->st.ifdrop = ifd;
-        /* FLOW: frames the kernel or the interface dropped passed it unseen */
-        if (h->flow && kd + ifd > h->flow_drops && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
-            ppc_flow_blind(h->flow);
+        /* Frames the kernel or the interface dropped passed unseen: FLOW,
+         * and every question waiting for its answer (audit M13). A reply
+         * this unit itself lost must not become "not answered": the DNS
+         * queries, SYNs, DHCP requests and ARP requests waiting now are not
+         * judged, as on HOLD and when shedding. */
+        if (kd + ifd > h->flow_drops && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD)) {
+            if (h->flow) {
+                ppc_flow_blind(h->flow);
+            }
+            if (h->sig_ready) {
+                ppc_signals_blind(&h->sig);
+            }
+            if (h->net_ready) {
+                ppc_net_blind(&h->net);
+            }
         }
         h->flow_drops = kd + ifd;
     }
@@ -1331,7 +1355,11 @@ static void rcd_now(struct helper *h, uint32_t t_ms, struct ppc_rec_now *now, st
     now->port = h->port;
     now->flow = h->flow;
     if (h->rcw) {
+        uint32_t waiting = 0;
+
         capture_rec_card(h->rcw, card);
+        capture_rec_queue(h->rcw, &waiting, NULL, NULL);
+        card->pending_bytes = waiting; /* queued, not on the card yet: the reserve counts it (audit M1) */
         if (!card->failed && capture_rec_done(h->rcw) != 0) {
             card->failed = PPC_REC_END_IO; /* the writer left without being told to */
         }
@@ -1703,7 +1731,7 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         /* Decoding pseudonymises the frame's stations in the copy it
          * stores (rule 24): nothing below sees a real station address. */
         ppc_air_decode(&h->airt, f->data, f->cap_len, f->wire_len, &r, &af);
-        r.rel_ns = ppc_timebase_rel(&h->tb, f->ts_ns);
+        r.rel_ns = pkt_rel(h, f->ts_ns);
         if (h->ev_ready && !h->ev_lead_set) {
             h->ev_lead_set = 1;
             h->ev_lead_ms = h->src.live ? (uint32_t)(mono_ms() - h->start_ms) : 0;
@@ -1728,7 +1756,7 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         return;
     }
     pay = ppc_decode(f, &r);
-    r.rel_ns = ppc_timebase_rel(&h->tb, f->ts_ns);
+    r.rel_ns = pkt_rel(h, f->ts_ns);
     if (h->ev_ready) {
         if (!h->ev_lead_set) {
             /* The first packet: where it stands on the session's clock. */
@@ -3516,9 +3544,13 @@ static int save_pick_name(struct helper *h)
         }
         /* Every name of the stem free - the capture in either format and
          * the record they share: a record never lands beside another
-         * capture, and no stem holds two captures. */
+         * capture, and no stem holds two captures. Their part files too
+         * (audit M3): one left by a save a power cut ended, while the
+         * clock is not set, is not old enough to be swept, and O_EXCL
+         * would refuse this name on every SAVE. */
         if (name_free(h->cap_dirfd, h->save_path) && name_free(h->cap_dirfd, other) &&
-            name_free(h->cap_dirfd, h->rec_name)) {
+            name_free(h->cap_dirfd, h->rec_name) && name_free(h->cap_dirfd, h->save_part) &&
+            name_free(h->cap_dirfd, h->rec_part)) {
             return ppc_save_name_ok(h->save_name) && ppc_record_name_ok(h->rec_name) ? 0 : -1;
         }
     }
@@ -3687,6 +3719,7 @@ static void say_reopened(struct helper *h)
         ppc_reread_matches(&rr, h->st.seen, h->reopen_bytes);
         memset(rec_buf, 0, h->reopen_rec_len);
     }
+    h->reopen_rr = rr; /* what an export says of how it was made */
     snprintf(r.name, sizeof(r.name), "%s", h->reopen_name);
     r.rec = rr.status;
     r.version = rr.version;
@@ -4900,6 +4933,68 @@ static void save_step(struct helper *h)
 static struct ppc_export xp;           /* the engine and its buffers */
 static struct ppc_export_view xp_view; /* what it reads: the helper's tables */
 
+/* How a reopened capture or an opened recording was made, for an export
+ * (audit H2): from its record or journal, each figure it lacks unknown. */
+static struct ppc_export_orig xp_orig;
+
+static void xp_orig_fill(struct helper *h)
+{
+    struct ppc_export_orig *o = &xp_orig;
+
+    memset(o, 0, sizeof(*o));
+    o->keep = o->cfilter = o->live = o->promisc = o->losses_known = PPC_XO_UNKNOWN;
+    if (h->hread != HREAD_NONE && h->hist) {
+        struct ppc_hist_info in;
+        uint64_t from = 0;
+        uint64_t to;
+
+        ppc_hist_info(h->hist, &in);
+        if (!in.have_session) {
+            return;
+        }
+        o->known = 1;
+        o->recording = 1;
+        o->keep = PPC_KEEP_HEADERS; /* a recording keeps headers only (amendment 10) */
+        o->cfilter = in.s.cfilter < PPC_CFILTER_COUNT ? in.s.cfilter : PPC_XO_UNKNOWN;
+        o->live = in.s.live ? 1 : 0;
+        snprintf(o->iface, sizeof(o->iface), "%s", in.s.iface);
+        to = in.dur_ms;
+        if (h->hread == HREAD_WINDOW) {
+            /* the stretch that was opened, inside the recording */
+            from = h->hr_feed.from_ms < to ? h->hr_feed.from_ms : to;
+            to = h->hr_feed.to_ms < to ? h->hr_feed.to_ms : to;
+        }
+        if (in.s.start_wall_ns) {
+            o->start_wall_s = (in.s.start_wall_ns + from * 1000000u) / 1000000000u;
+            o->stop_wall_s = (in.s.start_wall_ns + to * 1000000u + 999999999u) / 1000000000u;
+        }
+        o->have_duration = 1;
+        o->duration_ms = to - from;
+        /* its losses are the history's, minute by minute (HISTORY): not one figure */
+        return;
+    }
+    if (h->reopen_rr.status != PPC_RR_OK) {
+        return;
+    }
+    o->known = 1;
+    o->keep = h->reopen_rr.keep;
+    o->cfilter = h->reopen_rr.cfilter;
+    o->live = h->reopen_rr.live;
+    o->promisc = h->reopen_rr.promisc;
+    o->losses_known = h->reopen_rr.losses_known ? 1 : 0;
+    snprintf(o->iface, sizeof(o->iface), "%s", h->reopen_rr.iface);
+    o->start_wall_s = h->reopen_rr.start_wall_s;
+    o->stop_wall_s = h->reopen_rr.stop_wall_s;
+    o->have_duration = 1;
+    o->duration_ms = h->reopen_rr.duration_ms;
+    o->have_counts = 1;
+    o->frames_seen = h->reopen_rr.frames_seen;
+    o->kernel_dropped = h->reopen_rr.kernel_dropped;
+    o->interface_dropped = h->reopen_rr.interface_dropped;
+    o->counted_only = h->reopen_rr.counted_only;
+    o->held = h->reopen_rr.held;
+}
+
 static void xp_view_fill(struct helper *h)
 {
     struct ppc_export_view *v = &xp_view;
@@ -4931,6 +5026,12 @@ static void xp_view_fill(struct helper *h)
     v->version = pocketlog_version();
     v->view = h->view_ready ? &h->view : NULL; /* SHOWN: what the list shows, by its own filter */
     v->hist = h->hist; /* a recording's: HISTORY and EVENTS */
+    if (h->reopen) {
+        xp_orig_fill(h);
+        v->orig = &xp_orig;
+        v->opened_wall_s = h->start_wall_s; /* its START was the reopening */
+    }
+    v->export_wall_s = wall_s_now();
 }
 
 static void export_fail(struct helper *h, uint32_t req, const char *code)
@@ -6210,6 +6311,13 @@ static void tick(struct helper *h, uint64_t now)
         if (h->limit_s && el >= (uint64_t)h->limit_s * 1000u) {
             stop_capture(h, PPC_REASON_LIMIT, NULL);
         }
+    }
+    /* The drop counters are read before anything waiting is judged: a
+     * reply lost here since the last reading makes it unjudged (M13). */
+    if (h->src_open && h->src.live && h->tb.started && h->state == PPC_STATE_CAPTURING && !h->shed &&
+        ((h->sig_ready && ppc_signals_pending(&h->sig) && now >= h->next_signal_ms) ||
+         (h->net_ready && ppc_net_pending(&h->net) && now >= h->next_net_ms))) {
+        read_drops(h);
     }
     if (h->sig_ready && ppc_signals_pending(&h->sig) && h->tb.started && now >= h->next_signal_ms &&
         h->state == PPC_STATE_CAPTURING && !h->shed) {

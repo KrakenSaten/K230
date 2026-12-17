@@ -1370,11 +1370,172 @@ static void test_words(void)
               strcmp(ppc_export_table_word(PPC_XT_SERVICES), "SERVICES") == 0 && PPC_XT_SERVICES == PPC_XT_PORT + 1);
 }
 
+/* ---- a reopened capture (audit 2026-12-17, H2) ------------------------------------------------ */
+
+/* The Interface Statistics block's start and end times (options 2 and 3),
+ * in ns; 0 when absent. */
+static void isb_times(uint64_t *start, uint64_t *end, int *have_recv)
+{
+    const uint8_t *p = (const uint8_t *)OUT;
+    size_t off = 0;
+
+    *start = *end = 0;
+    *have_recv = 0;
+    while (off + 12 <= OUTN) {
+        uint32_t t;
+        uint32_t len;
+
+        memcpy(&t, p + off, 4);
+        memcpy(&len, p + off + 4, 4);
+        if (len < 12 || off + len > OUTN) {
+            return;
+        }
+        if (t == 5u) {
+            uint32_t o = 20u;
+
+            while (o + 4 <= len - 4u) {
+                uint16_t code;
+                uint16_t ol;
+                uint32_t hi;
+                uint32_t lo;
+
+                memcpy(&code, p + off + o, 2);
+                memcpy(&ol, p + off + o + 2, 2);
+                if (code == 0) {
+                    break;
+                }
+                if ((code == 2 || code == 3) && ol == 8) {
+                    memcpy(&hi, p + off + o + 4, 4);
+                    memcpy(&lo, p + off + o + 8, 4);
+                    *(code == 2 ? start : end) = ((uint64_t)hi << 32) | lo; /* nanoseconds: SAVE and EXPORT write if_tsresol 9 */
+                }
+                if (code == 4) {
+                    *have_recv = 1;
+                }
+                o += 4u + ((ol + 3u) & ~3u);
+            }
+        }
+        off += len;
+    }
+}
+
+static void test_reopened(struct cap *c)
+{
+    static struct ppc_export_orig o;
+    struct ppc_export_spec xs = spec(PPC_XS_ALL, PPC_XF_PCAPNG, 0, 0, NULL, NULL);
+    const uint64_t cap0 = 1797331200ull; /* 2026-12-15T10:40:00Z, when it was captured */
+    uint64_t a;
+    uint64_t b;
+    uint32_t packets = 0;
+    int recv;
+    int rc;
+
+    /* As the helper reads one: every byte the file holds (FULL as a way of
+     * reading), reopened a day later; its record says HEADERS, IP AND ARP,
+     * eth0, ten minutes from cap0, 3 frames lost. */
+    c->v.keep = PPC_KEEP_FULL;
+    c->v.reopened = 1;
+    c->v.live = 0;
+    c->v.cfilter = PPC_CFILTER_ALL;
+    c->v.start_wall_s = cap0 + 86400u;
+    c->v.stop_wall_s = cap0 + 86400u;
+    c->v.duration_ms = 12;
+    memset(&o, 0, sizeof(o));
+    o.known = 1;
+    o.keep = PPC_KEEP_HEADERS;
+    o.cfilter = PPC_CFILTER_IP;
+    o.live = 1;
+    o.promisc = 0;
+    o.losses_known = 1;
+    snprintf(o.iface, sizeof(o.iface), "eth0");
+    o.start_wall_s = cap0;
+    o.stop_wall_s = cap0 + 600u;
+    o.have_duration = 1;
+    o.duration_ms = 600000u;
+    o.have_counts = 1;
+    o.frames_seen = 12345u;
+    o.kernel_dropped = 2u;
+    o.interface_dropped = 1u;
+    c->v.orig = &o;
+    c->v.opened_wall_s = cap0 + 86400u;
+    c->v.export_wall_s = cap0 + 86400u + 60u;
+    rc = run(c, &xs, 1024);
+    check("H2 reopened HEADERS pcapng: written whole", rc == PPC_XE_OK && walk(&packets) == 0 && packets > 0);
+    check("H2 reopened HEADERS pcapng: it says HEADERS, never FULL",
+          comment("PacketShark: HEADERS: headers and network plumbing only, no payload") &&
+              !comment("PacketShark: FULL: every byte captured") && has("HEADERS") && !comment("FULL"));
+    check("H2 reopened pcapng: the times it was captured at, then when it was reopened and exported",
+          comment("PacketShark: captured from 2026-12-15T10:40:00Z to 2026-12-15T10:50:00Z") &&
+              comment("PacketShark: reopened 2026-12-16T10:40:00Z") && comment("PacketShark: exported 2026-12-16T10:41:00Z"));
+    check("H2 reopened pcapng: its capture filter and its interface, as recorded",
+          comment("PacketShark: capture filter: IP AND ARP") &&
+              comment("PacketShark: interface eth0 when it was captured, Ethernet frames") && has("eth0"));
+    check("H2 reopened pcapng: the losses its record counted, not 'a replay: no loss is counted'",
+          comment("PacketShark: its record counted 3 frames lost at the capture socket (2 by the kernel, 1 by the interface)") &&
+              !comment("a replay: no loss is counted"));
+    isb_times(&a, &b, &recv);
+    check("H2 reopened pcapng: the statistics block's start and end are the capture's, not the reopening's",
+          a == cap0 * NS && b == (cap0 + 600u) * NS && recv);
+    xs = spec(PPC_XS_ALL, PPC_XF_REPORT, 0, 0, NULL, NULL);
+    rc = run(c, &xs, 1024);
+    check("H2 reopened report: mode, start, stop, duration and filter are the record's",
+          rc == PPC_XE_OK && has("<td>HEADERS: headers and network plumbing only, no payload</td>") &&
+              has("<td>2026-12-15T10:40:00Z</td>") && has("<td>2026-12-15T10:50:00Z</td>") && has("<td>600.000 s</td>") &&
+              has("capture filter: IP AND ARP") && has("Reopened (UTC)") && !has("FULL: every byte"));
+    xs = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_FLOWS, 0, NULL, NULL);
+    rc = run(c, &xs, 1024);
+    check("H2 reopened CSV: its limits say HEADERS, the capture's times and filter",
+          rc == PPC_XE_OK && has("# limits: HEADERS: headers and network plumbing only") &&
+              has("# limits: captured from 2026-12-15T10:40:00Z") && has("# limits: capture filter: IP AND ARP") &&
+              !has("# limits: FULL"));
+
+    /* No readable record: nothing is filled in by default. */
+    memset(&o, 0, sizeof(o));
+    xs = spec(PPC_XS_ALL, PPC_XF_PCAPNG, 0, 0, NULL, NULL);
+    rc = run(c, &xs, 1024);
+    isb_times(&a, &b, &recv);
+    check("H2 reopened, no record: mode, source, times, filter and losses are said to be not known",
+          rc == PPC_XE_OK && walk(&packets) == 0 && comment("PacketShark: mode not known") &&
+              comment("PacketShark: how it was captured is not known") && comment("PacketShark: when it was captured: not known") &&
+              comment("PacketShark: capture filter: not known") && !comment("capture filter: EVERYTHING") &&
+              !comment("PacketShark: FULL") && has("MODE NOT KNOWN") && a == 0 && b == 0 && !recv);
+    xs = spec(PPC_XS_ALL, PPC_XF_REPORT, 0, 0, NULL, NULL);
+    rc = run(c, &xs, 1024);
+    check("H2 reopened, no record: the report says not known, never the reopening's time as its start",
+          rc == PPC_XE_OK && has("<td>not known: no readable record</td>") && has("<td>Captured (UTC)</td><td>not known</td>") &&
+              !has("Started (UTC)"));
+    c->v.orig = NULL;
+    c->v.reopened = 0;
+    view_of(c);
+}
+
+/* Audit 2026-12-17, M2: a switch that calls itself a formula. */
+static void test_csv_formula(void)
+{
+    static struct cap c;
+    struct ppc_export_spec xs;
+    int rc;
+
+    eth_cap(&c, PPC_KEEP_HEADERS, 4096, 256u * 1024u, 200);
+    lldp(&c, 80, "@SUM(A1)", "=HYPERLINK(\"http://x.example\",\"y\")", "-cmd|' /C calc'!A0", PPC_CAP_BRIDGE);
+    xs = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_PORT, 0, NULL, NULL);
+    rc = run(&c, &xs, 1024);
+    check("M2: a neighbour advertised as =HYPERLINK(...) is written as text, with a leading '",
+          rc == PPC_XE_OK && has("\"'=HYPERLINK(\"\"http://x.example\"\",\"\"y\"\")\"") && !has(",=HYPERLINK") &&
+              !has("\n=HYPERLINK"));
+    check("M2: so are @ and - at the start of a port id or a description",
+          has("\"'@SUM(A1)\"") && !has(",@SUM") && !has(",-cmd"));
+    check("M2: the header says so", has("# format: a text cell that begins with = + - or @"));
+    check("M2: numbers and the lone '-' stay as they are", !has("\"'-\"") && !has("'0"));
+    cap_free(&c);
+}
+
 int main(void)
 {
     static struct cap c;
 
     test_words();
+    test_csv_formula();
     /* a small store, so the oldest packets expire and bytes go first */
     eth_cap(&c, PPC_KEEP_HEADERS, 8192, 256u * 1024u, 12000);
     test_scopes(&c);
@@ -1386,6 +1547,7 @@ int main(void)
     test_tables(&c, 0);
     test_recording(&c);
     test_refusals(&c);
+    test_reopened(&c);
     cap_free(&c);
     eth_cap(&c, PPC_KEEP_FULL, 8192, 2u * 1024u * 1024u, 6000);
     test_tables(&c, 1);

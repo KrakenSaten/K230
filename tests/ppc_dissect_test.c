@@ -552,11 +552,52 @@ static void test_ends_and_hex(void)
     check("service names", strcmp(ppc_port_name(443), "https") == 0 && ppc_port_name(51234) == NULL);
 }
 
+/* Audit 2026-12-17, LOW: an rcode with no name read "no error"; an IGMPv3
+ * report showed its reserved bytes as a group. */
+static void test_rcode_igmp3(void)
+{
+    struct ppc_record r;
+    uint32_t ip;
+    uint32_t udp;
+
+    fb_reset(&F);
+    fb_eth(&F, MAC_A, MAC_B, 0x0800);
+    ip = fb_ip4(&F, 17, IP_DNS, IP_A, 0, 7);
+    udp = fb_udp(&F, 53, 40000);
+    fb_dns(&F, 0x1a2c, 0x8189, "api.example.net", 1, 0); /* NOTAUTH (9, RFC 2136) */
+    fb_udp4_end(&F, ip, udp);
+    dissect(stored(PPC_KEEP_HEADERS), &r);
+    check("DNS: an rcode with no name is said by its number, never 'no error'",
+          is("DNS", "FLAGS", "response \xc2\xb7 rcode 9"));
+
+    fb_reset(&F);
+    fb_eth(&F, MAC_A, MAC_B, 0x0800);
+    ip = fb_ip4(&F, 2, IP_A, IP_DNS, 0, 8);
+    fb_u8(&F, 0x22); /* IGMPv3 Membership Report */
+    fb_u8(&F, 0);
+    fb_u16(&F, 0);   /* checksum */
+    fb_u16(&F, 0);   /* reserved */
+    fb_u16(&F, 1);   /* one group record */
+    fb_u8(&F, 4);    /* CHANGE_TO_EXCLUDE */
+    fb_u8(&F, 0);
+    fb_u16(&F, 0);
+    fb_u8(&F, 239);
+    fb_u8(&F, 1);
+    fb_u8(&F, 2);
+    fb_u8(&F, 3);
+    fb_ip4_end(&F, ip);
+    fb_pad(&F);
+    dissect(stored(PPC_KEEP_HEADERS), &r);
+    check("IGMPv3 report: its records counted, no false group from the reserved bytes",
+          is("IGMP", "GROUP RECORDS", "1") && field("IGMP", "GROUP") == NULL);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
     test_tcp();
     test_dns();
+    test_rcode_igmp3();
     test_dhcp();
     test_arp_icmp();
     test_vlan_ext_frag_runt();

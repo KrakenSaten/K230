@@ -130,8 +130,12 @@ struct ppc_cdp {
     uint16_t native_vlan;          /* 0: not advertised */
     uint16_t voice_vlan;           /* 0: not advertised */
     uint8_t duplex;                /* 0 not advertised, 1 half, 2 full */
-    uint8_t poe;                   /* PPC_POE_* (ADVERTISED, ALLOC) */
-    uint16_t poe_alloc_dw;         /* the power TLV, tenths of a watt */
+    uint8_t poe;                   /* PPC_POE_* (ADVERTISED, ALLOC): from Power Available (0x001a) only */
+    uint16_t poe_alloc_dw;         /* Power Available: what the switch allocates the port, tenths of a watt */
+    uint32_t poe_avail_mw;         /* Power Available as sent, mW; 0 none */
+    uint32_t poe_avail_max_mw;     /* its second figure (the most it could give), mW; 0 none */
+    uint16_t power_used_mw;        /* Power Consumption (0x0010): what the sender itself draws, mW; never an
+                                    * allocation (audit M7); 0 none */
     uint16_t tlvs;
     uint8_t flags;
 };
@@ -204,6 +208,9 @@ enum ppc_l2c_kind ppc_l2c_classify(const uint8_t *d, uint32_t n, uint32_t *pdu_o
  * either way; `flags` says what stopped it. */
 int ppc_lldp_parse(const uint8_t *p, uint32_t n, struct ppc_lldp *out);
 int ppc_cdp_parse(const uint8_t *p, uint32_t n, struct ppc_cdp *out);
+/* Where PVST+'s originating VLAN TLV starts in the BPDU, for STP and RSTP
+ * alike (Wireshark packet-stp.c; audit M6). */
+#define PPC_STP_PVST_TLV 36u
 /* pvst: the frame came in Cisco's PVST+ SNAP encapsulation. */
 int ppc_stp_parse(const uint8_t *p, uint32_t n, int pvst, struct ppc_stp *out);
 int ppc_eapol_parse(const uint8_t *p, uint32_t n, struct ppc_eapol *out);

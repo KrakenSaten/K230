@@ -324,6 +324,7 @@ static void wait_add(struct ppc_net *nt, const uint8_t *ip, uint64_t now, uint32
     spare->used = 1;
     spare->tries = 1;
     spare->seq = seq;
+    spare->first_ns = now;
     spare->last_ns = now;
 }
 
@@ -1011,7 +1012,8 @@ uint32_t ppc_net_expire(struct ppc_net *nt, uint64_t now_ns)
             continue;
         }
         age = since(now_ns, w->last_ns);
-        if (w->tries >= PPC_NET_ARP_TRIES && age >= PPC_NET_ARP_WAIT_NS) {
+        if (w->tries >= PPC_NET_ARP_TRIES && !w->judged &&
+            (age >= PPC_NET_ARP_WAIT_NS || since(now_ns, w->first_ns) >= PPC_NET_ARP_ASK_NS)) {
             const struct ppc_net_bind *b = bind_of(nt, w->ip, now_ns, 0);
 
             /* Nobody answered for an address this device wanted: nothing
@@ -1020,6 +1022,13 @@ uint32_t ppc_net_expire(struct ppc_net *nt, uint64_t now_ns)
             event(nt, PPC_NK_ARP_NO_REPLY, b && b->router ? PPC_NS_WARN : PPC_NS_NOTE, w->ip, NULL, NULL, NULL, now_ns,
                   w->seq);
             made++;
+            if (age < PPC_NET_ARP_WAIT_NS) {
+                /* still asking: kept until it has been quiet as long as an
+                 * unjudged wait is, so it is said once, not again for every
+                 * few copies more; a reply ends it as any other */
+                w->judged = 1;
+                continue;
+            }
         } else if (age < PPC_NET_ARP_FORGET_NS) {
             continue;
         }

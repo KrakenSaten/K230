@@ -436,19 +436,43 @@ check "the capture still starts and stops after the sweep" \
     "$(grep -qP '^state\tcapturing' "$T/p1" && grep -qP '^state\tstopped' "$T/p1" && echo 1 || echo 0)"
 rm -rf "$SV"
 
-# ---- R3: what a helper killed mid-save leaves, a later START removes once abandoned ------------
-POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/k1" 2>&1 &
-hp=$!
-exec 7> "$T/cmd"
-printf 'start synth0 full 0 all 0\n' >&7; sleep 2
-printf 'stop\nsave\n' >&7
-for _ in $(seq 1 40); do
-    grep -qP '^saved\trun\t[1-9]' "$T/k1" && break
-    sleep 0.05
+# ---- audit M3: a recent part file under the name SAVE would pick does not block SAVE ------------
+mkdir -m 0700 "$SV"
+for d in 0 1 2 3 4 5 6 7 8 9; do
+    n=$(date -u -d "+$d seconds" +capture-%Y%m%d-%H%M%S)
+    printf 'x' > "$SV/.$n.pcapng.part"     # recent: a sweep keeps it
+    printf 'x' > "$SV/.$n.json.part"
 done
-kill -9 "$hp" 2> /dev/null
-wait "$hp" 2> /dev/null
-exec 7>&-
+{ printf 'start synth0 headers 0 all 0\n'; sleep 0.6; printf 'stop\n'; sleep 0.2; printf 'save\n'; sleep 2; printf 'quit\n'; } |
+    POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:2000:1 > "$T/m3" 2>&1
+m3=$(grep -P '^saved\tdone\t' "$T/m3" | head -1 | cut -f6)
+check "M3: a part file left under the name SAVE would take does not refuse SAVE: another name is taken ($m3)" \
+    "$([ -n "$m3" ] && [ -s "$SV/$m3" ] && [ ! -e "$SV/.$m3.part" ] && [ "$(ls -A "$SV" | grep -c '\.part$')" = "20" ] && echo 1 || echo 0)"
+rm -rf "$SV"
+
+# ---- R3: what a helper killed mid-save leaves, a later START removes once abandoned ------------
+# The kill has to land while the save runs. On a fast host the save can end
+# between its first progress line and the kill (audit follow-up, CI on
+# 0146b710): that attempt shows nothing about a cut save, so it is made again
+# from nothing, at most three times; what is checked below is unchanged.
+for attempt in 1 2 3; do
+    rm -rf "$SV" "$T/cmd"
+    mkfifo "$T/cmd"
+    POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/k1" 2>&1 &
+    hp=$!
+    exec 7> "$T/cmd"
+    printf 'start synth0 full 0 all 0\n' >&7; sleep 2
+    printf 'stop\nsave\n' >&7
+    for _ in $(seq 1 40); do
+        grep -qP '^saved\trun\t[1-9]' "$T/k1" && break
+        sleep 0.05
+    done
+    kill -9 "$hp" 2> /dev/null
+    wait "$hp" 2> /dev/null
+    exec 7>&-
+    grep -qP '^saved\tdone\t' "$T/k1" || break
+    echo "     attempt $attempt: the save ended before the kill; made again"
+done
 left=$(find "$SV" -maxdepth 1 -name '.*.part' | wc -l)
 start_run "$T/k2"
 check "killed mid-save: its part is not removed while it could still be a save in progress (${left} left)" \

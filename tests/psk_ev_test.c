@@ -297,7 +297,7 @@ static void fixtures(void)
                                   "seeing one here says nothing.") == 0);
     check("unseen-reply: the probe and the announcement that followed are observations of their own",
           strcmp(rows[2].what, "PROBE" DOT "FOR 192.0.2.57") == 0 &&
-              strcmp(rows[2].sub, "02:00:5e:00:00:31 checks that nobody uses the address before taking it.") == 0 &&
+              strcmp(rows[2].sub, "02:00:5e:00:00:31 asks whether the address is in use: a device before taking it, or a switch that only looks.") == 0 &&
               strcmp(rows[3].what, "ANNOUNCEMENT" DOT "192.0.2.57 IS AT 02:00:5e:00:00:31") == 0);
     n = psk_ev_counts(ev, counts, PSK_EV_COUNTS);
     check("unseen-reply: REQUEST 1 and ACK 0 are counts of what passed here, side by side",
@@ -409,6 +409,25 @@ static void built(void)
     psk_ev_window(&E, 0, b, 64, c, sizeof(c), d, sizeof(d));
     check("frames lost: one is 1 FRAME LOST", strcmp(d, "1 FRAME LOST") == 0);
     check("frames lost: no verdict word, no cut sentence", sound(&E));
+
+    /* Audit M16: WPA3 SAE's statuses 76, 126 and 127 are steps of a join
+     * (IEEE 802.11-2020 Table 9-50), not refusals; 17 is a refusal. */
+    fresh();
+    E.air = 1;
+    add(0, PPC_EV_AIR_JOIN, 0, 250000, 700)->b = 126;
+    add(0, PPC_EV_AIR_JOIN, 0, 250100, 701)->b = 76;
+    add(0, PPC_EV_AIR_JOIN, 0, 250200, 702)->b = 127;
+    add(0, PPC_EV_AIR_JOIN, 0, 250300, 703)->b = 17;
+    n = psk_ev_rows(&E, rows, PSK_EV_ROWS);
+    ok = n == 4;
+    for (k = 0; k < 3 && ok; k++) {
+        ok = strstr(rows[k].sub, "refused") == NULL && strstr(rows[k].sub, "ot a refusal") != NULL;
+    }
+    check("M16: SAE statuses 126, 76 and 127 are said as steps of a join, not as refusals",
+          ok && strstr(rows[0].sub, "Status 126: SAE with hash-to-element") && strstr(rows[1].sub, "anti-clogging token") &&
+              strstr(rows[2].sub, "SAE-PK"));
+    check("M16: status 17 is still a refusal", n == 4 && strstr(rows[3].sub, "Status 17: refused.") != NULL);
+    E.air = 0;
 
     /* Counting only, and HOLD. */
     fresh();

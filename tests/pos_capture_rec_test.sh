@@ -475,9 +475,15 @@ stretch "$N3" 600000 "$gone_to" 0
 check "hwindow of a time whose files were removed: what a mark left or nothing, never a packet of another time ($(win 4), state $(win 8))" \
     "$([ "$(field same "$T/cw")" = "1" ] && [ "$(win 4)" = "$(field want "$T/cw")" ] && [ "$(win 8)" != "3" ] && echo 1 || echo 0)"
 at=$(grep -P '^mark\t' "$T/r3" | cut -f4)
-stretch "$N3" "$((at > 5000 ? at - 5000 : 0))" "$((at + 5000))" 0
-check "hwindow of a mark's own moment, hours of files removed since: its packets are all there ($(win 4), state $(win 8))" \
-    "$([ "$(win 8)" = "3" ] && [ "$(win 4)" -ge 900 ] && [ "$(field same "$T/cw")" = "1" ] && echo 1 || echo 0)"
+from=$((at > 5000 ? at - 5000 : 0))
+# 100 packets a second over the stretch as it is: the mark is sent 0.15 s
+# after START, and the generator's own clock may have moved on only a few
+# milliseconds by then, so the stretch can begin at 0 and last ~5 s (CI on
+# 0146b710: 505 packets for a mark at ~50 ms). 90 % of the rate, as before.
+least=$(((at + 5000 - from) * 9 / 100))
+stretch "$N3" "$from" "$((at + 5000))" 0
+check "hwindow of a mark's own moment, hours of files removed since: its packets are all there ($(win 4) of at least $least, mark at $at ms, state $(win 8))" \
+    "$([ "$(win 8)" = "3" ] && [ "$(win 4)" -ge "$least" ] && [ "$(win 4)" = "$(field want "$T/cw")" ] && [ "$(field same "$T/cw")" = "1" ] && echo 1 || echo 0)"
 SHARE=8388608 small "$T/r6" '120 rec 64 roll' synth:200:1:step=9000,3600:own 20
 N6=$(rname "$T/r6")
 read_rec "$N6" "$T/c6"
@@ -485,6 +491,20 @@ stretch "$N6" 0 120000 0
 check "a clock that stepped an hour: its files are of one clock each, and the stretch across it has no jump ($(field largest_step_ms "$T/cw") ms, $(field bad "$T/c6"))" \
     "$(sound "$T/c6" && field notes "$T/c6" | grep -q 'clock_step:1' && [ "$(field same "$T/cw")" = "1" ] && [ "$(field got "$T/cw")" -gt 20000 ] &&
        [ "$(field largest_step_ms "$T/cw")" -lt 100 ] && echo 1 || echo 0)"
+# Audit 2026-12-17, H3: the clock steps while five frames it stamped before
+# the step still wait to be read. Back an hour: the recording runs to its own
+# end and is not ended by the limit at the step. Forward an hour: the frames
+# that waited are in the stretch they belong to.
+for dir in -3600 3600; do
+    SHARE=8388608 small "$T/r6q" '120 rec 64 roll' "synth:200:1:step=9000,$dir,5:own" 20
+    N6Q=$(rname "$T/r6q")
+    read_rec "$N6Q" "$T/c6q"
+    stretch "$N6Q" 40000 50000 0
+    check "a clock stepped $dir s with frames stamped before it still waiting: the recording ends at its limit ($(field why "$T/c6q"), $(field end_ms "$T/c6q") ms, $(field packets "$T/c6q") packets), the stretch across the step whole ($(field want "$T/cw") wanted, $(field got "$T/cw") read, $(field largest_step_ms "$T/cw") ms)" \
+        "$(sound "$T/c6q" && [ "$(field why "$T/c6q")" = "limit" ] && [ "$(field end_ms "$T/c6q")" -ge 120000 ] &&
+           [ "$(field packets "$T/c6q")" -gt 22000 ] && [ "$(field same "$T/cw")" = "1" ] && [ "$(field want "$T/cw")" -ge 1990 ] &&
+           [ "$(field got "$T/cw")" = "$(field want "$T/cw")" ] && [ "$(field largest_step_ms "$T/cw")" -lt 100 ] && echo 1 || echo 0)"
+done
 { for c in 'hopen recording-20990101-000000' 'hopen ../recording-1' 'hwindow recording-20990101-000000 0 1000 0' "hwindow $N1 1000 1000 0" \
     'hopen recording-20250101-000000'; do printf '%s\n' "$c"; sleep 0.4; done; printf 'quit\n'; } | "$HELPER" session > "$T/x6" 2>&1
 check "one that is not there, a path, a stretch of nothing, a folder that is not a recording: refused with the reason" \

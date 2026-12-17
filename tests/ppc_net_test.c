@@ -403,6 +403,41 @@ static void test_arp_own(void)
     check("nothing waiting is judged once frames pass unseen",
           !ppc_net_pending(&nt) && ppc_net_expire(&nt, 60 * S) == 0 && t.arp_noreply == 1);
 
+    /* Audit M9: a dead gateway asked once a second for a minute. The
+     * finding comes while it still asks, five seconds after the first
+     * request, and is said once; a reply ends the wait. */
+    {
+        uint64_t at;
+        uint32_t first = next_seq;
+        uint32_t made = 0;
+        uint32_t made_at = 0;
+
+        for (at = 100 * S; at < 160 * S; at += S) {
+            arp_x(&nt, 0, 1, 0x01, 10, 1, at, 1);
+            if (ppc_net_expire(&nt, at + S / 2) && !made++) {
+                made_at = (uint32_t)(at / S);
+            }
+        }
+        ppc_net_totals(&nt, &t);
+        {
+            const struct ppc_net_event *ev[PPC_NET_EVENTS];
+            unsigned n = ppc_net_events(&nt, ev, PPC_NET_EVENTS);
+            unsigned i;
+
+            e = NULL;
+            for (i = 0; i < n; i++) {
+                if (ev[i]->kind == PPC_NK_ARP_NO_REPLY && is_ip(ev[i]->ip, 1)) {
+                    e = ev[i];
+                }
+            }
+        }
+        check("M9: a minute of requests to a silent address: called unanswered while it is still asked, once",
+              made == 1 && made_at == 105 && t.arp_noreply == 2 && e && e->seq == first + 1);
+        arp_reply(&nt, 0x63, 1, 10, 160 * S);
+        check("M9: and a reply that comes at last ends the wait", ppc_net_expire(&nt, 170 * S) == 0);
+    }
+    check("M9: after the asking, nothing more is said of it", ppc_net_expire(&nt, 200 * S) == 0);
+
     /* Another station's requests are not judged: its replies are unicast. */
     arp_req(&nt, 0x70, 70, 96, 70 * S);
     arp_req(&nt, 0x70, 70, 96, 71 * S);

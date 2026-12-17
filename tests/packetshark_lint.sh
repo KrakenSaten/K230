@@ -553,7 +553,7 @@ check "the window after's count of lost frames is kept as readings are told, nev
 check "the analysis-off switch is in the test build alone: read once, inside #if POS_CAPTURE_TEST_HOOKS, which is 0 unless the test object sets it"     "$([ "$(code $H | grep -c 'getenv("POS_CAPTURE_TEST_NO_ANALYZER")')" = "1" ] &&
        sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' $H | grep -q 'getenv("POS_CAPTURE_TEST_NO_ANALYZER")' &&
        grep -q '^#define POS_CAPTURE_TEST_HOOKS 0$' $H && grep -q '^#define POS_CAPTURE_TEST_HOOKS 0$' tools/capture/capture_priv.h &&
-       [ "$(grep -c 'DPOS_CAPTURE_TEST_HOOKS=1' Makefile)" = "8" ] &&
+       [ "$(grep -c 'DPOS_CAPTURE_TEST_HOOKS=1' Makefile)" = "10" ] &&
        grep -q '^tests/capture_tune_hooks.o: tools/capture/capture_tune.c' Makefile &&
        grep -q '^tests/capture_rec_hooks.o: tools/capture/capture_rec.c' Makefile &&
        grep -q '^tests/capture_rec_test.o tests/capture_rec_bench.o: ' Makefile &&
@@ -662,11 +662,12 @@ want='#include "psk_model.h" #include "psk_remote.h" #include <cjson/cJSON.h> #i
 check "the status is built from the model's header, cJSON and the C library alone" "$([ "$hits" = "$want" ] && echo 1 || echo 0)"
 [ "$hits" = "$want" ] || echo "     $hits"
 # Every member of the model it reads, by name: counters, the state, the
-# interface, how the helper ended. A row, the inspected packet, a saved
+# interface, how the helper ended, and whether the capture is AIR (its
+# classes are not sent then: audit M17). A row, the inspected packet, a saved
 # file's name or the helper's own words are not among them.
 hits=$(code $R | grep -oE '\bm->[a-z_]+(\.[a-z_]+)?' | LC_ALL=C sort -u | tr '\n' ' ')
-want='m->c.bps m->c.bytes m->c.cls m->c.elapsed_ms m->c.fill_permille m->c.held m->c.ifdrop m->c.kdrop m->c.pps m->c.seen m->c.shed m->c.sig m->c.stored m->d.dns_answered m->d.dns_late m->d.dns_noreply m->d.dns_nxdomain m->d.dns_queries m->d.dns_refused m->d.dns_retries m->d.dns_rtt_max_us m->d.dns_rtt_sum_us m->d.dns_servfail m->d.dns_waiting m->d.tcp_aborted m->d.tcp_attempts m->d.tcp_connected m->d.tcp_hs_max_us m->d.tcp_hs_sum_us m->d.tcp_refused m->d.tcp_timed m->exit m->have_diag m->have_stats m->iface m->reason m->state '
-check "it reads the model's counters, state, interface and exit, and no other member" "$([ "$hits" = "$want" ] && echo 1 || echo 0)"
+want='m->air m->c.bps m->c.bytes m->c.cls m->c.elapsed_ms m->c.fill_permille m->c.held m->c.ifdrop m->c.kdrop m->c.pps m->c.seen m->c.shed m->c.sig m->c.stored m->d.dns_answered m->d.dns_late m->d.dns_noreply m->d.dns_nxdomain m->d.dns_queries m->d.dns_refused m->d.dns_retries m->d.dns_rtt_max_us m->d.dns_rtt_sum_us m->d.dns_servfail m->d.dns_waiting m->d.tcp_aborted m->d.tcp_attempts m->d.tcp_connected m->d.tcp_hs_max_us m->d.tcp_hs_sum_us m->d.tcp_refused m->d.tcp_timed m->exit m->have_diag m->have_stats m->iface m->reason m->state '
+check "it reads the model's counters, state, interface, exit and medium, and no other member" "$([ "$hits" = "$want" ] && echo 1 || echo 0)"
 [ "$hits" = "$want" ] || echo "     $hits"
 hits=$(code $R | grep -nE '[(,] *m *[,)]|\*m\b|&m\b|&m->|m->(c|d) *[^.]|= *m *[;,)]' | grep -vE '^[0-9]+:void psk_remote_take\(const struct psk_model \*m,')
 check "and never the model, or a block of its counters, as a whole or by another name" \
@@ -842,7 +843,7 @@ check "exports: bytes leave the engine in one place, a write to its descriptor (
     "$([ "$(code $XE | grep -cE '\bwrite\(')" = "1" ] && code $XE | grep -q 'w = write(x->out.fd, b, n);' &&
        [ "$(code $XE | grep -cE 'ppc_pcap_write_(record|header_linktype)\(x->out\.fd, ')" = "2" ] && echo 1 || echo 0)"
 hits=$(code $XE | grep -nE '(->|\.)name\b|qname|ppc_dns_name|ppc_dissect|ppc_format_row|->data\b' | grep -vF 'named ? nb.name : ""' |
-       grep -vF 'ifc.name = v->live && plain(v->iface, 15) ? v->iface : NULL;')
+       grep -vF 'ifc.name = d.live == 1 && plain(d.iface, 15) ? d.iface : NULL;')
 check "exports: no DNS name, no DHCP host name, no packet text but a neighbour's names where rule 44 lets them" \
     "$([ -z "$hits" ] && sed -n -E '/^static int row_port\(/,/^}/p' $XE |
          grep -q 'named = (nb.caps & PPC_CAP_INFRA) != 0 || x->v->keep == PPC_KEEP_FULL;' &&

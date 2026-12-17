@@ -505,6 +505,30 @@ static void listening(void)
     psk_port_summary(&M, PPC_CFILTER_ALL, b, sizeof(b));
     check("the summary: nothing heard from a switch, and a switch may announce nothing",
           strcmp(b, "NOTHING HEARD FROM A SWITCH IN 01:35 \xc2\xb7 A SWITCH MAY ANNOUNCE NOTHING") == 0);
+    {
+        /* Audit M11: PORT's own warnings (two IPv6 routers, say) while no
+         * switch is heard are on LIVE's line and in the summary too. */
+        struct ppc_port_totals was = M.pt;
+        int had = M.have_port;
+        unsigned s2;
+
+        M.have_port = 1;
+        M.pt.events_warn = 2;
+        M.pt.events_note = 1;
+        sev = psk_port_live(&M, PPC_CFILTER_ALL, b, sizeof(b), &word);
+        check("M11: listening with two PORT warnings: LIVE's line says 2 TO CHECK, ! CHECK, a warning",
+              strstr(b, "LISTENING FOR THE SWITCH") && strstr(b, "2 TO CHECK") && strcmp(word, "! CHECK") == 0 &&
+                  sev == PSK_SEV_WARN);
+        s2 = psk_port_summary(&M, PPC_CFILTER_ALL, b, sizeof(b));
+        check("M11: and the summary says them, as a warning",
+              strstr(b, "NOTHING HEARD FROM A SWITCH") && strstr(b, "2 TO CHECK") && s2 == PSK_SEV_WARN);
+        M.pt.events_warn = 0;
+        sev = psk_port_live(&M, PPC_CFILTER_ALL, b, sizeof(b), &word);
+        check("M11: a note alone: counted, still a note, no CHECK", strstr(b, "1 NOTE") && !strstr(b, "TO CHECK") &&
+                                                                         sev == PSK_SEV_NOTE && !word[0]);
+        M.pt = was;
+        M.have_port = had;
+    }
     totals(0);
     psk_port_hero(&M, PPC_CFILTER_ALL, &h);
     check("a source that joined no group says frames arrive only by chance",
@@ -534,8 +558,8 @@ static void heard(void)
           strcmp(h.from, "ADVERTISED BY LLDP \xc2\xb7 12 S AGO \xc2\xb7 PACKET 1 204") == 0 && h.seq == 1204);
     check("heard: two neighbours are pointed at", strstr(h.note, "2 NEIGHBOURS") != NULL);
     sev = psk_port_live(&M, PPC_CFILTER_ALL, b, 96, &word);
-    check("heard: LIVE's line (name, port, VLAN), OK with nothing to check",
-          strcmp(b, "SW-ACCESS-12 \xc2\xb7 Gi1/0/14 \xc2\xb7 VLAN 20") == 0 && strcmp(word, "OK") == 0 &&
+    check("heard: LIVE's line (name, port, VLAN), NO FINDINGS with nothing to check, never OK (audit M10)",
+          strcmp(b, "SW-ACCESS-12 \xc2\xb7 Gi1/0/14 \xc2\xb7 VLAN 20") == 0 && strcmp(word, "NO FINDINGS") == 0 &&
               sev == PSK_SEV_OK);
     psk_port_chips(&M, chips);
     check("heard: the chips VLAN, VOICE and POE; no 802.1X chip without EAPOL",
@@ -552,6 +576,19 @@ static void heard(void)
     check("heard: POWER as advertised, never measured",
           strcmp(t.value, "15.4 W") == 0 && t.tag == PSK_TAG_ADVERTISED &&
               strcmp(t.sub, "ALLOCATED, AS ADVERTISED \xc2\xb7 NOT MEASURED \xc2\xb7 CLASS 4") == 0);
+    {
+        /* Audit M7: the switch speaks CDP alone and sends Power Available */
+        struct ppc_evt_port_id was = M.pid;
+
+        M.pid.src = PPC_PS_CDP;
+        M.pid.poe = PPC_POE_ADVERTISED | PPC_POE_ALLOC;
+        M.pid.poe_alloc_dw = 154;
+        psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_POWER, &t);
+        check("M7: CDP's Power Available: 15.4 W allocated as advertised, never NONE ADVERTISED",
+              strcmp(t.value, "15.4 W") == 0 && t.tag == PSK_TAG_ADVERTISED && strstr(t.sub, "ALLOCATED, AS ADVERTISED") &&
+                  !strstr(t.value, "NONE"));
+        M.pid = was;
+    }
     M.pid.poe = 0;
     psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_POWER, &t);
     check("heard without power: NONE ADVERTISED, said as what the switch said (SEEN)",

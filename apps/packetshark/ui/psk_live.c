@@ -1459,7 +1459,7 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
             if (hue >= 0) {
                 lv_obj_add_style(w, pos_style_identity((unsigned)hue), 0);
             }
-            a->diag_sev[k] = one_line(top, "OK", POS_STYLE_CAPTION);
+            a->diag_sev[k] = one_line(top, psk_sev_word(PSK_SEV_NONE), POS_STYLE_CAPTION);
             /* One line: a dots-mode label with an automatic height wraps. */
             a->diag_text[k] = one_line(left, "", POS_STYLE_CAPTION);
             lv_obj_set_width(a->diag_text[k], LV_PCT(100));
@@ -2890,7 +2890,7 @@ static void paint_counters(struct psk_app *a)
                   : psk_diag_summary(m, i < PSK_DIAG_KINDS ? i : (unsigned)PSK_DIAG_NET, t, sizeof(t));
 
         psk_text(a->diag_text[i], t);
-        psk_text(a->diag_sev[i], sev == PSK_SEV_WARN ? "! CHECK" : sev == PSK_SEV_NOTE ? "NOTE" : "OK");
+        psk_text(a->diag_sev[i], psk_sev_word(sev)); /* NOT SEEN is neutral, never OK (M10) */
         tone(a->diag_sev[i], sev == PSK_SEV_WARN ? POS_STYLE_STATUS_WARN_TEXT
                              : sev == PSK_SEV_OK ? POS_STYLE_STATUS_OK_TEXT
                                                  : TONE_NONE);

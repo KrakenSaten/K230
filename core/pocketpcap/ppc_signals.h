@@ -68,6 +68,10 @@
  * than the connection's own handshake time, when that was measured - is
  * reordering: the sender cannot have learnt of a loss yet. */
 #define PPC_TCP_REORDER_NS 3000000ull
+/* ... and never longer than this, however slow the handshake (audit
+ * 2026-12-17, M12): Linux retransmits no sooner than TCP_RTO_MIN, 200 ms,
+ * after a loss it has not been told of by duplicate acknowledgements. */
+#define PPC_TCP_REORDER_MAX_NS 200000000ull
 
 /* One direction of a connection. */
 struct ppc_sig_dir {
@@ -110,9 +114,11 @@ struct ppc_sig_flow {
     uint32_t syn_isn;
     uint32_t synack_isn;
     uint32_t hs_seq;   /* the first SYN's packet */
-    uint32_t irtt_us;  /* the handshake's time; 0: not measured */
+    uint32_t irtt_us;  /* the handshake's time from the first SYN; 0: not measured */
+    uint32_t rtt_us;   /* from the latest SYN: the round trip the reorder window is judged by (M12) */
     uint64_t syn_ns;
     uint64_t hs_ns;    /* the first SYN, when hs_seen */
+    uint64_t syn_last_ns; /* the latest copy of that SYN */
     uint64_t last_ns;
 };
 

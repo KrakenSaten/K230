@@ -433,6 +433,19 @@ static bool shows(unsigned show, unsigned kind)
            (show == PSK_FILES_RECORDINGS && kind == PSK_FILE_RECORDING);
 }
 
+#define PSK_DATED_FROM 1735689600 /* 2025-01-01T00:00:00Z: a clock that reads less was not set (docs/api/system.md) */
+
+static bool files_before(const struct psk_file *a, const struct psk_file *b)
+{
+    bool ua = a->mtime < PSK_DATED_FROM;
+    bool ub = b->mtime < PSK_DATED_FROM;
+
+    if (ua != ub) {
+        return ua; /* undated first */
+    }
+    return a->mtime > b->mtime || (a->mtime == b->mtime && strcmp(a->name, b->name) > 0);
+}
+
 int psk_files_list(struct psk_file *out, int max, unsigned show, struct psk_files_totals *t)
 {
     DIR *d = open_folder();
@@ -498,9 +511,13 @@ int psk_files_list(struct psk_file *out, int max, unsigned show, struct psk_file
         if (!shows(show, f.kind)) {
             continue;
         }
-        /* the newest first, then by name, so the order is the same every time */
+        /* the newest first, then by name, so the order is the same every
+         * time. A file dated before the clock can have been set (2025) was
+         * written while it was not: its age is not known, and it may be the
+         * newest of all, so it comes first rather than falling off the end
+         * of a list that says it holds the newest (audit M4). */
         for (i = 0; i < n; i++) {
-            if (f.mtime > out[i].mtime || (f.mtime == out[i].mtime && strcmp(f.name, out[i].name) > 0)) {
+            if (files_before(&f, &out[i])) {
                 break;
             }
         }

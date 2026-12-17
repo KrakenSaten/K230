@@ -637,9 +637,19 @@ int main(void)
         int found;
 
         psk_model_init(&M);
-        check("no diagnosis yet: nothing seen, OK", psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_OK &&
-                                                      strcmp(t, "NO QUERY SEEN YET") == 0 &&
-                                                      psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_OK);
+        /* Audit M10: nothing seen is no verdict, never OK (this check
+         * expected OK before 2026-12-17: absence read as health). */
+        check("no diagnosis yet: nothing seen, NOT SEEN and neutral, never OK",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NONE && strcmp(t, "NO QUERY SEEN YET") == 0 &&
+                  psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NONE &&
+                  strcmp(psk_sev_word(PSK_SEV_NONE), "NOT SEEN") == 0 && strcmp(psk_sev_word(PSK_SEV_OK), "NO FINDINGS") == 0);
+        {
+            struct psk_diag_line dl[PSK_DIAG_LINES];
+
+            check("M10: the DNS and TCP sheets' 'none seen' lines are neutral too",
+                  psk_diag_lines(&M, PSK_DIAG_DNS, dl, PSK_DIAG_LINES) >= 1 && dl[0].sev == PSK_SEV_NONE &&
+                      psk_diag_lines(&M, PSK_DIAG_TCP, dl, PSK_DIAG_LINES) >= 1 && dl[0].sev == PSK_SEV_NONE);
+        }
         memset(&d, 0, sizeof(d));
         d.dns_queries = 20;
         d.dns_answered = 20;

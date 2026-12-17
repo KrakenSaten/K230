@@ -265,6 +265,7 @@ static uint16_t tcp_signals(struct ppc_signals *sg, const struct ppc_record *r, 
             out |= PPC_SIG_RETRANS; /* the same SYN again */
             diag = PPC_DIAG_TCP_SYN_AGAIN;
             st->tcp_syn_again++;
+            f->syn_last_ns = now; /* the round trip is timed from this copy (M12) */
         } else {
             /* A new connection on these ports: what was known is void. */
             forget_syn(sg, f);
@@ -276,9 +277,11 @@ static uint16_t tcp_signals(struct ppc_signals *sg, const struct ppc_record *r, 
             f->hs = PPC_HS_SYN;
             f->hs_dir = (uint8_t)k.dir;
             f->hs_ns = now;
+            f->syn_last_ns = now;
             f->hs_seen = 1;
             f->hs_seq = seq;
             f->irtt_us = 0;
+            f->rtt_us = 0;
             f->ended = 0;
             diag = PPC_DIAG_TCP_SYN;
             st->tcp_attempts++;
@@ -342,6 +345,12 @@ static uint16_t tcp_signals(struct ppc_signals *sg, const struct ppc_record *r, 
             }
             st->tcp_timed++;
             timed(&st->tcp_hs_sum_us, &st->tcp_hs_max_us, &st->tcp_hs_max_seq, f->irtt_us, seq);
+            /* A resent SYN's wait is not a round trip: the reorder window
+             * is the time from the latest copy (M12). */
+            f->rtt_us = now >= f->syn_last_ns ? us_of(now - f->syn_last_ns) : f->irtt_us;
+            if (f->rtt_us == 0) {
+                f->rtt_us = 1;
+            }
         }
     } else if (f->hs == PPC_HS_NONE) {
         f->hs = PPC_HS_MID;
@@ -372,7 +381,11 @@ static uint16_t tcp_signals(struct ppc_signals *sg, const struct ppc_record *r, 
     } else if (tcp_len <= 1 && !(fl & (PPC_TCP_SYN | PPC_TCP_FIN)) && r->a + 1u == d->next) {
         /* a keep-alive: not a repeat of data */
     } else if (in_hole(d, r->a)) {
-        uint64_t wait = f->irtt_us ? (uint64_t)f->irtt_us * 1000u : PPC_TCP_REORDER_NS;
+        uint64_t wait = f->rtt_us ? (uint64_t)f->rtt_us * 1000u : PPC_TCP_REORDER_NS;
+
+        if (wait > PPC_TCP_REORDER_MAX_NS) {
+            wait = PPC_TCP_REORDER_MAX_NS;
+        }
         uint64_t since = now >= d->hole_ns ? now - d->hole_ns : 0;
 
         fill_hole(d, r->a, end);

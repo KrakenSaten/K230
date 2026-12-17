@@ -49,6 +49,14 @@ int64_t psk_now(void)
     return (int64_t)lv_tick_get();
 }
 
+static int64_t cpu_us(void)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (int64_t)t.tv_sec * 1000000 + t.tv_nsec / 1000;
+}
+
 static int64_t now_us(void)
 {
     struct timespec t;
@@ -2291,6 +2299,7 @@ static void on_poll(lv_timer_t *t)
 {
     struct psk_app *a = lv_timer_get_user_data(t);
     int64_t t0 = now_us();
+    int64_t c0 = cpu_us();
     uint64_t changed = psk_session_poll(a->session, a->model, psk_now());
 
     react(a, changed);
@@ -2365,8 +2374,12 @@ static void on_poll(lv_timer_t *t)
         psk_tlp_paint(a);
     }
     t0 = now_us() - t0;
+    c0 = cpu_us() - c0;
     if (t0 > a->worst_poll_us) {
         a->worst_poll_us = t0;
+    }
+    if (c0 > a->worst_poll_cpu_us) {
+        a->worst_poll_cpu_us = c0;
     }
     log_cost(a);
 }
@@ -3908,8 +3921,16 @@ void psk_app_cost(void *priv, int64_t *worst_poll_us, int64_t *worst_frame_us, i
     }
     if (reset) {
         a->worst_poll_us = 0;
+        a->worst_poll_cpu_us = 0;
         a->worst_frame_us = 0;
     }
+}
+
+int64_t psk_app_cost_cpu(void *priv)
+{
+    const struct psk_app *a = priv;
+
+    return a ? a->worst_poll_cpu_us : 0;
 }
 
 /* ---- the methods served on the shell's socket (app.h ipc_*, docs/api/shell.md) -------------- */

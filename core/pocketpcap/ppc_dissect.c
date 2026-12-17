@@ -538,7 +538,14 @@ static void dns_layer(struct walk *w, uint32_t off, uint32_t end, const char *wo
     field(w, "TRANSACTION ID", (int32_t)off, 2, NULL, "0x%04x", rd16(w->b + off));
     {
         const char *rc = ppc_dns_rcode_text(flags & 15u);
+        char rcb[16];
 
+        /* an rcode with no name is said by its number, never as "no error"
+         * (audit, LOW) */
+        if (!rc && (flags & 15u) != 0) {
+            snprintf(rcb, sizeof(rcb), "rcode %u", flags & 15u);
+            rc = rcb;
+        }
         field(w, "FLAGS", (int32_t)off + 2, 2, NULL, "%s%s%s%s", (flags & 0x8000u) ? "response" : "query",
               (flags & 0x0400u) ? " · authoritative" : "", (flags & 0x8000u) ? " · " : "",
               (flags & 0x8000u) ? (rc ? rc : "no error") : "");
@@ -959,7 +966,13 @@ static void igmp_layer(struct walk *w, uint32_t off, uint32_t end)
     field(w, "TYPE", (int32_t)off, 1, NULL, "0x%02x%s%s", w->b[off], t ? " " : "", t ? t : "");
     if (end >= off + 8) {
         field(w, "CHECKSUM", (int32_t)off + 2, 2, NULL, "0x%04x", rd16(w->b + off + 2));
-        addr_field(w, "GROUP", off + 4, 4);
+        if (w->b[off] == 0x22) {
+            /* an IGMPv3 report has no group here: reserved, then its
+             * records (RFC 3376 4.2; audit, LOW) */
+            field(w, "GROUP RECORDS", (int32_t)off + 6, 2, NULL, "%u", rd16(w->b + off + 6));
+        } else {
+            addr_field(w, "GROUP", off + 4, 4);
+        }
     }
 }
 
@@ -1491,8 +1504,26 @@ static void cdp_layer(struct walk *w, uint32_t off, const char *summary)
             }
             break;
         case 0x0010:
+            /* the sender's own draw (Wireshark: Power consumption), never
+             * what the switch gives (audit M7) */
             if (vl >= 2) {
-                field(w, "POWER", (int32_t)off, len, NULL, "%u mW", rd16(v));
+                field(w, "POWER CONSUMPTION", (int32_t)off, len, NULL, "%u mW", rd16(v));
+            }
+            break;
+        case 0x001a:
+            /* Power Available: request id, management id, then mW values */
+            if (vl >= 8) {
+                uint32_t a = (uint32_t)rd16(v + 4) << 16 | rd16(v + 6);
+
+                if (vl >= 12) {
+                    uint32_t b = (uint32_t)rd16(v + 8) << 16 | rd16(v + 10);
+
+                    field(w, "POWER AVAILABLE", (int32_t)off, len, NULL, "%u mW (most %u mW)", a, b);
+                } else {
+                    field(w, "POWER AVAILABLE", (int32_t)off, len, NULL, "%u mW", a);
+                }
+            } else {
+                field(w, "POWER AVAILABLE", (int32_t)off, len, NULL, "%u bytes, too short", (unsigned)vl);
             }
             break;
         default:
@@ -1555,7 +1586,7 @@ static void stp_layer(struct walk *w, uint32_t off, const char *summary)
     stp_time_field(w, "HELLO TIME", off + 31);
     stp_time_field(w, "FORWARD DELAY", off + 33);
     if (w->r->b & 0x1000000u) {
-        uint32_t tlv = off + (type == PPC_STP_TYPE_RST ? 36u : 35u);
+        uint32_t tlv = off + PPC_STP_PVST_TLV; /* STP and RSTP alike (audit M6) */
 
         if (have(w, tlv, 6) && rd16(w->b + tlv) == 0 && rd16(w->b + tlv + 2) == 2) {
             field(w, "PVST+ VLAN", (int32_t)tlv, 6, NULL, "%u", rd16(w->b + tlv + 4) & 0x0fffu);

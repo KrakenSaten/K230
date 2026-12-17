@@ -45,6 +45,7 @@ enum ppc_rr {
 };
 
 #define PPC_RR_KEEP_UNKNOWN 0xffu
+#define PPC_RR_UNKNOWN 0xffu     /* cfilter, live, promisc: the record does not say */
 
 struct ppc_reread {
     uint8_t status;          /* enum ppc_rr */
@@ -55,6 +56,14 @@ struct ppc_reread {
     uint8_t stopped_by;      /* enum ppc_reason, PPC_REASON_NONE when not known */
     char iface[PPC_IFACE_MAX]; /* a plain name, or "" */
     char started_utc[24];    /* "2026-12-01T10:00:00Z", or "" */
+    char stopped_utc[24];    /* the same, or "" */
+    uint64_t start_wall_s;   /* started_utc as seconds since 1970; 0 when not known */
+    uint64_t stop_wall_s;
+    uint8_t cfilter;         /* enum ppc_cfilter, or PPC_RR_UNKNOWN (audit H2) */
+    uint8_t live;            /* 1 an interface, 0 a replay or the generator, or PPC_RR_UNKNOWN */
+    uint8_t promisc;         /* 0, 1 or PPC_RR_UNKNOWN */
+    uint64_t kernel_dropped; /* packets.kernel_dropped and interface_dropped, when live */
+    uint64_t interface_dropped;
     uint64_t duration_ms;
     uint64_t frames_seen;
     uint64_t frames_lost;
@@ -77,6 +86,8 @@ int ppc_reread_matches(struct ppc_reread *r, uint64_t packets, uint64_t bytes);
 /* The status's word in protocol 10: "none", "ok", "bad", "newer", "other",
  * "mismatch", "toolarge", "unreadable". */
 const char *ppc_rr_name(unsigned status);
+/* "YYYY-MM-DDTHH:MM:SSZ" as seconds since 1970, or 0 when it is not one. */
+uint64_t ppc_utc_seconds(const char *utc);
 int ppc_rr_parse(const char *word);
 
 #endif

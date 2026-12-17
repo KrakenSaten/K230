@@ -596,9 +596,14 @@ const char *psk_signal_plural(unsigned index);
 
 /* ---- the DNS and TCP diagnosis (M11.1, docs/apps/PACKETSHARK.md §4b) --------- */
 
-/* How a line of the diagnosis reads: as it should be, worth knowing, or worth
- * a look (status_ok, text_secondary, status_warn with `!`; DS §59.2). */
-enum psk_sev { PSK_SEV_OK = 0, PSK_SEV_NOTE, PSK_SEV_WARN };
+/* How a line of the diagnosis reads: nothing found to look at, worth
+ * knowing, or worth a look (status_ok, text_secondary, status_warn with `!`;
+ * DS §59.2); or nothing observed at all, which is no verdict either way and
+ * is never drawn as health (neutral, "NOT SEEN"; audit 2026-12-17, M10). */
+enum psk_sev { PSK_SEV_OK = 0, PSK_SEV_NOTE, PSK_SEV_WARN, PSK_SEV_NONE };
+/* A severity's word on a badge: "NO FINDINGS", "NOTE", "! CHECK" or
+ * "NOT SEEN" (M10: never "OK", which reads as health). */
+const char *psk_sev_word(unsigned sev);
 /* Where a line leads: nowhere, the packets it counts, the packet it names,
  * the packets of a class and a host (M12.1). */
 enum psk_go { PSK_GO_NONE = 0, PSK_GO_LIST, PSK_GO_OPEN, PSK_GO_HOST, PSK_GO_FLOWS /* FLOWS, by host (protocol 12) */,
