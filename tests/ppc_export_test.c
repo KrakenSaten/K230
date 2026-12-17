@@ -1509,11 +1509,33 @@ static void test_reopened(struct cap *c)
     view_of(c);
 }
 
+/* Audit 2026-12-17, M2: a switch that calls itself a formula. */
+static void test_csv_formula(void)
+{
+    static struct cap c;
+    struct ppc_export_spec xs;
+    int rc;
+
+    eth_cap(&c, PPC_KEEP_HEADERS, 4096, 256u * 1024u, 200);
+    lldp(&c, 80, "@SUM(A1)", "=HYPERLINK(\"http://x.example\",\"y\")", "-cmd|' /C calc'!A0", PPC_CAP_BRIDGE);
+    xs = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_PORT, 0, NULL, NULL);
+    rc = run(&c, &xs, 1024);
+    check("M2: a neighbour advertised as =HYPERLINK(...) is written as text, with a leading '",
+          rc == PPC_XE_OK && has("\"'=HYPERLINK(\"\"http://x.example\"\",\"\"y\"\")\"") && !has(",=HYPERLINK") &&
+              !has("\n=HYPERLINK"));
+    check("M2: so are @ and - at the start of a port id or a description",
+          has("\"'@SUM(A1)\"") && !has(",@SUM") && !has(",-cmd"));
+    check("M2: the header says so", has("# format: a text cell that begins with = + - or @"));
+    check("M2: numbers and the lone '-' stay as they are", !has("\"'-\"") && !has("'0"));
+    cap_free(&c);
+}
+
 int main(void)
 {
     static struct cap c;
 
     test_words();
+    test_csv_formula();
     /* a small store, so the oldest packets expire and bytes go first */
     eth_cap(&c, PPC_KEEP_HEADERS, 8192, 256u * 1024u, 12000);
     test_scopes(&c);

@@ -265,6 +265,35 @@ static char printable(char c)
     return (unsigned char)c >= 0x20 && (unsigned char)c < 0x7f ? c : '.';
 }
 
+/* Audit 2026-12-17, M2: a cell a spreadsheet would take for a formula. A
+ * name a device advertised (`=HYPERLINK(...)`) must stay text: such a cell
+ * is written with a leading apostrophe (OWASP's CSV injection rule; the
+ * header says so). A number (`-1`, `+3.5`) and the lone "-" are left as
+ * they are. Tab and CR never reach a cell (printable()). */
+static int formula_like(const char *s)
+{
+    size_t i;
+    int digits = 0;
+
+    if (!(s[0] == '=' || s[0] == '+' || s[0] == '-' || s[0] == '@')) {
+        return 0;
+    }
+    if (s[0] == '=' || s[0] == '@') {
+        return 1;
+    }
+    if (s[1] == '\0') {
+        return 0; /* "-" or "+": a placeholder */
+    }
+    for (i = 1; s[i]; i++) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            digits = 1;
+        } else if (s[i] != '.') {
+            return 1;
+        }
+    }
+    return !digits;
+}
+
 static void csv_text(struct ppc_export *x, const char *s)
 {
     size_t n = strlen(s);
@@ -274,6 +303,16 @@ static void csv_text(struct ppc_export *x, const char *s)
 
     if (x->col++ > 0) {
         put(x, ",", 1);
+    }
+    if (n > 0 && formula_like(s)) {
+        put(x, "\"'", 2);
+        for (i = 0; i < n; i++) {
+            char c = printable(s[i]);
+
+            put(x, c == '"' ? "\"\"" : &c, c == '"' ? 2u : 1u);
+        }
+        put(x, "\"", 1);
+        return;
     }
     for (i = 0; i < n; i++) {
         quote |= s[i] == ',' || s[i] == '"';
@@ -2984,7 +3023,9 @@ static row_fn table_fn(unsigned table)
 /* ---- CSV ------------------------------------------------------------------------------------ */
 
 static const char format_line[] = "# format: RFC 4180 after these lines; lines that start with '# ' are comments: a strict "
-                                  "reader skips them; pandas reads the file with comment='#'\r\n";
+                                  "reader skips them; pandas reads the file with comment='#'\r\n"
+                                  "# format: a text cell that begins with = + - or @ (and is not a number) is written "
+                                  "with a leading ' so a spreadsheet keeps it as text\r\n";
 static const char kinds_line[] = "# kinds: ADVERTISED = what a device says of itself (it may be wrong or stale); SEEN = what "
                                  "arrived here; INFERRED = a correlation of the two (it may be)\r\n";
 
