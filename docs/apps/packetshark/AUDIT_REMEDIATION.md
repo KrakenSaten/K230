@@ -271,8 +271,10 @@ bottom of the portrait controls in screenshots.
     hosts' DHCPv6 packets decode cleanly: the sender's encoding, not the
     capture (ASSUMED; not compared with a second capture).
 
-**Left:** H-REC-4 again (not run: it needs an ext4 image file and time);
-Unit A still not run.
+**H-REC-4 again** (after M1): **PASS** on Unit B later the same day, on an
+ext4 of 700 MB in a file ([PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §10.4).
+
+**Left:** Unit A still not run.
 
 **State left on Unit B.** Installed shell and helper back by hash
 (`2b867d99…`, `68ba35a2…`, R5), no bind mount, landscape and Large as
@@ -285,7 +287,7 @@ record, three exports, one recording); the kit stays in `/root/a8`.
 | --- | --- | --- |
 | Continued development | READY | READY |
 | Internal professional troubleshooting | READY WITH CONDITIONS | READY WITH CONDITIONS: H1 still applies (do not hand out a CSV or report of a *reopened* capture); confirm PoE and root-bridge statements on the switch; USB power for long recordings |
-| A new DOORS release | NOT READY | **NOT READY.** §8 passed on Unit B, with the owner's finger test and the Wireshark check (§6, "2026-12-21"). Left: H1 (deferred); the pulled cable (P2); power cuts (H-REC-6); the long run (H-REC-5); H-REC-4 again after M1; a managed switch (P4) before PORT is called supported; a booted image |
+| A new DOORS release | NOT READY | **NOT READY.** §8 passed on Unit B, with the owner's finger test and the Wireshark check (§6, "2026-12-21"). Left: H1 (deferred); the pulled cable (P2); power cuts (H-REC-6); the long run (H-REC-5); a managed switch (P4) before PORT is called supported; a booted image |
 | Broader production use | NOT READY | NOT READY (as the audit says, plus the above) |
 
 ## 8. Manual acceptance checklist for the owner (short, in order)

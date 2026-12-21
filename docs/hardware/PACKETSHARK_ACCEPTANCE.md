@@ -272,7 +272,7 @@ that is the first 8.2 s of a minute. It says it was cut.
   the queue nearly full there. **8,000 is what an hour has shown.**
 - PORT's rule 42 needs the cable pulled, five times, beside the above.
 
-### 10.3 After the audit remediation (2026-12-17, not run)
+### 10.3 After the audit remediation (2026-12-17, not run; see 10.4)
 
 The remediation of the independent audit (pull request #239,
 `docs/apps/packetshark/AUDIT_REMEDIATION.md`) changes code that §10.1 ran:
@@ -283,3 +283,32 @@ reserve's mechanism changed, audit M1), and the check of §10.1 that are not run
 (P2's cable, H-REC-5, H-REC-6, H-REC-8, P4 to P14). The figures of §10.1 stand
 for `6c1d8287` and are not repeated.
 
+
+### 10.4 Unit B, 2026-12-21: master `0e01e139` (the remediation merged)
+
+Unit B (eth0 at 100 Mbit/s on port 7 of the owner's HP 2530-48G, not
+promiscuous). First the shell and `pos-capture` of master were cross-built and
+run beside the installed Doors. Later the same day the whole of master was
+installed by bench deploy from a Buildroot image of it (image gate PASS; not
+flashed, not booted). Every figure is VERIFIED for this unit, these binaries
+and this card only. The record is in
+`docs/apps/packetshark/AUDIT_REMEDIATION.md` §6 "2026-12-21".
+
+| Check | Result |
+| --- | --- |
+| **§8 of AUDIT_REMEDIATION.md** | **PASS**, 1 to 8, driven through the shell's test hooks. The owner's finger test: OK. Wireshark 3.6.2 (`tshark`, `capinfos`): three files with no message, times the capture's |
+| **P9, P11** with a switch that speaks | **PASS.** LLDP from the HP 2530 (name, port 7, VLAN 1, PoE class 0); STP from the root bridge passed on by it. No CDP there |
+| **H-REC-4**, again after M1 | **PASS**, on an ext4 of 700 MB in a file (loop), never the root file system; the synthetic source at 8,000 a second; 64 MiB reserve. **70.6 MiB free:** refused, `nospace`, no file made. **250 MB free**, 100 MiB, KEEP THE NEWEST: it turned over at its budget (8 files given back by 149 s), then, with another file growing 2 MB/s, gave back 23 more of its own until one was left, and ended **NO ROOM** at 259 s with 61.1 MiB free. 2,072,080 packets stored, all written, queue at most 683,705 B of 2 MiB, nothing refused. `tests/pos_capture_rec_read.py check`: `bad=none`, `gone_in_order=1`, `inside_budget=1`. The other file then filled the file system. The root file system and the shell's state still written afterwards |
+| **A 10-minute capture** on the owner's LAN, HEADERS, EVERYTHING | 2,743 packets, 0 lost; REPORT and pcapng exported; SAVE |
+| **P2's cable, H-REC-5, H-REC-6, H-REC-8, P4 to P8, P12 to P16, H-ETH, H-UI-3** | **Not run** |
+
+What the free space did in part B: it stayed near the reserve (62 to 71 MB)
+while the recording gave back files. It went under the reserve only between
+two of the recording's checks, while the other file grew. That is the same as
+Unit A's run (§10.1).
+
+**A defect found by CI on the way, fixed in its own pull request.** The writer
+can be killed between the journal's record of a close and the file's rename.
+Opening the recording then said that file was gone, and left its part file
+there. A whole part file is now named on opening. One that is not whole is
+removed and said to be gone (`tests/capture_rec_test closedpart`).
