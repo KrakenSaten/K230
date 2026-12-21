@@ -185,10 +185,7 @@ between the journal's records and the files, read without PacketShark's code
   helper: torn bytes are cut from the file that was open and from the journal,
   the file is synced and named (or removed when it holds no whole packet), a
   file without its close gets one, a closed file that is not there is journaled
-  as gone (its time is then SUMMARY ONLY), a closed file still under its part
-  name (the writer ended between the close's record and the rename) is named
-  when it is whole as its record says and is otherwise removed and journaled
-  as gone, and the journal says INTERRUPTED,
+  as gone (its time is then SUMMARY ONLY), and the journal says INTERRUPTED,
   until when, what was cut and how many files were missing. Run again, it finds
   nothing to do.
 - The counts of an end the recorder did not write (HELPER, INTERRUPTED) are
