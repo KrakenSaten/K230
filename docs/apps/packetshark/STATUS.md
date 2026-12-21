@@ -29,8 +29,9 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
   No image of it has booted.
 - **What is left on hardware:**
   - the pulled cable (P2);
-  - eight hours (H-REC-5);
-  - power cuts (H-REC-6);
+  - eight hours (H-REC-5): 3 h 13 min run, ended by an unplanned power cut, the
+    owner counts it; the battery hours, wakes and alarm not run;
+  - power cuts (H-REC-6): one unplanned, recovered whole; the planned ones not run;
   - the Ethernet adapter's own loss (H-ETH, H-REC-8);
   - an authorized test network for PORT (part D);
   - a booted image.
@@ -125,11 +126,11 @@ new image of master.
 
 In this order. Each needs the owner's word first.
 
-1. **Merge** #241 (a replay's PEAK, today's records) and the CI fixes.
-2. **The rest of part B on Unit B:**
-   - eight hours (H-REC-5). The run on USB power can start without the owner;
-     the two battery hours, the wakes and the alarm need the owner;
-   - power cuts (H-REC-6);
+1. **The rest of part B on Unit B.** #241 and #242 are merged. The long run
+   went 3 h 13 min and ended in an unplanned power cut, from which the
+   recording was whole. The owner counts it as H-REC-5 (ACCEPTANCE §10.4). Left:
+   - the battery hours, the wakes and the alarm (H-REC-5, H-UI-1);
+   - the planned power cuts (H-REC-6);
    - the cable pulled five times (P2).
 3. **A booted image**: master's image (built 2026-12-21, image gate PASS)
    flashed to a spare card and started.
