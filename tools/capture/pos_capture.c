@@ -275,6 +275,7 @@ struct helper {
     uint64_t next_flow_ms;
     uint64_t flow_last_ns;    /* the newest frame given to it (rel_ns) */
     uint64_t flow_tick_ns;    /* the last second boundary told: never goes back */
+    uint64_t flow_next_ns;    /* a replay's next second boundary (rel_ns): its frames' clock */
     uint64_t flow_drops;      /* kernel and interface drops at the last reading */
     uint64_t next_net_ms;
     /* marks and their evidence (N1.0): the history, the session clock it
@@ -1068,6 +1069,44 @@ static void flow_tick(struct helper *h)
     ppc_flow_tick(h->flow, now);
 }
 
+/* A replayed file (a reopened capture, a recording's stretch) has no clock
+ * but its frames', and is read far faster than it was captured: the wall
+ * clock's second would take many of its seconds at once, and a rate or a
+ * peak would be bytes of several seconds as one. Its seconds are its
+ * frames': each boundary a frame passes is told before the frame goes in.
+ * A live source, or one with a clock of its own, keeps the wall clock's. */
+static int flow_frames_clock(const struct helper *h)
+{
+    return h->src_open && !h->src.live && !h->src.ops->wall_ns;
+}
+
+/* Seconds a quiet stretch is told one by one: past them every window and
+ * series is empty and nothing more changes; the rest is one jump. */
+#define FLOW_CATCHUP_S 300u
+#define FLOW_SECOND_NS 1000000000ull
+_Static_assert(FLOW_CATCHUP_S > PPC_FLOW_IDLE_S && FLOW_CATCHUP_S > PPC_FLOW_SERIES_N && FLOW_CATCHUP_S > 10u,
+               "a quiet stretch is told long enough to end idle flows and empty the series");
+
+static void flow_follow_frame(struct helper *h, uint64_t rel_ns)
+{
+    uint32_t n = 0;
+
+    if (h->flow_next_ns == 0) {
+        h->flow_next_ns = FLOW_SECOND_NS;
+    }
+    while (rel_ns >= h->flow_next_ns) {
+        if (n++ == FLOW_CATCHUP_S) {
+            /* to the start of the frame's own second, told once */
+            h->flow_next_ns = rel_ns - rel_ns % FLOW_SECOND_NS;
+        }
+        if (h->flow_next_ns > h->flow_tick_ns) {
+            h->flow_tick_ns = h->flow_next_ns;
+        }
+        ppc_flow_tick(h->flow, h->flow_tick_ns);
+        h->flow_next_ns += FLOW_SECOND_NS;
+    }
+}
+
 /* FLOW's totals (protocol 12). A snapshot like PORT's. */
 static int say_flow(struct helper *h, int snapshot)
 {
@@ -1824,6 +1863,9 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         /* FLOW counts the frames the store keeps (its findings set above,
          * the whole frame for a DNS answer's names); a shed frame never
          * reaches it, and the shedding made its flows PARTIAL (ingest) */
+        if (flow_frames_clock(h)) {
+            flow_follow_frame(h, r.rel_ns);
+        }
         ppc_flow_frame(h->flow, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
         if (r.rel_ns > h->flow_last_ns) {
             h->flow_last_ns = r.rel_ns;
@@ -2225,6 +2267,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->next_flow_ms = 0;
     h->flow_last_ns = 0;
     h->flow_tick_ns = 0;
+    h->flow_next_ns = 0;
     h->flow_drops = 0;
 #if POS_CAPTURE_TEST_HOOKS
     {
@@ -6351,7 +6394,9 @@ static void tick(struct helper *h, uint64_t now)
      * so its rates fall to what it saw and its series keep their time. */
     if (h->flow && (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_flow_ms) {
         h->next_flow_ms = now + FLOW_EVERY_MS;
-        flow_tick(h);
+        if (!flow_frames_clock(h)) { /* a replay's seconds are its frames' (flow_follow_frame) */
+            flow_tick(h);
+        }
     }
     if ((h->sig_ready || h->net_ready || h->port || h->flow || h->air_ready) &&
         (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) && now >= h->next_diag_ms &&
