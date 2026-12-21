@@ -10165,12 +10165,33 @@ static void recorder_night(char *night, size_t n)
           ok && m->rc.limit_s == 28800 && m->rc.budget == 238ull * 1024 * 1024 && m->rc.roll == PPC_REC_ROLL && psk_tlp_shown(a));
     r_until(5400000, 6000);
     mark1 = m->nmarks ? m->last_mark.at_ms : 0;
-    a->tl.hist_due = true; /* the test's clock runs hours in a second: not ten of the wall's for the next answer */
-    r_wait_hist(1500);
+    /* The test's clock runs hours in a second: not ten of the wall's for the
+     * next answer. On a slow runner one answer did not draw NOW and the mark
+     * within 1.5 s (CI, 2026-12-21, landscape): the timeline is asked again
+     * and looked at until it shows them, at most 4 s. */
+    {
+        int64_t until = mono_ms() + 4000;
+        int64_t ask_at = 0;
+
+        do {
+            if (mono_ms() >= ask_at) {
+                a->tl.hist_due = true;
+                ask_at = mono_ms() + 1500;
+            }
+            r_wait_hist(500);
+            ok = psk_tlp_shown(a) && psk_model_recording(m) && x_says("tlhead", "STILL RECORDING") && part_shown("tlleg4") &&
+                 part_shown("tlleg6") && x_says("tlopennote", "THE RECORDING RUNS") &&
+                 lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED);
+        } while (!ok && mono_ms() < until);
+    }
     shot("recorder-timeline-running");
-    ok = psk_tlp_shown(a) && psk_model_recording(m) && x_says("tlhead", "STILL RECORDING") && part_shown("tlleg4") && part_shown("tlleg6");
-    CHECK("hours of it while it runs: NOW, the mark, and that its packets open once it has ended",
-          ok && x_says("tlopennote", "THE RECORDING RUNS") && lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED));
+    if (!ok) {
+        printf("     timeline %d, recording %d, STILL RECORDING %d, NOW %d, mark %d, RUNS %d, open disabled %d; at %u ms\n",
+               (int)psk_tlp_shown(a), (int)psk_model_recording(m), (int)x_says("tlhead", "STILL RECORDING"),
+               (int)part_shown("tlleg4"), (int)part_shown("tlleg6"), (int)x_says("tlopennote", "THE RECORDING RUNS"),
+               (int)lv_obj_has_state(part("tlopen"), LV_STATE_DISABLED), (unsigned)m->rc.elapsed_ms);
+    }
+    CHECK("hours of it while it runs: NOW, the mark, and that its packets open once it has ended", ok);
     r_until(10800000, 8000);
     psk_do(a, PSK_ACT_HOLD);
     wait_state(PPC_STATE_HOLD, 2000);
