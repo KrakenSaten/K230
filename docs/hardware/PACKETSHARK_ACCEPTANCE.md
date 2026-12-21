@@ -307,8 +307,8 @@ while the recording gave back files. It went under the reserve only between
 two of the recording's checks, while the other file grew. That is the same as
 Unit A's run (§10.1).
 
-**A defect found by CI on the way, fixed in its own pull request.** The writer
-can be killed between the journal's record of a close and the file's rename.
-Opening the recording then said that file was gone, and left its part file
-there. A whole part file is now named on opening. One that is not whole is
-removed and said to be gone (`tests/capture_rec_test closedpart`).
+**No product defect came from CI on the way.** The kill test failed four
+times on `.seg-000060.pcapng.part is there`. The test stops opening segments
+at 60, and a fast host poured on into the last one past the recorder's own
+bound. Recovery is unchanged. Pull request #242 keeps the test within that
+bound, and makes the failure message give the file's size.
