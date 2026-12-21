@@ -1,31 +1,41 @@
 # PacketShark: where it stands
 
-**2026-12-16, master `d7ed628b`.** Written when RECORDER was closed out. It
-gathers what the other pages say; where they differ, they are right and this is
-old. No new phase has been started.
+**2026-12-21, master `0e01e139`.** Brought up to date after the audit's
+remediation was merged and run on Unit B. It gathers what the other pages say.
+Where they differ, they are right and this page is old. No new phase has been
+started.
 
-**Later the same day Unit A ran most of parts A and B** (synthetic traffic, and
-the owner's LAN): results and what is left are in
-[PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §10. Where
-this page says "not run" or that no figure is the K230's, that section is right.
+- **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
+  (synthetic traffic, and the owner's LAN).
+- **2026-12-18:** the independent audit's remediation was merged, pull request
+  #239: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). H1 is deferred (the
+  owner's decision), as are M5 and M19. PacketShark's suites run on GitHub for
+  every pull request that touches it.
+- **2026-12-21:** Unit B ran the remediation's §8 checklist with master, the
+  owner's finger test and a Wireshark check, and H-REC-4 again. All passed.
+  PacketShark also saw a real switch's LLDP and STP. The whole of master is
+  installed on Unit B.
 
-**2026-12-17: the independent audit's remediation** is on a branch, pull
-request #239, not merged: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). It
-corrects H2, H3, H4, M1 to M4, M6 to M18 and M20, defers H1 (the owner's
-decision) and M5, M19, and was not run on a unit. PacketShark's suites now run
-on GitHub for every pull request that touches it (`.github/workflows/
-packetshark.yml`), so §4's second list, point 2, is no longer true once it is
-merged.
+Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md)
+§10. Where this page and that section differ, that section is right.
 
 ## 1. In short
 
 - **Everything planned through RECORDER is on master**: the capture, the
   inspector, MARK and its evidence, AIR, the session record, reopening, PORT,
   FLOW, EVIDENCE OUT and RECORDER. Protocol 14, record schema 5.
-- **Everything through R5 has run on a unit. PORT, FLOW, EVIDENCE OUT and
-  RECORDER have not.** They are tested on the build host only, and no figure
-  of theirs is the K230's.
-- **All their hardware work waits for the owner**, in one plan:
+- **All of it has run on a unit**: Unit A (2026-12-16, master `6c1d8287`)
+  and Unit B (2026-12-21, master `0e01e139`), both beside an installed Doors.
+  No image of it has booted.
+- **What is left on hardware:**
+  - the pulled cable (P2);
+  - eight hours (H-REC-5);
+  - power cuts (H-REC-6);
+  - the Ethernet adapter's own loss (H-ETH, H-REC-8);
+  - an authorized test network for PORT (part D);
+  - a booted image.
+
+  It is all in one plan:
   [../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md).
 - The released product is Doors 0.6.0, with PacketShark through R5 (protocol
   10). What came after is in no release.
@@ -37,11 +47,11 @@ merged.
 | M0 to M12.1 | since #141 (0.5.0 and 0.6.0) | ADR-016, DS §59 | tested | Unit A and Unit B (PACKETSHARK.md §9) |
 | N1.0 MARK, N1.1 and N1.2 WHEN | #188, #196 (0.6.0) | accepted | tested | MARK on Unit A; WHEN not |
 | AIR, R1 to R5 | #198 to #206 (0.6.0) | amendments 4, 5, 6 | tested | Unit B; 2.4 GHz reception at 62 % is not explained |
-| PORT | #229 | amendment 7, DS §59.14 | tested | **not run** (H-PORT) |
-| FLOW | #231 | DS §59.15 | tested | **not run** |
+| PORT | #229 | amendment 7, DS §59.14 | tested | Unit A (no LLDP there); Unit B with LLDP and STP from an HP 2530. Part D not run |
+| FLOW | #231 | DS §59.15 | tested | Unit A (known HTTP transfers); Unit B (§8; a replay's PEAK fixed, #241) |
 | MIRROR (a mirror port) | designed, not built | amendment 8 as direction; **not authorized** on hardware | nothing to test | **not run** (H-PROMISC, H-SPAN) |
-| EVIDENCE OUT | #233 | amendment 9, DS §59.16, SHOWN as the list itself | tested; tcpdump reads its files | **not run**; Wireshark not tried |
-| RECORDER | #234 | amendment 10 with four clarifications, DS §59.17 | tested; an hour of wall clock | **not run** |
+| EVIDENCE OUT | #233 | amendment 9, DS §59.16, SHOWN as the list itself | tested; tcpdump reads its files | Unit A (Wireshark 4.6.10, H-WSK-1 and -2); Unit B (§8 H2, Wireshark 3.6.2) |
+| RECORDER | #234 | amendment 10 with four clarifications, DS §59.17 | tested; an hour of wall clock | Unit A (H-REC-1 to -4, -7); Unit B (H-REC-4 again after M1). H-REC-5, -6, -8 not run |
 
 ## 3. What RECORDER was accepted as
 
@@ -81,13 +91,15 @@ merged.
    yes.
 
 **For whoever works on it**
-1. Not one performance figure of PORT, FLOW, EVIDENCE OUT or RECORDER is the
-   K230's. The processor there took 5 to 8 times the host's time for decode and
-   store.
-2. The one automatic check its pull requests had (`host`, RotorTerror's)
-   builds the shell, PacketShark's app in it, and runs another app's tests.
-   **PacketShark's own suites run only where somebody runs them**: `make packetshark-test`, `make packetshark-san-test`,
-   `tests/packetshark_shell_test.sh` and the shell tests named in each page.
+1. The K230's figures are Unit A's (PACKETSHARK_ACCEPTANCE.md §10.1): decode
+   and store take 5 to 8 times the host's time, and a recording is whole to
+   8,000 packets a second for an hour.
+2. PacketShark's suites run on GitHub for every pull request that touches it
+   (`.github/workflows/packetshark.yml`: engine, privileged, sanitizers, app).
+   Two of their checks failed now and then on master in December. One was a
+   real recovery defect (a closed file left with its part name). The other
+   was a test tapping a line that had just moved. Both are fixed in their own
+   pull request.
 3. Two checks depend on the host's speed: a PACKETS poll under 4 ms at 8,000
    packets a second, and the save that is killed midway.
 4. The shell and `pos-capture` have to come from the same build.
@@ -100,6 +112,8 @@ merged.
 | Screenshots | the branches `pr-assets/packetshark-port`, `-flow`, `-evidence`, `-recorder` |
 | Research | `research/packetshark-neural-lab` |
 
+Master's image of 2026-12-21 (`doors-0.6.0-tdisplay-k230-0e01e139.img.gz`, image gate PASS, not flashed) is on the build machine, and its files are installed on Unit B.
+
 The RECORDER image is older than RECORDER as it was accepted: it lacks the
 power key's refusal and the confined `ftruncate`. The acceptance run needs a
 new image of master.
@@ -108,22 +122,26 @@ new image of master.
 
 In this order. Each needs the owner's word first.
 
-1. **Wireshark on the host's files** (H-WSK-1). No unit; only Wireshark on a
-   PC. It settles the one open question of interoperability.
-2. **A development image of master**, built and checked, not flashed. Then the
-   plan has something to run.
-3. **Parts B and C of the plan**: ordinary use, a night's recording, and
-   recordings interrupted on purpose. One unit, a spare card, the keyboard
-   base, the owner's network. It settles RECORDER, FLOW and EVIDENCE OUT, the
-   36 MiB and the 64 MiB.
-4. **Part D**: the managed switch and the isolated link. It settles PORT and
-   where loss starts.
-5. **A release with PORT to RECORDER in it**, once 3 and 4 have passed.
+1. **Merge** #241 (a replay's PEAK, today's records) and the CI fixes.
+2. **The rest of part B on Unit B:**
+   - eight hours (H-REC-5). The run on USB power can start without the owner;
+     the two battery hours, the wakes and the alarm need the owner;
+   - power cuts (H-REC-6);
+   - the cable pulled five times (P2).
+3. **A booted image**: master's image (built 2026-12-21, image gate PASS)
+   flashed to a spare card and started.
+4. **The owner's decisions:**
+   - H1: fix it, or ship it as a known limit;
+   - part D: whether PORT needs it before it is called supported;
+   - whether Unit A must run before a release.
+5. **A release with PORT to RECORDER in it**, once 2 to 4 are settled.
 6. Then one of these, the owner's choice, none started:
    - **MIRROR**: needs part E and an approval of its own;
    - **AIR W2**, Wi-Fi's health: needs H-AIR-1 to H-AIR-3 first;
    - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts
-     from WHEN; needs an ADR and evidence from the field.
-
-A small one that can come whenever: run `packetshark-test` on GitHub for pull
-requests that touch PacketShark (4, second list, 2).
+     from WHEN; needs an ADR and evidence from the field. The 10-minute report
+     on Unit B (2026-12-21) suggested two diagnoses for it:
+     - a station that only asks for one address, again and again, and sends
+       nothing else;
+     - STP heard from another bridge than the LLDP neighbour, and a root
+       bridge left at the default priority.

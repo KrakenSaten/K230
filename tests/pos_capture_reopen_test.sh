@@ -8,7 +8,8 @@
 # same packets, its record read back (Ethernet HEADERS and FULL, AIR; pcapng,
 # SAVE's default since EVIDENCE OUT, and classic pcap, as `save pcap` and
 # every save before wrote it, with a record of schema 5 or 4), with
-# the system call filter on and no interface; SAVE and MARK are refused and
+# the system call filter on and no interface; FLOW's seconds are the file's,
+# so its peak is one second's bytes; SAVE and MARK are refused and
 # neither file is changed; a capture without a record, with a record that is
 # damaged, of another capture, of a newer or older schema, larger than a
 # record can be, or not of this file's packets opens and says so; a capture
@@ -83,6 +84,22 @@ check "reopen: MARK is refused" "$(grep -qP '^error\tstate\ta reopened capture t
 sums > "$T/after"
 check "reopen: neither file changed, moved or added to" "$(cmp -s "$T/before" "$T/after" && [ "$(ls "$SV" | wc -l)" = "2" ] && echo 1 || echo 0)"
 check "reopen: the log names no file" "$(! grep -q 'capture-[0-9]' "$T/log/pos-capture.log" && grep -q 'capture: reopened ' "$T/log/pos-capture.log" && echo 1 || echo 0)"
+
+# ---- FLOW's seconds in a replay are the file's: a peak is one second's bytes -------------------
+# A replay is read far faster than it was captured. Until 2026-12-21 the
+# wall clock's second took all of it, so a reopened capture's PEAK was every
+# byte of the file as one second (Unit B: 70 kbit/s for 9.5 live).
+pk=$({ printf 'start synth0 headers 0 all 0\n'; sleep 3.2; printf 'stop\n'; sleep 0.3; printf 'save\n'; sleep 1.5; printf 'quit\n'; } |
+    "$HELPER" session --source synth:2000:1 2>&1 | tee "$T/s7" | grep -P '^saved\tdone\t' | head -1 | cut -f6)
+reopen "$T/r7" "$pk"
+lpeak=$(grep -P '^flow\t' "$T/s7" | tail -1 | cut -f20)
+rbytes=$(grep -P '^flow\t' "$T/r7" | tail -1 | cut -f16)
+rpeak=$(grep -P '^flow\t' "$T/r7" | tail -1 | cut -f20)
+check "reopen: FLOW's peak is one second of the file (${rpeak:-?} bit/s; live ${lpeak:-?}; all ${rbytes:-?} B)" \
+    "$([ -n "$pk" ] && [ "${rpeak:-0}" -gt 0 ] && [ "${lpeak:-0}" -gt 0 ] && [ "${rbytes:-0}" -gt 0 ] &&
+       [ $((rpeak * 10)) -le $((rbytes * 8 * 6)) ] && [ $((rpeak * 2)) -ge "$lpeak" ] && [ $((rpeak * 2)) -le $((lpeak * 3)) ] &&
+       echo 1 || echo 0)"
+rm -f "$SV/$pk" "$SV/${pk%.pcapng}.json"
 
 # ---- the record, every way it can be wrong: the capture opens all the same --------------------
 cp "$SV/$json" "$T/json"

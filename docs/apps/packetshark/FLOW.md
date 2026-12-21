@@ -49,6 +49,7 @@ All tables are fixed, in one allocation at START:
   - each flow's last-second bytes become its rate;
   - the 16 flows with the most bytes in the last 10 s carry a series;
   - idle flows end.
+  - The second is the wall clock's while a capture runs. A replayed file (a reopened capture, a recording's stretch) is read far faster than it was captured and has no clock but its frames', so its seconds are its frames': each boundary a frame passes is told before the frame goes in (`flow_follow_frame` in `pos_capture.c`). A quiet stretch is told second by second for 300 s, past every window, series and idle time, and the rest is one jump. Before 2026-12-21 the wall clock's second took a whole replay, so a reopened capture's rate and PEAK were every byte of the file as one second.
 - **Evidence:** each flow keeps the packet numbers of its first and last packet, its SYN, SYN-ACK and FIN or RST, and the DNS answer that named it.
   - The view filter has a flow criterion (both ways), so PACKETS lists exactly a flow's packets.
   - `flowof` finds a stored packet's flow, so INSPECT leads to it.
