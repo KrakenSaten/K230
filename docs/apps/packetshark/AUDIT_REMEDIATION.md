@@ -208,7 +208,9 @@ installed shell stopped through `S90doors-shell`, the hooks shell and the
 helper bind-mounted over `/usr/bin/doors-shell` and `/usr/bin/pos-capture`
 (a reboot undoes that too), the installed hashes recorded first. Nothing in
 `/usr` was written. Driven over SSH through the test hooks (`shell.tap`,
-`shell.rotation`, screenshots); no finger touched the screen.
+`shell.rotation`, screenshots); no finger touched the screen in this run.
+The owner's finger test and the Wireshark check came later the same day
+(below, "Afterwards").
 
 | §8 | Result |
 | --- | --- |
@@ -217,9 +219,9 @@ helper bind-mounted over `/usr/bin/doors-shell` and `/usr/bin/pos-capture`
 | 3 NOT SEEN | PASS. DHCP and DNS said NOT SEEN, untoned, at 00:03 and still at 01:18 (no DHCPv4 server or unicast DNS query reached the port); ARP NO FINDINGS; TCP `! CHECK` for 5 retransmissions of this PC's SSH (the unit's asymmetric routing) |
 | 4 PORT | PASS. LLDP: HP-2530-48G, port 7, VLAN 1, PoE class 0; no CDP on this switch, so the PoE allocation line was not exercised |
 | 5 FLOW | PASS. Map, EXPAND, a flow selected, ALL ITS PACKETS opened 62 of 1,502 |
-| 6 Evidence out (H2) | PASS on the unit. HEADERS capture under IP AND ARP, SAVE, close, reopened from CAPTURES, EXPORT pcapng and REPORT. The pcapng's section: `HEADERS`, `captured from 2026-12-21T05:18:44Z to …05:19:08Z`, `reopened …05:19:53Z`, `exported …05:20:23Z`, `capture filter: IP AND ARP`; no FULL anywhere; IDB filter `ip or ip6 or arp`; packet times are the capture's. The HTML report says the same, no script, no remote reference. **Not done:** opening it in Wireshark (none on this PC); the file was read with a stdlib pcapng reader |
+| 6 Evidence out (H2) | PASS on the unit. HEADERS capture under IP AND ARP, SAVE, close, reopened from CAPTURES, EXPORT pcapng and REPORT. The pcapng's section: `HEADERS`, `captured from 2026-12-21T05:18:44Z to …05:19:08Z`, `reopened …05:19:53Z`, `exported …05:20:23Z`, `capture filter: IP AND ARP`; no FULL anywhere; IDB filter `ip or ip6 or arp`; packet times are the capture's. The HTML report says the same, no script, no remote reference. Wireshark check done afterwards: PASS (below) |
 | 7 Recorder | PASS. 250 MB, KEEP THE NEWEST, 2 min 2 s, a mark at 00:52, STOP; timeline, a KEPT stretch opened (203 packets), exported: `a recording opened again`, HEADERS, capture filter IP AND ARP. Helper + writer VmRSS at most 9.2 MiB (limit 36); no `pos-capture` left after leaving PacketShark |
-| 8 Portrait and landscape, Large | PASS by the hooks: top row, capture controls, filter EXPRESSION, map and EXPAND, timeline and export sheet whole in both; every control hit when tapped at its own place. A finger test was not done |
+| 8 Portrait and landscape, Large | PASS by the hooks: top row, capture controls, filter EXPRESSION, map and EXPAND, timeline and export sheet whole in both; every control hit when tapped at its own place. The owner's finger test afterwards: PASS (below) |
 
 **Found on the unit:**
 
@@ -247,8 +249,30 @@ Not PacketShark: a rotation chosen in the shell's settings closes the open
 app to Home (shell design); Unit B has the debug overlay on, which covers the
 bottom of the portrait controls in screenshots.
 
+**Afterwards, the same day.**
+
+- **Finger test: PASS.** The owner tested PacketShark by finger on Unit B and
+  reported it OK. By then Unit B ran the full master `0e01e139` (bench
+  deploy from a Buildroot image of master; kit `/root/master-0e01e139`,
+  RESTORE back to d189c2c1 with the R5 pair).
+- **Wireshark check: PASS.** Checked with Wireshark 3.6.2's `tshark` and
+  `capinfos` (Ubuntu 22.04's package, in WSL; the same file reader as
+  Wireshark), on the saved capture, the export of it reopened, and the
+  export of the recording's stretch:
+  - all three open with no message (`tshark -r`, exit 0, nothing on stderr);
+  - *Capture File Properties* (`capinfos`): first and last packet times are
+    the capture's (05:18:44.091–05:19:08.740 UTC; 05:22:47.125–05:23:46.968
+    UTC), not the reopening's;
+  - the section comments are PacketShark's, as read above;
+  - packet-level expert errors: only DHCPv6 Solicits from one device on the
+    LAN, whose Client FQDN option (39) ends its one label with `0xA5 0x00`
+    instead of a zero byte ("not a DNS record encoded"). The packets are
+    whole (129 of 129 bytes) and identical in that field each time, and other
+    hosts' DHCPv6 packets decode cleanly: the sender's encoding, not the
+    capture (ASSUMED; not compared with a second capture).
+
 **Left:** H-REC-4 again (not run: it needs an ext4 image file and time);
-Wireshark opening the two exports; a finger test; Unit A still not run.
+Unit A still not run.
 
 **State left on Unit B.** Installed shell and helper back by hash
 (`2b867d99…`, `68ba35a2…`, R5), no bind mount, landscape and Large as
@@ -261,7 +285,7 @@ record, three exports, one recording); the kit stays in `/root/a8`.
 | --- | --- | --- |
 | Continued development | READY | READY |
 | Internal professional troubleshooting | READY WITH CONDITIONS | READY WITH CONDITIONS: H1 still applies (do not hand out a CSV or report of a *reopened* capture); confirm PoE and root-bridge statements on the switch; USB power for long recordings |
-| A new DOORS release | NOT READY | **NOT READY.** Left: H1 (deferred); Wireshark opening the exports and a finger test (§8 itself passed on Unit B by the test hooks, §6 "2026-12-21"); the pulled cable (P2); power cuts (H-REC-6); the long run (H-REC-5); H-REC-4 again after M1; a managed switch (P4) before PORT is called supported; a booted image |
+| A new DOORS release | NOT READY | **NOT READY.** §8 passed on Unit B, with the owner's finger test and the Wireshark check (§6, "2026-12-21"). Left: H1 (deferred); the pulled cable (P2); power cuts (H-REC-6); the long run (H-REC-5); H-REC-4 again after M1; a managed switch (P4) before PORT is called supported; a booted image |
 | Broader production use | NOT READY | NOT READY (as the audit says, plus the above) |
 
 ## 8. Manual acceptance checklist for the owner (short, in order)
@@ -336,6 +360,7 @@ managed switch, SPAN.
 - To resume: §6's two items, then its handover and §8.
 - 2026-12-21: WSL works again. Unit B on USB and the cable; master
   `0e01e139` cross-built and run beside the installed shell; §8 1–8 passed
-  by the test hooks (Wireshark open and a finger test not done); the
-  reopened capture's flow PEAK found wrong and fixed (replay seconds follow
-  the frames), checked on the unit; Unit B restored (§6, "2026-12-21").
+  by the test hooks; the reopened capture's flow PEAK found wrong and fixed
+  (replay seconds follow the frames), checked on the unit; Unit B restored.
+  Later: Unit B updated to the full master `0e01e139`; the owner's finger
+  test PASS; the Wireshark check (tshark 3.6.2) PASS (§6, "2026-12-21").
