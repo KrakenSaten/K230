@@ -1063,10 +1063,17 @@ check "the helper's filter has ftruncate only when it opens a recording; a captu
 check "a segment is synced, named without replacing, its folder synced, and only then said to be closed" \
     "$(wbody do_close | tr -d '\n' | grep -q 'rec_sync(w->fd, "segment").*rec_publish(w->dirfd, part, name).*rec_sync(w->dirfd, "folder").*w->closed = n;' &&
        wbody rec_publish | grep -q 'renameat2(dirfd, part, dirfd, name, RENAME_NOREPLACE)' && echo 1 || echo 0)"
+# Recovery removes two kinds of file before its records are written: an open
+# segment's part that holds no whole packet (salvage), and a closed segment's
+# part that is not whole as its record says (recover_closed_part). A power
+# cut between the two leaves a closed segment with no file, which the next
+# opening journals as gone, as it would have.
 check "a file is made after its SEG_OPEN, and removed after its SEG_GONE, is on the card" \
     "$(wbody do_open | tr -d '\n' | grep -q 'if (journal_sync(w) != 0) {.*return;.*openat(w->dirfd, part,' &&
        wbody do_drop | tr -d '\n' | grep -q 'w->gone\[i\] != n.*if (journal_sync(w) != 0) {.*return;.*rec_remove(w->dirfd, name)' &&
-       [ "$(code $W | grep -cE '\brec_remove\(')" = "3" ] && echo 1 || echo 0)"
+       [ "$(code $W | grep -cE '\brec_remove\(')" = "4" ] &&
+       wbody recover_closed_part | tr -d '\n' | grep -q 'if (!whole) {.*return rec_remove(dirfd, part) == 0 ? 0 : -1;' &&
+       echo 1 || echo 0)"
 check "a recording's faults are in the test build alone: the shipped steps are the calls themselves" \
     "$([ "$(code $W | grep -cE 'test_(fault|seen|counts|hit|nosync)|CAPTURE_REC_TEST')" = \
          "$(sed -n '/^#if POS_CAPTURE_TEST_HOOKS$/,/^#\(else\|endif\)/p' $W | code /dev/stdin | grep -cE 'test_(fault|seen|counts|hit|nosync)|CAPTURE_REC_TEST')" ] &&

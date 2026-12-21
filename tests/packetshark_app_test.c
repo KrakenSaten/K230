@@ -4327,10 +4327,28 @@ static void m12(bool portrait)
     CHECK("DHCP: the exchanges, each server and what it gives, the leases, what was refused or unanswered", ok);
     CHECK("nothing in the DHCP sheet is clipped or broken", dots_wrapped(a->dsheet) == 0);
     shot("m12-dhcp-sheet");
-    seq = a->insp_shown;
-    tap_obj(clickable_of(containing_in(a->dsheet, " LEASED TO ")));
-    CHECK("a lease opens its ACK", wait_packet(seq, 1500) && m->pkt.head.cls == PPC_CLASS_DHCP &&
-                                       m->pkt.head.seq == m->net.lease[0].seq);
+    /* The sheet is painted again as the capture's figures come (once a
+     * second, from the synthetic source), and its lines may change places
+     * between finding the lease's row and the tap: the tap then lands on
+     * another line (CI on 2026-12-18, landscape). The tap is made again, at
+     * most three times, each from a sheet opened afresh; one of them must
+     * open the lease's ACK. */
+    for (i = 0, ok = 0; i < 3 && !ok; i++) {
+        if (i > 0) {
+            /* wherever the other line led: the sheet away, the list whole */
+            if (psk_dsheet_shown(a)) {
+                psk_dsheet_hide(a);
+            }
+            psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
+            open_overview();
+            tap_obj(psk_app_part(app_priv, "netdiag0"));
+            pump(300);
+        }
+        seq = a->insp_shown;
+        tap_obj(clickable_of(containing_in(a->dsheet, " LEASED TO ")));
+        ok = wait_packet(seq, 1500) && m->pkt.head.cls == PPC_CLASS_DHCP && m->pkt.head.seq == m->net.lease[0].seq;
+    }
+    CHECK("a lease opens its ACK", ok);
     shot("m12-lease-packet");
 
     /* The ARP sheet. */

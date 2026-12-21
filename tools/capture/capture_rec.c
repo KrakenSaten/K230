@@ -2032,15 +2032,56 @@ static int recover_seg(int dirfd, uint32_t n, uint8_t *b, struct recovery *v)
     return recovery_add(v, &r) == 0 ? 1 : -1;
 }
 
+/* Segment s->n, which the journal says is closed, has no file of its final
+ * name. The writer may have ended between the journal's record of the close
+ * and the rename (do_close): its part file is then still there. When the part
+ * holds exactly what the record says, it is synced and named now, as do_close
+ * would have. Otherwise (the last block never reached it, or it is torn) it
+ * is removed, and the segment is journaled as gone, as one that is not there.
+ * 1 named, 0 none or removed, -1 on an error. */
+static int recover_closed_part(int dirfd, const struct ppc_rj_seg *s, uint8_t *b)
+{
+    char name[PPC_REC_SEG_NAME];
+    char part[PART_NAME];
+    struct walk w;
+    uint64_t size = 0;
+    int whole;
+    int fd;
+
+    seg_names(s->n, name, part);
+    fd = open_plain(dirfd, part, O_RDWR, &size);
+    if (fd < 0) {
+        return 0; /* none, or a thing that is not the recorder's: left alone */
+    }
+    if (size > SEG_WALK_MAX) {
+        close(fd);
+        return 0;
+    }
+    whole = seg_walk(fd, b, &w) == 0 && w.good == size && size == s->bytes && w.packets == s->packets &&
+            (w.packets == 0 || (w.first_id == s->first_seq && w.last_id == s->last_seq));
+    if (!whole) {
+        close(fd);
+        return rec_remove(dirfd, part) == 0 ? 0 : -1;
+    }
+    if (rec_sync(fd, "segment") != 0 || rec_publish(dirfd, part, name) != 0 || rec_sync(dirfd, "folder") != 0) {
+        close(fd);
+        return -1;
+    }
+    close(fd);
+    return 1;
+}
+
 /* Each segment the journal says is kept (its bit in named) and whose file is
- * not there gets a SEG_GONE, as its close had it: its time is then counted
+ * not there, and whose part file is not whole as the record says
+ * (recover_closed_part), gets a SEG_GONE, as its close had it: its time is then counted
  * and not kept, for every reader alike. How many, or -1. */
-static int recover_gone(int dirfd, const uint8_t *j, size_t stand, uint8_t *named, struct recovery *v)
+static int recover_gone(int dirfd, const uint8_t *j, size_t stand, uint8_t *named, uint8_t *b, struct recovery *v)
 {
     uint8_t *marked = calloc(1, SEG_BITS); /* kept for a mark, by whichever of its closes said so */
     struct ppc_rj_rec r;
     size_t at;
     int missing = 0;
+    int named_now;
     int pass;
     int k;
 
@@ -2064,6 +2105,15 @@ static int recover_gone(int dirfd, const uint8_t *j, size_t stand, uint8_t *name
             bit_set(named, r.u.seg.n, 0); /* once */
             ppc_rec_seg_name(r.u.seg.n, name, sizeof(name));
             if (fstatat(dirfd, name, &sb, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(sb.st_mode)) {
+                continue;
+            }
+            /* the writer ended between this record and the rename */
+            named_now = recover_closed_part(dirfd, &r.u.seg, b);
+            if (named_now < 0) {
+                missing = -1;
+                continue;
+            }
+            if (named_now > 0) {
                 continue;
             }
             r.type = PPC_RJ_SEG_GONE;
@@ -2106,7 +2156,7 @@ static int recover(int dirfd, const uint8_t *j, size_t stand, size_t size, struc
             break;
         }
     }
-    missing = rc >= 0 ? recover_gone(dirfd, j, stand, named, v) : -1;
+    missing = rc >= 0 ? recover_gone(dirfd, j, stand, named, b, v) : -1;
     rc = missing < 0 ? -1 : rc;
     if (rc >= 0) {
         memset(&r, 0, sizeof(r));
