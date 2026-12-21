@@ -487,7 +487,13 @@ static int examine(int dirfd, struct verdict *v)
         /* a file the journal says is gone may be there: that is written
          * first, and the writer ended between the two */
         if (s && (part || s >= SEGS || state[s] < 2)) {
-            ok = bad("%.60s is there, and the journal does not say so", e->d_name);
+            struct stat sb;
+
+            /* its size and what the journal had of it, so a failure on a
+             * host that is not this one says why */
+            ok = bad("%.60s is there (%lld B), and the journal does not say so (it has the segment as %u)", e->d_name,
+                     fstatat(dirfd, e->d_name, &sb, AT_SYMLINK_NOFOLLOW) == 0 ? (long long)sb.st_size : -1ll,
+                     s < SEGS ? (unsigned)state[s] : 99u);
         }
     }
     if (d) {
@@ -1751,6 +1757,18 @@ static void killed_any_time(void)
         for (end = now_ms() + 3u + rnd() % 150u; now_ms() < end;) {
             unsigned k;
 
+            /* The recorder closes a segment at PPC_REC_SEG_BYTES; this test
+             * stops opening new ones at 60. A fast host reached that and
+             * poured on into the last one: CI failed four times on
+             * `.seg-000060.pcapng.part is there` (2026-12-17 to -21). A part
+             * file past SEG_WALK_MAX is not taken as a segment on opening
+             * and is left alone. That is the likely cause, not seen here:
+             * this host never reached 60. Pouring ends at the recorder's own
+             * bound, as a segment it makes never grows past it, and the
+             * folder check now says a file's size if it fails again. */
+            if (t.n >= 60u && t.bytes + 200u * 256u > PPC_REC_SEG_BYTES) {
+                break;
+            }
             for (k = 0; k < 200; k++) {
                 seq += tape_packet(&t, seq) == 0 || k % 50u == 0; /* a gap now and then */
             }

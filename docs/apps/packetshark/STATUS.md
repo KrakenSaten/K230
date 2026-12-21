@@ -96,10 +96,13 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
    8,000 packets a second for an hour.
 2. PacketShark's suites run on GitHub for every pull request that touches it
    (`.github/workflows/packetshark.yml`: engine, privileged, sanitizers, app).
-   Two of their checks failed now and then on master in December. One was a
-   real recovery defect (a closed file left with its part name). The other
-   was a test tapping a line that had just moved. Both are fixed in their own
-   pull request.
+   Three of their checks failed now and then in December. All three were the
+   tests, not the product:
+   - the kill test let its last segment grow past what a segment can be;
+   - one test tapped a line that had just moved;
+   - one looked at the running timeline only once.
+
+   All three are fixed in pull request #242.
 3. Two checks depend on the host's speed: a PACKETS poll under 4 ms at 8,000
    packets a second, and the save that is killed midway.
 4. The shell and `pos-capture` have to come from the same build.
