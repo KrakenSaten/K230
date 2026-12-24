@@ -72,6 +72,7 @@ struct status {
     uint8_t good;      /* with done: every file whole, synced and named, the journal ended */
     uint8_t failed;    /* enum ppc_rec_end */
     uint32_t closed;
+    uint32_t dropped;  /* M_DROP messages it has come to */
     uint64_t free_bytes;
     char text[96];     /* why it did not get ready */
 #if POS_CAPTURE_TEST_HOOKS
@@ -400,7 +401,7 @@ static int seg_walk(int fd, uint8_t *b, struct walk *w)
         memmove(b, b + at, have - at);
         have -= at;
         at = 0;
-        k = read(fd, b + have, WALK_MAX - have);
+        k = step_fails("read") ? -1 : read(fd, b + have, WALK_MAX - have);
         if (k < 0 && errno == EINTR) {
             continue;
         }
@@ -586,7 +587,9 @@ static void seg_record(const struct tally *t, uint32_t n, const struct walk *w, 
  * folder synced. The writer does it when the helper is gone, recovery when
  * both were: one function. 1 with its record in out; 0 when it held no
  * whole packet and was removed; -1 with errno, and then nothing but torn
- * bytes is gone. *cut gets the torn bytes. */
+ * bytes is gone; UNREAD with errno when it could not be read to its end,
+ * and then it is as it was. *cut gets the torn bytes. */
+#define UNREAD (-2)
 static int salvage(int dirfd, int fd, uint32_t n, const struct tally *t, uint8_t *b, struct ppc_rj_seg *out,
                    uint32_t *cut)
 {
@@ -597,7 +600,7 @@ static int salvage(int dirfd, int fd, uint32_t n, const struct tally *t, uint8_t
 
     *cut = 0;
     if (size < 0 || seg_walk(fd, b, &w) != 0) {
-        return -1;
+        return UNREAD; /* what stands behind the bad place is not known: nothing is cut */
     }
     seg_names(n, name, part);
     if (w.packets == 0) {
@@ -628,6 +631,7 @@ struct writer {
     int fd;              /* the open segment's part file; -1 none */
     uint32_t n;          /* its number */
     uint32_t closed;     /* the newest segment that has its name */
+    uint32_t dropped;    /* M_DROP messages so far, whatever became of them */
     uint32_t salvaged;   /* one closed here, not as the recorder asked: its record is written already */
     uint32_t gone[8];    /* the latest the journal says are gone, and that may be removed */
     uint32_t ngone;
@@ -671,6 +675,7 @@ static void tell(struct writer *w, struct status *s)
 
     s->failed = w->failed;
     s->closed = w->closed;
+    s->dropped = w->dropped;
     if (fstatfs(w->dirfd, &fs) == 0) {
         s->free_bytes = (uint64_t)fs.f_bavail * (uint64_t)fs.f_bsize; /* what is left for one that is not root */
     }
@@ -909,6 +914,8 @@ static void do_drop(struct writer *w, uint32_t n)
     char part[PART_NAME];
     unsigned i;
 
+    w->dropped++;
+    w->say = 1;
     for (i = 0; i < 8u && w->gone[i] != n; i++) {
     }
     if (n == 0 || i == 8u) {
@@ -923,7 +930,6 @@ static void do_drop(struct writer *w, uint32_t n)
     if (rec_remove(w->dirfd, name) != 0 && errno != ENOENT) {
         failed(w, errno);
     }
-    w->say = 1;
 }
 
 /* Whether a record the recorder wrote says what became true. It is written
@@ -1485,6 +1491,7 @@ static void read_status(struct capture_rec *cr)
         cr->st_have = 0;
         cr->card.free_bytes = cr->st.free_bytes;
         cr->card.closed = cr->st.closed;
+        cr->card.dropped = cr->st.dropped;
         cr->card.failed = cr->card.failed ? cr->card.failed : cr->st.failed;
         if (cr->st.done) {
             cr->done = cr->st.good ? 1 : -1;
@@ -1959,6 +1966,7 @@ struct recovery {
     size_t n;
     struct tally *t;
     uint32_t cut;
+    int unread; /* a file could not be read: it is left as it is, and the journal without its end */
 };
 
 static int recovery_add(struct recovery *v, const struct ppc_rj_rec *r)
@@ -1974,7 +1982,8 @@ static int recovery_add(struct recovery *v, const struct ppc_rj_rec *r)
 }
 
 /* Segment n, which the journal does not say is closed: 1 when it is there
- * and has its record now, 0 when there is nothing of it, -1 on an error. */
+ * and has its record now, or cannot be read and is left as it is; 0 when
+ * there is nothing of it, -1 on an error. */
 static int recover_seg(int dirfd, uint32_t n, uint8_t *b, struct recovery *v)
 {
     char name[PPC_REC_SEG_NAME];
@@ -1991,7 +2000,7 @@ static int recover_seg(int dirfd, uint32_t n, uint8_t *b, struct recovery *v)
         /* it has its name, so it was whole: only its record is missing */
         struct walk w;
 
-        rc = seg_walk(fd, b, &w) == 0 ? 1 : -1;
+        rc = seg_walk(fd, b, &w) == 0 ? 1 : UNREAD;
         if (rc > 0) {
             seg_record(v->t, n, &w, size, &r.u.seg);
         }
@@ -2011,6 +2020,10 @@ static int recover_seg(int dirfd, uint32_t n, uint8_t *b, struct recovery *v)
         if (rc == 0) {
             return 1; /* it was there, and held nothing */
         }
+    }
+    if (rc == UNREAD) {
+        v->unread = 1;
+        return 1;
     }
     if (rc < 0) {
         return -1;
@@ -2228,6 +2241,13 @@ uint8_t *capture_rec_load(int dirfd, size_t *len, const char **why)
     v.rec = b + stand; /* where they go in the journal too: the torn bytes are done with */
     if (!may_write || recover(dirfd, b, stand, got, &v) != 0) {
         return load_fails(fd, b, why, "io");
+    }
+    if (v.unread) {
+        /* A file the card did not give: the rest can be looked at. Nothing
+         * is written of it, so the next opening tries that file again. */
+        close(fd);
+        *len = stand + v.n;
+        return b;
     }
     /* A card too full for these few records still lets the recording be
      * read: the journal is left whole, and the next opening does this again. */
