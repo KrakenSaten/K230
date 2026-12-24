@@ -508,6 +508,73 @@ static uint32_t rt8(uint8_t *b, const uint8_t *frame, uint32_t n)
     return 8 + n;
 }
 
+/* The inspector reads 802.11's fixed fields little-endian. */
+struct want {
+    const char *name;
+    const char *text;
+    int hit;
+};
+
+static void on_want(void *ctx, const struct ppc_ds_item *it)
+{
+    struct want *w = ctx;
+
+    if (it->kind != PPC_DS_LAYER && strcmp(it->name, w->name) == 0 &&
+        strncmp(it->text, w->text, strlen(w->text)) == 0) {
+        w->hit = 1;
+    }
+}
+
+static int says(struct ppc_air *a, const uint8_t *frame, uint32_t len, const char *name, const char *text)
+{
+    struct want w = { name, text, 0 };
+    struct ppc_air_frame f;
+    struct ppc_record r;
+    uint8_t b[128];
+    uint32_t n = rt8(b, frame, len);
+
+    ppc_air_decode(a, b, n, n, &r, &f);
+    ppc_dissect(&r, f.bytes, f.len, on_want, &w);
+    return w.hit;
+}
+
+static void test_inspector_fields(void)
+{
+    static struct ppc_air a;
+    static const uint8_t bss[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
+    uint8_t key[PPC_AIR_KEY] = { 1, 2, 3 };
+    uint8_t fr[64];
+
+    check("inspector: the tables allocate", ppc_air_init(&a) == 0);
+    ppc_air_set_key(&a, key);
+    memset(fr, 0, sizeof(fr));
+    memset(fr + 4, 0xff, 6);
+    memcpy(fr + 10, bss, 6);
+    memcpy(fr + 16, bss, 6);
+    fr[0] = 0x80; /* beacon */
+    fr[24 + 8] = 0x64;
+    fr[24 + 10] = 0x11;
+    check("inspector: a beacon's interval is 100 TU", says(&a, fr, 24 + 14, "INTERVAL", "100 TU"));
+    check("inspector: its capability word 0x0011, ESS and privacy",
+          says(&a, fr, 24 + 14, "CAPABILITY", "0x0011 \xc2\xb7 ESS \xc2\xb7 privacy"));
+    memset(fr + 24, 0, sizeof(fr) - 24);
+    fr[0] = 0xc0; /* deauthentication */
+    fr[24] = 3;
+    check("inspector: a deauthentication's reason is 3", says(&a, fr, 24 + 2, "REASON", "3 "));
+    fr[0] = 0xb0; /* authentication: SAE, step 1, status 0 */
+    fr[26] = 1;
+    check("inspector: an authentication's algorithm and sequence",
+          says(&a, fr, 24 + 6, "ALGORITHM", "3 \xc2\xb7 SAE") && says(&a, fr, 24 + 6, "SEQUENCE", "1"));
+    memset(fr + 24, 0, 6);
+    fr[0] = 0x10; /* association response: status 17, AID 1 */
+    fr[26] = 17;
+    fr[28] = 1;
+    fr[29] = 0xc0;
+    check("inspector: an association's status and AID",
+          says(&a, fr, 24 + 6, "STATUS", "17") && says(&a, fr, 24 + 6, "AID", "1"));
+    ppc_air_free(&a);
+}
+
 static void test_review_findings(void)
 {
     static struct ppc_air a;
@@ -824,6 +891,7 @@ int main(void)
 {
     test_radiotap();
     test_review_findings();
+    test_inspector_fields();
     test_final_privacy();
     test_pseudonyms();
     test_neighbourhood();

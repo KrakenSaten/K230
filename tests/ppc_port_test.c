@@ -324,6 +324,15 @@ static void test_many_and_vlans(void)
     ppc_port_identity(P, &id);
     check("the identity: LLDP's, its PVID", id.src == PPC_PS_LLDP && id.vlan == 20);
 
+    /* A small switch in VLAN 1 that passes on the CDP of the switch behind it. */
+    fresh();
+    lldp(14, 14, "3", 120, "sw-desk.example.net", PPC_CAP_BRIDGE, 1, 0, 0);
+    cdp(15, "sw-d", "GigabitEthernet1/0/7", 0x08, 10, 1 * S);
+    lldp(14, 14, "3", 120, "sw-desk.example.net", PPC_CAP_BRIDGE, 1, 0, 30 * S);
+    cdp(15, "sw-d", "GigabitEthernet1/0/7", 0x08, 10, 31 * S);
+    check("one LLDP and one CDP speaker that are two devices: no VLAN mismatch",
+          T().nbrs == 2 && events(PPC_PK_VLAN_MISMATCH, NULL) == 0);
+
     /* VLAN tags on frames. */
     fresh();
     fb_reset(&F);

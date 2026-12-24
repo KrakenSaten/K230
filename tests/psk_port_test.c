@@ -589,6 +589,12 @@ static void heard(void)
                   !strstr(t.value, "NONE"));
         M.pid = was;
     }
+    M.pid.poe = PPC_POE_ADVERTISED | PPC_POE_CLASS | PPC_POE_REQ;
+    psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_POWER, &t);
+    psk_port_chips(&M, chips);
+    check("a neighbour that takes power itself: none for this port, and no POWER chip",
+          strcmp(t.value, "NONE ADVERTISED") == 0 && strstr(t.sub, "THE NEIGHBOUR TAKES POWER ITSELF") &&
+              !chips[PSK_CHIP_POWER][0]);
     M.pid.poe = 0;
     psk_port_tile(&M, PPC_CFILTER_ALL, PSK_TILE_POWER, &t);
     check("heard without power: NONE ADVERTISED, said as what the switch said (SEEN)",

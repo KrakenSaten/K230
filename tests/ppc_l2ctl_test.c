@@ -612,6 +612,15 @@ static void test_lldp_edges(void)
     pf_tlv_id(&F, 1, 4, m, 6);
     pf_tlv_id(&F, 2, 3, m, 6);
     pf_tlv(&F, 3, b, 2);
+    pf_org(&F, 0x00120f, 2, "\x00\x01\x03\x51\x00\x3f\x00\x3f", 8); /* a PD: 6.3 W asked, and given to it */
+    pf_tlv(&F, 0, NULL, 0);
+    check("802.3at from a PD: what it asks for, and nothing allocated by it",
+          ppc_lldp_parse(F.b, F.n, &l) == 0 && l.poe == (PPC_POE_ADVERTISED | PPC_POE_CLASS | PPC_POE_REQ) &&
+              l.poe_req_dw == 63 && l.poe_alloc_dw == 0);
+    fb_reset(&F);
+    pf_tlv_id(&F, 1, 4, m, 6);
+    pf_tlv_id(&F, 2, 3, m, 6);
+    pf_tlv(&F, 3, b, 2);
     pf_org(&F, 0x0012bb, 4, "\x02\x00\x9a", 3); /* a PSE: 15.4 W given */
     pf_org(&F, 0x0012bb, 2, "\x01\xc0\x00\x00", 4); /* voice: unknown policy */
     pf_tlv(&F, 0, NULL, 0);

@@ -745,6 +745,55 @@ int main(void)
         }
         check("one is one, and five segments give no share (Unit B, 2026-11-18: '1 RETRANSMISSIONS · 20.0%')",
               found == 3);
+        /* What could not be judged is never NO FINDINGS. */
+        memset(&d, 0, sizeof(d));
+        d.dns_queries = 3;
+        d.dns_waiting = 3;
+        d.tcp_attempts = 2;
+        ppc_evt_format_diag(buf, sizeof(buf), &d);
+        line(buf);
+        check("asked, not answered yet: neutral, not a verdict",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NONE && strcmp(t, "NO ANSWER SEEN YET") == 0 &&
+                  psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NONE &&
+                  strcmp(t, "NO CONNECTION OPENED YET") == 0);
+        check("and the sheets' first lines are neutral too",
+              psk_diag_lines(&M, PSK_DIAG_DNS, dl, PSK_DIAG_LINES) >= 1 && dl[0].sev == PSK_SEV_NONE &&
+                  psk_diag_lines(&M, PSK_DIAG_TCP, dl, PSK_DIAG_LINES) >= 1 && dl[0].sev == PSK_SEV_NONE);
+        d.dns_waiting = 0;
+        d.dns_unjudged = 3;
+        d.blinded = 1;
+        ppc_evt_format_diag(buf, sizeof(buf), &d);
+        line(buf);
+        check("let go when frames were lost: a note that says so",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
+                  strcmp(t, "3 NOT JUDGED \xc2\xb7 0 ANSWERED") == 0 &&
+                  psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NOTE &&
+                  strcmp(t, "2 NOT JUDGED \xc2\xb7 0 CONNECTED") == 0);
+        d.dns_queries = 23;
+        d.dns_answered = 20;
+        d.dns_rtt_sum_us = 20 * 23000u;
+        ppc_evt_format_diag(buf, sizeof(buf), &d);
+        line(buf);
+        check("some answered, some let go: still a note",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
+                  strcmp(t, "3 NOT JUDGED \xc2\xb7 20 ANSWERED \xc2\xb7 AVG 23 MS") == 0);
+        {
+            enum ppc_state was = M.state;
+
+            memset(&d, 0, sizeof(d));
+            d.dns_queries = 1;
+            d.dns_waiting = 1;
+            d.tcp_attempts = 1;
+            ppc_evt_format_diag(buf, sizeof(buf), &d);
+            line(buf);
+            M.state = PPC_STATE_STOPPED;
+            check("stopped with everything still waiting: a note",
+                  psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
+                      strcmp(t, "1 NOT JUDGED \xc2\xb7 0 ANSWERED") == 0 &&
+                      psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NOTE &&
+                      strcmp(t, "1 NOT JUDGED \xc2\xb7 0 CONNECTED") == 0);
+            M.state = was;
+        }
         {
             char note[512];
 

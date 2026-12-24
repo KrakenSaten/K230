@@ -362,10 +362,14 @@ static void lldp_8023(uint8_t sub, const uint8_t *info, uint32_t ilen, struct pp
         }
         if (ilen >= 8) {
             /* 802.3at: type, source and priority; the PD's requested and
-             * the PSE's allocated power, in tenths of a watt. */
-            out->poe |= PPC_POE_REQ | PPC_POE_ALLOC;
+             * the PSE's allocated power, in tenths of a watt. A PD repeats
+             * what its own PSE gave it: no power it gives this port. */
+            out->poe |= PPC_POE_REQ;
             out->poe_req_dw = rd16(info + 4);
-            out->poe_alloc_dw = rd16(info + 6);
+            if (info[0] & 1u) {
+                out->poe |= PPC_POE_ALLOC;
+                out->poe_alloc_dw = rd16(info + 6);
+            }
         }
         if (ilen >= 25) {
             /* 802.3bt: the power status's low four bits are the class
