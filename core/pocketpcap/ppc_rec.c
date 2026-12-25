@@ -126,6 +126,9 @@ struct ppc_rec {
     uint64_t seg_bytes_ever;      /* of every segment closed */
     uint32_t reserve_until_ms;    /* a file was removed for the reserve: wait for what the card says */
     uint64_t freed_wait;          /* bytes removed for it that the card has not shown yet */
+    uint32_t drops;               /* files the writer was told to remove, ever */
+    uint32_t reserve_drop;        /* ... when the last one for the reserve was among them */
+    uint32_t card_dropped;        /* how many of them it has come to */
     uint64_t free_bytes;
     uint64_t pending_bytes;       /* given to the writer, not on the card yet */
     uint64_t given;               /* bytes given to the sink, ever */
@@ -439,6 +442,7 @@ static int drop_oldest(struct ppc_rec *rc, int marks)
         broke(rc);
         return -1;
     }
+    rc->drops++;
     rc->kept_bytes -= rc->segs[i].s.bytes;
     rc->kept_packets -= rc->segs[i].s.packets;
     rc->removed += rc->segs[i].s.packets;
@@ -1198,7 +1202,13 @@ int ppc_rec_begin(struct ppc_rec *rc, const struct ppc_rec_cfg *cfg, const struc
  * and not written yet, plus what the recording will write while the card
  * catches up (the last second's bytes, for RESERVE_WAIT_MS). Files are
  * given back until their bytes cover that; then the card is waited for,
- * and what was given back meanwhile is counted as freed. */
+ * and what was given back meanwhile is counted as freed.
+ *
+ * The wait begins when the writer has come to the last of those files, not
+ * when it was told: a card that stalls for longer than the wait shows
+ * nothing, and another round every 2 s would take files that need not go.
+ * No round could help sooner, as it would wait behind the first. What is
+ * written meanwhile is at most what the writer's queue holds. */
 static void reserve_keep(struct ppc_rec *rc)
 {
     uint64_t free_now;
@@ -1207,6 +1217,10 @@ static void reserve_keep(struct ppc_rec *rc)
     int dropped = 0;
 
     if (rc->failed || rc->free_bytes == 0) {
+        return;
+    }
+    if (rc->card_dropped < rc->reserve_drop) {
+        rc->reserve_until_ms = rc->now_ms + RESERVE_WAIT_MS;
         return;
     }
     if (rc->now_ms >= rc->reserve_until_ms) {
@@ -1230,6 +1244,7 @@ static void reserve_keep(struct ppc_rec *rc)
         }
         if (dropped) {
             rc->freed_wait += freed;
+            rc->reserve_drop = rc->drops;
             rc->reserve_until_ms = rc->now_ms + RESERVE_WAIT_MS;
             return;
         }
@@ -1252,6 +1267,7 @@ static void card_says(struct ppc_rec *rc, const struct ppc_rec_card *card)
     }
     rc->free_bytes = card->free_bytes;
     rc->pending_bytes = card->pending_bytes;
+    rc->card_dropped = card->dropped;
     confirm(rc, card->closed);
     if (card->failed && !rc->failed) {
         rc->failed = 1;

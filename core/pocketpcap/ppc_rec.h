@@ -102,6 +102,7 @@ struct ppc_rec_card {
     uint64_t free_bytes;       /* of the file system, for an unprivileged writer */
     uint64_t pending_bytes;    /* given to the writer and not on the card yet: they will take room (audit M1) */
     uint32_t closed;           /* the newest segment that is synced and named */
+    uint32_t dropped;          /* how many drop() calls the writer has come to: free_bytes is from after them */
     uint8_t failed;            /* 0, or enum ppc_rec_end: NOSPACE, IO */
 };
 

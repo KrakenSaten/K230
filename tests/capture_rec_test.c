@@ -931,6 +931,8 @@ static void normal_life(void)
     capture_rec_finish(cr);
     ok &= pump_until(cr, 1, 20000) && capture_rec_done(cr) == 1;
     check("it finishes, with everything synced and named", ok);
+    capture_rec_card(cr, &card);
+    check("and has said that it came to both files it was told to remove", card.dropped == 2);
     i = -1;
     check("and leaves of itself: its process ends, and well",
           waitpid(capture_rec_test_pid(cr), &i, 0) == capture_rec_test_pid(cr) && WIFEXITED(i) && WEXITSTATUS(i) == 0);
@@ -2277,6 +2279,39 @@ static void recovery_itself(void)
         free(j);
         check("on a full card an interrupted recording can be read, its journal is left whole, and it is closed the next time",
               ok && open_twice(dir, &v, &why) == 1 && v.packets == DOZEN * 4u);
+        close(dir);
+        wipe("again/" ONE);
+    }
+    /* a bad place in the file that was open: the rest is read, nothing on the
+     * card is touched, and a card that gives it later loses nothing */
+    {
+        struct capture_rec_fault bad_read = { "read", 1, EIO, 0, 1 };
+        struct ppc_rj_rec r;
+        size_t n = 0;
+        size_t at = PPC_RJ_HEAD_LEN;
+        uint64_t pic;
+        uint32_t closed = 0;
+        uint32_t ends = 0;
+        uint8_t *b;
+        int took;
+
+        dir = lay_out(cap, &o, o.jn - 3u, o.pn - 5u, 0);
+        pic = picture(dir, NULL);
+        capture_rec_test_fault(&bad_read);
+        b = capture_rec_load(dir, &n, &why);
+        capture_rec_test_fault(NULL);
+        while (b && (took = ppc_rj_get(b + at, n - at, &r)) > 0) {
+            at += (size_t)took;
+            closed += r.type == PPC_RJ_SEG_CLOSE && r.u.seg.n == 4u;
+            ends += r.type == PPC_RJ_END && r.u.end.why == PPC_REC_END_INTERRUPTED && r.u.end.segments == 1u &&
+                    r.u.end.written - r.u.end.removed == DOZEN * 2u;
+        }
+        check("a file that cannot be read: the rest of the recording opens, and does not claim it",
+              b && at == n && closed == 0 && ends == 1);
+        check("nothing on the card is changed by that", picture(dir, NULL) == pic);
+        free(b);
+        check("and when it can be read again, it is closed with every packet",
+              open_twice(dir, &v, &why) == 1 && v.packets == DOZEN * 4u);
         close(dir);
         wipe("again/" ONE);
     }
