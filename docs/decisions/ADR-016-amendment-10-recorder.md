@@ -4,7 +4,8 @@ Status: **Accepted**, 2026-12-16, by the product owner, subject to four
 clarifications that are written into it here: the memory budget
 (Consequences), the dark panel (rule 14 in the table, rule 64), where files
 may be shortened (rule 68) and the four states (rule 66). Implemented by PR
-#234, host-tested only: no unit has run it.
+#234 and released in Doors 0.7.0; run on units since it was accepted
+(docs/hardware/PACKETSHARK_ACCEPTANCE.md §10).
 
 It is kept in its own file. It changes rules 6, 8, 9, 10, 14 and 19 for a
 recording only, adds rules 58 to 71 and one system call to the filter of the

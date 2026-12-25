@@ -1,9 +1,9 @@
 # ADR-016 amendment 9: exports and pcapng
 
 Status: **Accepted**, 2026-12-16, by the product owner (proposed 2026-12-15).
-Implemented by PR #233, host-tested only: no unit has run it, and Wireshark
-has not read its files yet (interoperability with it is pending and blocks
-nothing).
+Implemented by PR #233 and released in Doors 0.7.0. When it was accepted no unit
+had run it and Wireshark had not read its files; both have since passed
+(docs/hardware/PACKETSHARK_ACCEPTANCE.md §10).
 
 ADR-016 rule 9 says a file is written only by SAVE. This amendment adds
 exports beside SAVE under the same conditions. It is kept in its own file.

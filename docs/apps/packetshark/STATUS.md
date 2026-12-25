@@ -1,15 +1,15 @@
 # PacketShark: where it stands
 
-**2026-12-21, master `0e01e139`.** Brought up to date after the audit's
-remediation was merged and run on Unit B. It gathers what the other pages say.
+**2026-12-25, after Doors 0.7.0.** Brought up to date with the stabilisation
+that followed the release (§7). It gathers what the other pages say.
 Where they differ, they are right and this page is old. No new phase has been
 started.
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
 - **2026-12-18:** the independent audit's remediation was merged, pull request
-  #239: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). H1 is deferred (the
-  owner's decision), as are M5 and M19. PacketShark's suites run on GitHub for
+  #239: [AUDIT_REMEDIATION.md](AUDIT_REMEDIATION.md). H1 was deferred then and
+  is fixed since (§7); M5 and M19 are deferred. PacketShark's suites run on GitHub for
   every pull request that touches it.
 - **2026-12-21:** Unit B ran the remediation's §8 checklist with master, the
   owner's finger test and a Wireshark check, and H-REC-4 again. All passed.
@@ -29,7 +29,7 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
   The 0.7.0 rc2 image has booted on Unit C (2026-12-25).
 - **What is left on hardware:**
   - eight hours (H-REC-5): 3 h 13 min run, ended by an unplanned power cut, the
-    owner counts it; the battery hours, wakes and alarm not run;
+    owner counts it; the battery hours, wakes and alarm not run. Memory: §7;
   - the Ethernet adapter's own loss (H-ETH, H-REC-8);
   - an authorized test network for PORT (part D).
 
@@ -49,7 +49,7 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
 | FLOW | #231 | DS §59.15 | tested | Unit A (known HTTP transfers); Unit B (§8; a replay's PEAK fixed, #241) |
 | MIRROR (a mirror port) | designed, not built | amendment 8 as direction; **not authorized** on hardware | nothing to test | **not run** (H-PROMISC, H-SPAN) |
 | EVIDENCE OUT | #233 | amendment 9, DS §59.16, SHOWN as the list itself | tested; tcpdump reads its files | Unit A (Wireshark 4.6.10, H-WSK-1 and -2); Unit B (§8 H2, Wireshark 3.6.2) |
-| RECORDER | #234 | amendment 10 with four clarifications, DS §59.17 | tested; an hour of wall clock | Unit A (H-REC-1 to -4, -7); Unit B (H-REC-4 again after M1). H-REC-5, -6, -8 not run |
+| RECORDER | #234 | amendment 10 with four clarifications, DS §59.17 | tested; an hour of wall clock | Unit A (H-REC-1 to -4, -7); Unit B (H-REC-4 again after M1; 3 h 13 min of H-REC-5); Unit C (H-REC-6, five power cuts). H-REC-8 not run |
 
 ## 3. What RECORDER was accepted as
 
@@ -132,10 +132,9 @@ In this order. Each needs the owner's word first.
 3. **A booted image**: done. The 0.7.0 rc2 image booted on Unit C, 2026-12-25
    (§10.6).
 4. **The owner's decisions:**
-   - H1: fix it, or ship it as a known limit;
    - part D: whether PORT needs it before it is called supported;
    - whether Unit A must run before a release.
-5. **A release with PORT to RECORDER in it**, once 2 to 4 are settled.
+5. **A release with PORT to RECORDER in it**: done, Doors 0.7.0 (2026-12-25).
 6. Then one of these, the owner's choice, none started:
    - **MIRROR**: needs part E and an approval of its own;
    - **AIR W2**, Wi-Fi's health: needs H-AIR-1 to H-AIR-3 first;
@@ -146,3 +145,26 @@ In this order. Each needs the owner's word first.
        nothing else;
      - STP heard from another bridge than the LLDP neighbour, and a root
        bridge left at the default priority.
+
+## 7. After 0.7.0: stabilisation
+
+Tested on the host; **not run on a unit**, and in no release.
+
+- **H1**: exports of a reopened capture follow the mode it was made in, HEADERS
+  where nothing says it ([EVIDENCE.md](EVIDENCE.md) §3).
+- **The filter** lets `renameat2` through with no flag or `RENAME_NOREPLACE`
+  only, in the helper and in a recording's writer.
+- **The drop** fails closed when the kernel refuses to clear the ambient
+  capabilities or to make the helper not dumpable, and reads the latter back.
+- **Memory** in a long recording rises because the buffer fills, not from a
+  leak; at a few packets a second that takes hours ([RECORDER.md](RECORDER.md) §7).
+- **NETWORK** says that it judges DHCPv4, with the DHCPv6 messages beside it.
+- **PORT**: a CDP neighbour without a device id is no longer reported as
+  changed at every announcement.
+
+**Open, the owner's to decide:** rule 44 names a neighbour that advertises a
+bridge. An IP phone with a switch port in it can advertise one beside its
+telephone bit, and a computer's LLDP agent can list one among what it could be
+and has not turned on. Such a device is then named in a HEADERS record, CSV
+and report, which the rule's own words did not mean ("a phone or a computer
+running an LLDP agent"). That real devices do so is ASSUMED, not seen here.

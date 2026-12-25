@@ -1,8 +1,8 @@
 # PacketShark FLOW: traffic intelligence
 
-Status: **implemented, host-tested, draft pull request #231** (protocol 12,
-session record schema 4); development image `doors-0.6.0-tdisplay-k230-6e539b5a`
-(tag `hw/packetshark-flow-6e539b5a`), not flashed; hardware validation **pending**. FLOW needs no change to ADR-016: it reads the frames a
+Status: **released in Doors 0.7.0** (protocol 12, session record schema 4;
+pull request #231). Known HTTP transfers were counted right on Unit A
+(2026-12-16). FLOW needs no change to ADR-016: it reads the frames a
 capture already has and keeps no more than the store does. Its visual design
 is DS §59.15 (**accepted** 2026-12-15). SPAN, the mirror-port mode FLOW is built to grow
 into, is designed in [SPAN.md](SPAN.md) and is **not** offered.

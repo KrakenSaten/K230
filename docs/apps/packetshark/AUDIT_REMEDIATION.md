@@ -22,6 +22,9 @@ by GitHub CI on x86), **hardware-tested** (on a unit), **owner-accepted**.
   report. What changed is only that the export now *says* so (§2, H2).
   Workaround until it is fixed: do not hand out a CSV or report made from a
   *reopened* capture; export before closing the live capture.
+  **Fixed on 2026-12-25, after 0.7.0** (host-tested): an export follows the
+  capture's own mode, and HEADERS where no readable record says one
+  ([EVIDENCE.md](EVIDENCE.md) §3). The rest of this page is as it was written.
 - Unit A only, passive Ethernet, no promiscuous mode, no MIRROR or SPAN, no
   scanning, no firmware, no permanent install, no power cuts.
 - Priorities: protocol correctness, diagnostic accuracy, data integrity,
@@ -241,7 +244,9 @@ The owner's finger test and the Wireshark check came later the same day
   mDNS/LLMNR as DNS (`app_class` in `ppc_decode.c`); the diagnosis counts
   DHCPv4 and unicast DNS only. On this LAN NETWORK said `DHCP 3%` and
   `No DHCP message has passed this interface` at the same time, the 3% being
-  DHCPv6 Solicit and Information-request. Wording, LOW.
+  DHCPv6 Solicit and Information-request. Wording, LOW. *(Fixed 2026-12-25:
+  NETWORK says `NO DHCPV4 SEEN YET · 82 DHCPV6`; the classes stay as DS §59.2
+  has them.)*
 - Cosmetic: after ALL ITS PACKETS the inspector kept the packet opened before,
   of another flow.
 
