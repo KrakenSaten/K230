@@ -273,6 +273,298 @@ static inline void pf_cdp_frame(struct fb *f, const struct pf_cdp *x)
     fb_pad(f);
 }
 
+/* ---- LLDP and CDP in the shapes of several vendors ---------------------------------------- *
+ *
+ * SYNTHETIC. No frame here was captured, and none is copied from a capture, a
+ * vendor's document or another project's test data: each is built below from
+ * the standards' layouts (IEEE 802.1AB with its 802.1, 802.3 and LLDP-MED
+ * TLVs; CDP as this parser reads it), with documentation addresses and made-up
+ * names. "in the manner of" says which family of equipment is commonly seen
+ * to choose such identifiers, order and optional parts. That is ASSUMED: it
+ * is a reason to test the shape, no claim about a product, and passing is no
+ * hardware test. One is modelled on what a unit did hear (HP 2530,
+ * docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.4): port "7", VLAN 1, class 0. */
+struct pf_vendor {
+    const char *what;      /* the shape, for a test's line */
+    int cdp;
+    const char *chassis;   /* as PORT writes it; CDP: the device id */
+    const char *port;
+    const char *port_desc; /* CDP: the platform */
+    const char *name;
+    unsigned caps;         /* LLDP's bits, available */
+    const char *mgmt;      /* the first management address of a known family; "" none */
+    unsigned vlan;         /* PVID or native VLAN; 0 none */
+    unsigned voice;        /* 0 none */
+    unsigned flags;        /* PPC_L2C_F_* expected: CUT 0x08, MORE 0x10 */
+};
+
+#define PF_VENDORS 13u
+static const struct pf_vendor PF_VENDOR[PF_VENDORS] = {
+    { "IOS manner: the name before the port's description, a description of three lines, a TLV of its own", 0,
+      "00:00:5e:00:53:80", "Gi1/0/24", "GigabitEthernet1/0/24", "sw-ios.example.net", 0x14, "192.0.2.11", 20, 30, 0x08 },
+    { "ProCurve manner: a local port id that is only a number, class 0 power in the short TLV", 0,
+      "00:00:5e:00:53:81", "7", "7", "sw-procurve", 0x04, "192.0.2.12", 1, 0, 0 },
+    { "Junos manner: a local port id that is an index, the interface in the description, an OID after the address", 0,
+      "00:00:5e:00:53:82", "513", "ge-0/0/1.0", "sw-junos", 0x14, "192.0.2.13", 40, 0, 0 },
+    { "EOS manner: an IPv6 management address first, PVID 0, a 9236-byte frame size, link aggregation", 0,
+      "00:00:5e:00:53:83", "Ethernet12", "", "sw-eos.example.net", 0x14, "2001:db8::14", 0, 0, 0 },
+    { "RouterOS manner: a port inside its bridge, two addresses, nothing of 802.1 or 802.3", 0,
+      "00:00:5e:00:53:84", "bridge/ether3", "", "rb-attic", 0x14, "192.0.2.15", 0, 0, 0 },
+    { "small web-managed manner: the three TLVs the standard asks for and no more, the port id a MAC", 0,
+      "00:00:5e:00:53:85", "00:00:5e:00:53:a5", "", "", 0, "", 0, 0, 0 },
+    { "controller-managed manner: a port id with a space, a name in UTF-8, LLDP-MED capabilities", 0,
+      "00:00:5e:00:53:86", "Port 5", "Port 5", "Kontor ..st", 0x04, "192.0.2.17", 0, 0, 0 },
+    { "Comware manner: a MAC as management address, a protocol VLAN and protocol identities, five VLAN names", 0,
+      "00:00:5e:00:53:87", "GigabitEthernet1/0/5", "GigabitEthernet1/0/5 Interface", "sw-comware", 0x14,
+      "00:00:5e:00:53:87", 1, 0, 0x10 },
+    { "a chassis named by its component, a long description, bytes after the End TLV", 0,
+      "slot-1", "1/1/c1/1", "", "sw-modular", 0x10, "192.0.2.19", 0, 0, 0x08 },
+    { "IOS CDPv2 manner: many TLVs PORT does not show, two addresses", 1,
+      "sw-ios.example.net(EXAMPLE0001)", "GigabitEthernet1/0/24", "example WS-X", "sw-ios.example.net(EXAMPLE0001)", 0x04,
+      "192.0.2.11", 20, 30, 0 },
+    { "CDPv1 manner of an old switch: version 1, no VLAN, no duplex, the frame padded", 1,
+      "old-switch", "3", "example 1900", "old-switch", 0x04, "", 0, 0, 0 },
+    { "RouterOS CDP manner: version 1, an IPv6 address after an IPv4 one", 1,
+      "rb-attic", "bridge/ether3", "ExampleBoard", "rb-attic", 0x10, "192.0.2.15", 0, 0, 0 },
+    { "a CDP device id of six raw bytes that starts with a zero: text ends there, so none", 1,
+      "", "7", "", "", 0x04, "", 0, 0, 0 },
+};
+
+static inline void pf_vendor_mgmt4(struct fb *f, unsigned host, unsigned oid)
+{
+    /* the address, ifIndex numbering, ifIndex 1, an OID of `oid` bytes */
+    uint8_t v[12 + 16] = { 5, 1, 192, 0, 2, (uint8_t)host, 2, 0, 0, 0, 1, (uint8_t)oid };
+
+    memset(v + 12, 0x2b, sizeof(v) - 12);
+    pf_tlv(f, 8, v, 12u + (oid < 16u ? oid : 16u));
+}
+
+static inline void pf_vendor_caps(struct fb *f, unsigned avail, unsigned on)
+{
+    const uint8_t b[4] = { (uint8_t)(avail >> 8), (uint8_t)avail, (uint8_t)(on >> 8), (uint8_t)on };
+
+    pf_tlv(f, 7, b, 4);
+}
+
+/* The mandatory three, the chassis a MAC. */
+static inline void pf_vendor_lldp(struct fb *f, unsigned i, unsigned port_sub, const char *port)
+{
+    uint8_t m[6];
+
+    pf_mac(m, 0x80u + i);
+    pf_eth(f, PF_LLDP_DST, m, 0x88cc, 0, 0);
+    pf_tlv_id(f, 1, 4, m, 6);
+    pf_tlv_id(f, 2, port_sub, port, (uint32_t)strlen(port));
+    pf_tlv(f, 3, "\x00\x78", 2);
+}
+
+static inline uint32_t pf_vendor_cdp(struct fb *f, unsigned i, unsigned version)
+{
+    static const uint8_t snap[8] = { 0xaa, 0xaa, 0x03, 0x00, 0x00, 0x0c, 0x20, 0x00 };
+    uint8_t m[6];
+    uint32_t at;
+
+    pf_mac(m, 0x80u + i);
+    fb_put(f, PF_CDP_DST, 6);
+    fb_put(f, m, 6);
+    at = f->n;
+    fb_u16(f, 0);
+    fb_put(f, snap, 8);
+    fb_u8(f, version);
+    fb_u8(f, version == 1 ? 120 : 180);
+    fb_u16(f, 0x1234); /* a checksum: not verified */
+    return at;
+}
+
+/* PF_VENDOR[i]'s frame. */
+static inline void pf_vendor_frame(struct fb *f, unsigned i)
+{
+    static const uint8_t macphy[5] = { 0x03, 0x6c, 0x01, 0x00, 30 };
+    static const uint8_t cdp4[] = { 1, 1, 0xcc, 0, 4, 192, 0, 2 };
+    static const uint8_t cdp6[] = { 2, 8, 0xaa, 0xaa, 0x03, 0, 0, 0, 0x86, 0xdd, 0, 16 };
+    uint8_t b[32];
+    uint8_t a6[16];
+    uint32_t at = 0;
+    unsigned k;
+
+    fb_reset(f);
+    switch (i) {
+    case 0:
+        pf_vendor_lldp(f, i, 5, "Gi1/0/24");
+        pf_tlv_text(f, 5, "sw-ios.example.net");
+        pf_tlv_text(f, 6, "Example Software, Version 15.2\r\nTechnical Support: http://www.example.net\nCompiled");
+        pf_tlv_text(f, 4, "GigabitEthernet1/0/24");
+        pf_vendor_caps(f, 0x14, 0x04);
+        pf_vendor_mgmt4(f, 11, 0);
+        pf_org(f, 0x0080c2, 1, "\x00\x14", 2);
+        pf_org(f, 0x00120f, 1, macphy, 5);
+        pf_org(f, 0x0012bb, 1, "\x00\x0f\x04", 3);
+        /* voice, tagged, VLAN 30, priority 5, DSCP 46 */
+        pf_org(f, 0x0012bb, 2, "\x01\x40\x3d\x6e", 4);
+        pf_org(f, 0x000142, 1, "\x01", 1); /* the vendor's own */
+        break;
+    case 1:
+        pf_vendor_lldp(f, i, 7, "7");
+        pf_tlv_text(f, 4, "7");
+        pf_tlv_text(f, 5, "sw-procurve");
+        pf_tlv_text(f, 6, "Example 2530-48G Switch, revision YA.16");
+        pf_vendor_caps(f, 0x04, 0x04);
+        pf_vendor_mgmt4(f, 12, 0);
+        pf_org(f, 0x0080c2, 1, "\x00\x01", 2);
+        pf_org(f, 0x00120f, 1, macphy, 5);
+        pf_org(f, 0x00120f, 2, "\x07\x01\x01", 3); /* PSE, supported, enabled; signal pair; class 0 */
+        break;
+    case 2:
+        pf_vendor_lldp(f, i, 7, "513");
+        pf_tlv_text(f, 4, "ge-0/0/1.0");
+        pf_tlv_text(f, 5, "sw-junos");
+        pf_tlv_text(f, 6, "Example Networks ex, kernel 20.4");
+        pf_vendor_caps(f, 0x14, 0x14);
+        pf_vendor_mgmt4(f, 13, 12);
+        pf_org(f, 0x009069, 1, "EXAMPLE0002", 11); /* the vendor's own: a serial number */
+        pf_org(f, 0x00120f, 1, macphy, 5);
+        pf_org(f, 0x00120f, 3, "\x01\x00\x00\x00\x00", 5); /* 802.3's old link aggregation */
+        pf_org(f, 0x00120f, 4, "\x05\xea", 2);
+        pf_org(f, 0x0080c2, 1, "\x00\x28", 2);
+        pf_org(f, 0x0080c2, 3, "\x00\x28\x07offices", 10);
+        break;
+    case 3:
+        pf_vendor_lldp(f, i, 5, "Ethernet12");
+        pf_tlv_text(f, 5, "sw-eos.example.net");
+        pf_tlv_text(f, 6, "Example Networks EOS manner");
+        pf_vendor_caps(f, 0x14, 0x14);
+        pf_gua6(a6, 0, 0x14);
+        b[0] = 17;
+        b[1] = 2;
+        memcpy(b + 2, a6, 16);
+        memcpy(b + 18, "\x02\x00\x0f\x42\x40\x00", 6);
+        pf_tlv(f, 8, b, 24);
+        pf_vendor_mgmt4(f, 14, 0);
+        pf_org(f, 0x0080c2, 1, "\x00\x00", 2); /* no port VLAN */
+        pf_org(f, 0x0080c2, 7, "\x01\x00\x00\x00\x00", 5); /* 802.1's link aggregation */
+        pf_org(f, 0x00120f, 4, "\x24\x14", 2);
+        break;
+    case 4:
+        pf_vendor_lldp(f, i, 5, "bridge/ether3");
+        pf_tlv_text(f, 5, "rb-attic");
+        pf_tlv_text(f, 6, "Example RouterOS manner 7.1");
+        pf_vendor_mgmt4(f, 15, 0);
+        pf_vendor_mgmt4(f, 16, 0);
+        pf_vendor_caps(f, 0x14, 0x14);
+        break;
+    case 5:
+        pf_mac(b, 0x80u + i);
+        pf_eth(f, PF_LLDP_DST, b, 0x88cc, 0, 0);
+        pf_tlv_id(f, 1, 4, b, 6);
+        pf_mac(b, 0xa5);
+        pf_tlv_id(f, 2, 3, b, 6);
+        pf_tlv(f, 3, "\x00\x78", 2);
+        break;
+    case 6:
+        pf_vendor_lldp(f, i, 7, "Port 5");
+        pf_tlv_text(f, 4, "Port 5");
+        pf_tlv_text(f, 5, "Kontor \xc3\x98st");
+        pf_tlv_text(f, 6, "Example-24, 6.5");
+        pf_vendor_caps(f, 0x04, 0x04);
+        pf_vendor_mgmt4(f, 17, 0);
+        pf_org(f, 0x0012bb, 1, "\x00\x01\x04", 3);
+        break;
+    case 7:
+        pf_vendor_lldp(f, i, 5, "GigabitEthernet1/0/5");
+        pf_tlv_text(f, 4, "GigabitEthernet1/0/5 Interface");
+        pf_tlv_text(f, 5, "sw-comware");
+        pf_tlv_text(f, 6, "Example Platform Software");
+        pf_vendor_caps(f, 0x14, 0x14);
+        b[0] = 7;
+        b[1] = 6;
+        pf_mac(b + 2, 0x87);
+        memcpy(b + 8, "\x02\x00\x00\x00\x05\x00", 6);
+        pf_tlv(f, 8, b, 14);
+        pf_org(f, 0x0080c2, 1, "\x00\x01", 2);
+        pf_org(f, 0x0080c2, 2, "\x00\x00\x00", 3); /* port and protocol VLAN: neither */
+        for (k = 1; k <= 5; k++) {
+            uint8_t vn[9] = { 0, (uint8_t)k, 6, 'v', 'l', 'a', 'n', ' ', (uint8_t)('0' + k) };
+
+            pf_org(f, 0x0080c2, 3, vn, 9);
+        }
+        pf_org(f, 0x0080c2, 4, "\x02\x88\xcc", 3); /* a protocol identity */
+        break;
+    case 8:
+        pf_mac(b, 0x80u + i);
+        pf_eth(f, PF_LLDP_DST, b, 0x88cc, 0, 0);
+        pf_tlv_id(f, 1, 1, "slot-1", 6);
+        pf_tlv_id(f, 2, 5, "1/1/c1/1", 8);
+        pf_tlv(f, 3, "\x00\x79", 2);
+        pf_tlv_text(f, 5, "sw-modular");
+        pf_tlv_text(f, 6, "A description longer than what is kept of one, which is sixty-three characters of it, and so cut");
+        pf_vendor_caps(f, 0x10, 0x10);
+        pf_vendor_mgmt4(f, 19, 0);
+        pf_tlv(f, 0, NULL, 0);
+        fb_put(f, "\x0a\x05stale", 7); /* what follows the End TLV is not LLDP */
+        fb_pad(f);
+        return;
+    case 9:
+        at = pf_vendor_cdp(f, i, 2);
+        pf_cdp_tlv(f, 0x0001, "sw-ios.example.net(EXAMPLE0001)", 31);
+        pf_cdp_tlv(f, 0x0005, "Example Software, Version 15.2\nCompiled", 39);
+        pf_cdp_tlv(f, 0x0006, "example WS-X", 12);
+        memcpy(b, "\x00\x00\x00\x01", 4);
+        memcpy(b + 4, cdp4, 8);
+        b[12] = 11;
+        pf_cdp_tlv(f, 0x0002, b, 13);
+        pf_cdp_tlv(f, 0x0003, "GigabitEthernet1/0/24", 21);
+        pf_cdp_tlv(f, 0x0004, "\x00\x00\x00\x28", 4);
+        pf_cdp_tlv(f, 0x0008, "\x00\x00\x0c\x01\x12\x00\x00\x00\x00", 9); /* protocol hello */
+        pf_cdp_tlv(f, 0x0009, "", 0);                                            /* an empty VTP domain */
+        pf_cdp_tlv(f, 0x000a, "\x00\x14", 2);
+        pf_cdp_tlv(f, 0x000b, "\x01", 1);
+        pf_cdp_tlv(f, 0x000e, "\x01\x00\x1e", 3);
+        pf_cdp_tlv(f, 0x0012, "\x00", 1); /* extended trust */
+        pf_cdp_tlv(f, 0x0013, "\x00", 1); /* CoS for untrusted */
+        b[12] = 111;
+        pf_cdp_tlv(f, 0x0016, b, 13); /* management addresses */
+        break;
+    case 10:
+        at = pf_vendor_cdp(f, i, 1);
+        pf_cdp_tlv(f, 0x0001, "old-switch", 10);
+        pf_cdp_tlv(f, 0x0003, "3", 1);
+        pf_cdp_tlv(f, 0x0004, "\x00\x00\x00\x0a", 4);
+        pf_cdp_tlv(f, 0x0005, "V8.01", 5);
+        pf_cdp_tlv(f, 0x0006, "example 1900", 12);
+        break;
+    case 11:
+        at = pf_vendor_cdp(f, i, 1);
+        pf_cdp_tlv(f, 0x0001, "rb-attic", 8);
+        memcpy(b, cdp4, 8);
+        b[8] = 15;
+        pf_gua6(a6, 0, 0x15);
+        fb_u16(f, 0x0002);
+        fb_u16(f, 4 + 4 + 9 + 28);
+        fb_u32(f, 2);
+        fb_put(f, b, 9);
+        fb_put(f, cdp6, 12);
+        fb_put(f, a6, 16);
+        pf_cdp_tlv(f, 0x0003, "bridge/ether3", 13);
+        pf_cdp_tlv(f, 0x0004, "\x00\x00\x00\x01", 4);
+        pf_cdp_tlv(f, 0x0005, "7.1", 3);
+        pf_cdp_tlv(f, 0x0006, "ExampleBoard", 12);
+        break;
+    default:
+        at = pf_vendor_cdp(f, i, 2);
+        pf_mac(b, 0x80u + i);
+        pf_cdp_tlv(f, 0x0001, b, 6);
+        pf_cdp_tlv(f, 0x0003, "7", 1);
+        pf_cdp_tlv(f, 0x0004, "\x00\x00\x00\x02", 4);
+        break;
+    }
+    if (at) {
+        fb_set16(f, at, f->n - at - 2u);
+    } else {
+        pf_tlv(f, 0, NULL, 0);
+    }
+    fb_pad(f);
+}
+
 /* ---- BPDUs ----------------------------------------------------------------------------- */
 
 static inline void pf_bridge_id(uint8_t *id, unsigned prio, unsigned mac_id)

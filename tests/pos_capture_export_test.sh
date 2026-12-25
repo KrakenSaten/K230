@@ -223,7 +223,9 @@ ask 'xcount 1 0 0 0 0 0 0 - -'
 ask 'export 2 0 0 0 0 0 0 - -'
 sleep 2.2
 ask 'mark'
-sleep 0.6
+# past the source's frame 6,426, 3.21 s in: the device's first ARP, which the
+# DEVICES table takes its address from. At 0.6 the capture ended beside it.
+sleep 1.4
 ask 'stop'
 wait_for "$A" '^state\tstopped\t' 5
 check "while capturing, xcount and export are refused (state)" \
@@ -670,6 +672,50 @@ check "H2: a capture whose record says IP AND ARP, reopened, says so in the sect
        ! grep -q '^shb=PacketShark: capture filter: EVERYTHING' "$T/w-hf" && grep -q 'capture filter: IP AND ARP' "$SV/$nr" &&
        grep -q '<td>HEADERS: headers and network plumbing only, no payload</td>' "$SV/$nr" && echo 1 || echo 0)"
 rm -f "$SV/$savedf" "$SV/${savedf%.*}.json" "$SV/$nf" "$SV/$nr"
+
+# H1, end to end: a FULL capture saved, reopened with its record, with one
+# that says HEADERS, and with none. Only the first is exported as FULL.
+H="$T/h1"
+open_helper "$HELPER" "$H" synth:2000:1
+ask 'start synth0 full 0 all 0'
+sleep 1.2
+ask 'stop'
+wait_for "$H" '^state\tstopped\t' 5
+ask 'save'
+wait_for "$H" '^saved\tdone\t' 20
+close_helper
+saved1=$(grep -P '^saved\tdone\t' "$H" | head -1 | cut -f6)
+rec1="$SV/${saved1%.*}.json"
+# h1_export <tag>: ALL as pcapng, pcap, the PORT table and the report; their sizes and words
+h1_export() {
+    { printf 'reopen %s\n' "$saved1"; sleep 1.5
+      printf 'export 90 0 0 0 0 0 0 - -\n'; sleep 0.7; printf 'export 91 0 1 0 0 0 0 - -\n'; sleep 0.7
+      printf 'export 92 0 2 4 0 0 0 - -\n'; sleep 0.7; printf 'export 93 0 3 0 0 0 0 - -\n'; sleep 0.7; printf 'quit\n'; } |
+        "$HELPER" session > "$T/h1-$1" 2>&1
+    local r n
+    for r in 90 91 92 93; do
+        n=$(reply "$T/h1-$1" $r | cut -f7)
+        cp "$SV/$n" "$T/h1-$1-$r" 2>/dev/null && rm -f "$SV/$n"
+    done
+}
+h1_export full
+cp "$rec1" "$T/h1.json"
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["capture"]["keep"]="maybe"; open(p,"w").write(json.dumps(d))' "$rec1"
+h1_export odd
+rm -f "$rec1"
+h1_export none
+size() { stat -c %s "$T/h1-$1" 2>/dev/null || echo 0; }
+check "H1: a FULL capture reopened with its record is exported FULL ($(size full-90) B pcapng, $(size full-91) B pcap)" \
+    "$(grep -aq 'FULL: every byte captured' "$T/h1-full-90" && grep -q 'here, the capture kept FULL' "$T/h1-full-92" &&
+       grep -q 'named as the FULL capture file names them' "$T/h1-full-93" && echo 1 || echo 0)"
+for t in odd none; do
+    check "H1: with $([ $t = odd ] && echo 'a record whose mode is no mode' || echo 'no record') it is exported as HEADERS is: payload left out ($(size $t-90) B, $(size $t-91) B), and it says so" \
+        "$([ "$(size $t-90)" -gt 1000 ] && [ "$(size $t-91)" -gt 1000 ] && [ "$(size $t-90)" -lt "$(size full-90)" ] &&
+           [ "$(size $t-91)" -lt "$(size full-91)" ] && grep -aq 'mode not known: no readable record says it; written as under HEADERS' "$T/h1-$t-90" &&
+           ! grep -aq 'FULL: every byte' "$T/h1-$t-90" && ! grep -q 'kept FULL' "$T/h1-$t-92" && ! grep -q 'as the FULL capture file' "$T/h1-$t-93" &&
+           grep -q 'Payload: left out' "$T/h1-$t-93" && echo 1 || echo 0)"
+done
+rm -f "$SV/$saved1"
 
 echo "pos_capture_export_test: $failed failure(s)"
 exit $((failed > 0))

@@ -29,6 +29,9 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#ifndef RENAME_NOREPLACE
+#define RENAME_NOREPLACE (1 << 0)
+#endif
 #ifndef PR_CAP_AMBIENT
 #define PR_CAP_AMBIENT 47
 #define PR_CAP_AMBIENT_CLEAR_ALL 4
@@ -188,7 +191,10 @@ int capture_drop(struct capture_priv *p)
     }
     /* Whatever is left (a helper started without root holds nothing, but
      * may have been handed ambient or inheritable capabilities). */
-    prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0);
+    errno = 0;
+    if (prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0) != 0 && errno != EINVAL) {
+        return fail(p, "ambient capabilities"); /* EINVAL: a kernel without them (before 4.3); CapAmb is read below */
+    }
     memset(&hdr, 0, sizeof(hdr));
     memset(data, 0, sizeof(data));
     hdr.version = _LINUX_CAPABILITY_VERSION_3;
@@ -198,7 +204,10 @@ int capture_drop(struct capture_priv *p)
     }
     /* A process whose credentials changed is not dumpable; say so in any
      * case, so nobody of the same identity can trace or read it. */
-    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
+    errno = 0;
+    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) {
+        return fail(p, "not dumpable");
+    }
 
     /* Prove it. */
     errno = 0;
@@ -220,6 +229,9 @@ int capture_drop(struct capture_priv *p)
     }
     if (p->cap_inh || p->cap_prm || p->cap_eff || p->cap_amb || (p->was_root && p->cap_bnd)) {
         return fail(p, "capability check");
+    }
+    if (prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0) {
+        return fail(p, "dumpable check");
     }
     if (p->no_new_privs != 1) {
         return fail(p, "no_new_privs check");
@@ -276,7 +288,7 @@ static const int allow_plain[] = {
 #ifdef SYS_statx
     SYS_statx,
 #endif
-    SYS_fstatfs, SYS_unlinkat, SYS_renameat2,
+    SYS_fstatfs, SYS_unlinkat, /* renameat2: below, by its flags */
 #ifdef SYS_renameat
     SYS_renameat,
 #endif
@@ -329,7 +341,7 @@ static const int deny_quiet[] = {
 
 #define ALLOW_N (sizeof(allow_plain) / sizeof(allow_plain[0]))
 #define DENY_N (sizeof(deny_quiet) / sizeof(deny_quiet[0]))
-#define PROG_MAX (2 * (ALLOW_N + DENY_N) + 64) /* two per listed call, the rest below */
+#define PROG_MAX (2 * (ALLOW_N + DENY_N) + 72) /* two per listed call, the rest below */
 
 /* One instruction, never past the array: a program that would not fit is
  * no program (0), and the caller refuses the capture. */
@@ -340,6 +352,22 @@ static const int deny_quiet[] = {
         }                                                                                                         \
         f[n++] = (struct sock_filter)ins;                                                                         \
     } while (0)
+
+/* renameat2: naming a whole file without replacing one (RENAME_NOREPLACE),
+ * or a plain rename (no flag), which is what the C library's renameat() is on
+ * riscv64 and what SAVE and the writer fall back to where the file system
+ * knows no flags. Exchanging two names, a whiteout or a flag to come ends the
+ * process. The call number is loaded; it is still so for what follows, unless
+ * the call was this one. */
+static unsigned emit_renameat2(struct sock_filter *f, unsigned n, unsigned max)
+{
+    EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_renameat2, 0, 4));
+    EMIT(F_LD(ARG_LO(4)));
+    EMIT(BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, ~(uint32_t)RENAME_NOREPLACE, 0, 1));
+    EMIT(F_RET(SECCOMP_RET_KILL_PROCESS));
+    EMIT(F_RET(SECCOMP_RET_ALLOW));
+    return n;
+}
 
 /* Build the filter into f (max instructions). Returns its length, or 0 if
  * it does not fit. */
@@ -362,6 +390,10 @@ static unsigned build_filter(struct sock_filter *f, unsigned max, int capture_fd
     for (i = 0; i < ALLOW_N; i++) {
         EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)allow_plain[i], 0, 1));
         EMIT(F_RET(SECCOMP_RET_ALLOW));
+    }
+    n = emit_renameat2(f, n, max);
+    if (n == 0) {
+        return 0;
     }
     if (opens_recording) {
         /* RECORDER, rule 68 (ADR-016 amendment 10): closing an interrupted
@@ -565,8 +597,8 @@ static const int writer_plain[] = {
      * it can be read */
     SYS_ftruncate,
     /* naming without replacing, and where the file system cannot, a look
-     * and a rename, as SAVE does */
-    SYS_renameat2, SYS_newfstatat,
+     * and a rename, as SAVE does (renameat2: below, by its flags) */
+    SYS_newfstatat,
 #ifdef SYS_renameat
     SYS_renameat,
 #endif
@@ -596,6 +628,10 @@ static unsigned build_writer_filter(struct sock_filter *f, unsigned max)
         EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)writer_plain[i], 0, 1));
         EMIT(F_RET(SECCOMP_RET_ALLOW));
     }
+    n = emit_renameat2(f, n, max);
+    if (n == 0) {
+        return 0;
+    }
     /* refused, not fatal: how the filter is proved */
     EMIT(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 1));
     EMIT(F_RET(DENY_EPERM));
@@ -607,7 +643,7 @@ static unsigned build_writer_filter(struct sock_filter *f, unsigned max)
 int capture_confine_writer(struct capture_priv *p)
 {
 #ifdef CONFINE_ARCH
-    struct sock_filter f[2 * WRITER_N + 16];
+    struct sock_filter f[2 * WRITER_N + 24];
 
     p->why[0] = '\0';
     p->seccomp_fd = -1;

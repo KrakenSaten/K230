@@ -1,8 +1,9 @@
 # PacketShark EVIDENCE OUT: portable, trustworthy evidence
 
-Status: **implemented, host-tested only** (protocol 13, session record schema
-5). No unit has run it, and Wireshark has not read its files (§5). Its rules
-are ADR-016 amendment 9 (**accepted 2026-12-16**, [../../decisions/ADR-016-amendment-9-export.md](../../decisions/ADR-016-amendment-9-export.md)).
+Status: **released in Doors 0.7.0** (protocol 13, session record schema 5).
+Run on Unit A (2026-12-16) and Unit B (2026-12-21), and its files read by
+Wireshark 4.6.10 and 3.6.2 with no warning (H-WSK-1, H-WSK-2:
+[PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §10). Its rules are ADR-016 amendment 9 (**accepted 2026-12-16**, [../../decisions/ADR-016-amendment-9-export.md](../../decisions/ADR-016-amendment-9-export.md)).
 
 EVIDENCE OUT turns what a capture holds into evidence that can leave the
 unit and be trusted: a standard file Wireshark and tcpdump open, the parts a
@@ -251,11 +252,27 @@ it started and stopped, its duration, its losses, counted-only and HOLD. The
 section adds `a saved capture reopened` (or `a recording opened again`),
 `captured from … to …`, `reopened …` and, for every export, `exported …`; the
 interface description, filter and statistics block follow the record. A figure
-the record does not give is written *not known*, never a default. The naming of
-PORT neighbours in such an export still follows the replay's FULL reading: that
-is audit H1, **deferred by the owner**, and the privacy lines say so.
+the record does not give is written *not known*, never a default.
 
-**Interoperability (host).** The host's tcpdump 4.99.1 (libpcap 1.10.1) reads every pcapng and pcap export of `tests/pos_capture_export_test.sh` (nine scopes, AIR, a reopened capture) without a complaint and counts `whole` packets; the ALL export prints the same packets at the same nanosecond as SAVE's pcapng of the same capture, and its classic pcap the same again. Python's `csv` reads every CSV once the `# ` lines are dropped: one header, every row its width, as many rows as `export.done` says, a kind in its column. Python's HTML parser reads every report; none holds `<script`, `http://`, `https://`, `@import`, `url(`, a `src` or `href`, a DNS name or a DHCP host name. Wireshark and tshark are not installed here: **not verified**.
+**Its privacy level is the capture's own (audit H1, fixed after 0.7.0).** The
+replay's way of reading decides nothing an export writes. For every format and
+every scope:
+
+| What the record or journal says | PORT neighbours (CSV, report) | AIR network names | Packets (pcapng, pcap) |
+| --- | --- | --- | --- |
+| FULL | named as the file names them | as heard | every byte the file holds |
+| HEADERS | named only for infrastructure (rule 44) | the pseudonyms the file holds | every byte the file holds: HEADERS kept no payload |
+| nothing: no record, a damaged, newer or another capture's record, or a mode that is none | as HEADERS | replaced by pseudonyms | cut to what HEADERS keeps |
+
+In the last case the file says `mode not known: no readable record says it;
+written as under HEADERS: no payload`, and the sheet `PAYLOAD LEFT OUT · NO
+RECORD SAYS THAT THIS CAPTURE KEPT IT`. The saved capture itself is not
+touched: whoever needs its payload copies that file. As under HEADERS always, a
+packet file holds LLDP and CDP whole (rule 43), so the names a neighbour sent
+are in its packets; the tables and the report are where rule 44 applies. Doors
+0.7.0 and earlier do not have this fix.
+
+**Interoperability (host).** The host's tcpdump 4.99.1 (libpcap 1.10.1) reads every pcapng and pcap export of `tests/pos_capture_export_test.sh` (nine scopes, AIR, a reopened capture) without a complaint and counts `whole` packets; the ALL export prints the same packets at the same nanosecond as SAVE's pcapng of the same capture, and its classic pcap the same again. Python's `csv` reads every CSV once the `# ` lines are dropped: one header, every row its width, as many rows as `export.done` says, a kind in its column. Python's HTML parser reads every report; none holds `<script`, `http://`, `https://`, `@import`, `url(`, a `src` or `href`, a DNS name or a DHCP host name. Wireshark is not on this host; it read the files elsewhere (§5).
 
 ## 4. CAPTURES, the EXPORT sheet and the ways to it
 
@@ -285,7 +302,7 @@ As built (UI design: DS §59.16, **accepted** 2026-12-16). Every word is in `app
 
 - **AS:** `PCAPNG` (the default; REPORT from PORT) · `PCAP` · `CSV` · `REPORT`, with what each is and where it opens. CSV adds TABLE with the tables the scope makes sense for: FLOW gives FLOWS and TALKERS; DEVICE gives DEVICES, FLOWS, TALKERS; FINDING gives FINDINGS (and PORT for PORT's); TIME gives FINDINGS and FLOWS; SHOWN and PINNED give FLOWS, TALKERS, DEVICES, FINDINGS; the whole capture all five; AIR DEVICES alone. **CSV and REPORT are session summaries:** the sheet asks for the whole capture (scope ALL) and says so (`THE WHOLE CAPTURE · A SESSION SUMMARY · ONE TABLE OF ITS FLOWS`; from a narrower entry `A CSV TABLE DESCRIBES THE WHOLE CAPTURE, NOT ONLY FLOW 9`).
 - **WHAT IT HOLDS:** `xcount`, asked when the sheet opens and each time the scope, the format or the table changes the question: `312 PACKETS IN SCOPE`, `300 KEEP THEIR BYTES AND GO IN THE FILE`, `! 12 SUMMARY ONLY · THEIR BYTES LEFT THE BUFFER · NOT IN THE FILE`, `! 3 EXPIRED · GONE FROM THE BUFFER` (the warning tone only when not zero), `ABOUT 1.2 MB`; for CSV and REPORT `A SESSION SUMMARY OF THE WHOLE CAPTURE` and what it counts without reconstructing; `COUNTING WHAT IT WOULD HOLD…`; `! NOT COUNTED · ` and export.fail's code in words. Nothing in scope: `! NO PACKET OF THIS SCOPE IS HELD · NOTHING TO WRITE`, EXPORT dimmed.
-- **PRIVACY:** HEADERS `HEADERS AND NETWORK PLUMBING ONLY, NO PAYLOAD`; FULL `! FULL · WHOLE PACKETS, INCLUDING PAYLOAD THAT MAY CONTAIN PASSWORDS OR PERSONAL DATA`; a reopened capture without its record `! IT MAY HOLD PAYLOAD · …`; CSV and REPORT `NO DNS NAMES AND NO IDENTITIES` and `NEIGHBOURS ARE NAMED ONLY FOR INFRASTRUCTURE` (FULL: `AS THE FULL CAPTURE NAMES THEM`); AIR `NEARBY STATIONS ONLY BY PSEUDONYM`.
+- **PRIVACY:** HEADERS `HEADERS AND NETWORK PLUMBING ONLY, NO PAYLOAD`; FULL `! FULL · WHOLE PACKETS, INCLUDING PAYLOAD THAT MAY CONTAIN PASSWORDS OR PERSONAL DATA`; a reopened capture without its record `PAYLOAD LEFT OUT · …`; CSV and REPORT `NO DNS NAMES AND NO IDENTITIES` and `NEIGHBOURS ARE NAMED ONLY FOR INFRASTRUCTURE` (FULL: `AS THE FULL CAPTURE NAMES THEM`); AIR `NEARBY STATIONS ONLY BY PSEUDONYM`.
 - **WHERE:** `CAPTURES ON THIS DEVICE · NOTHING IS SENT`, `IT LEAVES THIS DEVICE ONLY BY SSH OR THE CARD`.
 - **EXPORT,** the one primary: `export`, then its progress (`WRITING · 1 024 OF 4 096`, the button `EXPORTING`), its file (`WRITTEN · export-….pcapng`, its size and count, `! 12 OF THE SCOPE LEFT OUT · SUMMARY ONLY OR EXPIRED · THE FILE SAYS SO` or `NOTHING OF THE SCOPE LEFT OUT`, and `OPEN CAPTURES ›`) or its refusal (`! NOT WRITTEN ·` and the code: nospace `NOT ENOUGH ROOM ON THE CARD FOR IT AND 4 MB TO SPARE`, io `THE CARD COULD NOT BE WRITTEN · NOTHING HALF WRITTEN IS KEPT`, empty `NO PACKET OF THIS SCOPE IS HELD`, toolarge `TOO LARGE FOR ONE FILE`, state `NOT NOW · AN EXPORT IS MADE FROM A STOPPED OR REOPENED CAPTURE, ONE AT A TIME`, badscope `THE HELPER DOES NOT TAKE THIS SCOPE`, view `THE PACKET LIST HAS CHANGED SINCE · CLOSE THIS AND EXPORT THE LIST AS IT IS NOW`). CLOSE leaves an export the helper is making to finish; its file is listed in CAPTURES when that is opened (a sheet opened again starts afresh).
 
@@ -305,5 +322,5 @@ As built (UI design: DS §59.16, **accepted** 2026-12-16). Every word is in `app
   - `ppc_export_test` (done for §3): a capture in miniature, the synthetic source's frames and frames that carry a DNS answer's name, an EAP-Response/Identity, a phone's LLDP names and port ids and a switch whose name needs quoting: every scope's resolution and refusal, its counts against the store, pcapng and pcap read back by the library's readers, the comments, CSV quoting and HTML escaping, the privacy rules under HEADERS, FULL and AIR, the same bytes whatever the budget, EMPTY, a full disk (NOSPACE) and an unwritable descriptor (IO), the events' titles equal to the app's;
   - `tests/pos_capture_export_test.sh` (done for §3): every scope in every format and every CSV table through the helper, xcount against export.done, tcpdump and Python's csv and HTML parsers, the refusals (state while capturing, saving and exporting; badscope; empty; nospace at the floor and halfway; io when a sync fails), a capture that turned, AIR, a reopened capture, an export ended by a signal or killed outright;
   - the app test's part `evidence`, on the helper's own answers.
-- Wireshark and tshark are not installed on the build host. Their reading is **not** verified here; it is H-WSK-1 of [../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md), and needs no unit.
+- Wireshark: **passed**. H-WSK-1 (files made on the host) and H-WSK-2 (a unit's files) with 4.6.10 on 2026-12-16, and a saved capture, the export of it reopened and a recording's stretch with `tshark` and `capinfos` 3.6.2 on 2026-12-21 ([PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §10.1, §10.4). It is not part of `make packetshark-test`: neither is installed on the build host.
 - No unit is used.

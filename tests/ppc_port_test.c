@@ -942,8 +942,60 @@ static void test_stp_many_vlans(void)
     check("M8: and the bridge list stays as long as it is, one bridge", T().bridges == PPC_PORT_BRIDGES);
 }
 
+/* Each vendor's shape as the only neighbour: what PORT's row and identity say. */
+static void test_vendors(void)
+{
+    char what[240];
+    unsigned i;
+
+    for (i = 0; i < PF_VENDORS; i++) {
+        const struct pf_vendor *v = &PF_VENDOR[i];
+        struct ppc_evt_port_nbr nb;
+        struct ppc_evt_port_event e;
+        struct ppc_evt_port_id id;
+
+        fresh();
+        pf_vendor_frame(&F, i);
+        feed(1 * S);
+        pf_vendor_frame(&F, i);
+        feed(31 * S);
+        memset(&id, 0, sizeof(id));
+        ppc_port_identity(P, &id);
+        snprintf(what, sizeof(what), "synthetic, %s: one neighbour, its row and its identity, no event of it said twice", v->what);
+        check(what, ppc_port_nbr(P, 0, &nb) == 0 && ppc_port_nbr(P, 1, &nb) != 0 && ppc_port_nbr(P, 0, &nb) == 0 &&
+                        nb.proto == (v->cdp ? PPC_L2C_CDP : PPC_L2C_LLDP) && nb.count == 2 &&
+                        strcmp(nb.chassis, v->chassis) == 0 && strcmp(nb.port, v->port) == 0 && strcmp(nb.name, v->name) == 0 &&
+                        strcmp(nb.mgmt, v->mgmt) == 0 && nb.pvid == v->vlan && nb.voice_vlan == v->voice && nb.caps == v->caps &&
+                        strcmp(id.port, v->port) == 0 && T().bad == 0 && !events(PPC_PK_NBR_CHANGED, &e));
+        if (i == 1) {
+            check("synthetic, ProCurve manner: PSE power, class 0, no watt made up",
+                  (nb.poe & (PPC_POE_ADVERTISED | PPC_POE_PSE | PPC_POE_CLASS)) ==
+                          (PPC_POE_ADVERTISED | PPC_POE_PSE | PPC_POE_CLASS) &&
+                      nb.poe_class == 0 && !(nb.poe & PPC_POE_ALLOC));
+        }
+        if (i == 5) {
+            check("synthetic, a neighbour that says nothing of what it is, is not called infrastructure", !(nb.caps & PPC_CAP_INFRA));
+        }
+    }
+    /* one switch heard over both protocols */
+    fresh();
+    pf_vendor_frame(&F, 0);
+    feed(1 * S);
+    pf_vendor_frame(&F, 9);
+    feed(2 * S);
+    pf_vendor_frame(&F, 0);
+    feed(31 * S);
+    {
+        struct ppc_evt_port_event e;
+
+        check("synthetic, IOS manner over LLDP and CDP: the same VLAN from both is no mismatch, and it is not two switches",
+              !events(PPC_PK_VLAN_MISMATCH, &e) && !events(PPC_PK_NBR_MANY, &e));
+    }
+}
+
 int main(void)
 {
+    test_vendors();
     test_neighbours();
     test_primary();
     test_cdp_power();

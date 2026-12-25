@@ -1,15 +1,14 @@
 # PacketShark PORT: infrastructure intelligence
 
-Status: **implemented, host-tested, ready for owner review** (protocol 11,
-session record schema 3): pull request #229, stacked on #228. Development
-image `doors-0.6.0-tdisplay-k230-3af45385` (source tag
-`hw/packetshark-port-3af45385`), not flashed. The rules it depends on are
+Status: **released in Doors 0.7.0, not called supported** (protocol 11,
+session record schema 3; pull request #229). The rules it depends on are
 ADR-016 amendment 7 (**accepted** 2026-12-15,
 [../../decisions/ADR-016-amendment-7-port.md](../../decisions/ADR-016-amendment-7-port.md))
-and DS §59.14 (**accepted** 2026-12-15). **Hardware validation: PENDING.** The gate
-[../../hardware/PACKETSHARK_PORT_GATE.md](../../hardware/PACKETSHARK_PORT_GATE.md)
-is deferred by the owner (2026-12-15) until asked for; nothing here is
-hardware-verified until it has run.
+and DS §59.14 (**accepted** 2026-12-15). **On units, in part:** the memberships
+and their end, the pulled cable included, on Units A and C, and the LLDP and
+STP of one real switch (an HP 2530) on Unit B. The rest of the gate
+[../../hardware/PACKETSHARK_PORT_GATE.md](../../hardware/PACKETSHARK_PORT_GATE.md),
+an authorized test network with a managed switch, has not run.
 
 PORT answers a technician's first questions at a wired jack, passively:
 
@@ -201,3 +200,16 @@ Host: `make packetshark-test` (new suites `ppc_l2ctl_test`, `ppc_nd6_test`,
 `packetshark_app_test` part `port` in both shapes and three text sizes, lint
 rules for receive-only membership and no EAP identity. Hardware:
 [PACKETSHARK_PORT_GATE.md](../../hardware/PACKETSHARK_PORT_GATE.md).
+
+**LLDP and CDP in the shapes of several vendors: synthetic, no hardware test.**
+`tests/ppc_portframes.h` builds thirteen announcements in the manner of IOS,
+ProCurve, Junos, EOS, RouterOS, small web-managed, controller-managed and
+Comware switches: local port ids that are numbers, descriptions before or after
+names, IPv6 and MAC management addresses, vendors' own TLVs, CDP version 1,
+bytes after the End TLV. They are built from the standards' layouts with
+documentation addresses and made-up names; none was captured or copied, and
+that a product sends that shape is ASSUMED. Each is parsed and correlated, cut at
+every byte, and read with each byte turned over; together they are the fixture
+`port-vendors` and a seed of the fuzz target. They found one fault: a CDP
+neighbour with an empty device id was reported as changed at every
+announcement.

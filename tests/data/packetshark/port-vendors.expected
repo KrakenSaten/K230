@@ -1,0 +1,15 @@
+# seq	rel_us	dir	proto	src	dst	len	stored	class	info
+1	0	mcast	LLDP	00:00:5e:00:53:80	01:80:c2:00:00:0e	232	232	OTHER	LLDP sw-ios.example.net, port Gi1/0/24, VLAN 20, TTL 120
+2	1500	mcast	LLDP	00:00:5e:00:53:81	01:80:c2:00:00:0e	138	138	OTHER	LLDP sw-procurve, port 7, VLAN 1, TTL 120
+3	3000	mcast	LLDP	00:00:5e:00:53:82	01:80:c2:00:00:0e	194	194	OTHER	LLDP sw-junos, port 513, VLAN 40, TTL 120
+4	4500	mcast	LLDP	00:00:5e:00:53:83	01:80:c2:00:00:0e	164	164	OTHER	LLDP sw-eos.example.net, port Ethernet12, TTL 120
+5	6000	mcast	LLDP	00:00:5e:00:53:84	01:80:c2:00:00:0e	118	118	OTHER	LLDP rb-attic, port bridge/ether3, TTL 120
+6	7500	mcast	LLDP	00:00:5e:00:53:85	01:80:c2:00:00:0e	60	60	OTHER	LLDP 00:00:5e:00:53:85, port 00:00:5e:00:53:a5, TTL 120
+7	9000	mcast	LLDP	00:00:5e:00:53:86	01:80:c2:00:00:0e	105	105	OTHER	LLDP Kontor ..st, port Port 5, TTL 120
+8	10500	mcast	LLDP	00:00:5e:00:53:87	01:80:c2:00:00:0e	246	246	OTHER	LLDP sw-comware, port GigabitEthernet1/0/5, VLAN 1, TTL 120
+9	12000	mcast	LLDP	00:00:5e:00:53:88	01:80:c2:00:00:0e	177	177	OTHER	LLDP sw-modular, port 1/1/c1/1, TTL 121
+10	13500	mcast	CDP	00:00:5e:00:53:89	01:00:0c:cc:cc:cc	232	232	OTHER	CDP sw-ios.example.net(EXAMPLE0001), port GigabitEthernet1/0/24, native VLAN 20, voice VLAN 30
+11	15000	mcast	CDP	00:00:5e:00:53:8a	01:00:0c:cc:cc:cc	78	78	OTHER	CDP old-switch, port 3
+12	16500	mcast	CDP	00:00:5e:00:53:8b	01:00:0c:cc:cc:cc	131	131	OTHER	CDP rb-attic, port bridge/ether3
+13	18000	mcast	CDP	00:00:5e:00:53:8c	01:00:0c:cc:cc:cc	60	60	OTHER	CDP -, port 7
+# frames=13 wire_bytes=1935 stored_bytes=1935 keep=headers

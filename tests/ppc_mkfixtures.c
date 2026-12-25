@@ -746,6 +746,20 @@ static void fixture_port(const char *dir)
     end();
 }
 
+/* LLDP and CDP in the shapes of several vendors: synthetic, none captured
+ * (ppc_portframes.h says how they were made). Seeds of the fuzz target too. */
+static void fixture_port_vendors(const char *dir)
+{
+    unsigned i;
+
+    begin(dir, "port-vendors");
+    for (i = 0; i < PF_VENDORS; i++) {
+        pf_vendor_frame(&F, i);
+        emit();
+    }
+    end();
+}
+
 /* ---- pcapng (EVIDENCE OUT, docs/apps/packetshark/EVIDENCE.md §1) ------------------------------ *
  *
  * Two of the captures above again as pcapng, for the fuzz target's seeds
@@ -944,6 +958,7 @@ int main(int argc, char **argv)
     fixture_tcp(argv[1]);
     fixture_control(argv[1]);
     fixture_port(argv[1]);
+    fixture_port_vendors(argv[1]);
     fixture_ng_writer(argv[1]);
     fixture_ng_usec(argv[1]);
     return failed;

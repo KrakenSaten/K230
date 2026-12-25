@@ -44,7 +44,7 @@ R5 lets PacketShark open a capture it saved earlier, read-only and offline. Its 
 The helper's side:
 
 - **Who parses.** The shell parses neither file. The helper parses both, and only once it is confined (ADR-016 rule 17).
-- **What it reads.** The file is read as it was saved (`keep` FULL in the helper means *every byte the file holds*). What it holds is what was retained, nothing more.
+- **What it reads.** The file is read as it was saved (`keep` FULL in the helper means *every byte the file holds*). What it holds is what was retained, nothing more. An export of it follows the record's mode, and HEADERS where no readable record says one ([EVIDENCE.md](EVIDENCE.md) §3).
 - **AIR.** Station pseudonyms are pseudonymised again with this session's own key.
 - **Protocol 10.**
   - `reopen <name>`: a name only, never a path. The parser refuses anything else.

@@ -164,7 +164,9 @@ struct ppc_export_view {
     const struct ppc_flow *flow;
     const struct ppc_evid *ev;       /* the marks */
     const struct ppc_air *airt;      /* AIR: the pseudonym key and the tables */
-    unsigned keep;                   /* enum ppc_keep */
+    unsigned keep;                   /* enum ppc_keep: how the packets were stored. Of a reopened capture that is
+                                      * how its file was read, and orig says what it kept: an export follows orig,
+                                      * and HEADERS where orig does not say (audit H1) */
     int air;                         /* radiotap 802.11 (link type 127) */
     const char *iface;               /* what the person chose; written only when plain */
     int live;                        /* a live interface (else a replay or the generator) */

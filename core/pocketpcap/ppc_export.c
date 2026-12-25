@@ -15,6 +15,7 @@
  */
 #define _GNU_SOURCE
 #include "ppc_export.h"
+#include "ppc_decode.h"
 #include "ppc_l2ctl.h"
 #include "ppc_nd6.h"
 #include "ppc_pcapfile.h"
@@ -689,6 +690,29 @@ static const struct ppc_pin *pin_bytes(const struct ppc_export *x, const struct 
     return p && p->n == r->cap_len ? p : NULL;
 }
 
+/* The privacy level an export follows is the capture's own, never the way a
+ * reopened file is read (audit 2026-12-17, H1): the replay reads every byte
+ * the file holds, keep FULL, whatever the capture kept. What its record or
+ * journal does not say, or no readable record says, is taken as HEADERS. */
+static int level_known(const struct ppc_export_view *v)
+{
+    return !v->reopened || (v->orig && v->orig->known &&
+                            (v->orig->keep == PPC_KEEP_FULL || v->orig->keep == PPC_KEEP_HEADERS));
+}
+
+static int level_full(const struct ppc_export_view *v)
+{
+    return level_known(v) && (v->reopened ? v->orig->keep : v->keep) == PPC_KEEP_FULL;
+}
+
+/* AIR: whether an export replaces the network names it finds by pseudonyms. A
+ * capture saved under HEADERS has pseudonyms in its file already (rule 26):
+ * a second one would no longer be the file's. */
+static int air_pseudonymise(const struct ppc_export_view *v)
+{
+    return !level_full(v) && !(v->reopened && level_known(v));
+}
+
 /* Whether a packet file holds a packet: it has bytes and they are still in
  * the buffer (SAVE's rule), or, for a scope of_pins, in its pin. */
 static int whole(const struct ppc_export *x, const struct ppc_record *r)
@@ -705,6 +729,19 @@ static uint32_t take_bytes(struct ppc_export *x, const struct ppc_record *r)
     if (p) {
         n = p->n;
         memcpy(x->pkt, p->bytes, n);
+    }
+    if (n && !level_known(x->v)) {
+        /* the file may hold payload and nothing says a person chose to keep
+         * it: what HEADERS keeps of the packet, and no more */
+        if (x->v->air) {
+            n = ppc_air_minimise(x->pkt, n);
+        } else {
+            struct ppc_frame f = { x->pkt, n, r->wire_len > n ? r->wire_len : n, 0, PPC_PKT_UNKNOWN };
+            struct ppc_record t;
+            uint32_t pay = ppc_decode(&f, &t);
+
+            n = ppc_store_len(&t, pay, n, PPC_KEEP_HEADERS);
+        }
     }
     return n;
 }
@@ -1574,9 +1611,8 @@ static const char *const cfilter_texts[PPC_CFILTER_COUNT] = { "EVERYTHING", "IP 
 /* How the capture was made (audit 2026-12-17, H2). A reopened capture or a
  * recording opened again is described by its record or journal (v->orig),
  * never by the replay that read it: its mode, its source, its filter, its
- * times and its losses. What the record does not give is "not known".
- * v->keep stays what the replay read, and the naming rules that follow it
- * are unchanged (H1 is deferred by the owner, 2026-12-17). */
+ * times and its losses. What the record does not give is "not known". The
+ * naming rules follow the same level (level_full()). */
 #define XD_UNKNOWN 0xffu
 struct xdesc {
     unsigned keep;          /* enum ppc_keep or XD_UNKNOWN */
@@ -1662,9 +1698,9 @@ static unsigned limit_lines(const struct ppc_export *x, char (*l)[CLINE], unsign
     } else if (d.keep == PPC_KEEP_HEADERS) {
         LINE("HEADERS: headers and network plumbing only, no payload");
     } else {
-        LINE("mode not known: the saved capture's record could not be read; the file holds what was saved");
+        LINE("mode not known: no readable record says it; written as under HEADERS: no payload");
     }
-    if (v->air && d.keep == PPC_KEEP_HEADERS) {
+    if (v->air && !level_full(v)) {
         LINE("AIR: each network name is replaced by the session's pseudonym of it");
     }
     if (d.reopened) {
@@ -1958,7 +1994,7 @@ static int body_packets(struct ppc_export *x, uint32_t budget)
             x->gap++; /* its bytes left the buffer */
             continue;
         }
-        if (v->air && v->airt && v->keep != PPC_KEEP_FULL) {
+        if (v->air && v->airt && air_pseudonymise(v)) {
             /* a HEADERS file keeps no network name: each becomes the
              * session's pseudonym of it (rule 26), as SAVE writes it */
             ppc_air_export(v->airt, x->pkt, len);
@@ -2261,13 +2297,13 @@ static void ap_cells(struct ppc_export *x, const struct ppc_air_bss *b)
      * pseudonym under HEADERS (rule 26), the name under FULL (amendment 5,
      * rule 33) */
     if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID) {
-        if (x->v->keep != PPC_KEEP_FULL) {
+        if (air_pseudonymise(x->v)) {
             ppc_air_ssid_pseudonym(x->v->airt->key, (const uint8_t *)b->ssid, b->ssid_len, (uint8_t *)name);
             name[b->ssid_len] = '\0';
             form = "PSEUDONYM";
         } else {
             snprintf(name, sizeof(name), "%s", b->ssid);
-            form = "NAME";
+            form = level_full(x->v) ? "NAME" : "PSEUDONYM";
         }
     }
     row_begin(x);
@@ -2339,7 +2375,7 @@ static int row_dev(struct ppc_export *x, uint32_t i, int write)
  * writes them). */
 static void port_event_ab(const struct ppc_export *x, const struct ppc_evt_port_event *e, const char **a, const char **b)
 {
-    (void)ppc_port_event_names(x->v->port, x->v->keep == PPC_KEEP_FULL, e, a, b);
+    (void)ppc_port_event_names(x->v->port, level_full(x->v), e, a, b);
 }
 
 static const char *port_event_detail(const struct ppc_evt_port_event *e, char *b, size_t n)
@@ -2593,7 +2629,7 @@ static int row_port(struct ppc_export *x, uint32_t i, int write)
             return 1;
         }
         /* rule 44: names only for infrastructure, or when the capture kept FULL */
-        named = (nb.caps & PPC_CAP_INFRA) != 0 || x->v->keep == PPC_KEEP_FULL;
+        named = (nb.caps & PPC_CAP_INFRA) != 0 || level_full(x->v);
         d[0] = '\0';
         if (named) {
             snprintf(d, sizeof(d), "chassis %s%s%s%s%s", nb.chassis, nb.sys_desc[0] ? "; system " : "", nb.sys_desc,
@@ -3121,16 +3157,13 @@ static void csv_head(struct ppc_export *x)
     if (v->air) {
         putf(x, "# limits: AIR: stations by the session's pseudonym; network names %s; %u station entries withheld "
                 "(not a pseudonym's form); no finding is made of 802.11 frames\r\n",
-             v->keep == PPC_KEEP_FULL ? "as the FULL capture file names them" : "by the session's pseudonym",
+             level_full(v) ? "as the FULL capture file names them" : "by the session's pseudonym",
              (unsigned)x->withheld);
     }
     puts_(x, kinds_line);
     putf(x, "# privacy: no DNS name, no DHCP host name, no EAP identity, no text taken from a packet; PORT neighbours "
             "named only when they advertise an infrastructure capability%s\r\n",
-         v->keep != PPC_KEEP_FULL ? ""
-         : v->reopened            ? " or, as here, the capture is a reopened one, read whole: its neighbours may be named "
-                                    "whatever mode it was captured in"
-                                  : " or, as here, the capture kept FULL");
+         level_full(v) ? " or, as here, the capture kept FULL" : "");
     puts_(x, "# times: *_t_s are seconds since the capture's first packet; *_utc are ISO 8601 UTC, empty while the "
              "clock was not set\r\n");
     puts_(x, format_line);
@@ -3435,10 +3468,8 @@ static void sect_left(struct ppc_export *x)
     li(x, "DHCP host names, EAP identities and any other text a station sent about itself: withheld.");
     if (!v->air) {
         snprintf(b, sizeof(b), "%s",
-                 v->keep == PPC_KEEP_FULL
-                     ? (v->reopened ? "PORT neighbours: a reopened capture is read whole, so they are named as its "
-                                      "file names them, whatever mode it was captured in."
-                                    : "PORT neighbours: named as the FULL capture file names them.")
+                 level_full(v)
+                     ? "PORT neighbours: named as the FULL capture file names them."
                      : "PORT neighbours: named only when they advertise an infrastructure capability (bridge, router, "
                        "access point and the like); other neighbours' names and port ids are withheld.");
         li(x, b);
@@ -3447,15 +3478,15 @@ static void sect_left(struct ppc_export *x)
                                "were withheld.",
                  (unsigned)x->withheld);
         li(x, b);
-        li(x, v->keep == PPC_KEEP_FULL ? "AIR network names: as the FULL capture file names them."
-                                       : "AIR network names: by the session's pseudonym of each.");
+        li(x, level_full(v) ? "AIR network names: as the FULL capture file names them."
+                            : "AIR network names: by the session's pseudonym of each.");
         li(x, "Findings: none. No conclusion is drawn from 802.11 frames.");
     }
     desc_of(v, &d);
     if (d.keep == PPC_KEEP_HEADERS) {
         li(x, "Payload: HEADERS kept headers and network plumbing only.");
     } else if (d.keep != PPC_KEEP_FULL) {
-        li(x, "Payload: whether it was kept is not known (no readable record).");
+        li(x, "Payload: left out: no readable record says that the capture kept FULL.");
     }
     snprintf(b, sizeof(b), "Packets that left the buffer before this report: %u; only the tables' counts remain of "
                            "them%s.",

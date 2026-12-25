@@ -301,14 +301,29 @@ static void test_words(void)
     /* Audit M10: this expected OK before 2026-12-17; nothing seen is no
      * verdict, and is never drawn as health. */
     check("before anything was seen: NOT SEEN (neutral), never OK, and it says so",
-          psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO DHCP SEEN YET") == 0 &&
+          psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO DHCPV4 SEEN YET") == 0 &&
               psk_diag_summary(&M, PSK_DIAG_ARP, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO ARP SEEN YET") == 0 &&
               psk_diag_summary(&M, PSK_DIAG_NET, b, sizeof(b)) == PSK_SEV_NONE && strcmp(b, "NO DEVICE SEEN YET") == 0 &&
               strcmp(psk_finding_sev_word(PSK_SEV_NONE), "NOT SEEN") == 0);
     n = psk_diag_lines(&M, PSK_DIAG_DHCP, dl, PSK_DIAG_LINES);
     check("the DHCP sheet then has one line that explains why, neutral (M10)",
-          n == 1 && strcmp(dl[0].text, "NO DHCP SEEN") == 0 && dl[0].sev == PSK_SEV_NONE &&
+          n == 1 && strcmp(dl[0].text, "NO DHCPV4 SEEN") == 0 && dl[0].sev == PSK_SEV_NONE &&
               whole(dl[0].why, sizeof(dl[0].why)));
+    /* Unit B, 2026-12-21: DHCP 3% beside "No DHCP message has passed" */
+    M.have_port = true;
+    M.pt.d6_msgs = 82;
+    M.c.cls[PPC_CLASS_DHCP] = 82;
+    M.c.cls[PPC_CLASS_TCP] = 2651;
+    n = psk_diag_lines(&M, PSK_DIAG_DHCP, dl, PSK_DIAG_LINES);
+    check("DHCPv6 alone: the share of DHCP and the diagnosis do not contradict each other",
+          strstr(psk_net_mix(&M, b, sizeof(b)), "DHCP 3%") != NULL &&
+              psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_NONE &&
+              strcmp(b, "NO DHCPV4 SEEN YET \xc2\xb7 82 DHCPV6") == 0 && n == 1 && dl[0].sev == PSK_SEV_NONE &&
+              strstr(dl[0].why, "82 DHCPv6 messages did: the DHCP share counts both") != NULL &&
+              whole(dl[0].why, sizeof(dl[0].why)));
+    M.have_port = false;
+    M.pt.d6_msgs = 0;
+    M.c.cls[PPC_CLASS_DHCP] = M.c.cls[PPC_CLASS_TCP] = 0;
     n = psk_diag_lines(&M, PSK_DIAG_ARP, dl, PSK_DIAG_LINES);
     check("and the ARP sheet", n == 1 && strcmp(dl[0].text, "NO ARP SEEN") == 0 && dl[0].sev == PSK_SEV_NONE &&
                                    whole(dl[0].why, sizeof(dl[0].why)));

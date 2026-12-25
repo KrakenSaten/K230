@@ -631,9 +631,9 @@ unsigned psk_xo_privacy(const struct psk_xo_sheet *x, char lines[][PSK_XO_LINE],
         } else if (x->keep == PPC_KEEP_HEADERS) {
             snprintf(lines[n++], PSK_XO_LINE, "HEADERS" DOT "HEADERS AND NETWORK PLUMBING ONLY, NO PAYLOAD");
         } else {
-            warn[n] = true;
+            /* the helper writes what HEADERS keeps (audit H1) */
             snprintf(lines[n++], PSK_XO_LINE,
-                     "! IT MAY HOLD PAYLOAD" DOT "HOW THIS CAPTURE WAS KEPT IS NOT KNOWN WITHOUT ITS RECORD");
+                     "PAYLOAD LEFT OUT" DOT "NO RECORD SAYS THAT THIS CAPTURE KEPT IT");
         }
     } else {
         snprintf(lines[n++], PSK_XO_LINE, "NO DNS NAMES AND NO IDENTITIES");

@@ -490,6 +490,15 @@ check "writes and sendto are refused on the capture socket, sendto to any addres
        cpbody build_filter | grep -q 'F_LD(ARG_LO(4))' &&
        hbody stop_capture | grep -n 'ppc_source_close(&h->src);\|capture_reserve_fd(h->conf_fd)' | cut -d: -f2 | tr '\n' ' ' |
        grep -q 'ppc_source_close(&h->src);.*capture_reserve_fd(h->conf_fd)' && echo 1 || echo 0)"
+check "renameat2 is in neither plain list: both filters let it through by its flags alone, none or RENAME_NOREPLACE" \
+    "$(! grep -q 'SYS_renameat2' <<< "$plain" && ! sed -n '/^static const int writer_plain\[\] = {$/,/^};$/p' $P | code /dev/stdin | grep -q 'SYS_renameat2' &&
+       [ "$(code $P | grep -c 'SYS_renameat2')" = "1" ] && [ "$(code $P | grep -c 'n = emit_renameat2(f, n, max);')" = "2" ] &&
+       cpbody emit_renameat2 | grep -q 'BPF_JSET | BPF_K, ~(uint32_t)RENAME_NOREPLACE, 0, 1' && echo 1 || echo 0)"
+check "the drop looks at what every prctl answers (PR_CAP_AMBIENT, PR_SET_DUMPABLE) and reads dumpable back" \
+    "$(cpbody capture_drop | code /dev/stdin | grep -q 'if (prctl(PR_CAP_AMBIENT, .* != 0 && errno != EINVAL) {' &&
+       cpbody capture_drop | grep -q 'if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) {' &&
+       cpbody capture_drop | grep -q 'if (prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0) {' &&
+       ! cpbody capture_drop | code /dev/stdin | grep -qE '^ *prctl\(' && echo 1 || echo 0)"
 hits=$(code $H | grep -nE '\b(open|unlink|rename|lstat|statvfs)\(h->save_' )
 hits2=$(code $H | grep -nE '\b(open|unlink|rename|lstat|statvfs)\(h->rec_')
 check "SAVE writes, renames and removes only through the captures folder's descriptor" \
@@ -846,12 +855,21 @@ hits=$(code $XE | grep -nE '(->|\.)name\b|qname|ppc_dns_name|ppc_dissect|ppc_for
        grep -vF 'ifc.name = d.live == 1 && plain(d.iface, 15) ? d.iface : NULL;')
 check "exports: no DNS name, no DHCP host name, no packet text but a neighbour's names where rule 44 lets them" \
     "$([ -z "$hits" ] && sed -n -E '/^static int row_port\(/,/^}/p' $XE |
-         grep -q 'named = (nb.caps & PPC_CAP_INFRA) != 0 || x->v->keep == PPC_KEEP_FULL;' &&
+         grep -q 'named = (nb.caps & PPC_CAP_INFRA) != 0 || level_full(x->v);' &&
        sed -n -E '/^static void port_event_ab\(/,/^}/p' $XE |
-         grep -qF 'ppc_port_event_names(x->v->port, x->v->keep == PPC_KEEP_FULL, e, a, b);' &&
+         grep -qF 'ppc_port_event_names(x->v->port, level_full(x->v), e, a, b);' &&
        sed -n -E '/^static int mac_named\(/,/^}/p' $C/ppc_port.c | grep -qF 'if (!(nbr_caps(n) & PPC_CAP_INFRA)) {' &&
        echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
+# Audit H1: how a reopened file was read (view keep, FULL) decides nothing an
+# export writes. It is read where a live capture is described and in
+# level_full(), which asks the record instead when the capture is a reopened
+# one, and takes HEADERS where no record says.
+check "exports: the privacy level is the capture's own, HEADERS where nothing says it, never the replay's (H1)" \
+    "$([ "$(code $XE | grep -cE 'v->keep\b')" = "2" ] &&
+       sed -n -E '/^static int level_full\(/,/^}/p' $XE | grep -qF 'return level_known(v) && (v->reopened ? v->orig->keep : v->keep) == PPC_KEEP_FULL;' &&
+       sed -n -E '/^static int level_known\(/,/^}/p' $XE | tr -d '\n' | grep -q '!v->reopened || (v->orig && v->orig->known &&' &&
+       sed -n -E '/^static uint32_t take_bytes\(/,/^}/p' $XE | grep -q 'if (n && !level_known(x->v)) {' && echo 1 || echo 0)"
 # The session record writes a PORT neighbour event's a and b as the exports
 # do: through ppc_port_event_names (rule 44), never as the event holds them.
 check "the record: a neighbour event's port ids and names only where rule 44 lets them" \
@@ -860,7 +878,7 @@ check "the record: a neighbour event's port ids and names only where rule 44 let
 hits=$(code $XE | grep -nE -- '->ssid\b' | grep -vF 'ppc_air_ssid_pseudonym(x->v->airt->key, (const uint8_t *)b->ssid, b->ssid_len, (uint8_t *)name);' |
        grep -vF 'snprintf(name, sizeof(name), "%s", b->ssid);')
 check "exports: a network name read only for its pseudonym, or written as a FULL file has it (amendment 5, rule 33)" \
-    "$([ -z "$hits" ] && sed -n -E '/^static void ap_cells\(/,/^}/p' $XE | grep -q 'if (x->v->keep != PPC_KEEP_FULL) {' &&
+    "$([ -z "$hits" ] && sed -n -E '/^static void ap_cells\(/,/^}/p' $XE | grep -q 'if (air_pseudonymise(x->v)) {' &&
        sed -n -E '/^static void dev_build\(/,/^}/p' $XE | grep -q 'if (!ppc_air_is_pseudo(v->airt->sta\[i\].mac)) {' &&
        echo 1 || echo 0)"
 hits=$(grep -lE 'ppc_export_(begin|step|count|finish)\(' $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
