@@ -1524,6 +1524,7 @@ void psk_ev_packet(struct psk_app *a, uint32_t seq);
 void psk_ev_packets(struct psk_app *a);
 
 /* ui/psk_live.c */
+void psk_settle(struct psk_app *a); /* after each part built (psk_app.c) */
 void psk_live_build(struct psk_app *a);
 void psk_live_paint(struct psk_app *a, uint64_t changed);
 /* Gives the figures the shape they fit in at the text size in force: four

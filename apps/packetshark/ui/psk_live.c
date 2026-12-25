@@ -1917,6 +1917,7 @@ void psk_live_build(struct psk_app *a)
     int i;
 
     build_tabs(a);
+    psk_settle(a);
     /* The pages share one row: one of them in the tall shape, the list and
      * the inspector side by side in the wide one (psk_shape). */
     content = psk_box(a->frame);
@@ -1929,17 +1930,29 @@ void psk_live_build(struct psk_app *a)
         psk_set_hidden(a->page[i], i != PSK_TAB_LIVE);
     }
     build_status(a, a->page[PSK_TAB_LIVE]);
+    psk_settle(a);
     build_setup(a, a->page[PSK_TAB_LIVE]);
+    psk_settle(a);
     build_live(a, a->page[PSK_TAB_LIVE]);
+    psk_settle(a);
     build_error(a, a->page[PSK_TAB_LIVE]);
+    psk_settle(a);
     psk_list_build(a, a->page[PSK_TAB_PACKETS]);
+    psk_settle(a);
     psk_inspect_build(a, a->page[PSK_TAB_INSPECT]);
+    psk_settle(a);
     psk_net_build(a, a->page[PSK_TAB_NETWORK]);
+    psk_settle(a);
     psk_port_build(a, a->page[PSK_TAB_PORT]);   /* off the active screen until it shows */
+    psk_settle(a);
     psk_flows_build(a, a->page[PSK_TAB_FLOWS]); /* and FLOWS (protocol 12) */
+    psk_settle(a);
     psk_evp_build(a, page(content));
+    psk_settle(a);
     psk_cap_build(a, page(content)); /* CAPTURES (EVIDENCE OUT), off the active screen until it shows */
+    psk_settle(a);
     psk_tlp_build(a, page(content)); /* the timeline (RECORDER), likewise */
+    psk_settle(a);
     build_mark(a);
     build_bar(a);
     lv_obj_set_style_margin_top(a->bar, 12, 0);
