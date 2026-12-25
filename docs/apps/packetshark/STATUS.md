@@ -162,9 +162,10 @@ Tested on the host; **not run on a unit**, and in no release.
 - **PORT**: a CDP neighbour without a device id is no longer reported as
   changed at every announcement.
 
-**Open, the owner's to decide:** rule 44 names a neighbour that advertises a
+**A known limit, kept by the owner (2026-12-25):** rule 44 names a neighbour that advertises a
 bridge. An IP phone with a switch port in it can advertise one beside its
 telephone bit, and a computer's LLDP agent can list one among what it could be
 and has not turned on. Such a device is then named in a HEADERS record, CSV
 and report, which the rule's own words did not mean ("a phone or a computer
 running an LLDP agent"). That real devices do so is ASSUMED, not seen here.
+The rule is not narrowed.

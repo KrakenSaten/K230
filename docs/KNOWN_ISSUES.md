@@ -24,8 +24,8 @@ history when resolved.
   real switch's LLDP and STP, not run on an authorized test network.
 - **PacketShark can name a phone or a computer that advertises a bridge**: its
   record, CSV and report name infrastructure only (ADR-016 rule 44), and a
-  device that lists a bridge among its capabilities counts as that. The owner's
-  decision is open (docs/apps/packetshark/STATUS.md §7).
+  device that lists a bridge among its capabilities counts as that. The owner
+  keeps the rule as it is (2026-12-25; docs/apps/packetshark/STATUS.md §7).
 - **PacketShark's long recordings** (0.7.0): the memory in use was not yet seen
   to level off on a unit at a low rate (21.5 MiB at 3 hours). It is the packet
   buffer filling, which takes about 7 hours at 5 packets a second, not a leak
