@@ -11,6 +11,10 @@ mode stays off and is not offered (ADR-016 rule 3). Offering it needs:
 - the gates in [../../hardware/PACKETSHARK_SPAN_GATE.md](../../hardware/PACKETSHARK_SPAN_GATE.md),
   which have **not been run**.
 
+The design to build is [amendment 12](../../decisions/ADR-016-amendment-12-mirror.md)
+(**accepted** 2026-12-25). Where it differs from this page (no `promisc_clear`, copies
+recognised, today's store first, one confirmation), amendment 12 is the later word.
+
 What exists today and can be tested on the host:
 
 - FLOW counts conversations between other devices (`PPC_FSC_OTHERS`) wherever
