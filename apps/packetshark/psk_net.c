@@ -152,6 +152,15 @@ static unsigned arp_sev(const struct psk_model *m)
     return t->arp_moved || t->arp_noreply || t->arp_conflicts ? PSK_SEV_NOTE : PSK_SEV_OK;
 }
 
+/* DHCP is judged over IPv4 alone, while the protocols' shares and the DHCP
+ * class count DHCPv6 with it (DS 59.2): no DHCPv4 is said as that, with what
+ * passed of DHCPv6 beside it, so a share of DHCP is never set against "no
+ * DHCP". DHCPv6 messages this capture's PORT counted; 0 when it did not. */
+static uint32_t dhcp6_msgs(const struct psk_model *m)
+{
+    return m->have_port ? m->pt.d6_msgs : 0;
+}
+
 /* ---- the summaries ---------------------------------------------------------------------- */
 
 unsigned psk_net_summary(const struct psk_model *m, unsigned kind, char *buf, size_t buflen)
@@ -169,7 +178,10 @@ unsigned psk_net_summary(const struct psk_model *m, unsigned kind, char *buf, si
                         t->dhcp_decline + t->dhcp_release + t->dhcp_inform;
 
         if (!m->have_net || msgs == 0) {
-            snprintf(buf, buflen, "NO DHCP SEEN YET");
+            snprintf(buf, buflen, "NO DHCPV4 SEEN YET");
+            if (dhcp6_msgs(m)) {
+                part(buf, buflen, "%s DHCPV6", count(dhcp6_msgs(m), a, sizeof(a)));
+            }
             return PSK_SEV_NONE; /* absence is not health (M10) */
         }
         /* What needs a look first, so a narrow line still shows it. */
@@ -248,10 +260,17 @@ static unsigned dhcp_lines(const struct psk_model *m, struct psk_diag_line *out,
     l = add_line(out, &n, max, PSK_SEV_OK);
     if (l && msgs == 0) {
         l->sev = PSK_SEV_NONE;
-        snprintf(l->text, sizeof(l->text), "NO DHCP SEEN");
-        snprintf(l->why, sizeof(l->why),
-                 "No DHCP message has passed this interface. Devices ask when they join the network and when half "
-                 "their lease has run; a renewal goes straight to the server and is not seen from a switch port.");
+        snprintf(l->text, sizeof(l->text), "NO DHCPV4 SEEN");
+        if (dhcp6_msgs(m)) {
+            snprintf(l->why, sizeof(l->why),
+                     "No DHCPv4 message has passed this interface. %s DHCPv6 message%s did: the DHCP share counts "
+                     "both, this page judges DHCPv4, and PORT has the DHCPv6 servers.",
+                     count(dhcp6_msgs(m), a, sizeof(a)), dhcp6_msgs(m) == 1 ? "" : "s");
+        } else {
+            snprintf(l->why, sizeof(l->why),
+                     "No DHCPv4 message has passed this interface. Devices ask when they join the network and when half "
+                     "their lease has run; a renewal goes straight to the server and is not seen from a switch port.");
+        }
     } else if (l) {
         snprintf(l->text, sizeof(l->text), "%s OF %s EXCHANGE%s ACKNOWLEDGED", count(t->dhcp_complete, a, sizeof(a)),
                  count(t->dhcp_tx, b, sizeof(b)), plural(t->dhcp_tx));

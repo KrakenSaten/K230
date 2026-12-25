@@ -1608,8 +1608,8 @@ static unsigned dns_lines(const struct psk_model *m, struct psk_diag_line *out, 
         l->sev = PSK_SEV_NONE;
         snprintf(l->text, sizeof(l->text), "NO DNS QUERY SEEN");
         snprintf(l->why, sizeof(l->why),
-                 "No query to a DNS server (UDP port 53) has passed this interface. mDNS and LLMNR are not judged, "
-                 "and DNS over TCP is not read.");
+                 "No query to a DNS server (UDP port 53) has passed this interface. mDNS and LLMNR are counted in the "
+                 "DNS share but not judged, and DNS over TCP is not read.");
     } else if (l) {
         snprintf(l->text, sizeof(l->text), "%s OF %s QUERIES ANSWERED", psk_fmt_count(timed, a, sizeof(a)),
                  psk_fmt_count(d->dns_queries, b, sizeof(b)));
