@@ -1544,7 +1544,7 @@ void psk_edge_place(struct psk_app *a);
 /* LIVE's flashes end by the clock. */
 void psk_live_tick(struct psk_app *a);
 /* A sheet is over the app. */
-bool psk_sheet_up(const struct psk_app *a);
+bool psk_covered(const struct psk_app *a);
 /* Whether MARK is offered now: a capture is on the screen and, in the wide
  * shape, it is neither stopped nor being saved. There MARK leaves the top
  * row once the capture has ended, so the state's line has its room back

@@ -1,10 +1,13 @@
 # PacketShark visual refresh: a proposal for the wide shape
 
-Status: **proposal, mockups only.** Nothing here is implemented, accepted
-into the design system, or measured on a unit. The pictures are HTML mockups
-rendered at the panel's size (1232x568 wide, 568x1232 tall) with staged
-figures and documentation addresses; no device data. The typeface in the
-pictures stands in for the shell's own.
+Status: **partly built.** The owner chose section 1 (the top row's targets)
+and LIVE in the wide shape for 0.7.0 on 2026-12-25. Both are built and
+described in DS §59.18, proposed there until the owner has tried them on a
+unit; where they differ from the pictures, §59.18 is what is built. The other
+screens, and LIVE tall, are mockups only and come after 0.7.0. The pictures
+are HTML mockups rendered at the panel's size (1232x568 wide, 568x1232 tall)
+with staged figures and documentation addresses; no device data. The typeface
+in the pictures stands in for the shell's own.
 
 The proposal has three aims:
 
@@ -79,7 +82,8 @@ window could not see stay one tap away, as today (R3, ADR-016).
   the map has it today was not checked. ASSUMED.
 - **The stopped graph** suggests dragging through the whole capture. That
   does not exist; the graph holds the last 60 seconds.
-- **The 12 px reach below the top row** must lie over no control a page
+- **The 12 px reach below the top row** (answered: the pages' padding grew
+  with it, DS §59.18) must lie over no control a page
   shows at its top; LIVE's least top padding in the wide shape is 8 px
   today, so the pages' padding would have to grow with it.
 - **The tall shape** is drawn for LIVE only.

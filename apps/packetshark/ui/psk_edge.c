@@ -68,7 +68,7 @@ static void on_edge(lv_event_t *e)
     int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
     lv_obj_t *o = a->edge.ctl[i];
 
-    if (psk_sheet_up(a)) { /* it came up under the finger, before the poll */
+    if (psk_covered(a)) { /* it came up under the finger, before the poll */
         press(a, i, false);
         return;
     }
@@ -127,8 +127,8 @@ void psk_edge_place(struct psk_app *a)
     int prev = -1;
     int i;
 
-    psk_set_hidden(a->edge.box, !a->wide || psk_sheet_up(a));
-    if (!a->wide || psk_sheet_up(a)) {
+    psk_set_hidden(a->edge.box, !a->wide || psk_covered(a));
+    if (!a->wide || psk_covered(a)) {
         for (i = 0; i < PSK_EDGES; i++) {
             if (a->edge.ctl[i]) {
                 press(a, i, false);

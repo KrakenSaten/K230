@@ -3994,10 +3994,15 @@ static int psk_ipc_read(const struct psk_app *a, cJSON **result, const char **me
 
 /* A sheet is up over the capture bar: a confirmation, the filter, the saved
  * captures or a diagnosis. */
-bool psk_sheet_up(const struct psk_app *a)
+static bool sheet_up(const struct psk_app *a)
 {
     return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
            psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
+}
+
+bool psk_covered(const struct psk_app *a)
+{
+    return sheet_up(a);
 }
 
 /* capture.hold {on} and capture.stop: what the button of the same name does,
@@ -4041,7 +4046,7 @@ static int psk_ipc_command(struct psk_app *a, const char *method, const cJSON *p
         *message = "a recording runs on the unit";
         return POCKETIPC_ERR_POLICY;
     }
-    if (psk_sheet_up(a)) {
+    if (sheet_up(a)) {
         /* A sheet covers the capture bar: no finger and no key reaches
          * HOLD or STOP now (psk_key), so no request does either. */
         *message = "a sheet is open on the unit";
@@ -4142,7 +4147,7 @@ static int psk_ipc_ask(struct psk_app *a, const cJSON *params, cJSON **result, c
         *message = "PacketShark is not on its setup screen";
         return POCKETIPC_ERR_POLICY;
     }
-    if (psk_sheet_up(a)) {
+    if (sheet_up(a)) {
         *message = "a sheet is open on the unit";
         return POCKETIPC_ERR_POLICY;
     }
