@@ -196,6 +196,12 @@ static void test_kept(void)
     db_day_init(&e, 0);
     db_day_parse(&e, text, 1040 * MIN, 0);
     check("reopened just after the end: told", db_day_update(&e, &in, 0) == DB_CARD_FOCUS_DONE);
+    db_day_format(&e, 1040 * MIN, text, sizeof(text));
+    db_day_init(&e, 0);
+    db_day_parse(&e, text, 1041 * MIN, 0);
+    check("reopened once more, unanswered: still told, and how long it was",
+          db_day_update(&e, &in, 0) == DB_CARD_FOCUS_DONE && e.run_min == 25);
+    db_day_format(&d, 1000 * MIN, text, sizeof(text));
     db_day_init(&e, 0);
     db_day_parse(&e, text, 1100 * MIN, 0);
     check("an hour later: no news", db_day_update(&e, &in, 0) == DB_CARD_NONE);

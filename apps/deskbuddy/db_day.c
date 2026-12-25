@@ -199,11 +199,14 @@ void db_day_parse(struct db_day *d, const char *text, int64_t offset, int64_t no
 
         if (sscanf(text, "run=%d %" SCNd64 " %d", &p, &a, &q) == 3) {
             a -= offset;
+            /* Also of a session that is over: its end says how long it was. */
+            if (q >= 1 && q <= DB_DAY_RUN_MAX_MIN) {
+                d->run_min = q;
+            }
             if ((p == DB_CARD_FOCUS || p == DB_CARD_BREAK) && q >= 1 && q <= DB_DAY_RUN_MAX_MIN &&
                 a - now <= q * MINUTE_MS && now - a < DB_DAY_STALE_MS) {
                 d->run = (enum db_day_card)p;
                 d->end_ms = a;
-                d->run_min = q;
             }
         } else if (sscanf(text, "done=%d", &p) == 1) {
             if (p == DB_CARD_FOCUS_DONE || p == DB_CARD_BREAK_DONE) {
