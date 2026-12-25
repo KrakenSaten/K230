@@ -1326,9 +1326,6 @@ static void refresh_corner(struct deskbuddy_app *a)
             lv_obj_remove_flag(a->cam, LV_OBJ_FLAG_USER_1);
             lv_obj_remove_style(a->cam, pos_style(POS_STYLE_STATUS_WARN_TEXT), 0);
         }
-        /* The caption's size over the hue's. */
-        lv_obj_remove_style(a->cam, pos_style_fixed_size(POS_STYLE_CAPTION), 0);
-        lv_obj_add_style(a->cam, pos_style_fixed_size(POS_STYLE_CAPTION), 0);
     }
 }
 
