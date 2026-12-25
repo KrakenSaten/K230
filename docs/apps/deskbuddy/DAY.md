@@ -1,6 +1,7 @@
 # Pip and the day
 
-**Status: built and host-tested 2026-12-25; not run on a K230.** Branch
+**Status: built, host-tested, and run once on Unit A by injected taps,
+2026-12-25; not tried by finger.** Branch
 `feature/deskbuddy-day`, from master `76c732be` (Doors 0.7.0). The owner chose
 the direction ("useful first, with a twinkle") and approved drawings of it the
 same day.
@@ -78,7 +79,7 @@ lets it go. A running session ends only with END.
 
 ## Checked on the host (2026-12-25)
 
-- `db_day_test` 45 checks, `deskbuddy_app_test` 257, the other DeskBuddy suites
+- `db_day_test` 46 checks, `deskbuddy_app_test` 258, the other DeskBuddy suites
   and `deskbuddy_lint`: 0 failures. The live camera checks ran against the real
   helper on the fake camera.
 - The shell's layout audit has no finding on the day, SOON, MAIL, FOCUS, NIGHT,
@@ -88,13 +89,34 @@ lets it go. A running session ends only with END.
 - RIFT's and Terminal's app tests: as on master (RIFT's "each tab is a visible
   face" fails there too).
 
-## To check on a unit
+## Unit A, 2026-12-25
 
-1. The corner reads CAMERA OFF on a fresh start, and no `pos-vision` runs.
-2. Turned on: CAMERA ON, and somebody arriving wakes Pip. Off again: it stops.
-3. A named alarm in Clock shows, is said 10 minutes before, and still rings.
-4. A real RIFT message puts the letter in his beak; reading it clears the row.
-5. FOCUS across a turn of the display, across leaving the app, and to its end.
-6. AWAY, and GUARD WITH CAMERA with a person at the desk.
-7. The ring's cost: the processor time of the shell during FOCUS.
-8. Every button under a finger; the night view's contrast; Neon.
+`doors-shell` cross-built against 0.7.0's own system, over Doors 0.7.0's
+programs. 1232 x 568 landscape, Carbon, text size Large. Taps injected through
+the touch device. VERIFIED for this unit only.
+
+| Check | Result |
+| --- | --- |
+| A fresh start | CAMERA OFF, no `pos-vision` |
+| The day | "No alarm set" and "RIFT is not running"; after RIFT was opened, "No new mail"; a named alarm with its time |
+| SOON | an alarm named "Pip test", 8 minutes ahead: said; GOT IT; not said again |
+| FOCUS | counts; + 5 MIN; END; **goes on across leaving the app**; its end and the break offered |
+| The shell's processor time | 3.8 % of the core on the day, 3.4 % in FOCUS (10 and 15 s) |
+| AWAY | the sign, Pip's eyes shut; a tap on him changes nothing; still there after leaving the app |
+| GUARD WITH CAMERA | CAMERA ON, `pos-vision` running, armed; one visit logged as SOMEONE |
+| The camera turned off | CAMERA OFF, the helper gone within half a second, the unit still answering |
+
+**Found here and fixed:** the end of a session said "0 MINUTES" when DeskBuddy
+was opened again on it; CAMERA ON was smaller than CAMERA OFF at Large text; a
+visit nobody had seen was not told once the camera was turned off. Each was
+fixed and tested on the host; the fixed build was installed and opened, and
+those three cases were not run again on the unit.
+
+## Still to check on a unit
+
+1. Everything under a finger, and the owner's word on it.
+2. A real RIFT message: the letter in his beak, and the row clear once it is read.
+3. That an alarm rings through FOCUS. The test alarm was removed before its time.
+4. A session across a turn of the display, and a whole one of 25 minutes.
+5. Somebody arriving in BUDDY with the camera on.
+6. NIGHT's contrast, portrait, Neon, and the other text sizes.

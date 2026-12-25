@@ -46,7 +46,7 @@ DeskBuddy, the desk companion, is in the image today with its BUDDY, GUARD
 and NIGHT modes ([DESKBUDDY.md](apps/DESKBUDDY.md)). Next: more personality,
 better animations, and improved BUDDY, GUARD and NIGHT experiences.
 
-Built, not yet run on a unit: Pip tells the next alarm and how many RIFT
+Built, and run once on a unit, not yet by finger: Pip tells the next alarm and how many RIFT
 messages are unread, keeps focus sessions, and leaves the camera off until it is
 turned on ([Pip and the day](apps/deskbuddy/DAY.md)).
 
