@@ -208,7 +208,9 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         snprintf(text, sizeof(text), "The capture stops and its %s packets are removed from memory. %s", n,
                  saving  ? "The file being saved is not finished and is removed."
                  : saved ? "The file you saved stays in Captures."
-                         : "Nothing has been saved.");
+                 : a->model->state != PPC_STATE_STOPPED && psk_stay_offered(a)
+                     ? "Nothing has been saved. Keep running when I leave, on LIVE, keeps it instead."
+                     : "Nothing has been saved.");
         go = "LEAVE";
         break;
     case PSK_SHEET_TURN: {

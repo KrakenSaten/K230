@@ -54,6 +54,7 @@ static struct {
     /* A tap's action, taken outside the event that saw it. */
     struct notice opening;
     bool open_pending;
+    int top;               /* the edge's own, above every notice */
 } nt;
 
 static void show_next(void);
@@ -275,13 +276,13 @@ static void present(const struct notice *n)
     nt.leaving = false;
     lv_anim_delete(nt.box, set_y);
     if (pocketos_shell_reduced_motion()) {
-        lv_obj_set_y(nt.box, NOTICE_TOP);
+        lv_obj_set_y(nt.box, nt.top + NOTICE_TOP);
     } else {
         lv_obj_set_y(nt.box, -lv_obj_get_height(nt.box) - 4);
         lv_anim_init(&a);
         lv_anim_set_var(&a, nt.box);
         lv_anim_set_exec_cb(&a, set_y);
-        lv_anim_set_values(&a, -lv_obj_get_height(nt.box) - 4, NOTICE_TOP);
+        lv_anim_set_values(&a, -lv_obj_get_height(nt.box) - 4, nt.top + NOTICE_TOP);
         lv_anim_set_duration(&a, NOTICE_IN_MS);
         lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
         lv_anim_start(&a);
@@ -343,6 +344,11 @@ void shell_notice_post(const struct pocketos_notice *in)
     if (!nt.leaving && nt.timer) {
         lv_timer_set_period(nt.timer, (uint32_t)nt.now.hold_queued_ms);
     }
+}
+
+void shell_notice_set_top(int px)
+{
+    nt.top = px;
 }
 
 void shell_notice_dismiss_all(void)

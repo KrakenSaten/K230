@@ -31,11 +31,16 @@
 #include "lvgl.h"
 
 #include <stdbool.h>
+#include <stddef.h>
 
 struct controls_actions {
     void (*open_app)(const char *id);
     void (*lock)(void);
     void (*close)(void);
+    /* work marked behind another screen (shell_live.h): its line, and its
+     * sheet, which has STOP */
+    bool (*live_line)(char *buf, size_t n);
+    void (*live_sheet)(void);
 };
 
 /* Build (hidden) under parent, the shell's content area at launcher size.

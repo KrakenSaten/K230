@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'apps/packetshark/**'
+      - 'ui/shell/shell_live.*'
       - 'core/pocketpcap/**'
       - 'tools/capture/**'
       - 'tests/ppc_*'
@@ -35,6 +36,7 @@ on:
     branches: [master]
     paths:
       - 'apps/packetshark/**'
+      - 'ui/shell/shell_live.*'
       - 'core/pocketpcap/**'
       - 'tools/capture/**'
       - 'tests/**'
@@ -152,6 +154,11 @@ jobs:
           mkdir -p out/psk-shots
           SHELL_BIN="$PWD/out/psk-shell/pocketos-shell" PACKETSHARK_SHOTS="$PWD/out/psk-shots" \
             bash tests/packetshark_shell_test.sh 2>&1 | tee app.log
+      - name: A capture behind another screen (ADR-016 amendment 11)
+        run: |
+          set -o pipefail
+          SHELL_BIN="$PWD/out/psk-shell/pocketos-shell" SHOTS="$PWD/out/psk-shots" \
+            bash tests/capture_background_shell_test.sh 2>&1 | tee -a app.log
       - name: That nothing failed
         if: always()
         run: |

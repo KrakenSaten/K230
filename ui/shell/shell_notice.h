@@ -72,5 +72,8 @@ const char *shell_notice_title(void);
 const char *shell_notice_body(void);
 /* The exit path: delete the timer before LVGL goes. */
 void shell_notice_shutdown(void);
+/* What the top edge holds above a notice (shell_live.h's mark), in px from
+ * the edge; 0 none. The next notice shown goes under it. */
+void shell_notice_set_top(int px);
 
 #endif

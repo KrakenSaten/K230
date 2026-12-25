@@ -294,6 +294,44 @@ void pocketos_shell_orientation(struct pocketos_orientation *out)
     out->applying = out->next_landscape != out->landscape;
 }
 
+/* The shell's mark for work behind another screen (app.h
+ * pocketos_shell_set_live), as shell_live.c keeps it: the words copied, the
+ * calls kept. tests/capture_background_shell_test.sh holds the real one. */
+static struct pocketos_live g_live;
+static bool g_live_on;
+static bool g_live_refuse; /* the mark cannot be shown */
+static char g_live_label[24];
+static char g_live_title[64];
+static int g_live_told;
+static char g_live_said[256];
+static bool g_dark_let;
+
+bool pocketos_shell_set_live(const struct pocketos_live *live)
+{
+    if (live && g_live_refuse) {
+        return false;
+    }
+    g_live_on = live != NULL;
+    if (live) {
+        g_live = *live;
+        snprintf(g_live_label, sizeof(g_live_label), "%s", live->label);
+        snprintf(g_live_title, sizeof(g_live_title), "%s", live->title);
+    }
+    return true;
+}
+
+void pocketos_shell_live_ended(const char *app_id, const char *title, const char *body)
+{
+    (void)app_id;
+    g_live_told++;
+    snprintf(g_live_said, sizeof(g_live_said), "%s | %s", title, body);
+}
+
+void pocketos_shell_let_dark(bool let)
+{
+    g_dark_let = let;
+}
+
 void pocketlog_write(enum pocketlog_level level, const char *fmt, ...)
 {
     (void)level;
@@ -1444,6 +1482,192 @@ static void capture_journey(void)
  * keep the capture as it was; TURN NOW discards it as DISCARD does, which
  * lets the turn go. Run alone with PACKETSHARK_ONLY=turn (and in journey). */
 static void clear_saved(void);
+static void r_clear(void);
+
+/* KEEP RUNNING WHEN I LEAVE (ADR-016 amendment 11), app side: off for every
+ * START; a capture it is chosen for changes hands when the app is left, goes
+ * on, is marked and stopped from the mark, and comes back whole; every other
+ * capture ends as before. Alone with PACKETSHARK_ONLY=stay. */
+static lv_obj_t *in_view(lv_obj_t *obj);
+
+static void live_says(char *b, size_t n)
+{
+    b[0] = '\0';
+    if (g_live_on && g_live.describe) {
+        g_live.describe(b, n);
+    }
+}
+
+static bool stay_start(const char *source)
+{
+    struct psk_app *a;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", source, 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    if (!a->stay) {
+        tap_obj(in_view(a->opt_row[PSK_OPT_STAY]));
+    }
+    tap("START CAPTURE");
+    return wait_for("CAPTURING", 3500) && a->stay;
+}
+
+static void stay_journey(void)
+{
+    struct psk_app *a;
+    char b[256];
+    uint64_t seen;
+    pid_t helper;
+    int told;
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1", 1);
+    g_live_on = g_live_refuse = false;
+    g_live_told = 0;
+    app_start();
+    a = app_priv;
+    pump(200);
+    CHECK("stay: off when PacketShark opens, and PRIVACY says that leaving discards",
+          !a->stay && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_STAY]), "OFF") == 0 &&
+              containing_in(app_body, "discarded when you leave") != NULL);
+    CHECK("stay: its row is a finger's", target_ok(in_view(a->opt_row[PSK_OPT_STAY]), POCKETUI_TOUCH_MIN, "Keep running"));
+    tap_obj(in_view(a->opt_row[PSK_OPT_STAY]));
+    pump(60);
+    CHECK("stay: on, and before START it says that other apps' traffic is in it (rule 74)",
+          a->stay && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_STAY]), "ON") == 0 &&
+              containing_in(app_body, "what you do in them is in it") != NULL &&
+              containing_in(app_body, "discarded when you leave") == NULL);
+    a->keep = PPC_KEEP_FULL;
+    psk_paint_options(a);
+    CHECK("stay: under FULL it names passwords", containing_in(app_body, "passwords among it") != NULL);
+    a->keep = PPC_KEEP_HEADERS;
+    psk_paint_options(a);
+    shot("stay-setup");
+    tap("START CAPTURE");
+    CHECK("stay: START, capturing", wait_for("CAPTURING", 3500));
+    pump(600);
+    CHECK("stay: LIVE says what leaving does, has the choice, and the timer may put the screen out",
+          !lv_obj_has_flag(a->stay_row, LV_OBJ_FLAG_HIDDEN) && strcmp(lv_label_get_text(a->stay_val), "ON") == 0 && g_dark_let);
+    shot("stay-live");
+    helper = child_pid();
+    seen = a->model->c.seen;
+    psk_select_tab(a, PSK_TAB_PACKETS);
+    pump(200);
+    app_stop();
+    CHECK("stay: left: the same helper runs on, and the shell has its mark",
+          child_pid() == helper && helper > 0 && g_live_on && !g_live.ended && strcmp(g_live_label, "CAPTURE") == 0);
+    pump(1500);
+    live_says(b, sizeof(b));
+    CHECK("stay: the sheet's words: so far, how many, and what ends it",
+          strstr(b, "so far") && strstr(b, "packets") && strstr(b, "by itself after"));
+    {
+        cJSON *o = cJSON_CreateObject();
+
+        app_packetshark.ipc_away("capture.status", o);
+        CHECK("stay: capture.status says that it runs behind another screen",
+              cJSON_IsTrue(cJSON_GetObjectItem(o, "background")) &&
+                  strcmp(cJSON_GetObjectItem(o, "state")->valuestring, "capturing") == 0);
+        cJSON_Delete(o);
+    }
+    app_start();
+    a = app_priv;
+    pump(300);
+    CHECK("stay: opened again: the same helper and capture, its packets risen, on the tab that was left, the mark gone",
+          child_pid() == helper && a->model->c.seen > seen && a->cur == PSK_TAB_PACKETS && !g_live_on && a->stay &&
+              g_turn_hold);
+    CHECK("stay: and its list is there", wait_rows(1500));
+    psk_select_tab(a, PSK_TAB_LIVE);
+    pump(100);
+    CHECK("stay: Back leaves without a question: nothing is lost by it",
+          app_packetshark.back(app_priv) == 0 && a->sheet_kind == PSK_SHEET_NONE);
+
+    /* STOP from the mark */
+    app_stop();
+    told = g_live_told;
+    g_live.stop();
+    pump(900);
+    live_says(b, sizeof(b));
+    CHECK("stay: STOP from the mark: stopped, its packets waiting, marked as that, and not told what one just did",
+          g_live_on && g_live.ended && strcmp(g_live_label, "CAPTURE STOPPED") == 0 && strstr(b, "you stopped it") &&
+              strstr(b, "until you save or discard") && g_live_told == told && child_pid() == helper);
+    app_start();
+    a = app_priv;
+    CHECK("stay: opened: STOPPED BY YOU, SAVE there", wait_has("BY YOU", 2000) && shown("SAVE") && child_pid() == helper);
+    app_stop();
+    CHECK("stay: a stopped, unsaved capture waits when it is left again", g_live_on && g_live.ended);
+    g_live.discard();
+    pump(100);
+    CHECK("stay: DISCARD from the sheet: no helper, no mark", no_child() && !g_live_on);
+    app_start();
+    a = app_priv;
+    pump(200);
+    CHECK("stay: setup again, the choice off (rule 72)", shown("START CAPTURE") && !a->stay);
+    app_stop();
+
+    /* the helper dies behind another screen */
+    CHECK("stay: a second capture", stay_start("synth:300:1"));
+    pump(300);
+    app_stop();
+    told = g_live_told;
+    kill(child_pid(), SIGKILL);
+    pump(700);
+    CHECK("stay: its helper killed: said at once, and marked as ended", g_live_told == told + 1 && g_live_on && g_live.ended &&
+                                                                              strstr(g_live_said, "helper stopped"));
+    app_start();
+    a = app_priv;
+    pump(300);
+    CHECK("stay: opened: the error panel, as when it happens in front", a->failed_view && no_child() && !g_live_on);
+    app_stop();
+
+    /* rule 76, and the shell going */
+    CHECK("stay: a third capture", stay_start("synth:300:1"));
+    g_live_refuse = true;
+    app_stop();
+    CHECK("stay: no mark, no capture (rule 76)", no_child() && !g_live_on);
+    g_live_refuse = false;
+    CHECK("stay: a fourth", stay_start("synth:300:1"));
+    app_stop();
+    CHECK("stay: (it runs on)", g_live_on && child_pid() > 0);
+    app_packetshark.shutdown();
+    CHECK("stay: the shell exits or turns: ended, no helper left (rule 80)", no_child() && !g_live_on);
+
+    /* turned off while it runs; TURN NOW */
+    CHECK("stay: a fifth", stay_start("synth:300:1"));
+    a = app_priv;
+    pump(200);
+    psk_stay_toggle(a);
+    pump(100);
+    CHECK("stay: off again while it runs, the screen kept on again", !a->stay && !g_dark_let);
+    CHECK("stay: Back asks as before, and says how to keep it",
+          app_packetshark.back(app_priv) == 1 && a->sheet_kind == PSK_SHEET_LEAVE &&
+              containing_in(app_body, "Keep running when I leave, on LIVE") != NULL);
+    app_stop();
+    CHECK("stay: and leaving ends it", no_child() && !g_live_on);
+
+    /* a recording: it ends by itself, is said, and its helper goes */
+    clear_saved();
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    a->rec.on = true;
+    psk_stay_toggle(a);
+    CHECK("stay: with a recording too it is said before START that other apps are in it (rule 74)",
+          containing_in(app_body, "what you do in them is in it") != NULL);
+    tap(shown("START RECORDING") ? "START RECORDING" : "START CAPTURE");
+    CHECK("stay: a recording runs", wait_for("RECORDING", 4000) || psk_model_recording(a->model));
+    pump(1200);
+    app_stop();
+    CHECK("stay: left: marked RECORDING, without DISCARD", g_live_on && strcmp(g_live_label, "RECORDING") == 0 && !g_live.discard);
+    told = g_live_told;
+    g_live.stop();
+    pump(2500);
+    CHECK("stay: stopped from the mark: said to be in Captures, its helper and writer gone, the mark too",
+          g_live_told == told + 1 && strstr(g_live_said, "in Captures") && no_child() && !g_live_on);
+    clear_saved();
+    r_clear(); /* a recording is a folder: clear_saved() takes files alone */
+    CHECK("stay: nothing of it is left in Captures", saved_files() == 0);
+}
 
 static void turn_journey(void)
 {
@@ -11462,6 +11686,18 @@ int main(void)
             }
             return 0;
         }
+        if (only && strcmp(only, "stay") == 0) {
+            stay_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            stay_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (stay): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "turn") == 0) {
             /* A turn of the display while packets are in memory, both shapes. */
             turn_journey();
@@ -11554,6 +11790,7 @@ int main(void)
     wifi_screens();
     capture_journey();
     turn_journey();
+    stay_journey();
     air_journey();
     remote_control();
     remote_request();
@@ -11579,6 +11816,7 @@ int main(void)
     wifi_screens();
     capture_journey();
     turn_journey();
+    stay_journey();
     request_shape();
     m4_live(false);
     m5_m6(false);

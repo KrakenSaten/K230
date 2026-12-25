@@ -736,7 +736,20 @@ static void build_confirm(struct system_app *a)
 
     a->dialog = p;
     pocketui_label(p, system_view_dialog_title(&a->view), POS_STYLE_TITLE);
-    body = pocketui_label(p, system_view_dialog_body(&a->view), POS_STYLE_TEXT_SECONDARY);
+    {
+        /* What runs behind another screen ends with the shell, and is said
+         * first (ADR-016 amendment 11, rule 80). */
+        char live[96];
+        char words[384];
+        const char *text = system_view_dialog_body(&a->view);
+
+        if ((a->view.phase == SYSTEM_VIEW_CONFIRM_REBOOT || a->view.phase == SYSTEM_VIEW_CONFIRM_POWEROFF) &&
+            pocketos_shell_live_line(live, sizeof(live))) {
+            snprintf(words, sizeof(words), "%s: it ends with this. %s", live, text);
+            text = words;
+        }
+        body = pocketui_label(p, text, POS_STYLE_TEXT_SECONDARY);
+    }
     lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(body, LV_PCT(100));
     lv_obj_set_style_pad_top(body, 12, 0);

@@ -146,6 +146,7 @@ add_executable(pocketos-shell
     tz_zones.c
     overlay_model.c
     shell_notice.c
+    shell_live.c
     shell_overlay.c
     ../pocketui/pos_theme.c
     ../pocketui/pos_styles.c
@@ -506,6 +507,7 @@ set(PACKETSHARK_APP_SOURCES
     ${REPO_DIR}/apps/packetshark/psk_air.c
     ${REPO_DIR}/apps/packetshark/psk_in.c
     ${REPO_DIR}/apps/packetshark/psk_saves.c
+    ${REPO_DIR}/apps/packetshark/psk_bg.c
     ${REPO_DIR}/apps/packetshark/psk_summary.c
     ${REPO_DIR}/apps/packetshark/psk_port.c
     ${REPO_DIR}/apps/packetshark/psk_flow.c

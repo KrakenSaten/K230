@@ -355,6 +355,13 @@ lv_result_t __wrap_lv_qrcode_update(lv_obj_t *obj, const void *data, uint32_t le
 static char shell_title[64];
 void pocketos_shell_set_title(const char *text) { snprintf(shell_title, sizeof(shell_title), "%s", text ? text : ""); }
 void pocketos_shell_go_home(void) { shell_calls++; }
+/* Work marked behind another screen (app.h pocketos_shell_set_live) */
+bool pocketos_shell_live_line(char *buf, size_t n)
+{
+    (void)buf;
+    (void)n;
+    return false;
+}
 int pocketos_shell_reduced_motion(void) { return 0; }
 int64_t pocketos_shell_system_day(void) { return -1; }
 const char *pocketos_shell_radio_state(void) { return g_radio; }

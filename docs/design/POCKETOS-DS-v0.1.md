@@ -6515,6 +6515,22 @@ SUMMARY says it. Three of the findings' rows fit above the lines under them;
 with more, the column scrolls. The per-second rate of each class is not on
 LIVE in the wide shape (the readout and NETWORK have the shares).
 
+### 59.19 A capture behind another screen [PROPOSED]
+
+Behaviour is ADR-016 amendment 11 (accepted 2026-12-25); how it looks is for the
+owner to accept on a unit (H-BG-2).
+
+- **The mark**: a 32 px pill, 4 px under the middle of the top edge, on the top
+  layer: a 12 px shape and one caption (`CAPTURE`, `CAPTURE FULL`, `RECORDING`,
+  `CAPTURE HELD`, `CAPTURE STOPPED`). Running is a disc, held a ring, stopped a
+  square; `status_error`, `status_warn` for FULL and HOLD, `text_secondary` when
+  stopped. Its target is 56 px tall. A notice goes under it.
+- **Its sheet**: the power menu's panel and buttons (§17.5). Open, Stop, Close;
+  once stopped Open, Discard (a second tap), Close; under the lock Stop and Close.
+- **Setup and LIVE**: the row *Keep running when I leave*, ON or OFF.
+- **Controls**: a glass row in the subtitle's place. In portrait the title goes
+  while it shows, since the mark lies there.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

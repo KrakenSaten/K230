@@ -704,8 +704,13 @@ want='"arp" "available" "bps" "bytes" "capturing" "classes" "dhcp" "diag" "dns" 
 check "its keys and words are the contract's list, to the letter" "$([ "$hits" = "$want" ] && echo 1 || echo 0)"
 [ "$hits" = "$want" ] || echo "     $hits"
 hits=$(grep -lE 'psk_remote_(take|json|state_json)\(' $A/*.c $A/ui/*.c ui/shell/*.c 2>/dev/null | LC_ALL=C sort | tr '\n' ' ')
+# (psk_bg.c, for a capture behind another screen, takes them for the word of
+# its state and writes that word alone.)
 check "the figures are taken and written in the app's own file and nowhere else ($hits)" \
-    "$([ "$hits" = "$A/psk_app.c $A/psk_remote.c " ] && echo 1 || echo 0)"
+    "$([ "$hits" = "$A/psk_app.c $A/psk_bg.c $A/psk_remote.c " ] &&
+       [ "$(code $A/psk_bg.c | grep -cE 'psk_remote_(take|json|state_json)\(')" = "1" ] &&
+       [ "$(code $A/psk_bg.c | grep -cE '[^a-z_]f\.[a-z_]+')" = "1" ] && code $A/psk_bg.c | grep -q 'psk_remote_state_name(f.state)' &&
+       echo 1 || echo 0)"
 hits=$(code $A/psk_app.c | grep -cE 'psk_remote_take\(')
 check "and taken in one place, for what the screen shows" "$([ "$hits" = "1" ] && echo 1 || echo 0)"
 # Reading reads: it sends the helper nothing and touches no part of the screen.
@@ -721,8 +726,8 @@ check "it takes the app as const" \
 # HOLD, RESUME and STOP have one way to the helper, the buttons' own; the
 # request cannot reach it in a state whose bar does not offer the button.
 hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_(hold|stop)\(')
-check "the helper is told to hold or stop in one function only (3 calls, psk_session.c's own definitions aside)" \
-    "$([ "$hits" = "5" ] && [ "$(body capture_command | grep -cE 'psk_session_(hold|stop)\(')" = "3" ] && echo 1 || echo 0)"
+check "the helper is told to hold or stop in one function only (3 calls, psk_session.c's own definitions aside), and to stop from the shell's mark" \
+    "$([ "$hits" = "6" ] && sed -n -E '/^static void stop\(void\)$/,/^}/p' $A/psk_bg.c | grep -q 'psk_session_stop(bg.session);' && [ "$(body capture_command | grep -cE 'psk_session_(hold|stop)\(')" = "3" ] && echo 1 || echo 0)"
 # A start request (capture.request_start; ADR-016 rules 1 and 1a): asking
 # raises a sheet and starts nothing; a capture starts in one function, which
 # only START on the setup screen and START on that sheet reach.
@@ -910,7 +915,7 @@ tl_body() { sed -n -E "/^(static )?[a-z0-9_]+ +\\*?$1\\(/,/^}/p" $TL; }
 hits=$(code $A/*.c $A/ui/*.c | grep -cE 'psk_session_record\(')
 check "RECORDER: start ... rec is sent in one place, for a START that setup's own choice turned on" \
     "$([ "$hits" = "2" ] && body react | grep -q 'if (f && a->run_rec) {' &&
-       [ "$(code $A/*.c $A/ui/*.c | grep -cE 'run_rec = [^f]')" = "1" ] &&
+       [ "$(code $A/*.c $A/ui/*.c | grep -vE '(^|:) *(u\.run_rec = a->run_rec|a->run_rec = u\.run_rec);' | grep -cE 'run_rec = [^f]')" = "1" ] &&
        body start_capture | grep -q 'a->run_rec = a->rec.on && !psk_rec_air(a);' && echo 1 || echo 0)"
 hits=$(code $A/*.c $A/ui/*.c | grep -E 'rec\.on = ' | grep -vE 'rec\.on = false;')
 check "RECORDER: it is turned on by its sheet's TURN ON alone, and never for AIR" \
@@ -1094,6 +1099,31 @@ check "a recording's faults are in the test build alone: the shipped steps are t
 hits=$(grep -lE 'capture_rec|ppc_rjournal' $A/*.c $A/*.h $A/ui/*.c ui/shell/*.c ui/shell/CMakeLists.txt 2>/dev/null | tr '\n' ' ')
 check "the writer, recovery and the journal are the helper's alone: the app reads protocol 14 ($hits)" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"
+
+# ---- a capture behind another screen (ADR-016 amendment 11) ----------------------
+BG=$A/psk_bg.c
+LV=ui/shell/shell_live.c
+check "KEEP RUNNING: turned on by the person's own tap alone; off with setup, for AIR and for a companion's request (rules 72, 73)" \
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE '[>]stay = ')" = "5" ] && body psk_stay_toggle | grep -q 'a->stay = !a->stay;' &&
+       body stay_back | grep -q 'a->stay = true;' && body back_to_setup | grep -q 'a->stay = false;' &&
+       body request_answer | grep -q 'a->stay = false;' && body react | grep -q 'a->stay = a->stay && !(f && f->air);' &&
+       ! { body psk_ipc_request; body psk_ipc_ask; body psk_ipc_command; body psk_ipc_unask; } | grep -q 'stay' && echo 1 || echo 0)"
+hits=$(code $BG | grep -nE 'psk_session_(start|capture|record|reopen|hold|save|view|window|inspect|net|port|flows?|export)|fork\(|exec[lv]|settings_|fopen|[^a-z_]open\(')
+check "behind another screen nothing is started, asked for, kept on the card or remembered (rules 80, 81, 84)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+check "no mark, no capture (rule 76): whenever it cannot be shown the capture ends, and the shell ends one whose mark went" \
+    "$([ "$(code $BG | grep -c '[^d]mark()')" = "4" ] && [ "$(code $BG | grep -c 'if (!mark()) {')" = "3" ] &&
+       code $BG | grep -q 'if (!bg.timer || !mark()) {' && body psk_destroy | grep -q 'stays = psk_stays(a) && stay_behind(a);' &&
+       sed -n -E '/^void shell_live_tick\(/,/^}/p' $LV | tr -d '\n' | grep -q 'if (!shell_live_mark_visible()) {.*end();' && echo 1 || echo 0)"
+hits=$(grep -lE '(^|[^_])shell_live_[a-z]+\(' apps/*/*.c apps/*/*/*.c 2>/dev/null | tr '\n' ' ')
+check "no app reaches the mark: PacketShark alone sets it, and nothing hides it ($hits)" \
+    "$([ -z "$hits" ] && [ "$(grep -lE 'pocketos_shell_set_live\(' apps/*/*.c apps/*/*/*.c 2>/dev/null | tr '\n' ' ')" = "$BG " ] &&
+       ! code $LV | grep -qE 'lw\.mark, LV_OBJ_FLAG_HIDDEN\);$' && echo 1 || echo 0)"
+check "the shell ends it before it exits, restarts or turns (rule 80)" \
+    "$(code $A/psk_app.c | grep -q '\.shutdown = psk_bg_end,' && echo 1 || echo 0)"
+check "the helper is the first to go when memory runs out: set before a session begins, so before the drop (rule 84)" \
+    "$(grep -q '^#define HELPER_OOM_SCORE "500"$' $H && [ "$(code $H | grep -c 'oom_score_adj"')" = "1" ] &&
+       hbody run_session | grep -q 'oom_score_adj' && echo 1 || echo 0)"
 
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \

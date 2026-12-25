@@ -132,6 +132,20 @@ landscape, text Small and Large.
 | **H-UI-3** from across a room | 3 | The RECORDING panel at three metres, lit room and dark | the time and RECORDING are read | the owner's word |
 | **P15** a turn while capturing | 2 | PORT gate, and once with a recording | The question comes first and says what turning ends; staying keeps it | the sheet |
 
+### B5. Behind another screen (ADR-016 amendment 11; not run)
+
+The shell and `pos-capture` from one build. eth0 on the owner's own network.
+Count what is left with `pidof pos-capture; ip maddr show eth0`.
+
+| Check | Do | Pass |
+| --- | --- | --- |
+| **H-BG-1** its ends | KEEP RUNNING on, START, Home; then `kill -9 $(pidof doors-shell)`. Ten times during a capture, ten during a recording | After 2 s no `pos-capture` and no group left on eth0. The shell is back, nothing is captured, no mark. The recording opens as INTERRUPTED with its packets |
+| **H-BG-2** the mark | With a capture running: every app in turn, portrait and landscape, Controls, the lock, an external display. Tap the mark and STOP, also under the lock | The owner sees it over each. The first tap opens the sheet; STOP stops. Whatever it covers that matters is written down |
+| **H-BG-3** beside others | 1,000 packets a second to the unit, ten minutes each beside Browser, a game, Video and Vision | Nothing to pass: losses, frame rate, processor time and VmRSS of `doors-shell` and `pos-capture` are written down |
+| **H-BG-4** an hour | A recording behind other apps, with the keyboard put on and taken off, the lock, and the screen dark by the timer and by hand. Then a FULL capture with NO LIMIT for an hour | Every second KEPT, PARTLY, SUMMARY ONLY or NOT RECORDED. FULL stays inside 32 MiB. Each waking says first that it runs |
+
+**H-BG-1 or H-BG-2 failing** keeps the choice out of a release.
+
 ## 5. Part C: recordings interrupted on purpose
 
 Same card, synthetic traffic, after B2. **Nothing else on the card is worth

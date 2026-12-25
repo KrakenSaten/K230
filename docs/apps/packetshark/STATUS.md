@@ -77,7 +77,10 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
 3. **`LOST 0` is what was counted.** Frames the Ethernet chip, the USB
    adapter, the air or a switch dropped are not seen by anything PacketShark
    can read (R2_VANTAGE_TRUST.md).
-4. **There is no background capture.** Home, or opening another app, ends a
+4. **Leaving ends a capture unless the person chose otherwise for it.** Since
+   ADR-016 amendment 11 (after 0.7.0, §8) it can go on behind other apps and a
+   dark screen; it still ends with the shell. Without the choice, and in 0.7.0,
+   Home, or opening another app, ends a
    capture and a recording.
 5. **What is saved can be read over SSH** by anyone who can log in as root.
 6. A recording keeps headers. Payload is not in it and cannot be found later.
@@ -169,3 +172,28 @@ and has not turned on. Such a device is then named in a HEADERS record, CSV
 and report, which the rule's own words did not mean ("a phone or a computer
 running an LLDP agent"). That real devices do so is ASSUMED, not seen here.
 The rule is not narrowed.
+
+## 8. A capture behind another screen (ADR-016 amendment 11)
+
+KEEP RUNNING WHEN I LEAVE, on setup and on LIVE, off for every START. Tested on
+the host; **not run on a unit**, and not to be in a release before H-BG-1 and
+H-BG-2 have passed ([PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §4, B5).
+
+| Part | Where |
+| --- | --- |
+| The session and the model change hands when the app is left, and come back when it is opened | `apps/packetshark/psk_bg.[ch]`, `psk_app.c` |
+| The mark over every screen, its sheet with STOP, what is said on waking | `ui/shell/shell_live.[ch]`, `app.h` `pocketos_shell_set_live` |
+| A turn waits; an app that runs in portrait only asks first; power off says what it ends | `ui/shell/shell.c`, `shell_power_menu.c`, `apps/system/system_app.c` |
+| A row in Controls | `ui/shell/controls.c` |
+| The first to go when memory runs out | `tools/capture/pos_capture.c`, before the drop |
+
+The helper's privileges, its filter and the protocol are unchanged.
+
+Limits:
+- it ends if the shell crashes; a recording is on the card to its last seconds;
+- the mark lies over the middle of the top edge, so over part of what an app has
+  there: the middle of Browser's address bar in portrait;
+- a dark screen shows no mark; the first thing said when it is lit is that the
+  capture runs, or how it ended;
+- FULL recordings, AIR behind another screen and a capture that survives a shell
+  crash are not in it.

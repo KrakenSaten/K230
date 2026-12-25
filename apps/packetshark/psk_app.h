@@ -681,6 +681,9 @@ struct psk_fieldrow {
     bool selected;
 };
 
+#define PSK_OPTS 5
+#define PSK_OPT_STAY 4 /* KEEP RUNNING WHEN I LEAVE */
+
 struct psk_app {
     lv_obj_t *frame;
     struct pocketui_layout_guard guard;
@@ -759,9 +762,9 @@ struct psk_app {
     lv_obj_t *if_panel;
     struct psk_ifrow ifrow[PSK_IFACES];
     lv_obj_t *if_none;
-    lv_obj_t *opt_row[4];
-    lv_obj_t *opt_val[4];
-    lv_obj_t *opt_key[4];
+    lv_obj_t *opt_row[PSK_OPTS];
+    lv_obj_t *opt_val[PSK_OPTS];
+    lv_obj_t *opt_key[PSK_OPTS];
     lv_obj_t *priv_text; /* the PRIVACY panel: Ethernet's words or AIR's */
 
     /* LIVE: capturing, held, stopped */
@@ -788,6 +791,8 @@ struct psk_app {
     bool state_due;        /* the same for the state's line, on every view (the wide top row) */
     uint8_t top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
     lv_obj_t *later;     /* what leaving does to the capture */
+    lv_obj_t *stay_row;  /* and the choice of it, while it runs (ADR-016 amendment 11, rule 72) */
+    lv_obj_t *stay_val;
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
     lv_obj_t *sig_cell[PPC_SIGNAL_COUNT];
     lv_obj_t *sig_val[PPC_SIGNAL_COUNT];
@@ -1257,6 +1262,15 @@ struct psk_app {
     enum ppc_cfilter cfilter;
     unsigned air_plan;   /* AIR's channel plan, an index of psk_air_plan_of() */
     bool starting;       /* START pressed, the capture not yet confirmed */
+    /* KEEP RUNNING WHEN I LEAVE (ADR-016 amendment 11): chosen for this
+     * capture alone, never remembered. The shell's timer may put the screen
+     * out over it (dark_let); stay_ran: it ran since the screen was last
+     * spoken of; taken: opened with a capture that ran behind another
+     * screen, and what happened to it meanwhile (psk_bg.h). */
+    bool stay;
+    bool dark_let;
+    bool stay_ran;
+    uint64_t taken;
     bool run_full;       /* what the capture command last sent asked for: FULL, */
     uint32_t run_limit_s; /* and its time limit (capture.status reports these) */
     struct psk_remote_emit emit; /* which of capture.state and capture.stats were raised, and when */
@@ -1352,6 +1366,12 @@ int64_t psk_now(void);
 void psk_do(struct psk_app *a, enum psk_action act);
 /* Whether the capture bar offers HOLD, RESUME or STOP now: a capture is on
  * the screen and its state has that button. */
+/* Whether KEEP RUNNING WHEN I LEAVE can be had: not with AIR, nor for a file
+ * (ADR-016 amendment 11, rule 73). */
+bool psk_stay_offered(const struct psk_app *a);
+void psk_stay_toggle(struct psk_app *a);
+/* Whether leaving now keeps the capture. */
+bool psk_stays(const struct psk_app *a);
 bool psk_action_offered(const struct psk_app *a, enum psk_action act);
 void psk_select_tab(struct psk_app *a, enum psk_tab t);
 void psk_select_iface(struct psk_app *a, int index);
