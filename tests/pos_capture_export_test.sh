@@ -223,7 +223,9 @@ ask 'xcount 1 0 0 0 0 0 0 - -'
 ask 'export 2 0 0 0 0 0 0 - -'
 sleep 2.2
 ask 'mark'
-sleep 0.6
+# past the source's frame 6,426, 3.21 s in: the device's first ARP, which the
+# DEVICES table takes its address from. At 0.6 the capture ended beside it.
+sleep 1.4
 ask 'stop'
 wait_for "$A" '^state\tstopped\t' 5
 check "while capturing, xcount and export are refused (state)" \
