@@ -226,6 +226,7 @@ struct rift_app {
     int32_t strip_inset_left;
     int32_t strip_inset_right;
     unsigned drawn_revision;
+    int64_t unread_said_ms; /* when the shell was last told the count */
     int64_t last_repaint_ms;
 
     struct rift_nodes *nodes;
@@ -373,6 +374,9 @@ void rift_app_end(struct rift_app *a);
 struct rift_app *rift_app_session(void);
 /* Whether the session is running with no screen over it. */
 int rift_app_in_background(void);
+/* Tell the shell how many messages are unread (app.h pocketos_shell_set_unread),
+ * at most once a second: a number, with muted channels left out. */
+void rift_bg_say_unread(struct rift_app *a, int64_t now);
 
 /* rift_background.c, for rift_app.c's create and destroy. */
 /* A new block: the model, the connection (not yet attempted), the reader's

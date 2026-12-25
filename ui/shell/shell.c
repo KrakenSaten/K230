@@ -29,6 +29,7 @@
 #include "home.h"
 #include "home_layout.h"
 #include "shell_lock.h"
+#include "clock_face.h"
 #include "clock_runtime.h"
 #include "clock_time.h"
 #include "platform.h"
@@ -342,6 +343,84 @@ static void background_paint(void)
         lv_obj_set_style_pad_hor(m, shared ? MARK_PAD_SHARED : POCKETOS_CHROME_MARK_PAD, 0);
         lv_obj_remove_flag(m, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+/* What waits unread, per app (app.h). A handful of slots: RIFT is the only
+ * app that says it. */
+static struct {
+    char id[24];
+    int count;
+} unread_told[4];
+
+void pocketos_shell_set_unread(const char *app_id, int count)
+{
+    size_t i;
+    size_t slot = sizeof(unread_told) / sizeof(unread_told[0]);
+
+    if (!app_id || !app_id[0]) {
+        return;
+    }
+    for (i = 0; i < sizeof(unread_told) / sizeof(unread_told[0]); i++) {
+        if (strcmp(unread_told[i].id, app_id) == 0) {
+            slot = i;
+            break;
+        }
+        if (!unread_told[i].id[0] && slot == sizeof(unread_told) / sizeof(unread_told[0])) {
+            slot = i;
+        }
+    }
+    if (slot == sizeof(unread_told) / sizeof(unread_told[0])) {
+        return;
+    }
+    if (count < 0) {
+        unread_told[slot].id[0] = '\0';
+        return;
+    }
+    snprintf(unread_told[slot].id, sizeof(unread_told[slot].id), "%s", app_id);
+    unread_told[slot].count = count;
+}
+
+int pocketos_shell_unread(const char *app_id)
+{
+    size_t i;
+
+#if defined(POCKETOS_SHELL_TEST_HOOKS) && POCKETOS_SHELL_TEST_HOOKS
+    /* The simulator has no mesh: a count for DeskBuddy's captures and test. */
+    if (getenv("POCKETOS_TEST_UNREAD") && app_id && strcmp(app_id, "rift") == 0) {
+        return atoi(getenv("POCKETOS_TEST_UNREAD"));
+    }
+#endif
+
+    for (i = 0; app_id && app_id[0] && i < sizeof(unread_told) / sizeof(unread_told[0]); i++) {
+        if (strcmp(unread_told[i].id, app_id) == 0) {
+            return unread_told[i].count;
+        }
+    }
+    return -1;
+}
+
+int pocketos_shell_next_alarm(struct pocketos_next_alarm *out)
+{
+    const struct clock_engine *e = clock_runtime_engine();
+    const struct clock_now *now = clock_runtime_now();
+    const struct clock_alarm *al;
+    struct clock_next_alarm n;
+
+    if (!now->wall.valid) {
+        return -1;
+    }
+    if (!clock_face_next_alarm(e, now, &n)) {
+        return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->minutes = n.minutes;
+    out->wday = n.wday;
+    out->hour = n.hour;
+    out->minute = n.minute;
+    out->snoozed = n.snoozed;
+    al = clock_alarm_at(e, n.index);
+    snprintf(out->label, sizeof(out->label), "%s", al ? al->label : "");
+    return 1;
 }
 
 void pocketos_shell_set_background(const char *app_id, const char *label, const char *help)

@@ -5,8 +5,8 @@ priorities. This page promises no dates or versions: an item
 is ready when it has been built and tested, and the release notes say what
 each release actually contains.
 
-The current release is **Doors 0.6.0**
-([release notes](releases/v0.6.0.md)). What works today is in the
+The current release is **Doors 0.7.0**
+([release notes](releases/v0.7.0.md)). What works today is in the
 [README](../README.md#highlights); known limitations are in
 [KNOWN_ISSUES.md](KNOWN_ISSUES.md).
 
@@ -40,12 +40,15 @@ Now: R0 ships in Doors since 0.3.6 (2026-10-09) as an experimental beta
 hardware. A second training round (R1-A), aimed at the cars R0 misses in
 street scenes, is running; no result from it is claimed here.
 
-### 2. DeskBuddy development (Planned)
+### 2. DeskBuddy development (Ongoing)
 
 DeskBuddy, the desk companion, is in the image today with its BUDDY, GUARD
 and NIGHT modes ([DESKBUDDY.md](apps/DESKBUDDY.md)). Next: more personality,
-better animations, and improved BUDDY, GUARD and NIGHT experiences. The
-detailed scope will be decided separately.
+better animations, and improved BUDDY, GUARD and NIGHT experiences.
+
+Built, and found good by the owner on a unit: Pip tells the next alarm and how many RIFT
+messages are unread, keeps focus sessions, and leaves the camera off until it is
+turned on ([Pip and the day](apps/deskbuddy/DAY.md)).
 
 ### 3. RIFT development (Planned)
 

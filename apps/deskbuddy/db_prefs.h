@@ -8,10 +8,11 @@
  * either - one struct, one parser, one formatter (db_store.c does the file).
  *
  *   companion=0|1          Companion mode is offered and reacts to people
- *   camera_presence=0|1    Companion (BUDDY) runs the camera to notice people;
- *                          off: it plays by touch alone. Guard and Night run
- *                          the camera either way. Absent (a file from before
- *                          it): on.
+ *   camera=0|1             DeskBuddy may use the camera, in every mode.
+ *                          Absent (and by default): off. The key before it,
+ *                          camera_presence, was on unless turned off, so its
+ *                          1 says nothing about what the owner chose: it is
+ *                          read as nothing, and the camera starts off.
  *   guard=0|1             Desk Guard mode is offered and can be armed
  *   guard_sound=0|1        an armed guard plays one short sound for each new
  *                          visit it logs. Absent (and by default): off.
@@ -19,6 +20,11 @@
  *   owner_recognition=0|1  identity events are used; off: everyone is "a person"
  *   greeting=0|1           the owner is greeted when recognised
  *   idle_animation=0|1     random blinks and glances (reduced motion also stops them)
+ *   day_alarm=0|1          Pip tells the next alarm
+ *   day_mail=0|1           Pip tells how many RIFT messages are unread
+ *   breaks=0|1             a nudge after 90 minutes. Absent (and by default): off.
+ *   quiet=0|1              no cards from 22:00 to 07:00
+ *   focus_min=15|25|45|60  how long FOCUS is
  *   sound=off|touch|all   character voice (absent: off)
  *   guard_armed=0|1        the guard was armed when the app last saved
  *   mode=companion|guard|night   the mode last shown
@@ -47,13 +53,17 @@ enum db_mode {
 
 enum db_pref {
     DB_PREF_COMPANION = 0,
-    DB_PREF_CAMERA_PRESENCE,
+    DB_PREF_CAMERA,
     DB_PREF_GUARD,
     DB_PREF_GUARD_SOUND,
     DB_PREF_NIGHT,
     DB_PREF_RECOGNITION,
     DB_PREF_GREETING,
     DB_PREF_IDLE_ANIMATION,
+    DB_PREF_DAY_ALARM,
+    DB_PREF_DAY_MAIL,
+    DB_PREF_BREAKS,
+    DB_PREF_QUIET,
     DB_PREF_TOGGLE_COUNT /* the owner-facing switches end here */
 };
 
@@ -64,9 +74,10 @@ struct db_prefs {
     bool on[DB_PREF_TOGGLE_COUNT];
     bool guard_armed;
     enum db_mode mode;
+    int focus_min;
 };
 
-#define DB_PREFS_TEXT_MAX 512
+#define DB_PREFS_TEXT_MAX 768
 
 void db_prefs_defaults(struct db_prefs *p);
 const char *db_pref_key(enum db_pref pref);   /* the file key */
@@ -79,6 +90,9 @@ bool db_prefs_mode_allowed(const struct db_prefs *p, enum db_mode mode);
  * one in Companion, Guard, Night order, else Companion (resting: it does not
  * react, because companion is off). */
 enum db_mode db_prefs_resolve_mode(const struct db_prefs *p, enum db_mode wish);
+
+/* The next length FOCUS can have: 15, 25, 45, 60, and round again. */
+int db_prefs_next_focus(int minutes);
 
 /* Read text over p. Returns the number of known keys whose value was
  * refused (they keep what p had). */

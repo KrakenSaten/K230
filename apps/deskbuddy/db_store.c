@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static char dir_buf[POCKETOS_PATH_MAX];
@@ -24,9 +25,22 @@ const char *db_store_dir(void)
     return dir_buf;
 }
 
+/* The session is this boot's and lives in the runtime directory; the rest
+ * is kept. */
+static const char *dir_of(const char *file)
+{
+    static char run_buf[POCKETOS_PATH_MAX];
+
+    if (strcmp(file, DB_STORE_DAY) != 0) {
+        return db_store_dir();
+    }
+    snprintf(run_buf, sizeof(run_buf), "%s/%s", pocketos_runtime_dir(), DB_STORE_SUBDIR);
+    return run_buf;
+}
+
 static void path_of(const char *file, char *out, size_t len)
 {
-    snprintf(out, len, "%s/%s", db_store_dir(), file);
+    snprintf(out, len, "%s/%s", dir_of(file), file);
 }
 
 /* The whole file into buf (NUL-terminated). 0, 1 when absent, -1 otherwise.
@@ -58,7 +72,8 @@ static int write_file(const char *file, const char *text, size_t n)
     char tmp[POCKETOS_PATH_MAX + 40];
     int fd;
 
-    if (pocketos_mkdir_p(db_store_dir(), 0700) != 0) {
+    if (strcmp(file, DB_STORE_DAY) == 0 ? pocketos_mkdir_p(dir_of(file), 0700) != 0
+                                        : pocketos_mkdir_p(db_store_dir(), 0700) != 0) {
         return -1;
     }
     path_of(file, path, sizeof(path));
@@ -139,4 +154,44 @@ int db_store_save_guard(const struct db_guard_log *log)
     }
     free(text);
     return rc;
+}
+
+static int64_t (*boot_clock)(void);
+
+void db_store_set_boot_clock(int64_t (*clock)(void))
+{
+    boot_clock = clock;
+}
+
+int64_t db_store_boot_ms(void)
+{
+    struct timespec t;
+
+    if (boot_clock) {
+        return boot_clock();
+    }
+
+    clock_gettime(CLOCK_BOOTTIME, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+int db_store_load_day(struct db_day *d, int64_t offset, int64_t now)
+{
+    char text[DB_DAY_TEXT_MAX * 2];
+    int rc;
+
+    db_day_init(d, now);
+    rc = read_file(DB_STORE_DAY, text, sizeof(text));
+    if (rc == 0) {
+        db_day_parse(d, text, offset, now);
+    }
+    return rc;
+}
+
+int db_store_save_day(const struct db_day *d, int64_t offset)
+{
+    char text[DB_DAY_TEXT_MAX];
+    int n = db_day_format(d, offset, text, sizeof(text));
+
+    return n < 0 ? -1 : write_file(DB_STORE_DAY, text, (size_t)n);
 }

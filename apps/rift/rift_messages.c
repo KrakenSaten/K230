@@ -615,7 +615,8 @@ int rift_model_unread(const struct rift_model *m, const char *conv_key)
     return n;
 }
 
-int rift_model_unread_total(const struct rift_model *m)
+int rift_model_unread_but(const struct rift_model *m, int (*skip)(const char *conv_key, const void *user),
+                          const void *user)
 {
     int n = 0;
     int i;
@@ -624,14 +625,17 @@ int rift_model_unread_total(const struct rift_model *m)
         return 0;
     }
     for (i = 0; i < m->msg_count; i++) {
-        if (m->msg[i].dir != RIFT_MSG_IN) {
-            continue;
-        }
-        if (m->msg[i].id > read_id_of(m, m->msg[i].conv_key)) {
+        if (m->msg[i].dir == RIFT_MSG_IN && m->msg[i].id > read_id_of(m, m->msg[i].conv_key) &&
+            !(skip && skip(m->msg[i].conv_key, user))) {
             n++;
         }
     }
     return n;
+}
+
+int rift_model_unread_total(const struct rift_model *m)
+{
+    return rift_model_unread_but(m, NULL, NULL);
 }
 
 /* ---- conversations -------------------------------------------------------- */

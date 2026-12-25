@@ -136,6 +136,13 @@ void pocketos_shell_go_home(void)
 static char bg_label[32];
 static char bg_help[96];
 static int bg_calls;
+static int unread_said = -1;
+void pocketos_shell_set_unread(const char *app_id, int count)
+{
+    if (app_id && strcmp(app_id, "rift") == 0) {
+        unread_said = count;
+    }
+}
 void pocketos_shell_set_background(const char *app_id, const char *label, const char *help)
 {
     bg_calls++;
@@ -10763,6 +10770,9 @@ int main(void)
     check("an arrival while another thread is open is unread",
           rift_model_unread(&app->model, KEY_A) == 1);
     check("which the tab says", rift_model_unread_total(&app->model) == 1);
+    app->unread_said_ms = 0;
+    rift_bg_say_unread(app, rift_mono_ms());
+    check("and the shell is told, as a number", unread_said == 1);
     rift_app_open_conversation(app, KEY_A);
     pump(80);
     check("opening that conversation reads it", rift_model_unread(&app->model, KEY_A) == 0);

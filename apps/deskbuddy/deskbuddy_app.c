@@ -42,6 +42,17 @@
  * landscape puts them side by side. The size handler only sets a flag and
  * the timer lays out, outside LVGL's layout pass.
  *
+ * THE DAY (Companion). Under Pip's name stand the next alarm and how many
+ * RIFT messages are unread, each a way into its app; FOCUS starts a session.
+ * When something is to be said, one card takes the place of all that
+ * (db_day.h decides which, db_card.h says it), and Pip's face goes with it.
+ * What the app knows comes from the shell (app.h): it reads neither Clock
+ * nor RIFT, and of the messages it knows the number alone.
+ *
+ * THE CAMERA is off until the owner turns it on, and the top right corner
+ * says which (camera_text). Without it GUARD is a sign, not a guard: AWAY
+ * and since when, claiming nothing about who came by.
+ *
  * SOUND. Buddy can voice a reaction through the existing playback helper.
  * An armed guard with Visit sound on asks db_sound for one chime per
  * new visit the brain logs (sound_step); it never waits for audio.
@@ -56,6 +67,8 @@
 #include "deskbuddy_app.h"
 
 #include "db_brain.h"
+#include "db_card.h"
+#include "db_day.h"
 #include "db_face.h"
 #include "db_perch.h"
 #include "db_gesture.h"
@@ -90,6 +103,9 @@ _Static_assert(BUTTON_H >= POCKETUI_TOUCH_MIN, "a button must meet the DS 64 px 
 #define GLIDE_MS 320        /* a snack floating to the mouth, or home */
 #define SNACK_BOX 72        /* the snack's touch area, over the DS 64 px minimum */
 #define SNACK_D 52          /* the snack itself */
+#define DAY_MS 250          /* the day is looked at this often, at most */
+#define BACK_SHOWN_MS 8000  /* how long "away 1 h 20 min" stands */
+#define RIFT_ID "rift"
 _Static_assert(SNACK_BOX >= POCKETUI_TOUCH_MIN, "the snack must meet the DS 64 px touch minimum");
 
 struct deskbuddy_eye {
@@ -184,6 +200,21 @@ struct deskbuddy_app {
     lv_obj_t *voice_note;
     enum sound_note sound;
     unsigned sound_starts;
+    /* The day (db_day.h): the card on screen, and when to look again. */
+    struct db_day day;
+    enum db_day_card card;
+    int64_t day_next;
+    int64_t boot_offset;         /* boot time less mono, for the store */
+    unsigned day_saved;
+    int64_t back_until;          /* "AWAY 1 H 20 MIN" stands until then */
+    int back_min;
+    struct db_card card_ui;
+    lv_obj_t *main;              /* everything beside the face but the card */
+    lv_obj_t *cam;
+    lv_obj_t *day_row[2];        /* the next alarm, the mail */
+    lv_obj_t *focus_btn;
+    lv_obj_t *watch_btn;         /* GUARD WITH CAMERA */
+    lv_obj_t *length_btn;
     lv_timer_t *timer;
     lv_obj_t *root;
     lv_obj_t *face;
@@ -212,7 +243,7 @@ struct deskbuddy_app {
     lv_obj_t *done;
 };
 
-enum action_cmd { ACT_NONE = 0, ACT_ARM, ACT_DISARM, ACT_ACK };
+enum action_cmd { ACT_NONE = 0, ACT_ARM, ACT_DISARM, ACT_ACK, ACT_AWAY, ACT_BACK };
 
 /* ---- time ---------------------------------------------------------------------- */
 
@@ -241,6 +272,27 @@ static int hold_rotation(void)
 
     pocketos_shell_orientation(&o);
     return o.hold_rotation;
+}
+
+/* The hour, or -1 while the clock is not set. */
+static int hour_now(void)
+{
+    struct tm tm;
+    time_t t = (time_t)wall_now();
+
+    return t > 0 && localtime_r(&t, &tm) ? tm.tm_hour : -1;
+}
+
+/* The camera is there to be used and the owner has not turned it on: GUARD
+ * is then the AWAY sign. */
+static bool camera_off(const struct deskbuddy_app *a)
+{
+    return a->camera && !a->brain.prefs.on[DB_PREF_CAMERA];
+}
+
+static bool away(const struct deskbuddy_app *a)
+{
+    return a->day.away && camera_off(a) && db_state_mode(a->brain.state) == DB_MODE_GUARD;
 }
 
 static void hhmm(int64_t wall, char *out, size_t len)
@@ -347,7 +399,15 @@ static void save_changes(struct deskbuddy_app *a)
          * log or preferences. */
         a->prefs_saved = a->brain.prefs_rev;
         a->log_saved = a->brain.log_rev;
+        a->day_saved = a->day.rev;
         return;
+    }
+    if (a->day_saved != a->day.rev) {
+        if (db_store_save_day(&a->day, a->boot_offset) == 0) {
+            a->day_saved = a->day.rev;
+        } else {
+            failed = true;
+        }
     }
     if (a->prefs_saved != a->brain.prefs_rev) {
         if (db_store_save_prefs(&a->brain.prefs) == 0) {
@@ -469,6 +529,35 @@ static void mix_look(const struct deskbuddy_look *p, const struct deskbuddy_look
     out->off_y = p->off_y + (q->off_y - p->off_y) * permille / 1000;
 }
 
+/* What the day does to the face: the brain's, but for the pose that goes with
+ * the card or the sign. A blink stays a blink. */
+static void day_face(const struct deskbuddy_app *a, struct db_face *f)
+{
+    bool resting = f->expr == DB_EXPR_CLOSED && a->brain.act != DB_ACT_BLINK;
+
+    if (away(a)) {
+        *f = (struct db_face){ .expr = DB_EXPR_CLOSED };
+        return;
+    }
+    if (a->card == DB_CARD_NONE || a->card == DB_CARD_BREAK || a->brain.react != DB_REACT_NONE) {
+        return;
+    }
+    if (a->card == DB_CARD_FOCUS) {
+        enum db_expr e = f->expr == DB_EXPR_CLOSED && !resting ? DB_EXPR_CLOSED : DB_EXPR_CONTENT;
+
+        *f = (struct db_face){ .expr = e };
+    } else if (a->card == DB_CARD_FOCUS_DONE) {
+        f->expr = DB_EXPR_HAPPY;
+        f->mouth = DB_MOUTH_NONE;
+    } else if (resting || f->expr == DB_EXPR_SLEEPY || f->expr == DB_EXPR_OPEN) {
+        f->expr = DB_EXPR_OPEN;
+        f->look = true;
+        /* At the letter; else at the card. */
+        f->look_x = a->card != DB_CARD_MAIL && a->landscape ? 800 : 0;
+        f->look_y = a->card == DB_CARD_MAIL || !a->landscape ? 800 : 0;
+    }
+}
+
 /* The face the brain wants, drawn now or tweened toward from what is on the
  * screen. force: draw it at once (a new layout). */
 static void apply_face(struct deskbuddy_app *a, bool force)
@@ -481,6 +570,7 @@ static void apply_face(struct deskbuddy_app *a, bool force)
         return;
     }
     db_brain_face(&a->brain, &f);
+    day_face(a, &f);
     db_face_eyes(&f, a->eye_box, a->eye_box, &want.eye[0], &want.eye[1]);
     db_face_mouth(&f, a->eye_box, &want.mouth);
     want.off_x = f.off_x * a->eye_box / 1000;
@@ -530,6 +620,25 @@ static const char *caption_for(const struct deskbuddy_app *a)
     static char buf[64];
     unsigned n;
 
+    /* Visits not yet seen come first, whatever the camera does now. */
+    if (db_state_mode(b->state) == DB_MODE_GUARD && camera_off(a) && b->state != DB_ST_GUARD_ALERT_PENDING) {
+        if (a->day.away) {
+            char t[8];
+
+            hhmm(a->day.away_wall, t, sizeof(t));
+            snprintf(buf, sizeof(buf), a->day.away_wall > 0 ? "AWAY SINCE %s" : "AWAY", t);
+            return buf;
+        }
+        if (a->back_until > 0) {
+            if (a->back_min >= 60) {
+                snprintf(buf, sizeof(buf), "YOU WERE AWAY %d H %d MIN", a->back_min / 60, a->back_min % 60);
+            } else {
+                snprintf(buf, sizeof(buf), "YOU WERE AWAY %d MIN", a->back_min);
+            }
+            return buf;
+        }
+        return "";
+    }
     switch (b->state) {
     case DB_ST_OWNER_GREETING:
         return b->prefs.on[DB_PREF_GREETING] ? "HELLO" : "";
@@ -572,6 +681,13 @@ static const char *note_for(const struct deskbuddy_app *a)
     if (a->sim) {
         return "SIMULATED VISION";
     }
+    if (mode == DB_MODE_GUARD && camera_off(a)) {
+        if (b->state == DB_ST_GUARD_ALERT_PENDING) {
+            return "";
+        }
+        return a->day.away ? "A sign for your desk. Pip is not watching: the camera is off."
+                           : "The camera is off, so Pip cannot watch. AWAY puts up a sign.";
+    }
     /* Night never said it. */
     if (b->seen == DB_SEEN_UNAVAILABLE && mode == DB_MODE_GUARD) {
         return b->vision_pending ? "STARTING CAMERA" : "CAMERA UNAVAILABLE";
@@ -584,11 +700,10 @@ static const char *note_for(const struct deskbuddy_app *a)
     if (a->sound == SOUND_NONE) {
         return "NO SOUND ON THIS UNIT";
     }
-    /* Companion with Camera presence asked the camera, and the camera could
-     * not answer (no camera, no model, no helper): said, so nobody takes the
-     * calm face for an empty desk. Without it, Companion plays by touch and
-     * not seeing is no news. */
-    if (mode == DB_MODE_COMPANION && !b->prefs.on[DB_PREF_CAMERA_PRESENCE]) return "CAMERA OFF";
+    /* Companion asked the camera, and the camera could not answer (no
+     * camera, no model, no helper): said, so nobody takes the calm face for
+     * an empty desk. With the camera off, Companion plays by touch and the
+     * corner says so (camera_text). */
     if (mode == DB_MODE_COMPANION && a->camera && a->provider_on && b->seen == DB_SEEN_UNAVAILABLE &&
         !b->vision_pending) {
         return "CAMERA UNAVAILABLE";
@@ -631,7 +746,10 @@ static void refresh_controls(struct deskbuddy_app *a)
         set_hidden(a->mode_btn[m], !db_prefs_mode_allowed(&b->prefs, (enum db_mode)m));
         set_primary(a->mode_btn[m], m == (int)mode && db_prefs_mode_allowed(&b->prefs, (enum db_mode)m));
     }
-    if (mode == DB_MODE_GUARD) {
+    if (mode == DB_MODE_GUARD && camera_off(a) && b->state != DB_ST_GUARD_ALERT_PENDING) {
+        cmd = a->day.away ? ACT_BACK : ACT_AWAY;
+        text = a->day.away ? "I AM BACK" : "AWAY";
+    } else if (mode == DB_MODE_GUARD) {
         if (b->state == DB_ST_GUARD_ALERT_PENDING) {
             cmd = ACT_ACK;
             text = "SEEN IT";
@@ -649,6 +767,7 @@ static void refresh_controls(struct deskbuddy_app *a)
         lv_obj_set_user_data(a->action, (void *)(intptr_t)cmd);
         set_primary(a->action, cmd != ACT_DISARM);
     }
+    set_hidden(a->watch_btn, !(cmd == ACT_AWAY || cmd == ACT_BACK));
 }
 
 static void refresh_clock(struct deskbuddy_app *a)
@@ -657,6 +776,17 @@ static void refresh_clock(struct deskbuddy_app *a)
 
     hhmm(wall_now(), t, sizeof(t));
     set_text(a->clock, t);
+}
+
+/* Pip's words over the day, or his name while the clock is not set. */
+static const char *greeting(const struct deskbuddy_app *a)
+{
+    int h = hour_now();
+
+    if (h < 0 || !db_brain_playful(&a->brain)) {
+        return "Pip";
+    }
+    return h >= 5 && h < 12 ? "Good morning" : (h >= 12 && h < 18 ? "Good afternoon" : "Good evening");
 }
 
 static void refresh_ui(struct deskbuddy_app *a, bool force)
@@ -670,7 +800,7 @@ static void refresh_ui(struct deskbuddy_app *a, bool force)
         return;
     }
     db_perch_tint(&a->perch, mode);
-    set_text(a->title, mode == DB_MODE_GUARD ? "Desk guard" : "Pip");
+    set_text(a->title, mode == DB_MODE_GUARD ? (away(a) ? "Back soon" : "Desk guard") : greeting(a));
     set_hidden(a->title, mode == DB_MODE_NIGHT);
     const char *caption = caption_for(a);
     const char *note = note_for(a);
@@ -682,7 +812,8 @@ static void refresh_ui(struct deskbuddy_app *a, bool force)
     if (mode == DB_MODE_NIGHT) {
         refresh_clock(a);
     }
-    refresh_log(a, mode == DB_MODE_GUARD);
+    /* The sign is for whoever passes: who came by before is not. */
+    refresh_log(a, mode == DB_MODE_GUARD && !away(a));
     refresh_controls(a);
     a->shown_state = b->state;
     a->shown_seen = b->seen;
@@ -741,7 +872,7 @@ static void refresh_voice_controls(struct deskbuddy_app *a)
 static bool voice_play(struct deskbuddy_app *a, enum db_cue cue, bool automatic)
 {
     int64_t now = app_now(a);
-    if (!db_brain_playful(&a->brain) || a->brain.prefs.voice == DB_VOICE_OFF ||
+    if (!db_brain_playful(&a->brain) || a->brain.prefs.voice == DB_VOICE_OFF || a->card == DB_CARD_FOCUS ||
         (automatic && (a->brain.prefs.voice != DB_VOICE_ALL || now < a->spontaneous_after)) ||
         now < a->voice_after || (cue == a->last_cue && now < a->repeat_after)) {
         return false;
@@ -776,12 +907,29 @@ static void on_preview(lv_event_t *e)
 
 /* ---- stimuli and the snack --------------------------------------------------------- */
 
+/* What the day does with a touch on Pip: the sign is not a pet, and during a
+ * session he only blinks. True when that was all. */
+static bool hush(struct deskbuddy_app *a)
+{
+    if (away(a)) {
+        return true;
+    }
+    if (a->card == DB_CARD_FOCUS) {
+        db_brain_poke(&a->brain, app_now(a));
+        return true;
+    }
+    return false;
+}
+
 /* Tell the brain; a point is in the face's coordinates, and the brain gets
  * it from the middle of the eye line in per-mille of an eye box. */
 static void stimulate(struct deskbuddy_app *a, enum db_stim_kind kind, enum db_stim_source src, lv_point_t at)
 {
     struct db_stimulus s = { kind, src, 0, 0 };
 
+    if (hush(a)) {
+        return;
+    }
     if (a->eye_box > 0) {
         s.x_pm = (int)((at.x - (a->char_x + a->char_w / 2)) * 1000 / a->eye_box);
         s.y_pm = (int)((at.y - (a->char_y + a->eye_box / 2)) * 1000 / a->eye_box);
@@ -1040,6 +1188,11 @@ static void refresh_care(struct deskbuddy_app *a)
     bool playful = db_brain_playful(&a->brain);
 
     set_hidden(a->feed_btn, !playful);
+    set_hidden(a->focus_btn, !playful);
+    /* Alone in its row, Settings is as wide as the row. */
+    if (lv_obj_get_style_pad_column(lv_obj_get_parent(a->settings_btn), 0) != (playful ? 8 : 0)) {
+        lv_obj_set_style_pad_column(lv_obj_get_parent(a->settings_btn), playful ? 8 : 0, 0);
+    }
     set_hidden(a->rest_btn, !playful);
     set_hidden(a->hint, !playful);
     if (playful) {
@@ -1120,6 +1273,7 @@ static void apply_layout(struct deskbuddy_app *a)
         }
     }
     lv_obj_set_pos(a->perch.view, left, top);
+    db_card_place(&a->card_ui, left, top, side);
     box = LV_MAX(8, side * 60 / DB_PERCH_SIZE);
     a->eye_box = box;
     a->char_w = 2 * box + box / 3;
@@ -1144,6 +1298,225 @@ static void on_size(lv_event_t *e)
     if (a->timer) {
         lv_timer_ready(a->timer);
     }
+}
+
+/* ---- the day ------------------------------------------------------------------------- */
+
+/* The camera, said whenever DeskBuddy could use one: ON from the moment the
+ * helper is started, whatever it has managed to see. */
+static const char *camera_text(const struct deskbuddy_app *a)
+{
+    return !a->camera ? "" : (a->provider_on ? "CAMERA ON" : "CAMERA OFF");
+}
+
+static void refresh_corner(struct deskbuddy_app *a)
+{
+    const char *cam = camera_text(a);
+    char t[8] = "";
+    char line[48];
+    bool on = a->camera && a->provider_on;
+
+    /* Night's own clock is the screen. */
+    if (hour_now() >= 0 && db_state_mode(a->brain.state) != DB_MODE_NIGHT) {
+        hhmm(wall_now(), t, sizeof(t));
+    }
+    snprintf(line, sizeof(line), "%s%s%s", t, t[0] && cam[0] ? " \xC2\xB7 " : "", cam);
+    set_text(a->cam, line);
+    if (lv_obj_has_flag(a->cam, LV_OBJ_FLAG_USER_1) != on) {
+        if (on) {
+            lv_obj_add_flag(a->cam, LV_OBJ_FLAG_USER_1);
+            pos_style_add(a->cam, POS_STYLE_STATUS_WARN_TEXT, 0);
+        } else {
+            lv_obj_remove_flag(a->cam, LV_OBJ_FLAG_USER_1);
+            lv_obj_remove_style(a->cam, pos_style(POS_STYLE_STATUS_WARN_TEXT), 0);
+        }
+    }
+}
+
+static void set_day_row(lv_obj_t *row, const char *what, const char *when)
+{
+    set_text(lv_obj_get_child(row, 1), what);
+    set_text(lv_obj_get_child(row, 2), when);
+}
+
+/* The two rows: the next alarm (by day and at night) and the mail. */
+static void refresh_day_rows(struct deskbuddy_app *a, int alarm, const struct pocketos_next_alarm *al, int unread)
+{
+    static const char *const days[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    const struct db_prefs *p = &a->brain.prefs;
+    enum db_mode mode = db_state_mode(a->brain.state);
+    bool playful = db_brain_playful(&a->brain);
+    char what[40];
+    char when[16] = "";
+
+    set_hidden(a->day_row[0], !p->on[DB_PREF_DAY_ALARM] || !(playful || mode == DB_MODE_NIGHT));
+    set_hidden(a->day_row[1], !p->on[DB_PREF_DAY_MAIL] || !playful);
+    if (alarm == 1) {
+        snprintf(what, sizeof(what), "%s", al->snoozed ? "Snoozed" : (al->label[0] ? al->label : "Alarm"));
+        if (al->minutes < 24 * 60) {
+            snprintf(when, sizeof(when), "%02d:%02d", al->hour, al->minute);
+        } else {
+            snprintf(when, sizeof(when), "%s %02d:%02d", days[(unsigned)al->wday % 7], al->hour, al->minute);
+        }
+    } else {
+        snprintf(what, sizeof(what), "%s", alarm < 0 ? "Clock not set" : "No alarm set");
+    }
+    set_day_row(a->day_row[0], what, when);
+    if (unread > 0) {
+        snprintf(what, sizeof(what), "%d unread", unread);
+    } else {
+        snprintf(what, sizeof(what), "%s", unread < 0 ? "RIFT is not running" : "No new mail");
+    }
+    set_day_row(a->day_row[1], what, "OPEN");
+}
+
+static void day_soon(struct deskbuddy_app *a)
+{
+    a->day_next = 0;
+    if (a->timer) {
+        lv_timer_ready(a->timer);
+    }
+}
+
+/* What is known now, in the day's terms. Returns what next_alarm said. */
+static int day_input(const struct deskbuddy_app *a, struct db_day_in *in, struct pocketos_next_alarm *al)
+{
+    const struct db_prefs *p = &a->brain.prefs;
+    int alarm;
+
+    memset(al, 0, sizeof(*al));
+    alarm = pocketos_shell_next_alarm(al);
+    *in = (struct db_day_in){
+        .hour = hour_now(),
+        /* A snooze is an alarm that has rung: no news. */
+        .alarm_on = p->on[DB_PREF_DAY_ALARM] && alarm == 1 && !al->snoozed,
+        .alarm_minutes = al->minutes,
+        .alarm_key = (al->wday * 24 + al->hour) * 60 + al->minute,
+        .mail_on = p->on[DB_PREF_DAY_MAIL],
+        .unread = pocketos_shell_unread(RIFT_ID),
+        .rest_on = p->on[DB_PREF_BREAKS],
+        .quiet_on = p->on[DB_PREF_QUIET],
+    };
+    return alarm;
+}
+
+/* From the timer: which card, and its words. A card shows in Companion; in
+ * Guard and Night a session runs on and is told on the way back. */
+static void day_step(struct deskbuddy_app *a, int64_t now)
+{
+    struct pocketos_next_alarm al;
+    struct db_day_in in;
+    struct db_card_facts f;
+    enum db_day_card card;
+    char until[8] = "";
+    int alarm;
+
+    if (now < a->day_next) {
+        return;
+    }
+    a->day_next = now + DAY_MS;
+    alarm = day_input(a, &in, &al);
+    card = db_day_update(&a->day, &in, now);
+    if (!db_brain_playful(&a->brain)) {
+        card = DB_CARD_NONE;
+    }
+    f = (struct db_card_facts){ .alarm = al.label,
+                                .alarm_minutes = al.minutes,
+                                .alarm_hour = al.hour,
+                                .alarm_minute = al.minute,
+                                .unread = in.unread,
+                                .mail_since = in.mail_on ? db_day_mail_since(&a->day, in.unread) : 0,
+                                .left_ms = db_day_left_ms(&a->day, now),
+                                .left_pm = db_day_left_pm(&a->day, now),
+                                .until = until,
+                                .run_min = a->day.run_min,
+                                .focus_min = a->brain.prefs.focus_min };
+    if (in.hour >= 0) {
+        hhmm(wall_now() + f.left_ms / 1000, until, sizeof(until));
+    }
+    if (card != a->card) {
+        enum db_day_card was = a->card;
+
+        a->card = card;
+        if (card != DB_CARD_NONE && a->snack_out) {
+            snack_put_away(a, true);
+        }
+        /* The card is as tall as what it replaces, so Pip does not jump
+         * when it comes (portrait, where the face takes the rest). */
+        if (was == DB_CARD_NONE) {
+            lv_obj_update_layout(a->main);
+            lv_obj_set_style_min_height(a->card_ui.root, a->landscape ? 0 : lv_obj_get_height(a->main), 0);
+        }
+        set_hidden(a->main, card != DB_CARD_NONE);
+        if (card == DB_CARD_FOCUS_DONE || card == DB_CARD_BREAK_DONE) {
+            voice_play(a, DB_CUE_HELLO, true);
+        } else if (card == DB_CARD_MAIL || card == DB_CARD_SOON) {
+            voice_play(a, DB_CUE_CONFIRM, true);
+        }
+    }
+    db_card_show(&a->card_ui, card, &f);
+    refresh_day_rows(a, alarm, &al, in.unread);
+    refresh_corner(a);
+}
+
+static void card_act(struct deskbuddy_app *a, enum db_card_act act)
+{
+    int64_t now = app_now(a);
+    struct pocketos_next_alarm al;
+    struct db_day_in in;
+
+    if (act == DB_ACT_CARD_NONE) {
+        return;
+    }
+    day_input(a, &in, &al);
+    switch (act) {
+    case DB_ACT_EXTEND:
+        db_day_extend(&a->day);
+        break;
+    case DB_ACT_STOP:
+        db_day_stop(&a->day, now);
+        break;
+    default:
+        db_day_answer(&a->day, a->card, &in, now);
+        break;
+    }
+    if (act == DB_ACT_BREAK) {
+        db_day_break(&a->day, now);
+    } else if (act == DB_ACT_FOCUS) {
+        db_day_focus(&a->day, a->brain.prefs.focus_min, in.unread, now);
+    } else if (act == DB_ACT_OPEN_CLOCK) {
+        pocketos_shell_open_app("clock");
+    } else if (act == DB_ACT_OPEN_RIFT) {
+        pocketos_shell_open_app(RIFT_ID);
+    }
+    /* A hand on a button is somebody here: Pip does not doze off now. */
+    db_brain_poke(&a->brain, now);
+    day_soon(a);
+}
+
+static void on_card(lv_event_t *e)
+{
+    struct deskbuddy_app *a = lv_event_get_user_data(e);
+
+    card_act(a, db_card_pressed(&a->card_ui, lv_event_get_current_target(e)));
+}
+
+static void focus_start(struct deskbuddy_app *a)
+{
+    db_day_focus(&a->day, a->brain.prefs.focus_min, pocketos_shell_unread(RIFT_ID), app_now(a));
+    day_soon(a);
+}
+
+static void on_focus(lv_event_t *e)
+{
+    focus_start(lv_event_get_user_data(e));
+}
+
+static void on_day_row(lv_event_t *e)
+{
+    struct deskbuddy_app *a = lv_event_get_user_data(e);
+
+    pocketos_shell_open_app(lv_event_get_current_target(e) == a->day_row[0] ? "clock" : RIFT_ID);
 }
 
 /* ---- the timer --------------------------------------------------------------------- */
@@ -1215,12 +1588,25 @@ static void step(struct deskbuddy_app *a)
     }
     sound_step(a);
     snack_step(a, now);
-    apply_face(a, false);
+    if (a->back_until > 0 && now >= a->back_until) {
+        a->back_until = 0;
+        a->shown_valid = false;
+    }
     refresh_ui(a, false);
     refresh_care(a);
+    /* After those two: the card takes the height of what they left. */
+    day_step(a, now);
+    apply_face(a, false);
     next = db_brain_next_ms(&a->brain);
     if (a->provider_next >= 0 && a->provider_next < next) {
         next = a->provider_next;
+    }
+    if (a->day.run != DB_CARD_NONE) {
+        /* The countdown's next second. */
+        int64_t tick = now + db_day_left_ms(&a->day, now) % 1000 + 1;
+
+        next = tick < next ? tick : next;
+        a->day_next = tick < a->day_next ? tick : a->day_next;
     }
     if (a->tw_active || a->snack_glide) {
         next = now + FRAME_MS; /* something is moving: the next frame */
@@ -1253,7 +1639,26 @@ static void on_mode(lv_event_t *e)
             db_brain_set_mode(&a->brain, (enum db_mode)m, app_now(a));
         }
     }
-    lv_timer_ready(a->timer);
+    day_soon(a);
+}
+
+static void sync_provider(struct deskbuddy_app *a, int64_t now);
+
+/* GUARD WITH CAMERA: the camera on, by the owner's hand, and the guard armed
+ * once they have gone. */
+static void on_watch(lv_event_t *e)
+{
+    struct deskbuddy_app *a = lv_event_get_user_data(e);
+    int64_t now = app_now(a);
+    struct db_prefs p = a->brain.prefs;
+
+    p.on[DB_PREF_CAMERA] = true;
+    db_brain_set_prefs(&a->brain, &p, now);
+    db_day_set_away(&a->day, false, 0, now);
+    /* The helper first: ARM then waits for its word on who is here. */
+    sync_provider(a, now);
+    db_brain_arm(&a->brain, now);
+    day_soon(a);
 }
 
 static void on_action(lv_event_t *e)
@@ -1271,10 +1676,20 @@ static void on_action(lv_event_t *e)
     case ACT_ACK:
         db_brain_acknowledge(&a->brain, now);
         break;
+    case ACT_AWAY:
+        db_day_set_away(&a->day, true, wall_now(), now);
+        a->back_until = 0;
+        break;
+    case ACT_BACK:
+        a->back_min = (int)((now - a->day.away_ms) / 60000);
+        a->back_until = now + BACK_SHOWN_MS;
+        db_day_set_away(&a->day, false, 0, now);
+        break;
     default:
         break;
     }
-    lv_timer_ready(a->timer);
+    a->shown_valid = false;
+    day_soon(a);
 }
 
 /* The face area: a finger's path, sorted into a poke or a stroke. */
@@ -1355,11 +1770,14 @@ static void on_rest(lv_event_t *e)
     rest_or_wake(a, DB_SRC_TOUCH);
 }
 
+static void refresh_length(struct deskbuddy_app *a);
+
 static void show_settings(struct deskbuddy_app *a, bool show)
 {
     if (show) {
         refresh_toggles(a);
         refresh_voice_controls(a);
+        refresh_length(a);
     }
     set_hidden(a->panel, !show);
 }
@@ -1389,16 +1807,42 @@ static void on_toggle(lv_event_t *e)
     enum db_mode was = db_state_mode(a->brain.state);
     db_brain_set_prefs(&a->brain, &p, app_now(a));
     if (db_state_mode(a->brain.state) != was) db_sound_stop();
+    /* A guard that has lost its eyes is no guard. */
+    if (camera_off(a)) {
+        db_brain_disarm(&a->brain, app_now(a));
+    } else {
+        db_day_set_away(&a->day, false, 0, app_now(a));
+    }
     refresh_toggles(a);
     refresh_voice_controls(a);
-    lv_timer_ready(a->timer);
+    a->shown_valid = false;
+    day_soon(a);
+}
+
+static void refresh_length(struct deskbuddy_app *a)
+{
+    char text[32];
+
+    snprintf(text, sizeof(text), "FOCUS IS %d MIN", a->brain.prefs.focus_min);
+    set_text(lv_obj_get_child(a->length_btn, 0), text);
+}
+
+static void on_length(lv_event_t *e)
+{
+    struct deskbuddy_app *a = lv_event_get_user_data(e);
+    struct db_prefs p = a->brain.prefs;
+
+    p.focus_min = db_prefs_next_focus(p.focus_min);
+    db_brain_set_prefs(&a->brain, &p, app_now(a));
+    refresh_length(a);
 }
 
 /* Developer keys, only with $DESKBUDDY_SIM set (docs/apps/DESKBUDDY.md):
  * 0 nobody, 1 a person, 2 the owner, 3 a stranger, 4 vision lost. Esc
  * closes the settings panel in any build, else puts a snack away. In
  * Companion, F is FEED / GIVE, Enter gives a snack that is out, and R is
- * REST / WAKE - the keyboard's way to everything the buttons do. */
+ * REST / WAKE - the keyboard's way to everything the buttons do. O starts
+ * FOCUS; with a card up, Enter is its first button and Esc lets it go. */
 static void on_key(lv_event_t *e)
 {
     struct deskbuddy_app *a = lv_event_get_user_data(e);
@@ -1413,7 +1857,17 @@ static void on_key(lv_event_t *e)
         snack_put_away(a, true);
         return;
     }
-    if (!settings && db_brain_playful(&a->brain)) {
+    if (!settings && a->card != DB_CARD_NONE) {
+        if (key == LV_KEY_ENTER) {
+            card_act(a, db_card_enter(&a->card_ui));
+        } else if (key == LV_KEY_ESC) {
+            card_act(a, db_card_leave(&a->card_ui));
+        }
+    } else if (!settings && db_brain_playful(&a->brain)) {
+        if (key == 'o' || key == 'O') {
+            focus_start(a);
+            return;
+        }
         if (key == 'f' || key == 'F') {
             feed_or_give(a, DB_SRC_KEY);
             return;
@@ -1574,8 +2028,23 @@ static void build_settings(struct deskbuddy_app *a)
     a->rest_btn = button(list, "REST", on_rest, a);
     lv_obj_set_width(a->rest_btn, LV_PCT(100));
     for (k = 0; k < DB_PREF_TOGGLE_COUNT; k++) {
+        a->toggle[k] = NULL;
+    }
+    a->length_btn = button(list, "", on_length, a);
+    lv_obj_set_width(a->length_btn, LV_PCT(100));
+    lv_obj_move_to_index(a->length_btn, 1);
+    lv_obj_move_to_index(pocketui_label(list, "What Pip may know and tell", POS_STYLE_ROW_TITLE), 1);
+    for (int i = 0; i < DB_PREF_TOGGLE_COUNT; i++) {
+        /* The camera and the day first, over everything else on the panel. */
+        static const enum db_pref order[DB_PREF_TOGGLE_COUNT] = {
+            DB_PREF_CAMERA,    DB_PREF_DAY_ALARM,   DB_PREF_DAY_MAIL, DB_PREF_BREAKS,
+            DB_PREF_QUIET,     DB_PREF_COMPANION,   DB_PREF_GUARD,    DB_PREF_GUARD_SOUND,
+            DB_PREF_NIGHT,     DB_PREF_RECOGNITION, DB_PREF_GREETING, DB_PREF_IDLE_ANIMATION,
+        };
         lv_obj_t *row = plain(list);
         lv_obj_t *label;
+
+        k = order[i];
 
         lv_obj_set_size(row, LV_PCT(100), BUTTON_H);
         lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -1586,11 +2055,16 @@ static void build_settings(struct deskbuddy_app *a)
         lv_obj_set_flex_grow(label, 1);
         a->toggle[k] = button(row, "ON", on_toggle, a);
         lv_obj_set_width(a->toggle[k], 112);
+        if (i < 5) {
+            lv_obj_move_to_index(row, 2 + i);
+        }
     }
     /* What a guard can and cannot tell, in the owner's words: the camera
      * finds people, and only Vision's face models with an enrolled owner
      * can say who. */
     lv_label_set_text(centred_label(list, POS_STYLE_CAPTION),
+                      "The camera is off until you turn it on, and the top right corner always says which. "
+                      "Of RIFT, Pip knows how many messages are unread, never who wrote or what. "
                       "Guard notices people, not who they are. Without Vision's face models and an "
                       "enrolled owner, every visit is SOMEONE - you too.");
     a->done = button(a->panel, "DONE", on_done, a);
@@ -1598,6 +2072,37 @@ static void build_settings(struct deskbuddy_app *a)
     style_button(a->done, true);
     lv_obj_add_flag(a->done, LV_OBJ_FLAG_USER_1);
     lv_obj_add_flag(a->panel, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* A row of the day: what it is, what it says, and when - the whole of it a
+ * button into the app it is about. */
+static lv_obj_t *build_day_row(struct deskbuddy_app *a, const char *tag)
+{
+    lv_obj_t *row = plain(a->main);
+    lv_obj_t *l;
+
+    /* A field's surface, not a button's fill: what stands on it is text in
+     * the text colours, which Neon's button fill would drown. */
+    lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(row, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    pos_style_add(row, POS_STYLE_FIELD, 0);
+    pos_style_add(row, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(row, on_day_row, LV_EVENT_CLICKED, a);
+    lv_obj_set_size(row, LV_PCT(100), BUTTON_H);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_radius(row, 10, 0);
+    lv_obj_set_style_pad_all(row, 0, 0);
+    lv_obj_set_style_pad_hor(row, 16, 0);
+    lv_obj_set_style_pad_column(row, GAP, 0);
+    pocketui_label(row, tag, POS_STYLE_CAPTION);
+    l = pocketui_label(row, "", POS_STYLE_ROW_TITLE);
+    lv_obj_set_width(l, 1);
+    lv_obj_set_flex_grow(l, 1);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(l, LV_SIZE_CONTENT);
+    pocketui_label(row, "", POS_STYLE_CAPTION);
+    return row;
 }
 
 static void build(struct deskbuddy_app *a, lv_obj_t *body)
@@ -1647,7 +2152,13 @@ static void build(struct deskbuddy_app *a, lv_obj_t *body)
     lv_obj_set_flex_align(a->side, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(a->side, 8, 0);
     lv_obj_add_flag(a->side, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-    row = plain(a->side);
+    db_card_init(&a->card_ui, a->side, a->face, button, set_primary, on_card, a);
+    a->main = plain(a->side);
+    lv_obj_set_size(a->main, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(a->main, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(a->main, 8, 0);
+    lv_obj_add_flag(a->main, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    row = plain(a->main);
     lv_obj_set_size(row, LV_PCT(100), BUTTON_H);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1655,22 +2166,33 @@ static void build(struct deskbuddy_app *a, lv_obj_t *body)
     a->clock = pocketui_label(row, "", POS_STYLE_HERO_48);
     lv_obj_set_flex_grow(a->title, 1);
     lv_obj_set_flex_grow(a->clock, 1);
-    lv_obj_set_style_pad_column(row, 8, 0);
-    a->feed_btn = button(row, "FEED", on_feed, a);
-    lv_obj_set_width(a->feed_btn, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(a->feed_btn, 20, 0);
-    a->settings_btn = button(row, "Settings", on_settings, a);
-    lv_obj_set_width(a->settings_btn, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_hor(a->settings_btn, 18, 0);
-    a->caption = centred_label(a->side, POS_STYLE_ROW_TITLE);
-    a->hint = centred_label(a->side, POS_STYLE_ROW_TITLE);
-    a->note = centred_label(a->side, POS_STYLE_CAPTION);
-    for (k = 0; k < LOG_LINES; k++) {
-        a->log_line[k] = centred_label(a->side, POS_STYLE_CAPTION);
+    a->caption = centred_label(a->main, POS_STYLE_ROW_TITLE);
+    a->hint = centred_label(a->main, POS_STYLE_ROW_TITLE);
+    a->note = centred_label(a->main, POS_STYLE_CAPTION);
+    for (k = 0; k < 2; k++) {
+        static const char *const tags[2] = { "NEXT", "RIFT" };
+
+        a->day_row[k] = build_day_row(a, tags[k]);
     }
-    a->action = button(a->side, "ARM", on_action, a);
+    for (k = 0; k < LOG_LINES; k++) {
+        a->log_line[k] = centred_label(a->main, POS_STYLE_CAPTION);
+    }
+    a->action = button(a->main, "ARM", on_action, a);
     lv_obj_set_width(a->action, LV_PCT(100));
-    row = plain(a->side);
+    a->watch_btn = button(a->main, "GUARD WITH CAMERA", on_watch, a);
+    lv_obj_set_width(a->watch_btn, LV_PCT(100));
+    row = plain(a->main);
+    lv_obj_set_size(row, LV_PCT(100), BUTTON_H);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_column(row, 8, 0);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
+    a->focus_btn = button(row, "FOCUS", on_focus, a);
+    lv_obj_set_flex_grow(a->focus_btn, 4);
+    a->feed_btn = button(row, "FEED", on_feed, a);
+    lv_obj_set_flex_grow(a->feed_btn, 4);
+    a->settings_btn = button(row, "Settings", on_settings, a);
+    lv_obj_set_flex_grow(a->settings_btn, 5); /* its word at Large text */
+    row = plain(a->main);
     a->modes = row;
     lv_obj_set_size(row, LV_PCT(100), BUTTON_H);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
@@ -1680,6 +2202,10 @@ static void build(struct deskbuddy_app *a, lv_obj_t *body)
         a->mode_btn[k] = button(row, mode_text[k], on_mode, a);
         lv_obj_set_flex_grow(a->mode_btn[k], 1);
     }
+    /* The corner opposite the way back: the time, and the camera. */
+    a->cam = pocketui_label(a->root, "", POS_STYLE_CAPTION);
+    lv_obj_add_flag(a->cam, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_align(a->cam, LV_ALIGN_TOP_RIGHT, 0, 0);
     build_settings(a);
 
     lv_obj_add_event_cb(a->face, on_face_press, LV_EVENT_PRESSED, a);
@@ -1720,23 +2246,22 @@ static void choose_provider(struct deskbuddy_app *a)
     }
 }
 
-/* Whether the camera is to run: always in Guard and Night, which are built
- * on it; in Companion only with Camera presence on (and Companion awake to
- * react - resting, it would see and do nothing). */
+/* Whether the camera is to run: never while the owner has it off, in any
+ * mode; on, in Guard and Night, and in a Companion awake to react (resting,
+ * it would see and do nothing). */
 static bool camera_wanted(const struct deskbuddy_app *a)
 {
     const struct db_prefs *p = &a->brain.prefs;
 
-    if (db_state_mode(a->brain.state) != DB_MODE_COMPANION) {
-        return true;
+    if (!p->on[DB_PREF_CAMERA]) {
+        return false;
     }
-    return p->on[DB_PREF_CAMERA_PRESENCE] && p->on[DB_PREF_COMPANION];
+    return db_state_mode(a->brain.state) != DB_MODE_COMPANION || p->on[DB_PREF_COMPANION];
 }
 
-/* The camera runs where camera_wanted() says. Without Camera presence,
- * Companion plays by touch and the Vision helper is not started, and
- * entering it stops a helper Guard or Night started, telling the brain it
- * cannot see; the same when the switch is turned off in Companion. A
+/* The camera runs where camera_wanted() says. With it off DeskBuddy plays
+ * by touch and the Vision helper is not started; turned off while it runs,
+ * the helper is stopped and the brain told it cannot see. A
  * provider that opens no camera (none, the script) runs in every mode, as
  * it always did. Called from create and from every timer step, so a mode
  * change by button, key or setting is followed within one step - and so is
@@ -1809,7 +2334,17 @@ static void *deskbuddy_create(lv_obj_t *body)
     } else {
         db_store_load_prefs(&prefs);
         db_store_load_guard(&a->log);
+        if (a->camera && !prefs.on[DB_PREF_CAMERA]) {
+            prefs.guard_armed = false; /* it could not see: no guard to go on with */
+        }
     }
+    a->boot_offset = db_store_boot_ms() - now;
+    if (a->sim) {
+        db_day_init(&a->day, now);
+    } else {
+        db_store_load_day(&a->day, a->boot_offset, now);
+    }
+    a->day_saved = a->day.rev;
     db_brain_init(&a->brain, &prefs, &a->log, (uint32_t)time(NULL) ^ lv_tick_get() ^ 0xDB0Bu, now);
     db_brain_set_wall(&a->brain, wall_now());
     db_brain_set_reduced_motion(&a->brain, pocketos_shell_reduced_motion() != 0, now);
@@ -1840,6 +2375,9 @@ static void deskbuddy_tick(void *priv)
     }
     save_changes(a);
     db_perch_tint(&a->perch, db_state_mode(a->brain.state));
+    if (db_state_mode(a->brain.state) == DB_MODE_COMPANION) {
+        set_text(a->title, greeting(a)); /* noon comes */
+    }
     if (a->save_failed) {
         refresh_ui(a, true);
     }
@@ -2010,6 +2548,51 @@ bool deskbuddy_app_provider_running(void *priv)
     return priv && ((struct deskbuddy_app *)priv)->provider_on;
 }
 
+enum db_day_card deskbuddy_app_card(void *priv)
+{
+    return priv ? ((struct deskbuddy_app *)priv)->card : DB_CARD_NONE;
+}
+
+struct db_day *deskbuddy_app_day(void *priv)
+{
+    return priv ? &((struct deskbuddy_app *)priv)->day : NULL;
+}
+
+struct db_card *deskbuddy_app_card_ui(void *priv)
+{
+    return priv ? &((struct deskbuddy_app *)priv)->card_ui : NULL;
+}
+
+lv_obj_t *deskbuddy_app_corner(void *priv)
+{
+    return priv ? ((struct deskbuddy_app *)priv)->cam : NULL;
+}
+
+lv_obj_t *deskbuddy_app_day_row(void *priv, int index)
+{
+    return priv && (index == 0 || index == 1) ? ((struct deskbuddy_app *)priv)->day_row[index] : NULL;
+}
+
+lv_obj_t *deskbuddy_app_focus_button(void *priv)
+{
+    return priv ? ((struct deskbuddy_app *)priv)->focus_btn : NULL;
+}
+
+lv_obj_t *deskbuddy_app_watch_button(void *priv)
+{
+    return priv ? ((struct deskbuddy_app *)priv)->watch_btn : NULL;
+}
+
+lv_obj_t *deskbuddy_app_length_button(void *priv)
+{
+    return priv ? ((struct deskbuddy_app *)priv)->length_btn : NULL;
+}
+
+lv_obj_t *deskbuddy_app_title(void *priv)
+{
+    return priv ? ((struct deskbuddy_app *)priv)->title : NULL;
+}
+
 lv_obj_t *deskbuddy_app_note(void *priv)
 {
     return priv ? ((struct deskbuddy_app *)priv)->note : NULL;
@@ -2039,6 +2622,10 @@ static int deskbuddy_back(void *priv)
     }
     if (a->snack_out) {
         snack_put_away(a, true);
+        return 1;
+    }
+    if (db_card_leave(&a->card_ui) != DB_ACT_CARD_NONE) {
+        card_act(a, db_card_leave(&a->card_ui));
         return 1;
     }
     return 0;

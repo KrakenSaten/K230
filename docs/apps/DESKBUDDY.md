@@ -4,6 +4,13 @@
 
 Pip is a touch-responsive owl. Stroke to pet, hold to rest, tap to wake, and drag a biscuit to its beak. Settings offers Off, Touch only and All for the character voice, with a preview of each call. GUARD has its own visit-sound switch. See the design, full-size shell comparisons and validation in [Pip on the perch](deskbuddy/perch/README.md).
 
+**The day (2026-12-25, branch `feature/deskbuddy-day`, not in a release):** Pip
+tells the next alarm and how many RIFT messages are unread, keeps a FOCUS
+session, and the camera is off until the owner turns it on: **[Pip and the
+day](deskbuddy/DAY.md)**. Where the dated text below says that Camera presence
+is on by default, or that Guard and Night always start the camera, that page is
+right.
+
 ## Previous releases
 
 Current bounded follow-up: [presence freshness and owner-aware Guard boundary](deskbuddy/PRESENCE_OWNER_HANDOFF.md)
@@ -246,7 +253,10 @@ and an enrolled owner, every visit is SOMEONE - you too."
 | Switch | Off means |
 | --- | --- |
 | Companion mode | BUDDY is not offered; with every mode off, a resting face that does not react |
-| Camera presence · Buddy | BUDDY plays by touch alone and never starts the camera. On (the default), BUDDY runs the camera to notice somebody arrive and leave ("Camera presence", below). GUARD and NIGHT run the camera whatever it says: the switch cannot turn a guard blind |
+| Camera | **Off by default**, in every mode: DeskBuddy never starts the camera, GUARD is the AWAY sign, and the corner says CAMERA OFF ([DAY.md](deskbuddy/DAY.md)). On: BUDDY notices somebody arrive and leave, GUARD can be armed, NIGHT opens its eyes for a person |
+| Next alarm, RIFT mail | Pip does not tell it |
+| Break reminders | **Off by default.** On: a nudge after 90 minutes without a break |
+| Quiet 22:00 to 07:00 | On (the default): no alarm, mail or break card in those hours |
 | Desk guard | GUARD is not offered; an armed guard is disarmed |
 | Visit sound · Guard | **Off by default.** Off: visits are shown and logged, never heard. On: an armed guard plays one short chime for each new visit it logs ("Visit sound", below) |
 | Night mode | NIGHT is not offered |
