@@ -1,6 +1,6 @@
 # ADR-016 amendment 13: a capture sent live to Wireshark over SSH
 
-Status: **Proposed** 2026-12-25. Nothing in it is implemented. It changes
+Status: **Accepted** by the product owner on 2026-12-25, FULL included. It changes
 **rule 11** (no packet leaves the unit) and **rule 1a** (what a request may ask for),
 for one way out only: an SSH session a person already has with the unit.
 
@@ -98,10 +98,10 @@ an hour; SSH broken; Wireshark on Windows and Linux after the guide.
 
 The guide covers Linux, macOS, and Windows with `cmd.exe`, where the pipe is binary.
 
-## For the owner
+## What the owner decided
 
-1. May packets leave the unit this way (rule 11)?
-2. May FULL be asked for from the PC, with the tap on the unit (rule 93)? **Recommended: yes.** The
+1. Packets may leave the unit this way (rule 11): **yes**.
+2. FULL may be asked for from the PC, with the tap on the unit (rule 93): **yes**. The
    sheet says what it means, and the same person can already save FULL and copy it.
 
 ## Decision record
@@ -109,3 +109,4 @@ The guide covers Linux, macOS, and Windows with `cmd.exe`, where the pipe is bin
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-25 | Proposed | AI engineering partner |
+| 2026-12-25 | **Accepted**: packets may leave the unit this one way, and FULL may be asked for (rule 93) | Product owner |
