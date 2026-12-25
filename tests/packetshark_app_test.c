@@ -11252,7 +11252,7 @@ static void recorder_night(char *night, size_t n)
     pump(150);
     CHECK("LIVE tapped again: the stretch's own LIVE, its summary and its banner",
           !psk_tlp_shown(a) && summary_on() && x_says("sum0", "OF THE RECORDING") && x_says("sum7", "OF THIS STRETCH, NOT OF THE RECORDING") &&
-              shown("FROM THE RECORDING OF TODAY") && part_shown("recgo") && !part_shown("rechero"));
+              (shown("FROM THE RECORDING OF TODAY") || shown("FROM THE RECORDING OF YESTERDAY")) /* midnight passed since */ && part_shown("recgo") && !part_shown("rechero"));
     lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
     shot("recorder-window-live");
     CHECK("its LIVE: nothing cut or wrapped, Small to Large", r_sizes("window-live", a->ru.panel, a->page[PSK_TAB_LIVE], false) == 0);
@@ -11426,7 +11426,9 @@ static void recorder_ends(const char *night)
     a = app();
     m = a->model;
     r_record(-1, 1, false);
-    r_until(9000000, 8000);
+    /* well inside a file: at a whole ten minutes one has just been closed, and
+     * nothing is left open to be closed later */
+    r_until(9300000, 8000);
     snprintf(cut, sizeof(cut), "%s", m->rc.name);
     {
         pid_t h = child_pid();
