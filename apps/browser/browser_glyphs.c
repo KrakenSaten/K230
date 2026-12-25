@@ -3,9 +3,6 @@
  * Browser 2.0's glyphs (DS §70.3) as LVGL A8 masks, 32 x 32. Colourless: a
  * role style's image_recolor draws them. First-party, drawn in the DOORS
  * glyph line language; the shapes are the table in the generator.
- *
- * Copyright (c) 2026 PocketOS authors.
- * SPDX-License-Identifier: Apache-2.0
  */
 #include "browser_glyphs.h"
 

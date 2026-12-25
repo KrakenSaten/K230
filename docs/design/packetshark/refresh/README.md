@@ -2,8 +2,7 @@
 
 Status: **partly built.** The owner chose section 1 (the top row's targets)
 and LIVE in the wide shape for 0.7.0 on 2026-12-25. Both are built and
-described in DS §59.18, proposed there until the owner has tried them on a
-unit; where they differ from the pictures, §59.18 is what is built. The other
+described in DS §59.18, accepted by the owner on 2026-12-25 on Unit A; where they differ from the pictures, §59.18 is what is built. The other
 screens, and LIVE tall, are mockups only and come after 0.7.0. The pictures
 are HTML mockups rendered at the panel's size (1232x568 wide, 568x1232 tall)
 with staged figures and documentation addresses; no device data. The typeface

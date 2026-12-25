@@ -1,10 +1,9 @@
 # PacketShark: the hardware acceptance plan
 
-**Status: PARTLY RUN, on Unit A, 2026-12-16, on the owner's authorization.**
-Part A and most of B are done, and the part of C that needs no power cut;
-results and what is left are in §10. Not run: eight hours and battery, power
-cuts, a pulled cable, fingers, a managed switch (D) and SPAN (E, not
-authorized).
+**Status: PARTLY RUN, on Units A, B and C, 2026-12-16 to 2026-12-25, on the
+owner's authorization.** Part A, most of B and all of C are done; results and
+what is left are in §10. Not run: eight hours and battery, a managed switch (D)
+and SPAN (E, not authorized).
 
 It puts every check that waits for PORT, FLOW, EVIDENCE OUT, RECORDER and
 MIRROR in one order, each done once. Where a gate page defines a check already,
@@ -328,7 +327,7 @@ binaries only.
 | --- | --- |
 | **The targets** at their far edges: START and STOP in the display's right corner (y 1 and y 103), a tab at y 2 and at y 100, Back at x 3 to 5 and y 100 to 103, HOLD at y 1, MARK at y 100 | **PASS**, each did its control's action |
 | **Processor time** at 2,000 small UDP packets a second, 7 to 8 s each, of one core (`/proc/<pid>/stat`) | LIVE: shell 4.7 %, `pos-capture` 0.1 %. PACKETS, following: shell 9.5 %, `pos-capture` 0.7 %. The shell's resident memory 17.7 MiB |
-| **The owner's finger test** of the row's buttons | **PASS**: "much easier to press" (translated). LIVE's new face was not judged |
+| **The owner's finger test** of the row's buttons | **PASS**: "much easier to press" (translated). LIVE was accepted as seen on the unit the same day |
 | **Opening the app**, processor time | 8.8 s before (three starts), **0.95 s** with `e4fe8d54`, pull request #247 (four starts) |
 | **Loss** | 0 dropped by the kernel; the count followed eth0's own `rx_packets` |
 | **Found and fixed here** | in Neon the tabs' words could not be seen (`d5b56a62`), and `COMPANION` was cut to `COMP...`. The app test now reads the row's contrast in every theme and mode, and the fullest row |
@@ -338,3 +337,69 @@ A trap in this bench: the unit had eth0 and wlan0 on one network, and the
 sending host's ARP entry moved from one to the other in the middle of a run,
 which looks like a capture that stopped. The figures above were taken with
 `arp_ignore` at 1 for the run, set back to 0 after it.
+
+### 10.6 Unit C, 2026-12-25: the 0.7.0 rc2 image, and P2's cable
+
+The image `doors-0.7.0-rc2-tdisplay-k230-56f5af8a.img.gz`, written to a card,
+read back identical, and booted. Portrait, first settings, eth0 on the owner's
+LAN at 100 Mbit/s, HEADERS, EVERYTHING. Taps were injected through the touch
+device; the owner pulled the cable. VERIFIED for this unit and this image only.
+
+| Check | Result |
+| --- | --- |
+| **Opening the app**, from the command to the shell's next answer | 0.83 to 0.87 s, three times |
+| **A capture** of 66 s, with 10,000 small UDP packets sent to the unit in 10 s | 10,357 packets seen, 0 dropped by the kernel. Processor time over 8 s of it, of one core: shell 5.2 %, `pos-capture` 0.2 % |
+| **P2, STOP**, once | **PASS**: no group left on eth0, its flags as before |
+| **P2, the pulled cable**, five captures, the first two with a recording | **PASS, 5 of 5**: each stopped with reason `link` (`carrier lost`), no group was left on eth0, and its flags were as before. In one of them the state was still `capturing` 0.5 s after the carrier was seen gone, and `stopped` 2.5 s later. One capture was only 2 s old. After the app was left, no `pos-capture` process was left |
+| **The two recordings** of those, read by `tests/pos_capture_rec_read.py check` | 290 and 60 packets: seen = stored = written, `why=link`, `torn=0`, `bad=none`. Removed from the unit after the check |
+| **Not run** | the battery hours and the alarm, Wi-Fi and AIR on this unit, the wide shape on it |
+
+This closes P2, whose other endings ran on Unit A (§10.1).
+
+### 10.7 Unit C, 2026-12-25: H-REC-6, five power cuts
+
+The rc2 image, as in §10.6, on a 16 GB card with its root file system not
+expanded (ext4, 574 MB). The unit has no battery reading; the owner cut its
+power by pulling USB-C, 5 to 7 minutes into each recording. `pos-capture` was run by
+hand on its synthetic source at 1,000 packets a second, HEADERS, KEEP THE
+NEWEST. Beside each recording lay a saved capture with its record, an export
+and an older recording. All of Captures was fetched before the first opening,
+after it and after a second one, and compared on a PC; `hopen` did the opening.
+VERIFIED for this unit, card and image only.
+
+| Cut | Last sign of life, ms | Recovered to, ms | Lost | Packets kept | The open file |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 308,750 | 307,409 | 1.3 s | 307,410 | 5,034,520 B, named as it was |
+| 2 | 334,020 | 332,649 | 1.4 s | 332,650 | 553,988 B, named as it was |
+| 3 | 422,730 | 418,389 | 4.3 s | 418,390 | 2,798,028 B, named as it was |
+| 4 | 362,920 | 362,889 | 0.0 s | 362,890 | 3,918,340 B, named as it was |
+| 5 | 394,960 | 393,216 | 1.7 s | 393,216 | none: six closed files, and no seventh |
+
+**PASS, 5 of 5**, for each cut:
+- the journal was whole as the cut left it (`torn=0`, `bad=none`, no end);
+- after the first opening it was closed as INTERRUPTED, and
+  `tests/pos_capture_rec_read.py check` found `bad=none`. No packet file was
+  shortened. Only the journal, and the name of the file that was open, differed;
+- the second opening changed nothing, and nothing beside the recording changed;
+- listing CAPTURES in the app before the opening changed nothing;
+- ext4 replayed its journal at boot, with no error logged.
+
+The last sign of life is a line the unit sent about every 0.1 s over the serial
+console, so the seconds lost are good to a few tenths.
+
+**Different from the plan (§5):**
+- the storage was 100 MB, not 1 GB: the card's root was not expanded;
+- before it is opened, the list does not say that a recording was interrupted.
+  It says how long it is, as RECORDER.md has it; the plan's "listed as
+  interrupted" is wrong there;
+- the app opened the timeline of the fifth recording after `hopen` had closed
+  it. It says INTERRUPTED, that no end was written, and that its last seconds
+  may be missing.
+
+The first boot after cut 1 stopped at U-Boot's prompt because the test script
+sent key presses during the boot. It was then started with `boot`; the four
+others started by themselves.
+
+No cut can be aimed at a moment, and none here fell in the middle of a write
+that the journal had to be cut back for. That case is shown on the host only
+(RECORDER.md §8).

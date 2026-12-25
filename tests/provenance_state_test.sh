@@ -49,6 +49,8 @@ check "and nothing in the script still writes the shared TREE_STATE" \
     # What the manifest also names, which is not under test here.
     echo 'SNAPSHOT_COMMIT=snap REPO_COMMIT=snap BUILD_ID=snap DIRTY_OVERRIDE=no BSP_COMMIT=bsp'
     echo 'SDK_COMMIT=sdk RADIOLIB_COMMIT=rl RADIOLIB_STATE=clean GGWAVE_COMMIT=gg GGWAVE_STATE=clean CONF=conf VISION_R0_STATE=none'
+    # the UMSHNO engine's state, which the manifest names since RIFT Dual Mesh (#225)
+    echo 'UMSHNOD_STATE=none'
     cat "$TMP/doors.sh" "$TMP/deps.sh"
     echo 'write_manifest "$OUT"'
 } > "$TMP/run.sh"

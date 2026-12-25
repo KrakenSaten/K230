@@ -16,9 +16,9 @@ model itself is the Doors project's, licensed under the Apache License 2.0
 
 Not reproduced here: the other libraries Doors and LVGL load - cJSON,
 libgpiod, alsa-lib, libdrm, libevdev, libcurl, OpenSSL, libxcrypt, libpcap,
-libjpeg, libpng, FreeType and FFmpeg - are separate Buildroot packages
-whose licences and sources Buildroot's `make legal-info` collects. The C
-and C++ runtime libraries come with the external toolchain, which
+libjpeg, libpng, libwebp, FreeType and FFmpeg - are separate Buildroot
+packages whose licences and sources Buildroot's `make legal-info` collects.
+The C and C++ runtime libraries come with the external toolchain, which
 legal-info does not collect, so their licences are reproduced below with
 where their source is.
 Of the vendor's nncase runtime linked into pos-vision, the generic runtime is

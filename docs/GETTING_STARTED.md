@@ -4,9 +4,9 @@ This guide takes you from a downloaded DOORS image to a working device:
 write the microSD card, boot, join Wi-Fi, set up RIFT and find your way
 around. You do not need a compiler or a development environment.
 
-It describes **DOORS 0.6.0**, the current release
-(<https://github.com/KrakenSaten/K230/releases/tag/v0.6.0>). The release
-notes ([docs/releases/v0.6.0.md](releases/v0.6.0.md)) are the authority on
+It describes **DOORS 0.7.0**, the current release
+(<https://github.com/KrakenSaten/K230/releases/tag/v0.7.0>). The release
+notes ([docs/releases/v0.7.0.md](releases/v0.7.0.md)) are the authority on
 what an image contains; read them for the image you download.
 
 > **Licences.** DOORS' own code is Apache-2.0, and so is Vision's R0
@@ -35,21 +35,21 @@ what an image contains; read them for the image you download.
 ## 2. Download the image
 
 **Download the image directly:
-[doors-0.6.0-tdisplay-k230-2ed566f9.img.gz](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/doors-0.6.0-tdisplay-k230-2ed566f9.img.gz)**
-(123 MB). This is the ready-to-flash microSD card image, compressed.
+[doors-0.7.0-tdisplay-k230-56f5af8a.img.gz](https://github.com/KrakenSaten/K230/releases/download/v0.7.0/doors-0.7.0-tdisplay-k230-56f5af8a.img.gz)**
+(124 MB). This is the ready-to-flash microSD card image, compressed.
 
 The same file is on the release page,
-<https://github.com/KrakenSaten/K230/releases/tag/v0.6.0>, together with:
+<https://github.com/KrakenSaten/K230/releases/tag/v0.7.0>, together with:
 
 | File | What it is |
 |---|---|
-| `doors-0.6.0-tdisplay-k230-2ed566f9.img.gz` | **The card image, compressed. This is the one you need.** |
-| `doors-0.6.0-tdisplay-k230-2ed566f9.img.gz.sha256` | Its SHA-256 checksum |
+| `doors-0.7.0-tdisplay-k230-56f5af8a.img.gz` | **The card image, compressed. This is the one you need.** |
+| `doors-0.7.0-tdisplay-k230-56f5af8a.img.gz.sha256` | Its SHA-256 checksum |
 
 The release also carries `SHA256SUMS.txt` (the checksums of every file),
 `BUILD_INFO.txt` (how the image was built), the licence and notices files,
 `ATTRIBUTION.tsv` (the credits for the pictures Vision's R0 detector was
-trained on) and `doors-0.6.0-2ed566f9-legal-info.tar` (about 1,220 MB of
+trained on) and `doors-0.7.0-56f5af8a-legal-info.tar` (about 1,220 MB of
 third-party source material). None of these is needed to install.
 
 > **Image, not source code.** GitHub adds "Source code (zip)" and "Source
@@ -59,11 +59,11 @@ third-party source material). None of these is needed to install.
 Keep the `.img.gz` file as it is; both tools below unpack it while writing.
 
 **Check the download** (recommended). Its SHA-256 must be
-`514658c6250c2f635608451a89df6bc4f1f48f972c2621453ad8c7e8de70ee3e`:
+`10167fd2e953363b51044d1f8f4215d45f733b75e56ad101a0340661881c3fb1`:
 
-- Windows (PowerShell): `Get-FileHash .\doors-0.6.0-tdisplay-k230-2ed566f9.img.gz -Algorithm SHA256`
-- macOS: `shasum -a 256 doors-0.6.0-tdisplay-k230-2ed566f9.img.gz`
-- Linux: `sha256sum doors-0.6.0-tdisplay-k230-2ed566f9.img.gz`
+- Windows (PowerShell): `Get-FileHash .\doors-0.7.0-tdisplay-k230-56f5af8a.img.gz -Algorithm SHA256`
+- macOS: `shasum -a 256 doors-0.7.0-tdisplay-k230-56f5af8a.img.gz`
+- Linux: `sha256sum doors-0.7.0-tdisplay-k230-56f5af8a.img.gz`
 
 If it differs, download it again.
 
@@ -109,8 +109,8 @@ Eject the card safely, put it into the K230 while it is powered off, and
 connect USB-C power. A freshly written card boots **straight into DOORS**;
 there is no setup step and nothing to switch over.
 
-To check the version: **Settings**, then the System page. DOORS 0.6.0 shows
-version `0.6.0` and build `2ed566f9`.
+To check the version: **Settings**, then the System page. DOORS 0.7.0 shows
+version `0.7.0` and build `56f5af8a`.
 
 ## 5. Find your way around
 
@@ -197,7 +197,7 @@ once more.
 | A rotation closed the Terminal session | Expected; the Terminal starts a new shell. |
 
 More: the known limitations in the release notes
-([v0.6.0](releases/v0.6.0.md#known-limitations)), the full list in
+([v0.7.0](releases/v0.7.0.md#known-issues)), the full list in
 [KNOWN_ISSUES.md](KNOWN_ISSUES.md), and recovery over the serial console
 in [FIRST_BOOT.md, "Recovery"](hardware/FIRST_BOOT.md#recovery).
 
@@ -206,7 +206,7 @@ in [FIRST_BOOT.md, "Recovery"](hardware/FIRST_BOOT.md#recovery).
 A new image is written the same way, and it replaces the whole card:
 messages, settings, saved Wi-Fi networks and the RIFT identity included.
 To keep them, the release notes describe which directories to save first
-(for 0.6.0: [Upgrading from v0.5.0](releases/v0.6.0.md#upgrading-from-v050)).
+(for 0.7.0: [Upgrading from v0.6.0](releases/v0.7.0.md#upgrading-from-v060)).
 Copying them off a 0.5.0 device over SSH needs a root password set first;
 from 0.6.0, root signs in over SSH with a key only, added on the serial
 console ([platforms/k230/README.md](../platforms/k230/README.md),

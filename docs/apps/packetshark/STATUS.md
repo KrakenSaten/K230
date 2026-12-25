@@ -26,20 +26,17 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
   FLOW, EVIDENCE OUT and RECORDER. Protocol 14, record schema 5.
 - **All of it has run on a unit**: Unit A (2026-12-16, master `6c1d8287`)
   and Unit B (2026-12-21, master `0e01e139`), both beside an installed Doors.
-  No image of it has booted.
+  The 0.7.0 rc2 image has booted on Unit C (2026-12-25).
 - **What is left on hardware:**
-  - the pulled cable (P2);
   - eight hours (H-REC-5): 3 h 13 min run, ended by an unplanned power cut, the
     owner counts it; the battery hours, wakes and alarm not run;
-  - power cuts (H-REC-6): one unplanned, recovered whole; the planned ones not run;
   - the Ethernet adapter's own loss (H-ETH, H-REC-8);
-  - an authorized test network for PORT (part D);
-  - a booted image.
+  - an authorized test network for PORT (part D).
 
   It is all in one plan:
   [../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md).
-- The released product is Doors 0.6.0, with PacketShark through R5 (protocol
-  10). What came after is in no release.
+- The released product is Doors 0.7.0, with everything through RECORDER
+  (protocol 14).
 
 ## 2. Phase by phase
 
@@ -130,10 +127,10 @@ In this order. Each needs the owner's word first.
    went 3 h 13 min and ended in an unplanned power cut, from which the
    recording was whole. The owner counts it as H-REC-5 (ACCEPTANCE §10.4). Left:
    - the battery hours, the wakes and the alarm (H-REC-5, H-UI-1);
-   - the planned power cuts (H-REC-6);
-   - the cable pulled five times (P2).
-3. **A booted image**: master's image (built 2026-12-21, image gate PASS)
-   flashed to a spare card and started.
+   The planned power cuts (H-REC-6) and the cable pulled five times (P2)
+   passed on Unit C, 2026-12-25 (§10.6, §10.7).
+3. **A booted image**: done. The 0.7.0 rc2 image booted on Unit C, 2026-12-25
+   (§10.6).
 4. **The owner's decisions:**
    - H1: fix it, or ship it as a known limit;
    - part D: whether PORT needs it before it is called supported;

@@ -72,6 +72,7 @@ docs/design/games-hub/*                                                         
 docs/design/games-multiplayer/*                                                              ORIGINAL        Multiplayer lobby concept mockups and their SVG sources (tools/gen_mockups.py), drawn in this repository; the game tiles in them are the Games Hub's own poster art; lettering rendered in IBM Plex (OFL-1.1); names and networks shown are invented
 hardware/stand/k230-desk-stand.stl                                                           ORIGINAL        desk stand model, the owner's own design for DOORS; Apache-2.0 (owner, 2026-10-08)
 docs/design/doors-glyphs/*                                                                   ORIGINAL        first-party glyph
+docs/design/browser/glyphs/*.svg                                                             ORIGINAL        Browser 2.0's glyphs (PR #224), written by tools/design/gen_browser_glyphs.py --svg from the first-party shape table in it
 docs/design/timber-art/*                                                                     ORIGINAL        PocketTimber sprites, Blender scene built by tools/timber_blender.py, procedural materials
 docs/design/shot-*.png                                                                       ORIGINAL        simulator captures, 2026-09-04/05, before any B1 art
 docs/design/shots/fleet-battle-brass.png                                                     ORIGINAL        simulator capture changed before 2026-09-15 09:09
