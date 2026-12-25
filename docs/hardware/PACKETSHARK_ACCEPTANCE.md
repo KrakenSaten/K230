@@ -146,6 +146,18 @@ Count what is left with `pidof pos-capture; ip maddr show eth0`.
 
 **H-BG-1 or H-BG-2 failing** keeps the choice out of a release.
 
+**B6. A capture live in Wireshark** ([LIVE.md](../apps/packetshark/LIVE.md)). `doors`, `doors-shell` and
+`pos-capture` from the same commit; SSH by key.
+
+| Check | Do | Pass |
+| --- | --- | --- |
+| **H-LIVE-1** it works | The guide's command from Windows (`cmd.exe`) and from Linux, HEADERS, five minutes of ordinary use. START on the unit | Wireshark shows packets within seconds and no warning. The stream's own SSH connection is not in it, over IPv4 and, if there is one, IPv6; a second SSH session is. After STOP the packet count is LIVE's `SENT` |
+| **H-LIVE-2** its ends | Close Wireshark; Ctrl-C; the computer's network cable out; STOP; the unit's cable out; `kill -9` of `doors-shell`; the unit locked while the sheet is up. Three times each | The capture stops within a few seconds (a lost network: when SSH notices). `pidof pos-capture` is empty after DISCARD, and `ls /run/pocketos/live-*` finds nothing |
+| **H-LIVE-3** how much | `iperf3` to the unit at 1, 5, 20, 50 and 90 Mbit/s, a minute each, HEADERS and FULL, Ethernet and Wi-Fi | Nothing to pass: `NOT SENT`, `DROPPED`, processor time of `sshd` and `pos-capture`, and whether the screen still answers are written down |
+| **H-LIVE-4** an hour | HEADERS behind other apps for 60 minutes | It ends by itself; memory is flat |
+
+**H-LIVE-1 or H-LIVE-2 failing** keeps it out of a release.
+
 ## 5. Part C: recordings interrupted on purpose
 
 Same card, synthetic traffic, after B2. **Nothing else on the card is worth

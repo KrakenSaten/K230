@@ -136,6 +136,7 @@ static uint8_t reason_of(const char *s)
     } map[] = {
         { "user", PPC_REASON_USER },   { "limit", PPC_REASON_LIMIT }, { "link", PPC_REASON_LINK },
         { "end", PPC_REASON_END },     { "error", PPC_REASON_ERROR },
+        { "receiver", PPC_REASON_RECEIVER },
     };
     size_t i;
 

@@ -193,8 +193,8 @@ python3 -I "$T/walk.py" "$SV/$n1" > "$T/w1" 2>&1
 check "pcapng: every block whole, one section, one interface, $(field epb "$T/w1") packets, the statistics last" \
     "$([ "$(field bad "$T/w1")" = "0" ] && [ "$(field order "$T/w1")" = "S,I,T/$packets" ] &&
        [ "$(field shb "$T/w1")" = "1a2b3c4d/1.0" ] && echo 1 || echo 0)"
-check "pcapng: the section names Doors and PacketShark (protocol 15)" \
-    "$(field shb_os "$T/w1" | grep -qE '^Doors [0-9]' && field shb_userappl "$T/w1" | grep -qE '^PacketShark .* \(protocol 15\)$' &&
+check "pcapng: the section names Doors and PacketShark (protocol 16)" \
+    "$(field shb_os "$T/w1" | grep -qE '^Doors [0-9]' && field shb_userappl "$T/w1" | grep -qE '^PacketShark .* \(protocol 16\)$' &&
        echo 1 || echo 0)"
 check "pcapng: the interface: Ethernet, 65535, nanoseconds, HEADERS, no capture filter, no name for a replay" \
     "$([ "$(field idb_linktype "$T/w1")" = "1" ] && [ "$(field idb_snaplen "$T/w1")" = "65535" ] &&

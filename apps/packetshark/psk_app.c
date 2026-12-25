@@ -241,6 +241,7 @@ static void start_capture(struct psk_app *a)
      * that was is another recording's */
     a->run_rec = a->rec.on && !psk_rec_air(a);
     a->run_mirror = false; /* psk_sheet_answer, after its sheet alone (rule 47) */
+    a->run_live = false;   /* live_answer, after its own (amendment 13, rule 92) */
     psk_tl_reset(a);
     psk_model_clear_hist(a->model);
     a->starting = true;
@@ -270,6 +271,7 @@ static const char *refusal(const char *code)
         { "toolarge", "NOT REOPENED: LARGER THAN A SAVED CAPTURE CAN BE" },
         { "badfile", "NOT REOPENED: THE FILE IS DAMAGED, CUT SHORT OR NOT A CAPTURE" },
         { "nodir", "THE CAPTURES FOLDER CANNOT BE USED" },
+        { "nopipe", "THE COMPUTER THAT ASKED IS GONE" },
         { "nomirror", "THIS BUILD OFFERS NO MIRROR CAPTURE" },
         { "badarg", "NOT REOPENED: NOT A SAVED CAPTURE'S NAME" },
     };
@@ -1809,6 +1811,9 @@ static void react(struct psk_app *a, uint64_t changed)
             psk_promisc_begin(f->name); /* how the interface is before it (rule 87) */
         }
         a->run_limit_s = a->run_rec ? psk_rec_dur_s(a->rec.dur) : psk_limit_min[a->limit_idx] * 60u;
+        if (f && a->run_live && psk_session_live(a->session, a->lv.token, a->lv.client, a->lv.cport, a->lv.server, a->lv.sport) != 0) {
+            f = NULL;
+        }
         if (f && a->run_rec) {
             /* RECORDER: HEADERS, a mirror port's when that was answered, with its duration, its
              * budget and WHEN FULL (ADR-016 amendment 10, rules 58 to 62) */
@@ -2185,9 +2190,35 @@ static void request_over(struct psk_app *a, unsigned outcome)
  * is missing, refused it, or went): the request is refused after all. */
 static void start_failed(struct psk_app *a)
 {
+    if (a->run_live) {
+        a->run_live = false;
+        a->lv.state = PSK_LV_FAILED;
+        snprintf(a->lv.why, sizeof(a->lv.why), "%s", a->notice);
+        request_restore(a);
+    }
     if (a->by_companion) {
         request_over(a, PSK_RR_REFUSED);
         request_restore(a);
+    }
+}
+
+static bool live_settled(const struct psk_app *a)
+{
+    return psk_now() >= a->lv.shown_ms && psk_now() - a->lv.shown_ms >= PSK_REQUEST_SETTLE_MS;
+}
+
+/* A live request's sheet, as request_watch() has a companion's: it goes when
+ * nobody answers, when a capture comes to be under it, and at once when the
+ * unit is locked or an alarm comes over the app. */
+static void live_watch(struct psk_app *a)
+{
+    psk_button_look(a->sheet_go, false, live_settled(a));
+    if (a->starting || psk_capture_present(a) || !pocketos_shell_app_in_front()) {
+        psk_sheet_hide(a);
+        a->lv.state = PSK_LV_REFUSED;
+    } else if (psk_now() < a->lv.shown_ms || psk_now() - a->lv.shown_ms >= PSK_REQUEST_MS) {
+        psk_sheet_hide(a);
+        a->lv.state = PSK_LV_TIMEOUT;
     }
 }
 
@@ -2196,6 +2227,10 @@ static void start_failed(struct psk_app *a)
  * who finds the unit later is shown a START they did not see asked for. */
 static void request_watch(struct psk_app *a)
 {
+    if (a->sheet_kind == PSK_SHEET_LIVE) {
+        live_watch(a);
+        return;
+    }
     if (a->sheet_kind != PSK_SHEET_REQUEST) {
         return;
     }
@@ -2616,6 +2651,7 @@ static void back_to_setup(struct psk_app *a)
     a->keep = PPC_KEEP_HEADERS;
     a->stay = false; /* never remembered (amendment 11, rule 72) */
     a->mirror = false; /* nor is MIRROR (amendment 12) */
+    a->run_live = false;
     a->run_mirror = false;
     a->stay_ran = false;
     if (psk_limit_min[a->limit_idx] == 0) {
@@ -2825,9 +2861,63 @@ static void request_answer(struct psk_app *a, bool go)
     psk_live_paint(a, PSK_CHANGED_STATE);
 }
 
+/* The answer to a live request's sheet, by a finger on one of its buttons or
+ * Back, which is REFUSE. START starts what the sheet said, once: its
+ * interface if setup still offers it, HEADERS or the FULL it named, its time
+ * limit (ADR-016 amendment 13, rules 92 and 93). The person's own choices
+ * come back with setup. */
+static void live_answer(struct psk_app *a, bool go)
+{
+    int idx = -1;
+    int limit = -1;
+    int i;
+
+    for (i = 0; go && i < a->nifs; i++) {
+        if (strcmp(a->ifs[i].name, a->lv.iface) == 0 && psk_iface_usable(&a->ifs[i]) && !a->ifs[i].air) {
+            idx = i;
+        }
+    }
+    for (i = 0; go && i < PSK_LIMITS; i++) {
+        if (psk_limit_min[i] && psk_limit_min[i] * 60u == a->lv.limit_s) {
+            limit = i;
+        }
+    }
+    if (idx < 0 || limit < 0 || a->starting || psk_capture_present(a) || a->failed_view || a->discarding) {
+        a->lv.state = PSK_LV_REFUSED;
+        psk_live_paint(a, PSK_CHANGED_STATE);
+        return;
+    }
+    a->req_saved = true;
+    a->req_saved_limit = a->limit_idx;
+    snprintf(a->req_saved_chosen, sizeof(a->req_saved_chosen), "%s", a->chosen);
+    a->sel = idx;
+    snprintf(a->chosen, sizeof(a->chosen), "%s", a->ifs[idx].name);
+    a->keep = a->lv.full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS;
+    a->stay = false;
+    a->rec.on = false;
+    a->limit_idx = limit;
+    start_capture(a);
+    a->run_live = true;
+    if (a->starting) {
+        a->lv.state = PSK_LV_RUNNING;
+        LOG_INFO("packetshark: a live capture was started on the unit");
+    } else {
+        start_failed(a);
+    }
+    psk_live_paint(a, PSK_CHANGED_STATE);
+}
+
 void psk_sheet_answer(struct psk_app *a, bool go)
 {
     enum psk_sheet kind = a->sheet_kind;
+
+    if (kind == PSK_SHEET_LIVE) {
+        if (!go || live_settled(a)) {
+            psk_sheet_hide(a);
+            live_answer(a, go);
+        }
+        return;
+    }
 
     if (kind == PSK_SHEET_REQUEST && go && !request_settled(a)) {
         return; /* too soon to be an answer: the sheet stays, START is not taken */
@@ -3520,7 +3610,7 @@ static int psk_back(void *priv)
     if (!a) {
         return 0;
     }
-    if (a->sheet_kind == PSK_SHEET_REQUEST) {
+    if (a->sheet_kind == PSK_SHEET_REQUEST || a->sheet_kind == PSK_SHEET_LIVE) {
         psk_sheet_answer(a, false); /* Back is REFUSE */
         return 1;
     }
@@ -4193,12 +4283,16 @@ int64_t psk_app_cost_cpu(void *priv)
  *   capture.request_start   raises a sheet that asks; the shell opens the app
  *                           for it (ipc_opens), never through the lock
  *   capture.request_cancel  takes that sheet down again
+ *   capture.request_live    raises a sheet that asks for a capture to be sent to
+ *                           a command in an SSH session (amendment 13)
+ *   capture.live_status     where that request stands, and its account
+ *   capture.live_cancel     takes its sheet down again
  *
  * Nothing here starts a capture, discards or saves one: a capture starts
  * when a finger taps START, on the setup screen or on the request's sheet
  * (ADR-016 rules 1 and 1a). */
 static const char *const psk_ipc_status[] = { "capture.status", NULL };
-static const char *const psk_ipc_opens[] = { "capture.request_start", NULL };
+static const char *const psk_ipc_opens[] = { "capture.request_start", "capture.request_live", NULL };
 
 /* capture.status: the capture's state and aggregate figures, from the model
  * this app already holds. It reads; it sends the helper nothing, starts
@@ -4461,6 +4555,133 @@ static int psk_ipc_unask(struct psk_app *a, const cJSON *params, cJSON **result,
     return 0;
 }
 
+static const char *live_word(unsigned state)
+{
+    static const char *const words[] = { "none", "shown", "running", "refused", "timeout", "failed" };
+
+    return state < sizeof(words) / sizeof(words[0]) ? words[state] : "none";
+}
+
+/* An address's characters and no other: the sheet shows it and the helper
+ * reads it (ppc_live_exclude). */
+static bool addr_text(const cJSON *v, char out[PPC_ADDR_TEXT])
+{
+    const char *s = cJSON_IsString(v) ? v->valuestring : "";
+    size_t n = strlen(s);
+
+    if (n < 2 || n >= PPC_ADDR_TEXT || strspn(s, "0123456789abcdefABCDEF:.") != n) {
+        return false;
+    }
+    memcpy(out, s, n + 1);
+    return true;
+}
+
+static bool port_of(const cJSON *v, uint16_t *out)
+{
+    if (!cJSON_IsNumber(v) || v->valuedouble < 1 || v->valuedouble > 65535 || v->valuedouble != (int)v->valuedouble) {
+        return false;
+    }
+    *out = (uint16_t)v->valuedouble;
+    return true;
+}
+
+/* capture.request_live {request, iface, limit_s, full, client_addr,
+ * client_port, server_addr, server_port}: a command in an SSH session asks
+ * for a capture to be sent to it. It raises a sheet and does nothing else,
+ * as capture.request_start does; the gateway does not know its name. */
+static int psk_ipc_live(struct psk_app *a, const cJSON *params, cJSON **result, const char **message)
+{
+    const cJSON *token = cJSON_GetObjectItemCaseSensitive(params, "request");
+    const cJSON *iface = cJSON_GetObjectItemCaseSensitive(params, "iface");
+    const cJSON *limit = cJSON_GetObjectItemCaseSensitive(params, "limit_s");
+    const cJSON *full = cJSON_GetObjectItemCaseSensitive(params, "full");
+    bool offered = false;
+    bool timed = false;
+    cJSON *o;
+    int i;
+
+    if (!a || !a->model) {
+        *message = "PacketShark is not ready";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (!cJSON_IsString(token) || !ppc_live_token_ok(token->valuestring) || !cJSON_IsString(iface) ||
+        !cJSON_IsNumber(limit) || (full && !cJSON_IsBool(full))) {
+        *message = "request, iface and limit_s are needed";
+        return POCKETIPC_ERR_INVALID_PARAMS;
+    }
+    if (a->starting || psk_capture_present(a)) {
+        *message = "a capture is on the unit; it is never joined";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (a->failed_view || a->discarding || sheet_up(a)) {
+        *message = "PacketShark is not on its setup screen";
+        return POCKETIPC_ERR_POLICY;
+    }
+    for (i = 0; i < a->nifs; i++) {
+        offered |= strcmp(a->ifs[i].name, iface->valuestring) == 0 && psk_iface_usable(&a->ifs[i]) && !a->ifs[i].air;
+    }
+    for (i = 0; i < PSK_LIMITS; i++) {
+        timed |= psk_limit_min[i] != 0 && limit->valuedouble == (double)(psk_limit_min[i] * 60u);
+    }
+    if (!offered || !timed) {
+        *message = offered ? "that time limit is not offered" : "that interface is not offered";
+        return POCKETIPC_ERR_POLICY;
+    }
+    o = cJSON_CreateObject();
+    if (!o || !cJSON_AddBoolToObject(o, "shown", true)) {
+        cJSON_Delete(o);
+        *message = "out of memory";
+        return POCKETIPC_ERR_BACKEND;
+    }
+    memset(&a->lv, 0, sizeof(a->lv));
+    snprintf(a->lv.token, sizeof(a->lv.token), "%s", token->valuestring);
+    snprintf(a->lv.iface, sizeof(a->lv.iface), "%s", iface->valuestring);
+    a->lv.limit_s = (uint32_t)limit->valuedouble;
+    a->lv.full = cJSON_IsTrue(full);
+    if (!addr_text(cJSON_GetObjectItemCaseSensitive(params, "client_addr"), a->lv.client) ||
+        !addr_text(cJSON_GetObjectItemCaseSensitive(params, "server_addr"), a->lv.server) ||
+        !port_of(cJSON_GetObjectItemCaseSensitive(params, "client_port"), &a->lv.cport) ||
+        !port_of(cJSON_GetObjectItemCaseSensitive(params, "server_port"), &a->lv.sport)) {
+        a->lv.client[0] = '\0'; /* no whole connection: the helper leaves out all of port 22 */
+    }
+    a->lv.shown_ms = psk_now();
+    a->lv.state = PSK_LV_SHOWN;
+    if (a->cur != PSK_TAB_LIVE) {
+        psk_select_tab(a, PSK_TAB_LIVE);
+    }
+    psk_sheet_show(a, PSK_SHEET_LIVE);
+    *result = o;
+    return 0;
+}
+
+/* capture.live_status and capture.live_cancel {request}: for whoever asked,
+ * by the name it gave. Counts, and nothing a packet said. */
+static int psk_ipc_live_of(struct psk_app *a, bool cancel, const cJSON *params, cJSON **result, const char **message)
+{
+    const cJSON *token = cJSON_GetObjectItemCaseSensitive(params, "request");
+    cJSON *o;
+
+    if (!a || !a->model || !cJSON_IsString(token) || !a->lv.token[0] || strcmp(a->lv.token, token->valuestring) != 0) {
+        *message = "that is not the live request of this unit";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (cancel && a->sheet_kind == PSK_SHEET_LIVE) {
+        psk_sheet_hide(a);
+        a->lv.state = PSK_LV_REFUSED;
+    }
+    o = cJSON_CreateObject();
+    if (!o || !cJSON_AddStringToObject(o, "state", live_word(a->lv.state)) ||
+        !cJSON_AddStringToObject(o, "why", a->lv.why) ||
+        !cJSON_AddNumberToObject(o, "sent", (double)a->model->live_sent) ||
+        !cJSON_AddNumberToObject(o, "not_sent", (double)a->model->live_unsent)) {
+        cJSON_Delete(o);
+        *message = "out of memory";
+        return POCKETIPC_ERR_BACKEND;
+    }
+    *result = o;
+    return 0;
+}
+
 static int psk_ipc_request(void *priv, const char *method, const cJSON *params, cJSON **result,
                            const char **message)
 {
@@ -4476,6 +4697,12 @@ static int psk_ipc_request(void *priv, const char *method, const cJSON *params, 
     }
     if (strcmp(method, "capture.request_start") == 0) {
         return psk_ipc_ask(priv, params, result, message);
+    }
+    if (strcmp(method, "capture.request_live") == 0) {
+        return psk_ipc_live(priv, params, result, message);
+    }
+    if (strcmp(method, "capture.live_status") == 0 || strcmp(method, "capture.live_cancel") == 0) {
+        return psk_ipc_live_of(priv, strcmp(method, "capture.live_cancel") == 0, params, result, message);
     }
     if (strcmp(method, "capture.request_cancel") == 0) {
         return psk_ipc_unask(priv, params, result, message);

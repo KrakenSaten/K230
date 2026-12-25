@@ -6545,6 +6545,17 @@ shipped build. How it looks is for the owner to accept on a unit.
   The mark (§59.19) reads `MIRROR`, `MIRROR FULL`, `MIRROR REC` or `MIRROR HELD`.
 - **A second copy** ends its row's text with `[COPY]`.
 
+### 59.21 A capture sent live [PROPOSED]
+
+Behaviour is ADR-016 amendment 13 (accepted 2026-12-25). How it looks is for the
+owner to accept on a unit.
+
+- **Its sheet**: the request's sheet (§59), REFUSE first, START or START FULL.
+- **While it runs**: the state's chip reads `SENDING`; the line beside it ends with
+  `n NOT SENT`. LIVE has a row *Sent to a computer*, `status_warn` once any is
+  missing. The mark (§59.19) reads `SENDING`, `SENDING FULL` or `SENDING HELD`.
+- **Receiver gone**: `STOPPED` with `RECEIVER GONE`.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

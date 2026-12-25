@@ -75,6 +75,7 @@
 #include "pocketpcap/ppc_pcapng.h"
 #include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_proto.h"
+#include "pocketpcap/ppc_live.h"
 #include "pocketpcap/ppc_mirror.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_hist.h"
@@ -358,6 +359,14 @@ struct helper {
     uint64_t rec_bytes;
     enum ppc_cfilter cfilter; /* what the source applied: a replay applies none */
     int promisc;
+    /* LIVE TO WIRESHARK (ADR-016 amendment 13): the pipe a command in an SSH
+     * session reads, opened before the drop; what waits for it (live_q) */
+    char live_token[PPC_LIVE_TOKEN];
+    char live_not[PPC_LIVE_EXPR]; /* the filter that leaves its connection out */
+    int live_fd;
+    uint8_t live_state;       /* enum ppc_live_state */
+    uint64_t live_said_ms;
+    uint64_t live_end_ms;     /* when the capture stopped: what waits has PPC_LIVE_DRAIN_MS from here */
     int mirror;               /* a mirror port's traffic, live or read back: its copies are recognised (rule 88) */
     uint64_t start_wall_s;    /* the wall clock at START and at STOP; 0: not set */
     uint64_t stop_wall_s;
@@ -978,6 +987,9 @@ static void on_late_signal(void *ctx, uint32_t seq, uint16_t bit)
 
 /* A session record, as written beside a saved capture or read back (R5). */
 static char rec_buf[PPC_REPORT_MAX]; /* (tentative: defined with the record, below) */
+
+/* LIVE TO WIRESHARK: what waits for the pipe. */
+static struct ppc_live live_q;
 
 /* MIRROR: the packets seen lately. One helper captures once. */
 static struct ppc_mirror mirror_seen;
@@ -1767,6 +1779,9 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         /* HOLD (and SAVING): drained from the kernel, counted, not decoded
          * or kept (ARCHITECTURE §4.4). */
         ppc_stats_held(&h->st, f->wire_len);
+        if (h->live_fd >= 0) {
+            ppc_live_held(&live_q);
+        }
         return;
     }
     /* A stamp more than a second from where the wall clock was when this
@@ -1850,6 +1865,9 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
             ppc_evid_bypass(&h->ev, t_ms);
         }
         ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_SHED);
+        if (h->live_fd >= 0) {
+            ppc_live_held(&live_q);
+        }
         return;
     }
     /* MIRROR (amendment 12, rule 88): the second copy of a packet is kept and
@@ -1897,9 +1915,136 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
     }
     ppc_store_add(&h->store, &r, f->data, ppc_store_len(&r, pay, f->cap_len, h->hread ? PPC_KEEP_FULL : h->keep));
     ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_STORED);
+    if (h->live_fd >= 0) {
+        /* and to the receiver: the bytes the buffer took, as SAVE would write them (rule 98) */
+        ppc_live_packet(&live_q, ppc_timebase_wall(&h->tb, r.rel_ns), f->data, r.cap_len, r.wire_len,
+                        ppc_pcapng_dir_of(r.flags));
+    }
     if (recording(h)) {
         /* what the buffer took goes to the card too: the same bytes */
         ppc_rec_packet(h->rcd, &r, f->data, r.cap_len, ppc_timebase_wall(&h->tb, r.rel_ns), t_ms);
+    }
+}
+
+/* ---- LIVE TO WIRESHARK (ADR-016 amendment 13; LIVE.md) ------------------------------------------- *
+ *
+ * `live` before `start` names a pipe that a command in an SSH session made
+ * and reads. It is opened here, before the privilege drop; the confined
+ * helper then only writes to it, which its filter allows of any descriptor
+ * but the capture socket. It is written without waiting: what it does not
+ * take stays in live_q, and what live_q has no room for is left out of the
+ * stream, never out of the capture. */
+#define LIVE_DRAIN_MS 5000
+#define LIVE_SAY_MS 500
+
+static void say_live(struct helper *h)
+{
+    char line[PPC_LINE_MAX];
+
+    h->live_said_ms = mono_ms();
+    out_line(h, line, ppc_evt_format_live(line, sizeof(line), h->live_state, live_q.sent, live_q.unsent, live_q.bytes), 0);
+}
+
+/* The pipe: a FIFO of this user's, 0600, one name, no link, with its reader
+ * there (without one it does not open). -1 with why. */
+static int live_open(const char *token, const char **why)
+{
+    char path[POCKETOS_PATH_MAX];
+    struct stat sb;
+    int n = snprintf(path, sizeof(path), "%s/live-%s", pocketos_runtime_dir(), token);
+    int fd;
+
+    *why = "the pipe is not there, or nobody reads it";
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        return -1;
+    }
+    fd = open(path, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        return -1;
+    }
+    if (fstat(fd, &sb) != 0 || !S_ISFIFO(sb.st_mode) || sb.st_uid != geteuid() || (sb.st_mode & 07777) != 0600 ||
+        sb.st_nlink != 1) {
+        close(fd);
+        *why = "the pipe is not this command's own";
+        return -1;
+    }
+    return fd;
+}
+
+static void live_close(struct helper *h, enum ppc_live_state st)
+{
+    if (h->live_fd < 0) {
+        return;
+    }
+    close(h->live_fd);
+    h->live_fd = -1;
+    h->live_state = (uint8_t)st;
+    say_live(h);
+    LOG_INFO("capture: live: %s, %llu sent, %llu not sent", st == PPC_LIVE_DONE ? "ended" : "the receiver went away",
+             (unsigned long long)live_q.sent, (unsigned long long)live_q.unsent);
+    ppc_live_free(&live_q);
+}
+
+/* The stream's statistics, when the capture has stopped. */
+static void live_ended(struct helper *h)
+{
+    struct ppc_pcapng_stats st;
+    uint64_t now = wall_s_now() ? clock_ns(CLOCK_REALTIME) : 0;
+
+    if (h->live_fd < 0 || h->live_end_ms) {
+        return;
+    }
+    memset(&st, 0, sizeof(st));
+    st.start_ns = now && h->start_wall_s ? h->start_wall_s * 1000000000u : 0;
+    st.end_ns = st.start_ns ? now : 0;
+    st.ifrecv = h->st.seen;
+    st.have_ifrecv = 1;
+    if (h->src.live && (!h->ev_ready || !h->ev.failing)) {
+        st.ifdrop = h->st.ifdrop;
+        st.osdrop = h->st.kdrop;
+        st.have_ifdrop = st.have_osdrop = 1;
+    }
+    ppc_live_end(&live_q, now, &st);
+    h->live_end_ms = mono_ms();
+}
+
+static void stop_capture(struct helper *h, enum ppc_reason why, const char *detail);
+
+/* Every turn: what the pipe takes now, and how it ends. */
+static void live_turn(struct helper *h)
+{
+    unsigned i;
+
+    for (i = 0; h->live_fd >= 0 && i < 64; i++) {
+        uint32_t n;
+        const uint8_t *b = ppc_live_peek(&live_q, &n);
+        ssize_t w;
+
+        if (!b) {
+            break;
+        }
+        w = write(h->live_fd, b, n);
+        if (w > 0) {
+            ppc_live_took(&live_q, (uint32_t)w);
+        } else if (w < 0 && errno == EINTR) {
+            continue;
+        } else if (w < 0 && errno == EAGAIN) {
+            break;
+        } else {
+            live_close(h, PPC_LIVE_GONE);
+            if (h->state == PPC_STATE_CAPTURING || h->state == PPC_STATE_HOLD) {
+                stop_capture(h, PPC_REASON_RECEIVER, NULL); /* rule 96 */
+            }
+            return;
+        }
+    }
+    if (h->live_fd < 0) {
+        return;
+    }
+    if (h->live_end_ms && (live_q.len == 0 || mono_ms() - h->live_end_ms >= LIVE_DRAIN_MS)) {
+        live_close(h, live_q.len == 0 ? PPC_LIVE_DONE : PPC_LIVE_GONE);
+    } else if (mono_ms() - h->live_said_ms >= LIVE_SAY_MS) {
+        say_live(h);
     }
 }
 
@@ -1923,6 +2068,7 @@ static void stop_capture(struct helper *h, enum ppc_reason why, const char *deta
             flow_tick(h);
         }
         rcd_stop(h, why); /* a recording ends where its capture does */
+        live_ended(h);
         test_clock_stop();
         ppc_source_close(&h->src);
         h->src_open = 0;
@@ -2179,6 +2325,11 @@ static unsigned parts_sweep(int dirfd)
 static void start_undo(struct helper *h)
 {
     rcd_undo(h); /* through the captures folder's descriptor, which goes below */
+    if (h->live_fd >= 0) {
+        close(h->live_fd); /* the command sees its pipe end */
+        h->live_fd = -1;
+    }
+    ppc_live_free(&live_q);
     if (h->hr_dirfd >= 0) {
         close(h->hr_dirfd);
         h->hr_dirfd = -1;
@@ -2226,6 +2377,8 @@ static void start_undo(struct helper *h)
     release_lock(h);
 }
 
+static int live_begin(struct helper *h);
+
 static void cmd_start(struct helper *h, const struct ppc_cmd *c)
 {
     struct ppc_open_opts o;
@@ -2249,11 +2402,30 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "nomirror", "this build offers no mirror capture");
         return;
     }
+    if (h->live_token[0] && (c->rec || c->air || c->promisc)) {
+        say_error(h, "badarg", "a live capture is an ordinary one, of an Ethernet or Wi-Fi interface");
+        return;
+    }
     h->lock_fd = take_lock();
     if (h->lock_fd < 0) {
         say_error(h, "busy", h->lock_fd == -1 ? "another capture is running" : "cannot open the lock");
         h->lock_fd = -1;
         return;
+    }
+    if (h->live_token[0]) {
+        const char *no = "";
+
+        h->live_fd = live_open(h->live_token, &no);
+        if (h->live_fd < 0 || ppc_live_init(&live_q, 0) != 0) {
+            if (h->live_fd >= 0) {
+                close(h->live_fd);
+                h->live_fd = -1;
+                no = "not enough memory for the stream";
+            }
+            release_lock(h);
+            say_error(h, "nopipe", no);
+            return;
+        }
     }
     /* RECORDER: the recording's folder and the process that writes to it,
      * before anything else is made. It is a fork: what this helper's tables
@@ -2375,6 +2547,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     o.promisc = c->promisc;
     o.cfilter = (enum ppc_cfilter)c->cfilter;
     o.air = c->air;
+    o.exclude = h->live_fd >= 0 ? h->live_not : NULL;
     spec = h->source_spec && *h->source_spec ? h->source_spec : c->iface;
     snprintf(h->src_iface, sizeof(h->src_iface), "%s", c->iface);
     if (c->air) {
@@ -2598,6 +2771,17 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     }
     if (h->mirror) {
         say_note(h, "mirror", "1");
+    }
+    if (h->live_fd >= 0) {
+        if (live_begin(h) != 0) {
+            start_undo(h);
+            say_error(h, "io", "the stream could not be begun");
+            out_flush(h);
+            _exit(3);
+        }
+        h->live_state = PPC_LIVE_ON;
+        LOG_INFO("capture: live: sent as it is captured");
+        say_live(h);
     }
     if (h->flow) {
         /* what FLOW's tables take, said once: the bench's figure (FLOW.md §6) */
@@ -4315,18 +4499,13 @@ static void ng_marks_held(struct helper *h)
     }
 }
 
-/* The Section Header's lines: the capture's mode, its interface and
- * medium, where losses are counted and where not (R3, as the record says
- * it), what was counted and not stored, HOLD, what left the buffer before
- * the file was written, the capture filter, and the marks no packet of
- * the file comes at or after. left and empty: the packets of the capture
- * that are not in the file. */
-static unsigned ng_section_lines(const struct helper *h, char (*l)[NG_LINE], uint32_t left, uint32_t empty)
+/* What a file or a stream says of its source: the mode, the interface and
+ * its medium, where losses are counted and where not (R3). */
+static unsigned ng_source_lines(const struct helper *h, char (*l)[NG_LINE])
 {
     const char *p = "PacketShark: ";
     int losses_known = h->ev_ready ? !h->ev.failing : 1;
     unsigned n = 0;
-    unsigned i;
 
     if (h->keep == PPC_KEEP_FULL) {
         snprintf(l[n++], NG_LINE, "%sFULL: every byte captured of each frame, payload included", p);
@@ -4355,6 +4534,21 @@ static unsigned ng_section_lines(const struct helper *h, char (*l)[NG_LINE], uin
             snprintf(l[n++], NG_LINE, "%sthe last reading of the loss counters failed: losses are not known", p);
         }
     }
+    return n;
+}
+
+/* The Section Header's lines: the capture's mode, its interface and
+ * medium, where losses are counted and where not (R3, as the record says
+ * it), what was counted and not stored, HOLD, what left the buffer before
+ * the file was written, the capture filter, and the marks no packet of
+ * the file comes at or after. left and empty: the packets of the capture
+ * that are not in the file. */
+static unsigned ng_section_lines(const struct helper *h, char (*l)[NG_LINE], uint32_t left, uint32_t empty)
+{
+    const char *p = "PacketShark: ";
+    unsigned n = ng_source_lines(h, l);
+    unsigned i;
+
     snprintf(l[n++], NG_LINE, "%s%llu %s counted but not stored: the capture fell behind", p,
              (unsigned long long)h->st.shed, h->st.shed == 1 ? "frame was" : "frames were");
     if (h->st.held > 0) {
@@ -4377,6 +4571,50 @@ static unsigned ng_section_lines(const struct helper *h, char (*l)[NG_LINE], uin
         }
     }
     return n;
+}
+
+/* LIVE TO WIRESHARK: how the stream begins. 0, or -1. */
+static int live_begin(struct helper *h)
+{
+    static char lines[NG_SHB_LINES][NG_LINE];
+    const char *lp[NG_SHB_LINES];
+    char os[64];
+    char appl[80];
+    char preset[160];
+    char expr[PPC_LIVE_EXPR + 180];
+    struct ppc_pcapng_section s;
+    struct ppc_pcapng_iface ifc;
+    unsigned n = ng_source_lines(h, lines);
+    unsigned i;
+
+    snprintf(lines[n++], NG_LINE, "PacketShark: capture filter: %s", ng_cfilter_words(h->cfilter));
+    snprintf(lines[n++], NG_LINE, "PacketShark: sent live, as it is captured; a gap is said by the packet after it");
+    if (h->src.live) {
+        snprintf(lines[n++], NG_LINE, "PacketShark: %s",
+                 strncmp(h->live_not, "not (", 5) == 0 ? "the SSH connection this stream goes over is left out"
+                                                       : "every SSH connection (TCP port 22) is left out");
+    }
+    for (i = 0; i < n; i++) {
+        lp[i] = lines[i];
+    }
+    snprintf(os, sizeof(os), "Doors %s", pocketlog_version());
+    snprintf(appl, sizeof(appl), "PacketShark %s (protocol %d)", pocketlog_version(), PPC_PROTO_VERSION);
+    memset(&s, 0, sizeof(s));
+    s.os = os;
+    s.appl = appl;
+    s.comments = lp;
+    s.ncomments = n;
+    memset(&ifc, 0, sizeof(ifc));
+    ifc.linktype = PPC_PCAP_LINKTYPE_ETHERNET;
+    ifc.snaplen = SAVE_SNAPLEN;
+    ifc.name = h->src.live && ppc_iface_ok(h->iface) ? h->iface : NULL;
+    ifc.description = h->keep == PPC_KEEP_FULL ? "FULL" : "HEADERS";
+    if (h->src.live) {
+        ppc_cfilter_expr(h->cfilter, NULL, preset, sizeof(preset));
+        snprintf(expr, sizeof(expr), "%s%s%s%s", preset[0] ? "(" : "", preset, preset[0] ? ") and " : "", h->live_not);
+        ifc.filter = expr;
+    }
+    return ppc_live_begin(&live_q, &s, &ifc);
 }
 
 /* The Section Header and the Interface Description. 0, or -1 with errno. */
@@ -4711,6 +4949,7 @@ static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_loc
     in->promisc = h->promisc;
     in->mirror = h->mirror;
     in->copies = h->mirror ? mirror_seen.copies : 0;
+    in->live_out = h->live_state != PPC_LIVE_NONE;
     in->wireless = h->wireless;
     in->limit_s = h->limit_s;
     in->plan = h->air ? &h->plan : NULL;
@@ -6219,6 +6458,16 @@ static int command(struct helper *h, const char *line)
     case PPC_CMD_START:
         cmd_start(h, &c);
         return 0;
+    case PPC_CMD_LIVE:
+        if (h->used || h->state != PPC_STATE_IDLE || h->live_token[0]) {
+            say_error(h, "state", "a live capture is asked for once, before its start");
+        } else if (ppc_live_exclude(h->live_not, sizeof(h->live_not), c.live_client[0] ? c.live_client : NULL,
+                                    c.live_cport, c.live_server, c.live_sport) != 0) {
+            say_error(h, "badarg", "the connection is no pair of addresses and ports");
+        } else {
+            snprintf(h->live_token, sizeof(h->live_token), "%s", c.token);
+        }
+        return 0;
     case PPC_CMD_HOLD:
         cmd_hold(h, c.on);
         return 0;
@@ -6493,6 +6742,7 @@ static int run_session(const char *source_spec)
     h.conf_fd = -1;
     h.tune_w = -1;
     h.tune_r = -1;
+    h.live_fd = -1;
     h.parent = getppid();
     h.self_pid = getpid();
     h.out_socket = 1;
@@ -6529,9 +6779,10 @@ static int run_session(const char *source_spec)
     say_state(&h);
 
     while (!stop_flag && !leave && !h.peer_gone) {
-        struct pollfd p[5];
+        struct pollfd p[6];
         int np = 1;
         int ti = -1;
+        int li = -1;
         uint64_t now = mono_ms();
         int wait = (int)(h.next_stats_ms > now ? h.next_stats_ms - now : 0);
         int pr;
@@ -6574,6 +6825,14 @@ static int run_session(const char *source_spec)
             p[np].revents = p[np + 1].revents = 0;
             np += want ? 2 : 1;
         }
+        if (h.live_fd >= 0) {
+            /* room in the pipe while something waits for it; its reader's
+             * going is told without being asked for */
+            p[np].fd = h.live_fd;
+            p[np].events = live_q.len ? POLLOUT : 0;
+            p[np].revents = 0;
+            li = np++;
+        }
         pr = poll(p, (nfds_t)np, wait);
         if (pr < 0 && errno != EINTR) {
             break;
@@ -6591,6 +6850,13 @@ static int run_session(const char *source_spec)
             leave = read_commands(&h);
         }
         rcd_turn(&h);
+        if (pr > 0 && li >= 0 && (p[li].revents & POLLERR)) {
+            live_close(&h, PPC_LIVE_GONE);
+            if (h.state == PPC_STATE_CAPTURING || h.state == PPC_STATE_HOLD) {
+                stop_capture(&h, PPC_REASON_RECEIVER, NULL);
+            }
+        }
+        live_turn(&h);
         if (h.save_fd >= 0 && !leave) {
             save_step(&h);
         }
@@ -6601,6 +6867,11 @@ static int run_session(const char *source_spec)
     }
     save_abort(&h, NULL); /* a save cut short leaves no part file */
     export_abort(&h, NULL); /* nor does an export */
+    if (h.live_fd >= 0) {
+        close(h.live_fd);
+        h.live_fd = -1;
+    }
+    ppc_live_free(&live_q);
     rcd_leave(&h); /* a recording is left whole: its writer sees to that */
     test_clock_stop();
     if (h.src_open) {

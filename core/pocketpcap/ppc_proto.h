@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 15 /* MIRROR: diag's copies and tcp_ack_unseen, note mirror, start ... rec of a mirror */
+#define PPC_PROTO_VERSION 16 /* LIVE TO WIRESHARK: the live command, the live line, reason receiver (15 brought MIRROR) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -327,7 +327,18 @@ enum ppc_reason {
     PPC_REASON_END,    /* a replayed file ended */
     PPC_REASON_ERROR,  /* the source failed */
     PPC_REASON_STORAGE, /* protocol 14: a recording ended it (its budget, the card): the `rec` line says which */
+    PPC_REASON_RECEIVER, /* protocol 16: the capture was sent live, and its receiver went away */
 };
+
+/* Where a live stream stands (ADR-016 amendment 13). */
+enum ppc_live_state {
+    PPC_LIVE_NONE = 0,
+    PPC_LIVE_ON,
+    PPC_LIVE_DONE, /* the capture ended, and all that waited was taken */
+    PPC_LIVE_GONE, /* the receiver went away, or took nothing more */
+    PPC_LIVE_STATES
+};
+#define PPC_LIVE_TOKEN 33 /* 16 to 32 hex digits: the pipe is "live-<token>" in the runtime folder */
 
 /* Capture-filter presets (ARCHITECTURE §7.1). Fixed strings, whose text
  * tests/ppc_proto_test.c checks. No host test compiles them with libpcap
@@ -387,6 +398,7 @@ enum ppc_cmd_kind {
     PPC_CMD_EVID, /* N1.0 */
     PPC_CMD_INTEL, /* N1.2 */
     PPC_CMD_AIR,   /* protocol 8 */
+    PPC_CMD_LIVE,   /* protocol 16: the start that follows is sent live */
     PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
     PPC_CMD_PORT,   /* protocol 11 (PORT): the port's lists, u.req */
     PPC_CMD_FLOWS,  /* protocol 12 (FLOW): a page of flows, req + flowq */
@@ -978,6 +990,12 @@ struct ppc_evt_hist_flow {
 
 struct ppc_cmd {
     enum ppc_cmd_kind kind;
+    /* live: the pipe's name, and the connection it is read over ("" when none is known) */
+    char token[PPC_LIVE_TOKEN];
+    char live_client[PPC_ADDR_TEXT];
+    char live_server[PPC_ADDR_TEXT];
+    uint16_t live_cport;
+    uint16_t live_sport;
     char iface[PPC_IFACE_MAX];
     char name[48];     /* reopen (R5): the saved capture's name */
     uint8_t keep;      /* enum ppc_keep */
@@ -1080,6 +1098,7 @@ enum ppc_evt_kind {
     PPC_EVT_ROWS_END,
     PPC_EVT_ERROR,
     PPC_EVT_NOTE,
+    PPC_EVT_LIVE,
     PPC_EVT_BYE,
     PPC_EVT_PKT_BEGIN,
     PPC_EVT_PKT_ENDS,
@@ -1970,6 +1989,12 @@ struct ppc_evt {
             char key[16];
             char value[64];
         } note;
+        struct {
+            uint8_t state; /* enum ppc_live_state */
+            uint64_t sent;
+            uint64_t unsent;
+            uint64_t bytes;
+        } live;
         struct ppc_evt_pkt pkt;
         struct {
             struct ppc_evt_end src;
@@ -2252,6 +2277,12 @@ const char *ppc_export_format_word(unsigned format);
 const char *ppc_export_table_word(unsigned table);
 
 /* RECORDER (protocol 14): the lines of the section above. */
+/* `live <token> <client> <cport> <server> <sport>`, or `live <token> -`:
+ * before start, once. client NULL or "": no connection is known. */
+int ppc_cmd_format_live(char *buf, size_t n, const char *token, const char *client, uint16_t cport, const char *server,
+                        uint16_t sport);
+int ppc_live_token_ok(const char *s);
+int ppc_evt_format_live(char *buf, size_t n, unsigned state, uint64_t sent, uint64_t unsent, uint64_t bytes);
 int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,
                              uint32_t budget_mib, unsigned roll);
 int ppc_cmd_format_hopen(char *buf, size_t n, const char *name);

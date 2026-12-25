@@ -66,6 +66,7 @@ struct ppc_open_opts {
     enum ppc_keep keep;
     int promisc;
     enum ppc_cfilter cfilter;
+    const char *exclude; /* one more filter expression, joined to the preset (a live source); NULL none */
     int air;            /* an AIR capture: the link must be radiotap 802.11 (DLT 127) */
 };
 

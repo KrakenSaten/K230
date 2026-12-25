@@ -38,6 +38,8 @@ static const char *stopped_by(enum ppc_reason r)
         return "THE REPLAYED FILE ENDED";
     case PPC_REASON_ERROR:
         return "STOPPED: THE SOURCE FAILED";
+    case PPC_REASON_RECEIVER:
+        return "STOPPED: THE RECEIVER WENT AWAY";
     case PPC_REASON_STORAGE:
         return "STOPPED WITH THE RECORDING'S STORAGE"; /* RECORDER: its panel says which */
     default:

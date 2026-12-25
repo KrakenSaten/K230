@@ -537,6 +537,24 @@ Order and bounds (`psk_remote_due`, `apps/packetshark/psk_remote.h`):
   not sent later.
 - An event holds what `capture.status` holds and nothing else.
 
+#### `capture.request_live`, `capture.live_status` and `capture.live_cancel`
+
+For `doors capture live` alone (ADR-016 amendment 13,
+[LIVE.md](../apps/packetshark/LIVE.md)). The gateway does not have them.
+
+`capture.request_live` `{"request": "<16 to 32 hex digits>", "iface": "eth0",
+"limit_s": 3600, "full": false, "client_addr": "192.0.2.7", "client_port": 51000,
+"server_addr": "192.0.2.44", "server_port": 22}` opens PacketShark if it is
+closed, raises a sheet and answers `{"shown": true}`. **It starts nothing.** The
+sheet follows the rules of `capture.request_start`. `request` is also the
+name of the pipe, `live-<request>` in the runtime folder, which the asker made and reads.
+The four connection fields are optional together. `limit_s` is 300, 900 or 3600.
+
+`capture.live_status` `{"request": ...}` answers `{"state", "why", "sent",
+"not_sent"}` to whoever knows the name; `state` is `shown`, `running`, `refused`,
+`timeout` or `failed`. It does not count as a companion reading.
+`capture.live_cancel` takes the sheet down, and never a capture that a tap started.
+
 #### `capture.request_start` and `capture.request_cancel`
 
 `capture.request_start` `{"iface": "eth0", "limit_s": 900, "client": "Flip8"}`

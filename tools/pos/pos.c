@@ -303,6 +303,7 @@ int cmd_shell(int argc, char **argv); /* tools/pos/pos_app.c */
 int cmd_system_status(void);          /* tools/pos/pos_system.c */
 int cmd_call(int argc, char **argv);  /* tools/pos/pos_system.c */
 int cmd_wifi(int argc, char **argv);  /* tools/pos/pos_wifi.c */
+int cmd_capture(int argc, char **argv); /* tools/pos/pos_live.c */
 
 static int usage(int rc)
 {
@@ -320,6 +321,7 @@ static int usage(int rc)
             "  logs [name] [-n N]    service logs and crash reports\n"
             "  app list|start|home   drive the shell launcher\n"
             "  shell info|screenshot shell state and PNG capture\n"
+            "  capture live          a capture to Wireshark over SSH, once somebody taps START\n"
             "  version               print %s version\n",
             n, n, n, n);
     return rc;
@@ -356,6 +358,9 @@ int main(int argc, char **argv)
     }
     if (strcmp(cmd, "system") == 0 && strcmp(sub, "status") == 0) {
         return cmd_system_status();
+    }
+    if (strcmp(cmd, "capture") == 0) {
+        return cmd_capture(argc - 2, argv + 2);
     }
     if (strcmp(cmd, "call") == 0) {
         return cmd_call(argc - 2, argv + 2);

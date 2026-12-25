@@ -593,6 +593,7 @@ enum psk_sheet {
     PSK_SHEET_FULL,     /* stored bytes FULL: confirm */
     PSK_SHEET_AIR,      /* an AIR capture: what monitor mode sees (ADR-016 amendment 4, rule 22) */
     PSK_SHEET_MIRROR,   /* a MIRROR capture: switch, cable, what is taken in (amendment 12, rule 46) */
+    PSK_SHEET_LIVE,     /* a computer asks for a capture to be sent to it: START or REFUSE (amendment 13, rule 92) */
     PSK_SHEET_NOLIMIT,  /* no time limit: confirm */
     PSK_SHEET_DISCARD,  /* DISCARD: its packets go */
     PSK_SHEET_NEW,      /* NEW CAPTURE: its packets go */
@@ -683,6 +684,8 @@ struct psk_fieldrow {
 };
 
 #define PSK_OPTS 5
+/* capture.live_status's words */
+enum psk_lv { PSK_LV_NONE = 0, PSK_LV_SHOWN, PSK_LV_RUNNING, PSK_LV_REFUSED, PSK_LV_TIMEOUT, PSK_LV_FAILED };
 #define PSK_OPT_PORT 3 /* PORT VIEW or MIRROR, where MIRROR is offered (psk_promisc.h) */
 #define PSK_OPT_STAY 4 /* KEEP RUNNING WHEN I LEAVE */
 
@@ -793,6 +796,8 @@ struct psk_app {
     bool state_due;        /* the same for the state's line, on every view (the wide top row) */
     uint8_t top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
     lv_obj_t *later;     /* what leaving does to the capture */
+    lv_obj_t *send_row;  /* a live capture's account: sent, and not sent */
+    lv_obj_t *send_val;
     lv_obj_t *stay_row;  /* and the choice of it, while it runs (ADR-016 amendment 11, rule 72) */
     lv_obj_t *stay_val;
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
@@ -1274,6 +1279,24 @@ struct psk_app {
      * remembered; run_mirror: this START's, after its sheet was answered */
     bool mirror;
     bool run_mirror;
+    /* LIVE TO WIRESHARK (ADR-016 amendment 13): what a command in an SSH
+     * session asked for (capture.request_live), while its sheet is up and for
+     * the one START that answers it; and how it went, for
+     * capture.live_status, which names it. */
+    struct {
+        char token[PPC_LIVE_TOKEN]; /* the pipe's name, and the request's */
+        char iface[PPC_IFACE_MAX];
+        char client[PPC_ADDR_TEXT]; /* "" when the command ran over no SSH that says */
+        char server[PPC_ADDR_TEXT];
+        uint16_t cport;
+        uint16_t sport;
+        uint32_t limit_s;
+        bool full;
+        uint8_t state;   /* enum psk_lv */
+        int64_t shown_ms;
+        char why[96];
+    } lv;
+    bool run_live;
     bool dark_let;
     bool stay_ran;
     uint64_t taken;

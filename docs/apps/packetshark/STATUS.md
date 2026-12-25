@@ -226,3 +226,15 @@ Limits:
 - the store is an ordinary capture's until H-ETH-1.
 - the driver may join segments before the capture sees them (GRO); whether that
   hides copies on the unit is for H-SPAN.
+
+## 10. A capture live in Wireshark (ADR-016 amendment 13)
+
+`ssh root@UNIT doors capture live | wireshark -k -i -`, with a tap on the unit: [LIVE.md](LIVE.md).
+Protocol 16. Tested on the host, **not run on a unit** and not read by Wireshark yet; not to be in a
+release before H-LIVE-1 and H-LIVE-2 have passed.
+
+Changed with it: the capture filter `NOT MY SSH` now goes by the interface's own link-layer
+address, so it leaves out SSH over IPv6 too. Before, it left IPv6 in when the unit had an IPv4 address.
+
+Limits: SSH encrypts on the unit's one core, and what it keeps up with is not measured; the stream carries no
+findings and no marks; a record of such a capture says `live_connection` among what was filtered out.

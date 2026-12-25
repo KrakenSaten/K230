@@ -1549,6 +1549,70 @@ static struct psk_app *mir_ask(void)
     return a;
 }
 
+/* LIVE TO WIRESHARK (ADR-016 amendment 13), app side: the request's sheet in
+ * both shapes and what it refuses. The command, the pipe and the tap end to
+ * end are tests/capture_live_shell_test.sh's. */
+static int live_ask(const char *json, char *said, size_t n)
+{
+    cJSON *p = cJSON_Parse(json);
+    cJSON *r = NULL;
+    const char *msg = "";
+    int rc = app_packetshark.ipc_request(app_priv, "capture.request_live", p, &r, &msg);
+
+    snprintf(said, n, "%s", rc ? msg : "");
+    cJSON_Delete(r);
+    cJSON_Delete(p);
+    return rc;
+}
+
+static void live_journey(void)
+{
+    static const char tok[] = "\"request\":\"0123456789abcdef0123456789abcdef\",\"iface\":\"synth0\"";
+    static const char conn[] = "\"client_addr\":\"2001:db8:1234:5678:9abc:def0:1234:5678\",\"client_port\":51000,"
+                               "\"server_addr\":\"2001:db8::44\",\"server_port\":22";
+    struct psk_app *a;
+    char j[600];
+    char said[160];
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    snprintf(j, sizeof(j), "{%s,\"limit_s\":3600,\"full\":true,%s}", tok, conn);
+    CHECK("live: asked: a sheet, and nothing else", live_ask(j, said, sizeof(said)) == 0 && a->sheet_kind == PSK_SHEET_LIVE &&
+                                                        no_child() && a->keep == PPC_KEEP_HEADERS);
+    pump(100);
+    CHECK("live: it says who, what, how long, FULL's passwords and that every packet goes there",
+          containing_in(app_body, "2001:db8:1234:5678:9abc:def0:1234:5678") && containing_in(app_body, "synth0, for 60 minutes") &&
+              containing_in(app_body, "passwords among it") && containing_in(app_body, "Every packet is sent to that computer"));
+    CHECK("live: the sheet is whole on the screen",
+          lv_obj_get_height(lv_obj_get_child(a->sheet, 0)) + PSK_TAB_H + 14 <= lv_obj_get_height(a->sheet));
+    shot("live-ask");
+    CHECK("live: a second request meanwhile is refused", live_ask(j, said, sizeof(said)) != 0);
+    tap_obj(a->sheet_go);
+    CHECK("live: not in the sheet's first moment", a->sheet_kind == PSK_SHEET_LIVE && no_child());
+    CHECK("live: Back refuses", app_packetshark.back(app_priv) == 1 && a->sheet_kind == PSK_SHEET_NONE &&
+                                    a->lv.state == PSK_LV_REFUSED && no_child());
+    snprintf(j, sizeof(j), "{%s,\"limit_s\":900}", tok);
+    CHECK("live: without a connection it says that somebody is signed in",
+          live_ask(j, said, sizeof(said)) == 0 && containing_in(app_body, "Somebody signed in on this device") != NULL);
+    pump(1700);
+    tap_obj(a->sheet_go);
+    pump(1500);
+    CHECK("live: START with nobody at the pipe: no capture, and why on setup",
+          no_child() && containing_in(app_body, "THE COMPUTER THAT ASKED IS GONE") && a->lv.state == PSK_LV_FAILED &&
+              a->limit_idx == 1 && a->keep == PPC_KEEP_HEADERS);
+    snprintf(j, sizeof(j), "{%s,\"limit_s\":0}", tok);
+    CHECK("live: no limit cannot be asked for", live_ask(j, said, sizeof(said)) != 0 && strstr(said, "time limit"));
+    snprintf(j, sizeof(j), "{%s,\"limit_s\":900,\"client_addr\":\"1.2.3.4\\n5\",\"client_port\":1,\"server_addr\":\"::1\","
+                           "\"server_port\":22}", tok);
+    CHECK("live: an address with anything else in it is not shown", live_ask(j, said, sizeof(said)) == 0 && !a->lv.client[0]);
+    psk_sheet_answer(a, false);
+    CHECK("live: no name, no request", live_ask("{\"iface\":\"synth0\",\"limit_s\":900}", said, sizeof(said)) != 0 &&
+                                           live_ask("{}", said, sizeof(said)) != 0);
+    app_stop();
+}
+
 static bool wait_mirror(void)
 {
     int64_t end = psk_now() + 3500;
@@ -11188,7 +11252,7 @@ static void recorder_night(char *night, size_t n)
     pump(150);
     CHECK("LIVE tapped again: the stretch's own LIVE, its summary and its banner",
           !psk_tlp_shown(a) && summary_on() && x_says("sum0", "OF THE RECORDING") && x_says("sum7", "OF THIS STRETCH, NOT OF THE RECORDING") &&
-              shown("FROM THE RECORDING OF TODAY") && part_shown("recgo") && !part_shown("rechero"));
+              (shown("FROM THE RECORDING OF TODAY") || shown("FROM THE RECORDING OF YESTERDAY")) /* midnight passed since */ && part_shown("recgo") && !part_shown("rechero"));
     lv_obj_scroll_to_y(a->page[PSK_TAB_LIVE], 0, LV_ANIM_OFF);
     shot("recorder-window-live");
     CHECK("its LIVE: nothing cut or wrapped, Small to Large", r_sizes("window-live", a->ru.panel, a->page[PSK_TAB_LIVE], false) == 0);
@@ -11362,7 +11426,9 @@ static void recorder_ends(const char *night)
     a = app();
     m = a->model;
     r_record(-1, 1, false);
-    r_until(9000000, 8000);
+    /* well inside a file: at a whole ten minutes one has just been closed, and
+     * nothing is left open to be closed later */
+    r_until(9300000, 8000);
     snprintf(cut, sizeof(cut), "%s", m->rc.name);
     {
         pid_t h = child_pid();
@@ -11962,6 +12028,18 @@ int main(void)
             printf("packetshark_app_test (stay): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
+        if (only && strcmp(only, "live") == 0) {
+            live_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            live_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (live): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "mirror") == 0) {
             mirror_journey();
             shot_orientation = "landscape";
@@ -12068,6 +12146,7 @@ int main(void)
     turn_journey();
     stay_journey();
     mirror_journey();
+    live_journey();
     air_journey();
     remote_control();
     remote_request();
@@ -12095,6 +12174,7 @@ int main(void)
     turn_journey();
     stay_journey();
     mirror_journey();
+    live_journey();
     request_shape();
     m4_live(false);
     m5_m6(false);

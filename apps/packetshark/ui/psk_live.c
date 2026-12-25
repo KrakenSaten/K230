@@ -1845,6 +1845,11 @@ static void build_live(struct psk_app *a, lv_obj_t *p)
     a->cell[3] = cell(r, "BUFFER");
     build_signals(a, a->live_r);
     a->later = wrapping(a->live_r, "", POS_STYLE_TEXT_SECONDARY);
+    a->send_row = row(a->live_r, 8);
+    lv_obj_set_height(a->send_row, POCKETUI_ROW_H);
+    grow(one_line(a->send_row, "Sent to a computer", POS_STYLE_TEXT_SECONDARY));
+    a->send_val = one_line(a->send_row, "", POS_STYLE_VALUE);
+    psk_set_hidden(a->send_row, true);
     a->stay_row = row(a->live_r, 8);
     lv_obj_set_height(a->stay_row, POCKETUI_ROW_H);
     pos_style_add(a->stay_row, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
@@ -2647,6 +2652,8 @@ static const char *reason_word(enum ppc_reason r)
         return "REPLAY ENDED";
     case PPC_REASON_ERROR:
         return "SOURCE FAILED";
+    case PPC_REASON_RECEIVER:
+        return "RECEIVER GONE";
     case PPC_REASON_STORAGE:
         return "STORAGE"; /* a recording's: its panel says which (RECORDER) */
     default:
@@ -2844,7 +2851,7 @@ static void paint_hint(struct psk_app *a, enum psk_view v)
     } else {
         switch (a->model->state) {
         case PPC_STATE_HOLD:
-            snprintf(h, sizeof(h), "HOLD · %s", iface);
+            snprintf(h, sizeof(h), "%s · %s", a->model->live == PPC_LIVE_ON ? "SENDING HELD" : "HOLD", iface);
             break;
         case PPC_STATE_STOPPED:
             snprintf(h, sizeof(h), "STOPPED · %s", iface);
@@ -2853,7 +2860,7 @@ static void paint_hint(struct psk_app *a, enum psk_view v)
             snprintf(h, sizeof(h), "SAVING · %s", iface);
             break;
         default:
-            snprintf(h, sizeof(h), "CAPTURING · %s", iface);
+            snprintf(h, sizeof(h), "%s · %s", a->model->live == PPC_LIVE_ON ? "SENDING" : "CAPTURING", iface);
             break;
         }
     }
@@ -2918,7 +2925,16 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
         }
         psk_text(a->elapsed, "");
     } else {
-        const char *sz = a->run_full ? "FULL" : "HEADERS"; /* what this capture was started with */
+        char sz[64];
+        char miss[24];
+
+        /* what this capture was started with; of a live one, what a slow
+         * receiver has missed (amendment 13, rule 95) */
+        snprintf(sz, sizeof(sz), "%s", a->run_full ? "FULL" : "HEADERS");
+        if (m->live != PPC_LIVE_NONE) {
+            snprintf(sz, sizeof(sz), "%s · %s NOT SENT", a->run_full ? "FULL" : "HEADERS",
+                     psk_fmt_count(m->live_unsent, miss, sizeof(miss)));
+        }
 
         switch (m->state) {
         case PPC_STATE_HOLD:
@@ -2937,6 +2953,7 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
                                                ? (psk_model_recording(m) ? "MIRROR REC" : "MIRROR")
                                            : psk_model_recording(m)       ? psk_rec_word(PSK_REC_W_CHIP)
                                            : a->tl.src == PSK_TL_WINDOW ? psk_rec_word(PSK_REC_W_READING)
+                                           : m->live == PPC_LIVE_ON     ? "SENDING"
                                                                         : "CAPTURING");
             break;
         }
@@ -3367,6 +3384,18 @@ static void paint_counters(struct psk_app *a)
                                  (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD));
     psk_set_hidden(a->stay_row, !psk_stay_offered(a) || (m->state != PPC_STATE_CAPTURING && m->state != PPC_STATE_HOLD));
     psk_text(a->stay_val, a->stay ? "ON" : "OFF");
+    /* LIVE TO WIRESHARK (rule 95): what went, and what a slow receiver missed */
+    psk_set_hidden(a->send_row, m->live == PPC_LIVE_NONE);
+    if (m->live != PPC_LIVE_NONE) {
+        char s[32];
+        char u[32];
+        char t[96];
+
+        snprintf(t, sizeof(t), "%s SENT · %s NOT SENT", psk_fmt_count(m->live_sent, s, sizeof(s)),
+                 psk_fmt_count(m->live_unsent, u, sizeof(u)));
+        psk_text(a->send_val, t);
+        tone(a->send_val, m->live_unsent ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
+    }
     tone(a->stay_val, a->stay ? POS_STYLE_ACCENT_TEXT : TONE_NONE);
     psk_text(a->later, psk_stays(a)          ? "Leaving PacketShark keeps this in hand. A mark on every screen shows it, with STOP."
                        : psk_rec_session(a) ? psk_rec_later(m)

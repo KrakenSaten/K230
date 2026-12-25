@@ -36,6 +36,8 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms)
     /* a new helper: Ethernet's words until its medium line says otherwise */
     m->air = false;
     m->mirror = false;
+    m->live = PPC_LIVE_NONE;
+    m->live_sent = m->live_unsent = 0;
     memset(&m->plan, 0, sizeof(m->plan));
     m->reopening = false; /* R5: the app says so when this helper reopens a file */
     m->reopened = false;
@@ -451,6 +453,14 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
         snprintf(m->err_text, sizeof(m->err_text), "%s", e->u.error.text);
         m->err_ms = now_ms;
         return PSK_CHANGED_ERROR;
+    case PPC_EVT_LIVE:
+        m->live_sent = e->u.live.sent;
+        m->live_unsent = e->u.live.unsent;
+        if (m->live != e->u.live.state) {
+            m->live = e->u.live.state;
+            return PSK_CHANGED_LIVE | PSK_CHANGED_STATE;
+        }
+        return PSK_CHANGED_LIVE;
     case PPC_EVT_NOTE:
         if (strcmp(e->u.note.key, "caps") == 0) {
             snprintf(m->caps, sizeof(m->caps), "%s", e->u.note.value);
