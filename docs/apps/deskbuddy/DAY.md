@@ -1,7 +1,7 @@
 # Pip and the day
 
-**Status: built, host-tested, and run once on Unit A by injected taps,
-2026-12-25; not tried by finger.** Branch
+**Status: built, host-tested, and run on Unit A, 2026-12-25; the owner
+tried it there the same day and found it good.** Branch
 `feature/deskbuddy-day`, from master `76c732be` (Doors 0.7.0). The owner chose
 the direction ("useful first, with a twinkle") and approved drawings of it the
 same day.
@@ -114,7 +114,8 @@ those three cases were not run again on the unit.
 
 ## Still to check on a unit
 
-1. Everything under a finger, and the owner's word on it.
+1. The controls one by one under a finger: the owner's word ("it is good",
+   translated) names no single check.
 2. A real RIFT message: the letter in his beak, and the row clear once it is read.
 3. That an alarm rings through FOCUS. The test alarm was removed before its time.
 4. A session across a turn of the display, and a whole one of 25 minutes.
