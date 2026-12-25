@@ -39,7 +39,6 @@
 
 #include <arpa/inet.h>
 #include <errno.h>
-#include <ifaddrs.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <netpacket/packet.h>
@@ -186,28 +185,6 @@ static int read_mac(const char *iface, uint8_t mac[6])
     return ok;
 }
 
-/* This device's IPv4 address on iface, for the "not my SSH" preset. */
-static int self_ipv4(const char *iface, char *out, size_t outlen)
-{
-    struct ifaddrs *ifa = NULL;
-    struct ifaddrs *i;
-    int found = 0;
-
-    if (getifaddrs(&ifa) != 0) {
-        return 0;
-    }
-    for (i = ifa; i && !found; i = i->ifa_next) {
-        if (i->ifa_addr && i->ifa_addr->sa_family == AF_INET && i->ifa_name &&
-            strcmp(i->ifa_name, iface) == 0) {
-            const struct sockaddr_in *sin = (const struct sockaddr_in *)i->ifa_addr;
-
-            found = inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t)outlen) != NULL;
-        }
-    }
-    freeifaddrs(ifa);
-    return found;
-}
-
 /* Managed Wi-Fi: the interface has a `wireless` entry in sysfs (a read; no
  * socket, no privilege). */
 static int iface_wireless(const char *iface)
@@ -330,13 +307,26 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
         return fail(s, ps, PPC_OPEN_NOTETHER, "not an Ethernet-framed interface");
     }
     ps->nano = pcap_get_tstamp_precision(ps->p) == PCAP_TSTAMP_PRECISION_NANO;
-    if (o->cfilter != PPC_CFILTER_ALL) {
-        char self[INET_ADDRSTRLEN] = "";
-        char expr[160];
+    ps->have_mac = read_mac(o->iface, ps->mac);
+    if (o->cfilter != PPC_CFILTER_ALL || (o->exclude && *o->exclude)) {
+        char self[18] = "";
+        char preset[160];
+        char expr[480];
         struct bpf_program prog;
 
-        self_ipv4(o->iface, self, sizeof(self));
-        ppc_cfilter_expr(o->cfilter, self[0] ? self : NULL, expr, sizeof(expr));
+        /* "Not my SSH" by this interface's own address on the link: every
+         * frame to or from this device carries it, whatever IPv4 or IPv6
+         * address the connection has. */
+        if (ps->have_mac) {
+            snprintf(self, sizeof(self), "%02x:%02x:%02x:%02x:%02x:%02x", ps->mac[0], ps->mac[1], ps->mac[2], ps->mac[3],
+                     ps->mac[4], ps->mac[5]);
+        }
+        ppc_cfilter_expr(o->cfilter, self[0] ? self : NULL, preset, sizeof(preset));
+        if (o->exclude && *o->exclude && preset[0]) {
+            snprintf(expr, sizeof(expr), "(%s) and (%s)", preset, o->exclude);
+        } else {
+            snprintf(expr, sizeof(expr), "%s", preset[0] ? preset : o->exclude);
+        }
         if (pcap_compile(ps->p, &prog, expr, 1, PCAP_NETMASK_UNKNOWN) != 0) {
             return fail(s, ps, PPC_OPEN_FILTER, pcap_geterr(ps->p));
         }
@@ -360,7 +350,6 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
     if (!ps->air && pcap_datalink(ps->p) == DLT_EN10MB && !iface_wireless(o->iface)) {
         s->joined = port_join(ps->p, o->iface);
     }
-    ps->have_mac = read_mac(o->iface, ps->mac);
     s->ops = &pcap_ops;
     s->impl = ps;
     s->live = 1;

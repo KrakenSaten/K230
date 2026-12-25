@@ -131,6 +131,7 @@ struct ppc_report_in {
     int promisc;
     int mirror;                  /* a mirror port's: copies recognised (ADR-016 amendment 12) */
     uint32_t copies;             /* and how many there were */
+    int live_out;                /* it was sent live: the connection it went over was left out (amendment 13) */
     uint32_t limit_s;            /* 0: no limit */
     const struct ppc_air_plan *plan; /* AIR; NULL or n 0: a replay */
     int replay;                  /* a file or the synthetic source, not an interface */

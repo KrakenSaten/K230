@@ -599,6 +599,9 @@ static void sec_coverage(struct jw *w, const struct ppc_report_in *in)
     k_arr(w, "excluded_by_filter");
     if (!in->air) {
         ev_class_words(w, ppc_cfilter_excludes((enum ppc_cfilter)in->cfilter));
+        if (in->live_out && !in->replay) {
+            v_str(w, "live_connection");
+        }
     }
     close_(w, ']');
     k_arr(w, "not_analyzed");

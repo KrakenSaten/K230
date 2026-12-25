@@ -88,8 +88,8 @@ check "MIRROR: refused on Wi-Fi before the interface is opened" \
        grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
 hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
 check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
-check "protocol 15 (MIRROR): copies and what was not seen, note mirror, start ... rec of a mirror (14 brought RECORDER)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 15 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 16 (LIVE TO WIRESHARK): live, the live line and the reason receiver (15 brought MIRROR)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 16 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -749,8 +749,8 @@ check "the helper is told to hold or stop in one function only (3 calls, psk_ses
 # raises a sheet and starts nothing; a capture starts in one function, which
 # only START on the setup screen and START on that sheet reach.
 hits=$(code $A/*.c $A/ui/*.c | grep -cE '\bstart_capture\(a\)')
-check "a capture is started in four places: START on setup, START on a request's sheet, LISTEN on AIR's sheet (rule 22), START MIRROR on its own (rule 46)" \
-    "$([ "$hits" = "4" ] && body psk_do | grep -q 'start_capture(a);' && body request_answer | grep -q 'start_capture(a);' &&
+check "a capture is started in five places: START on setup, START on a request's sheet, LISTEN on AIR's sheet (rule 22), START MIRROR on its own (rule 46), START on a live request's (rule 92)" \
+    "$([ "$hits" = "5" ] && body live_answer | grep -q 'start_capture(a);' && body psk_do | grep -q 'start_capture(a);' && body request_answer | grep -q 'start_capture(a);' &&
        body psk_sheet_answer | grep -A3 'case PSK_SHEET_AIR:' | grep -q 'start_capture(a);' &&
        body psk_do | grep -B6 'psk_sheet_show(a, PSK_SHEET_AIR);' | grep -q 'a->ifs\[a->sel\].air' &&
        body psk_sheet_answer | grep -A3 'case PSK_SHEET_MIRROR:' | grep -q 'start_capture(a);' &&
@@ -787,7 +787,7 @@ check "the request's sheet goes after 60 s, and at once when the unit is locked 
 check "START on a request's sheet is not taken in the sheet's first moment" \
     "$(grep -q '^#define PSK_REQUEST_SETTLE_MS 1500$' $A/psk_app.h &&
        body psk_sheet_answer | grep -q 'if (kind == PSK_SHEET_REQUEST && go && !request_settled(a)) {' &&
-       code $A/ui/psk_sheets.c | grep -q 'psk_button_look(a->sheet_go, false, kind != PSK_SHEET_REQUEST);' && echo 1 || echo 0)"
+       code $A/ui/psk_sheets.c | grep -q 'psk_button_look(a->sheet_go, false, kind != PSK_SHEET_REQUEST && kind != PSK_SHEET_LIVE);' && echo 1 || echo 0)"
 check "a requested capture borrows the interface and the limit, and gives them back" \
     "$(body request_answer | grep -q 'a->req_saved_limit = a->limit_idx;' &&
        body back_to_setup | grep -q 'request_restore(a);' && body start_failed | grep -q 'request_restore(a);' && echo 1 || echo 0)"
@@ -829,8 +829,8 @@ check "from START on, no setup row takes a tap: the interface, the options, a sh
 check "nothing is made to be raised while the app is not in front" \
     "$(body announce | grep -q 'if (!pocketos_shell_app_in_front()) {' && echo 1 || echo 0)"
 hits=$(grep -ohE '"capture\.[a-z_]+"' $A/*.c $A/ui/*.c | LC_ALL=C sort -u | tr '\n' ' ')
-check "the app knows five methods and two events, and no other capture.* name ($hits)" \
-    "$([ "$hits" = '"capture.hold" "capture.request_cancel" "capture.request_start" "capture.state" "capture.stats" "capture.status" "capture.stop" ' ] && echo 1 || echo 0)"
+check "the app knows eight methods and two events, and no other capture.* name ($hits)" \
+    "$([ "$hits" = '"capture.hold" "capture.live_cancel" "capture.live_status" "capture.request_cancel" "capture.request_live" "capture.request_start" "capture.state" "capture.stats" "capture.status" "capture.stop" ' ] && echo 1 || echo 0)"
 hits=$(code $A/*.c $A/ui/*.c | grep -cE 'pocketos_shell_app_event\(')
 check "events are raised in three places: the poll's one a turn, and leaving a capture or a request" \
     "$([ "$hits" = "3" ] && [ "$(body announce | grep -c 'pocketos_shell_app_event(')" = "1" ] &&
@@ -838,8 +838,8 @@ check "events are raised in three places: the poll's one a turn, and leaving a c
 check "every event is made by psk_remote, from the figures" \
     "$(body announce | grep -q 'data = due == PSK_REMOTE_DUE_STATE ? psk_remote_state_json(&f) : psk_remote_json(&f);' &&
        [ "$(body psk_destroy | grep -c 'data = psk_remote_state_json(&f);')" = "2" ] && echo 1 || echo 0)"
-check "one method opens PacketShark, the start request, and only capture.status is answered for a closed app" \
-    "$(code $A/psk_app.c | grep -q 'psk_ipc_opens\[\] = { "capture.request_start", NULL };' &&
+check "two methods open PacketShark, the start request and the live one, and only capture.status is answered for a closed app" \
+    "$(code $A/psk_app.c | grep -q 'psk_ipc_opens\[\] = { "capture.request_start", "capture.request_live", NULL };' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -c 'psk_ipc_opens')" = "2" ] &&
        code $A/psk_app.c | grep -q 'psk_ipc_status\[\] = { "capture.status", NULL };' && echo 1 || echo 0)"
 
@@ -1124,7 +1124,7 @@ check "the writer, recovery and the journal are the helper's alone: the app read
 BG=$A/psk_bg.c
 LV=ui/shell/shell_live.c
 check "KEEP RUNNING: turned on by the person's own tap alone; off with setup, for AIR and for a companion's request (rules 72, 73)" \
-    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE '[>]stay = ')" = "5" ] && body psk_stay_toggle | grep -q 'a->stay = !a->stay;' &&
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE '[>]stay = ')" = "6" ] && body live_answer | grep -q 'a->stay = false;' && body psk_stay_toggle | grep -q 'a->stay = !a->stay;' &&
        body stay_back | grep -q 'a->stay = true;' && body back_to_setup | grep -q 'a->stay = false;' &&
        body request_answer | grep -q 'a->stay = false;' && body react | grep -q 'a->stay = a->stay && !(f && f->air);' &&
        ! { body psk_ipc_request; body psk_ipc_ask; body psk_ipc_command; body psk_ipc_unask; } | grep -q 'stay' && echo 1 || echo 0)"
@@ -1154,6 +1154,29 @@ check "MIRROR: this START's only by its own sheet's answer, never remembered, ne
 check "MIRROR: what a capture leaves of the interface is read, never set, and looked at after every end (rule 87)" \
     "$(! code $A/psk_promisc.c | grep -qE 'ioctl|socket\(|system\(|exec[lv]|fopen\([^)]*"[wa]' && [ "$(code $A/psk_app.c | grep -c 'psk_promisc_ended();')" = "2" ] &&
        [ "$(code $A/psk_bg.c | grep -c 'psk_promisc_ended();')" = "2" ] && body react | grep -q 'psk_promisc_begin(f->name);' && echo 1 || echo 0)"
+
+# ---- LIVE TO WIRESHARK (ADR-016 amendment 13) ----------------------------------------
+# Packets leave the unit in one way: from the confined helper into a pipe that
+# a command in an SSH session made, for a START that was tapped on its sheet.
+# The shell carries the pipe's name and no byte; the gateway knows none of it.
+hits=$(grep -lE 'request_live|live_status|live_cancel|ppc_live|/live-' services -r android -r 2>/dev/null | tr '\n' ' ')
+check "live: no service and no companion knows of it ($hits)" "$([ -z "$hits" ] && echo 1 || echo 0)"
+hits=$(grep -lE 'ppc_live_(init|begin|packet|peek|took|end|held)\(|mkfifo\(' $A/*.[ch] $A/ui/*.[ch] ui/shell/*.[ch] core/pocketpcap/*.c tools/capture/*.c tools/pos/*.c | tr '\n' ' ')
+check "live: the queue is the helper's and the pipe the command's; the shell has neither ($hits)" \
+    "$([ "$hits" = "$C/ppc_live.c $H tools/pos/pos_live.c " ] && echo 1 || echo 0)"
+check "live: START on its sheet alone, a finger's and not in the first moment, never for a capture that runs (rule 92)" \
+    "$(body psk_sheet_answer | grep -A5 'if (kind == PSK_SHEET_LIVE) {' | grep -q 'if (!go || live_settled(a)) {' &&
+       [ "$(code $A/*.c $A/ui/*.c | grep -cE '\blive_answer\(')" = "2" ] && [ "$(code $A/*.c $A/ui/*.c | grep -cE '[>]run_live = true')" = "1" ] &&
+       body live_answer | grep -q 'a->run_live = true;' && body start_capture | grep -q 'a->run_live = false;' &&
+       body psk_ipc_live | grep -q 'if (a->starting || psk_capture_present(a)) {' &&
+       ! { body psk_ipc_live; body psk_ipc_live_of; } | grep -qE 'start_capture|live_answer|psk_session_|LOG_' && echo 1 || echo 0)"
+check "live: the pipe is opened before the drop, without waiting or following a link, and checked to be the command's own" \
+    "$(hbody live_open | grep -q 'O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC' && hbody live_open | grep -q 'S_ISFIFO(sb.st_mode)' &&
+       hbody live_open | grep -q 'sb.st_uid != geteuid()' && hbody live_open | grep -q '!= 0600' && hbody live_open | grep -q 'sb.st_nlink != 1' &&
+       hbody cmd_start | grep -n 'live_open(\|drop_privileges(h, why, sizeof(why))\|live_begin(h) != 0' | cut -d: -f2- | tr '\n' ' ' |
+       grep -q 'live_open(.*drop_privileges(h, why, sizeof(why)).*live_begin(h) != 0' && echo 1 || echo 0)"
+hits=$(code tools/pos/pos_live.c | grep -nE '\b(socket|connect|bind|listen|sendto|system|popen|exec[lv][a-z]*)\(')
+check "live: the command opens no socket of its own and runs nothing" "$([ -f tools/pos/pos_live.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
 
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \

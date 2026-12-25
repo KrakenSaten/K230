@@ -61,6 +61,8 @@ static const char *why(const struct psk_model *m)
         return "the link was lost";
     case PPC_REASON_END:
         return "the replay ended";
+    case PPC_REASON_RECEIVER:
+        return "the computer it was sent to went away";
     case PPC_REASON_STORAGE:
         return "the storage ended it";
     default:
@@ -98,7 +100,8 @@ void psk_bg_text(const struct psk_model *m, bool rec, bool full, uint32_t limit_
     if (limit_s) {
         span((uint64_t)limit_s * 1000u, l, sizeof(l));
     }
-    snprintf(buf, n, "%s so far, %s packets.%s%s It ends %s%s.", t, c, m->mirror ? " Other people's traffic is in it." : "", full ? " FULL: payload is kept too." : "",
+    snprintf(buf, n, "%s so far, %s packets.%s%s It ends %s%s.", t, c, m->mirror ? " Other people's traffic is in it."
+             : m->live == PPC_LIVE_ON ? " Every packet is sent to a computer over SSH." : "", full ? " FULL: payload is kept too." : "",
              limit_s ? "by itself after " : "when you stop it", limit_s ? l : "");
 }
 
@@ -157,7 +160,9 @@ static bool mark(void)
     };
 
     psk_bg_title(m, bg.ui.run_rec, title, sizeof(title));
-    l.label = m->mirror && !bg.ended
+    l.label = m->live == PPC_LIVE_ON && run
+                  ? (held ? "SENDING HELD" : bg.ui.run_full ? "SENDING FULL" : "SENDING")
+              : m->mirror && !bg.ended
                   ? (bg.ui.run_rec ? (held && run ? "MIRROR REC HELD" : "MIRROR REC")
                                    : (held && run ? "MIRROR HELD" : bg.ui.run_full ? "MIRROR FULL" : "MIRROR"))
               : bg.ended ? (bg.ui.run_rec ? "RECORDING ENDED" : "CAPTURE STOPPED")
@@ -192,7 +197,7 @@ static void on_poll(lv_timer_t *t)
         }
         return;
     }
-    if (bg.ended || !(changed & (PSK_CHANGED_STATE | PSK_CHANGED_EXITED | PSK_CHANGED_REC))) {
+    if (bg.ended || !(changed & (PSK_CHANGED_STATE | PSK_CHANGED_EXITED | PSK_CHANGED_REC | PSK_CHANGED_LIVE))) {
         return;
     }
     if (is_running(m)) {

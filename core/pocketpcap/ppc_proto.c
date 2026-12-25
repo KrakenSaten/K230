@@ -44,7 +44,7 @@ void ppc_sanitize_marks(char *s)
 /* ---- names ------------------------------------------------------------------------- */
 
 static const char *const state_names[] = { "idle", "capturing", "hold", "saving", "stopped" };
-static const char *const reason_names[] = { "none", "user", "limit", "link", "end", "error", "storage" };
+static const char *const reason_names[] = { "none", "user", "limit", "link", "end", "error", "storage", "receiver" };
 static const char *const cfilter_ids[PPC_CFILTER_COUNT] = { "all", "ip", "names", "noself" };
 
 const char *ppc_state_name(enum ppc_state s)
@@ -99,7 +99,7 @@ const char *ppc_cfilter_expr(enum ppc_cfilter f, const char *self, char *buf, si
         break;
     case PPC_CFILTER_NOSELF:
         if (self && *self) {
-            snprintf(buf, buflen, "not (tcp port 22 and host %s)", self);
+            snprintf(buf, buflen, "not (tcp port 22 and ether host %s)", self);
         } else {
             snprintf(buf, buflen, "not tcp port 22");
         }
@@ -427,6 +427,23 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
             return c->kind;
         }
         c->kind = PPC_CMD_SAVE;
+    } else if (strcmp(f[0], "live") == 0) {
+        /* protocol 16: what an address is, ppc_live_exclude() decides */
+        uint32_t cp = 0;
+        uint32_t sp = 0;
+
+        if ((n != 3 && n != 6) || !ppc_live_token_ok(f[1]) || copy(c->token, sizeof(c->token), f[1]) != 0) {
+            return c->kind;
+        }
+        if (n == 3 ? strcmp(f[2], "-") != 0
+                   : copy(c->live_client, sizeof(c->live_client), f[2]) != 0 || u32(f[3], &cp) != 0 ||
+                         copy(c->live_server, sizeof(c->live_server), f[4]) != 0 || u32(f[5], &sp) != 0 || cp == 0 ||
+                         cp > 65535u || sp == 0 || sp > 65535u || strcmp(f[2], "-") == 0) {
+            return c->kind;
+        }
+        c->live_cport = (uint16_t)cp;
+        c->live_sport = (uint16_t)sp;
+        c->kind = PPC_CMD_LIVE;
     } else if (strcmp(f[0], "reopen") == 0) {
         /* R5: only a name the helper makes; never a path */
         if (n != 2 || copy(c->name, sizeof(c->name), f[1]) != 0 || !ppc_save_name_ok(c->name)) {
@@ -1326,6 +1343,31 @@ int ppc_evt_format_note(char *buf, size_t n, const char *key, const char *value)
     field_text(k, sizeof(k), key);
     field_text(v, sizeof(v), value);
     return fmt(buf, n, "note\t%s\t%s\n", k, v);
+}
+
+int ppc_live_token_ok(const char *s)
+{
+    size_t n = s ? strlen(s) : 0;
+
+    return n >= 16 && n < PPC_LIVE_TOKEN && strspn(s, "0123456789abcdef") == n;
+}
+
+int ppc_cmd_format_live(char *buf, size_t n, const char *token, const char *client, uint16_t cport, const char *server,
+                        uint16_t sport)
+{
+    if (!ppc_live_token_ok(token)) {
+        return -1;
+    }
+    if (!client || !*client) {
+        return fmt(buf, n, "live\t%s\t-", token);
+    }
+    return fmt(buf, n, "live\t%s\t%s\t%u\t%s\t%u", token, client, (unsigned)cport, server, (unsigned)sport);
+}
+
+int ppc_evt_format_live(char *buf, size_t n, unsigned state, uint64_t sent, uint64_t unsent, uint64_t bytes)
+{
+    return fmt(buf, n, "live\t%u\t%llu\t%llu\t%llu\n", state, (unsigned long long)sent, (unsigned long long)unsent,
+               (unsigned long long)bytes);
 }
 
 int ppc_evt_format_bye(char *buf, size_t n)
@@ -2518,6 +2560,15 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         }
         snprintf(e->u.note.value, sizeof(e->u.note.value), "%s", f[2]);
         e->kind = PPC_EVT_NOTE;
+    } else if (strcmp(f[0], "live") == 0) {
+        uint32_t st;
+
+        if (n != 5 || u32(f[1], &st) != 0 || st == PPC_LIVE_NONE || st >= PPC_LIVE_STATES ||
+            u64(f[2], &e->u.live.sent) != 0 || u64(f[3], &e->u.live.unsent) != 0 || u64(f[4], &e->u.live.bytes) != 0) {
+            return e->kind;
+        }
+        e->u.live.state = (uint8_t)st;
+        e->kind = PPC_EVT_LIVE;
     } else if (strcmp(f[0], "bye") == 0) {
         e->kind = n == 1 ? PPC_EVT_BYE : PPC_EVT_BAD;
     } else if (strcmp(f[0], "pkt.begin") == 0) {
@@ -3111,7 +3162,7 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
             return e->kind;
         }
         found = -1;
-        for (i = 0; i <= PPC_REASON_STORAGE; i++) {
+        for (i = 0; i <= PPC_REASON_RECEIVER; i++) {
             if (strcmp(f[15], ppc_reason_name((enum ppc_reason)i)) == 0) {
                 found = (int)i;
             }

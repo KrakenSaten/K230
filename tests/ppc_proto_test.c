@@ -207,8 +207,8 @@ static void test_presets(void)
 
     check("EVERYTHING is no filter", ppc_cfilter_expr(PPC_CFILTER_ALL, NULL, buf, sizeof(buf))[0] == '\0');
     check("NOT MY SSH names the address when there is one",
-          strcmp(ppc_cfilter_expr(PPC_CFILTER_NOSELF, "192.0.2.10", buf, sizeof(buf)),
-                 "not (tcp port 22 and host 192.0.2.10)") == 0);
+          strcmp(ppc_cfilter_expr(PPC_CFILTER_NOSELF, "02:00:00:00:00:01", buf, sizeof(buf)),
+                 "not (tcp port 22 and ether host 02:00:00:00:00:01)") == 0);
     check("and the port alone when there is none",
           strcmp(ppc_cfilter_expr(PPC_CFILTER_NOSELF, NULL, buf, sizeof(buf)), "not tcp port 22") == 0);
     check("ids round trip", ppc_cfilter_parse(ppc_cfilter_id(PPC_CFILTER_IP)) == PPC_CFILTER_IP &&
@@ -596,8 +596,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 15 (MIRROR adds copies, tcp_ack_unseen and note mirror; RECORDER brought 14)",
-          PPC_PROTO_VERSION == 15);
+    check("protocol 16 (LIVE TO WIRESHARK adds live and the reason receiver; MIRROR brought 15)",
+          PPC_PROTO_VERSION == 16);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);

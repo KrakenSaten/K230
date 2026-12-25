@@ -159,6 +159,12 @@ jobs:
           set -o pipefail
           SHELL_BIN="$PWD/out/psk-shell/pocketos-shell" SHOTS="$PWD/out/psk-shots" \
             bash tests/capture_background_shell_test.sh 2>&1 | tee -a app.log
+      - name: A capture sent live over SSH (ADR-016 amendment 13)
+        run: |
+          set -o pipefail
+          make CC=gcc -j"$(nproc)" tools/pos/pos
+          SHELL_BIN="$PWD/out/psk-shell/pocketos-shell" SHOTS="$PWD/out/psk-shots" \
+            bash tests/capture_live_shell_test.sh 2>&1 | tee -a app.log
       - name: That nothing failed
         if: always()
         run: |

@@ -88,6 +88,7 @@ enum psk_exit {
 #define PSK_CHANGED_HIST 0x400000000ull    /* the timeline's columns arrived whole */
 #define PSK_CHANGED_HEVTS 0x800000000ull   /* a page of its events and marks arrived whole */
 #define PSK_CHANGED_HFLOWS 0x1000000000ull /* a stretch's busiest flows arrived whole */
+#define PSK_CHANGED_LIVE 0x2000000000ull   /* the live stream's account, or how it ended */
 #define PSK_CHANGED_HISTANY (PSK_CHANGED_HIST | PSK_CHANGED_HEVTS | PSK_CHANGED_HFLOWS)
 
 /* An export as the app follows it (EVIDENCE OUT, protocol 13): asked, being
@@ -379,6 +380,10 @@ struct psk_model {
     bool air;
     /* MIRROR (protocol 15): a mirror port's traffic, live or read back */
     bool mirror;
+    /* LIVE TO WIRESHARK (protocol 16): enum ppc_live_state, and its account */
+    uint8_t live;
+    uint64_t live_sent;
+    uint64_t live_unsent;
     struct ppc_air_plan plan; /* n 0: a replayed file */
     bool have_air;
     struct ppc_air_totals at;

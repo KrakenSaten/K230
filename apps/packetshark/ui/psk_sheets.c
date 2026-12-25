@@ -162,6 +162,21 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         safe = "CANCEL";
         go = "LISTEN";
         break;
+    case PSK_SHEET_LIVE:
+        /* ADR-016 amendment 13, rules 92 and 93: who asks, for what, and that
+         * every packet goes there. */
+        title = "Send a capture to a computer?";
+        snprintf(text, sizeof(text),
+                 "%s%s asks over SSH for a capture of %s, for %u minutes. Every packet is sent to that computer while it "
+                 "runs: %s. Nothing is captured unless you tap START. This is refused by itself after %u seconds.",
+                 a->lv.client[0] ? "The computer at " : "Somebody signed in on this device", a->lv.client, a->lv.iface,
+                 (unsigned)(a->lv.limit_s / 60u),
+                 a->lv.full ? "FULL, the content of what is not encrypted too, passwords among it"
+                            : "headers, with payload only for DNS, DHCP, ARP, ICMP and NTP",
+                 (unsigned)(PSK_REQUEST_MS / 1000u));
+        safe = "REFUSE";
+        go = a->lv.full ? "START FULL" : "START";
+        break;
     case PSK_SHEET_MIRROR: {
         /* ADR-016 amendment 12, rule 46: every MIRROR START, in three steps.
          * What is kept is said here too, so FULL does not ask again. */
@@ -341,7 +356,7 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
     psk_text(lv_obj_get_child(a->sheet_go, 0), go);
     /* A request's START takes no tap in its first moment (psk_app.c
      * request_settled), and looks it. */
-    psk_button_look(a->sheet_go, false, kind != PSK_SHEET_REQUEST);
+    psk_button_look(a->sheet_go, false, kind != PSK_SHEET_REQUEST && kind != PSK_SHEET_LIVE);
     psk_set_hidden(a->sheet, false);
     if (rec || kind == PSK_SHEET_STRETCH) {
         psk_fit_words(a->sheet_text, text); /* RECORDER: a time is never broken at a colon */
