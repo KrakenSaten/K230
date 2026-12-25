@@ -6451,14 +6451,20 @@ recordings. The questions were:
 
 The owner chose this part of the visual refresh
 ([packetshark/refresh/README.md](packetshark/refresh/README.md)) for 0.7.0 on
-2026-12-25; the built screens are not accepted yet, and no finger has tried
-them on a unit. The rest of the refresh's mockups come after 0.7.0. The tall
+2026-12-25; the built screens are not accepted yet. They have run on Unit A
+with injected taps (docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.5); no finger
+has tried them. The rest of the refresh's mockups come after 0.7.0. The tall
 shape is not changed. Only existing colours, roles and tokens.
 
 **The row** is 92 px (`PSK_TOP_H_WIDE`, 10.5 mm; 72 before), along the
 display's top edge. A tab is a word over a 4 px accent rule at the row's foot,
 as wide as the tab, at least 84 px (64 where the row closes up); it has no box
-until it is pressed. The row's words are `POS_STYLE_BUTTON_LABEL` at Medium at
+until it is pressed, and its word is the page's text colour, not the
+button's (Neon's button ink is dark). Where the state does not fit, the row
+closes up in three steps, each only when the one before was not enough:
+narrower tabs and gaps; the state's line under its chip; the tabs' words close
+together. That a companion is reading, and which minutes of a recording are
+shown, are always whole. The row's words are `POS_STYLE_BUTTON_LABEL` at Medium at
 the least (`pos_style_least_medium`): at Small they are Medium's, at Medium
 and Large the text size's own. `NEW CAPTURE` is on two lines.
 
@@ -6470,7 +6476,9 @@ reach lies over the pages' top padding, so no page starts higher than 12 px
 under the row (LIVE, NETWORK, FLOWS, PORT, CAPTURES and a mark's evidence had
 8, the timeline 4). A finger on a target presses its control and lights an
 accent bar under the row, past the finger; one that slides off lets it go,
-and nothing happens. Under a sheet there are no targets.
+and nothing happens, not even on the neighbour it slides onto. What a press
+means is decided when the finger lands, from the row as it is then. Under a
+sheet there are no targets.
 
 **FILTER** is in the wide row on PACKETS alone. On the other tabs it took the
 room of the tabs and of MARK; the key `F` works on all of them, as before.
