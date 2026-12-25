@@ -6,6 +6,12 @@ first, as they were described at the time. The full notes of every release
 from v0.0.10 on are next to this file; the earlier bench and gate records are
 in [docs/hardware/](../hardware/).
 
+**Doors 0.6.0** (tag `v0.6.0`, 2026-12-06): everything merged since 0.5.0 -
+Terminal 2.0, WAVE's spectrum analyser, RetroAmp, Fleet 2.0, Radar 2.0,
+Calendar, Calculator and Clock 2.0, PacketShark MARK, AIR and reopening of
+saved captures, RIFT MAP 2.0 with offline map packs, gatewayd in the image
+(off), and the ANIMALS 7 model slot. Release notes: [v0.6.0.md](v0.6.0.md).
+
 **Doors 0.5.0** (tag `v0.5.0`, 2026-11-24): everything merged since 0.4.0 -
 PacketShark in the image (a receive-only network analyzer for Ethernet and
 Wi-Fi), the Games Hub and the Lamplight card tables, RIFT Activity,

@@ -6,13 +6,13 @@
 [LILYGO T-Display K230](docs/hardware/T-DISPLAY-K230.md): mesh messaging,
 on-device AI, network analysis, music and games on a pocket RISC-V computer.**
 
-**[Download DOORS 0.6.0](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/doors-0.6.0-tdisplay-k230-2ed566f9.img.gz)** (123 MB card image)
+**[Download DOORS 0.7.0](https://github.com/KrakenSaten/K230/releases/download/v0.7.0/doors-0.7.0-tdisplay-k230-56f5af8a.img.gz)** (124 MB card image)
 · [Install guide](docs/GETTING_STARTED.md)
-· [Release notes](docs/releases/v0.6.0.md)
+· [Release notes](docs/releases/v0.7.0.md)
 
 ![The DOORS launcher in landscape, Carbon theme: the time, date, Lock and Controls in one row over a wall of picture tiles - Terminal, RIFT, Browser and Settings as large tiles, the Apps, Utilities and Games folders, and Vision, PacketShark and DeskBuddy as favorites](docs/images/launcher-landscape-carbon.png)
 
-## New in 0.6.0
+## New in 0.7.0
 
 <!-- On each release, replace this gallery with the release's own captures and
 move older news to docs/releases/HISTORY.md. Use real captures and stable image
@@ -21,35 +21,23 @@ paths; do not show unreleased work here. -->
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/apps/retroamp/iris-landscape.png" alt="RetroAmp in landscape: a segment-display time readout, transport and volume controls, the IRIS visualiser and a seven-track playlist">
-      <b>RetroAmp</b> · the new music player, with skins and live visualisers
+      <img src="docs/apps/browser/article-landscape.png" alt="Browser 2.0 in landscape: back, forward, the address with a lock, reload, bookmark, tabs and a menu over a page with links, bold text and a picture">
+      <b>Browser 2.0</b> · tabs, bookmarks, private pages, forms and pictures
     </td>
     <td width="50%" valign="top">
-      <img src="docs/apps/wave/spectrum-landscape.png" alt="WAVE's SPECTRUM tab in landscape: peak frequency and level, a live spectrum with the Wave band highlighted, a 20 ms waveform and a waterfall">
-      <b>WAVE</b> · live spectrum analyser, waveform and waterfall
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <img src="docs/apps/terminal/live-landscape.png" alt="Terminal 2.0 in landscape: a root shell with coloured output, the LIVE status rail and a key deck with Esc, Tab, Ctrl, Alt, arrows and paging keys">
-      <b>Terminal 2.0</b> · a root shell with a key deck, palettes and safe paste
-    </td>
-    <td width="50%" valign="top">
-      <img src="docs/design/shots/fleet2/battle-landscape.png" alt="Fleet 2.0 battle in landscape: the target grid with hits and misses, the turn panel with FIRE, and a small map of your own waters">
-      <b>Fleet 2.0</b> · naval battle against the device or another unit over LoRa
+      <img src="docs/design/launcher/captures/focus-landscape.png" alt="Launcher 2.0 in landscape: a wall of picture tiles for apps and folders, one of them in focus">
+      <b>Launcher 2.0</b> · a wall of picture tiles, in both orientations
     </td>
   </tr>
   <tr>
-    <td width="50%" valign="top">
-      <img src="docs/design/shots/radar2/hit-landscape.png" alt="Radar 2.0 in landscape: a sweeping radar scope with contacts and a +148 hit, score, streak and sector integrity">
-      <b>Radar 2.0</b> · a tactical scope game: select, acquire, engage
-    </td>
-    <td width="50%" valign="top">
-      Also in 0.6.0: Calendar, Calculator and Clock 2.0 with alarms,
-      PacketShark MARK and saved-capture reopening, RIFT MAP 2.0 with offline
-      map packs, and the ANIMALS 7 model slot in Vision.
+    <td colspan="2" valign="top">
+      <b>PacketShark</b> can now record to the card for hours and survive a
+      power cut, show flows and a traffic map, say what the switch announces
+      about its port, and export to pcapng, pcap, CSV and HTML.
+      Navigation now adapts to landscape, with a button target that reaches
+      the corner.
       <br><br>
-      <a href="docs/releases/v0.6.0.md">Full release notes →</a>
+      <a href="docs/releases/v0.7.0.md">Full release notes →</a>
     </td>
   </tr>
 </table>
@@ -115,9 +103,9 @@ image: the [DOORS Companion](android/doors-companion/README.md) Android app.
 ## Install
 
 1. Download
-   [`doors-0.6.0-tdisplay-k230-2ed566f9.img.gz`](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/doors-0.6.0-tdisplay-k230-2ed566f9.img.gz)
+   [`doors-0.7.0-tdisplay-k230-56f5af8a.img.gz`](https://github.com/KrakenSaten/K230/releases/download/v0.7.0/doors-0.7.0-tdisplay-k230-56f5af8a.img.gz)
    and check its SHA-256
-   ([checksums](https://github.com/KrakenSaten/K230/releases/download/v0.6.0/SHA256SUMS.txt)).
+   ([checksums](https://github.com/KrakenSaten/K230/releases/download/v0.7.0/SHA256SUMS.txt)).
 2. Write it, still compressed, to a microSD card with balenaEtcher or Rufus.
 3. Insert the card into the K230 and power it on.
 

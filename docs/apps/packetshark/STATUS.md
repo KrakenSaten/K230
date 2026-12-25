@@ -35,8 +35,8 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
 
   It is all in one plan:
   [../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md).
-- The released product is Doors 0.6.0, with PacketShark through R5 (protocol
-  10). What came after is in no release.
+- The released product is Doors 0.7.0, with everything through RECORDER
+  (protocol 14).
 
 ## 2. Phase by phase
 
