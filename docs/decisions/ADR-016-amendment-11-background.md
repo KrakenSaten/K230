@@ -1,8 +1,9 @@
 # ADR-016 amendment 11: a capture that goes on when PacketShark is left
 
-Status: **Proposed**, 2026-12-25, revised the same day on the owner's direction:
-more is captured and less is asked, and the isolation stays. Nothing of it is implemented, and nothing is
-to be until the product owner has accepted it.
+Status: **Accepted**, 2026-12-25, by the product owner, as revised the same day
+on the owner's direction: more is captured and less is asked, and the isolation
+stays. Implementation follows; the choice is not shown in a release before
+H-BG-1 and H-BG-2 have passed on a unit.
 
 ADR-016 rule 5 ends a capture when the app is left and says that background
 capture needs a decision of its own, with a system-wide indicator. This is
@@ -225,4 +226,5 @@ packets, or MIRROR is wanted behind another screen.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-25 | Proposed | AI engineering partner |
-| 2026-12-25 | Revised on the owner's direction (above). Acceptance is still to come | Product owner, AI engineering partner |
+| 2026-12-25 | Revised on the owner's direction (above). | Product owner, AI engineering partner |
+| 2026-12-25 | **Accepted** as revised | Product owner |
