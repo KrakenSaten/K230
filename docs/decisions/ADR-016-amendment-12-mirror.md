@@ -1,6 +1,6 @@
 # ADR-016 amendment 12: MIRROR, the design to build
 
-Status: **Proposed** 2026-12-25. Nothing in it is implemented. It turns
+Status: **Accepted** by the product owner on 2026-12-25, to be built switched off. It turns
 [amendment 8](ADR-016-amendment-8-span.md) (accepted as direction) into a design
 that can be built, and changes it in four places that the code and the kernel
 speak against. **MIRROR stays off in every shipped build until H-PROMISC and
@@ -73,7 +73,7 @@ Rules 46, 47 and 49 to 52 stand otherwise.
 - **90. Whether the mirror works is shown at once.** Until a unicast packet between
   two other devices arrives, LIVE says `NO TRAFFIC BETWEEN OTHERS YET`. After 15 s
   it adds `Is this the mirror's destination port?`. It is an observation, not a verdict.
-- **91. Behind another screen and to the card (proposed; the owner's choice).** MIRROR
+- **91. Behind another screen and to the card (the owner's choice, 2026-12-25).** MIRROR
   may use *Keep running when I leave* and RECORDER on the same terms as other
   captures. The mark then reads `MIRROR`. This lifts amendment 11's exclusion, and
   RECORDER's refusal of a promiscuous source. RECORDER still keeps HEADERS only.
@@ -146,12 +146,10 @@ gains three checks: the time between two copies; `ACKNOWLEDGED BUT NOT SEEN`
 against the switch's own drop counter; and whether the unit keeps its network on the
 mirror port. None of this has been run.
 
-## For the owner
+## The owner's choice on rule 91
 
-1. Is this design approved for building, switched off?
-2. Rule 91: MIRROR behind other screens and with RECORDER? **Recommended: yes.**
-   Intermittent faults on another device are what the mode is for. The cost is that
-   others' traffic is captured while the screen shows something else, with the mark
+MIRROR goes on behind other screens and with RECORDER: **yes**. Intermittent faults on another device are what the mode is for. The cost is that
+others' traffic is captured while the screen shows something else, with the mark
    as the only sign.
 
 ## Decision record
@@ -159,3 +157,4 @@ mirror port. None of this has been run.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-25 | Proposed | AI engineering partner |
+| 2026-12-25 | **Accepted, rule 91 included.** To be built switched off; turning it on waits for H-PROMISC and H-SPAN and a decision of its own | Product owner |
