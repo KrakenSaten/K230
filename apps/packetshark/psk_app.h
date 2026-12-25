@@ -68,15 +68,24 @@
 /* Half the gap between two controls of the top row: each answers that far
  * beside itself, so the gap between two tabs is no dead strip. */
 #define PSK_TOP_SIDE (PSK_GAP / 2)
-/* The wide back slab, and how far around it a tap is Back (H6, the finger
- * test on Unit A, 2026-11-26): its target, at least POCKETUI_TOUCH_MIN each
- * way. No more than PSK_GAP, so it never lies over the LIVE tab, and no
- * more than the least top padding of a page in the wide shape (LIVE's 8),
- * so it lies over no control a page shows at its top (a panel's title
- * reaches up into that padding; nothing is drawn over it, and a title
- * takes no tap). */
+/* The wide top row (DS §59.18): 92 px (10.5 mm) along the display's top
+ * edge, its targets to the glass at both ends and PSK_TOP_REACH below it
+ * (ui/psk_edge.c). No page in the wide shape starts what it shows higher
+ * than PSK_PAGE_TOP_WIDE, so no control lies under that reach (a panel's
+ * title reaches up into the padding, and takes no tap). */
+#define PSK_TOP_H_WIDE 92
+#define PSK_TOP_REACH 12
+#define PSK_PAGE_TOP_WIDE PSK_TOP_REACH
+#define PSK_TAB_W_WIDE 84
 #define PSK_BACK_W 72
-#define PSK_TOP_REACH 8
+#define PSK_EDGES (1 + PSK_TAB_COUNT + 2 + 3) /* back, the tabs, MARK and the marks, the capture's buttons */
+/* LIVE wide: the traffic beside what needs a look, the larger graph where
+ * the body is wide enough for it. */
+#define PSK_LIVE_BIG_W 1100
+#define PSK_LIVE_BIG_LEFT_W 640
+#define PSK_LW_CLASSES 4 /* the largest classes named under the strip */
+#define PSK_LW_FLASH_MS 350
+#define PSK_LW_QUIET_MS 5000 /* a finding's row flashes when it is counted again after this long */
 #define PSK_ROW_H_WIDE 40
 #define PSK_INSPECT_W 452
 #define PSK_LIVE_LEFT_W 528
@@ -687,9 +696,42 @@ struct psk_app {
     int32_t top_inset_l; /* the top row's own insets at the display's top edge */
     int32_t top_inset_r;
     lv_obj_t *top;       /* the row holding the tabs (and, wide, back, status and bar) */
-    lv_obj_t *back;       /* wide: the back slab, in back_reach */
-    lv_obj_t *back_reach; /* wide: the slab's holder, its target, PSK_TOP_REACH around it (H6) */
-    lv_obj_t *back_space; /* wide: the slab's place in the top row */
+    lv_obj_t *back;       /* wide: the back slab, first in the top row */
+    struct {              /* wide: the top row's targets (ui/psk_edge.c) */
+        lv_obj_t *box;
+        lv_obj_t *hit[PSK_EDGES];
+        lv_obj_t *bar[PSK_EDGES]; /* lit under the row while pressed */
+        lv_obj_t *ctl[PSK_EDGES]; /* the control each answers for, NULL none */
+        int at;                   /* the one pressed, -1 none */
+    } edge;
+    struct {              /* LIVE in the wide shape (DS §59.18) */
+        bool big;                 /* the larger graph fits */
+        lv_obj_t *head;           /* the rate's row */
+        lv_obj_t *thr;            /* THROUGHPUT, tall */
+        lv_obj_t *totals;         /* packets and bytes, wide */
+        lv_obj_t *band;           /* the graph and its scale */
+        lv_obj_t *scale[4];
+        lv_obj_t *axis;
+        lv_obj_t *session;        /* SESSION, tall */
+        lv_obj_t *strip;          /* the classes' shares, in one strip */
+        lv_obj_t *cls[PSK_LW_CLASSES];
+        lv_obj_t *cls_text[PSK_LW_CLASSES];
+        int8_t cls_of[PSK_LW_CLASSES]; /* the class each names, -1 none */
+        lv_obj_t *more;
+        lv_obj_t *more_text;
+        uint16_t share[PPC_CLASS_COUNT]; /* permille, as drawn */
+        lv_obj_t *buf;            /* the buffer's line */
+        lv_obj_t *buf_text;
+        lv_obj_t *buf_bar;
+        lv_obj_t *buf_drop;
+        uint16_t fill;            /* permille, as drawn */
+        lv_obj_t *look;           /* NEEDS A LOOK */
+        lv_obj_t *look_text;
+        lv_obj_t *look_quiet;
+        uint64_t sig_was[PPC_SIGNAL_COUNT];
+        int64_t sig_rise_ms[PPC_SIGNAL_COUNT];
+        int64_t sig_off_ms[PPC_SIGNAL_COUNT]; /* when its flash ends, 0 none */
+    } lw;
     lv_obj_t *tabs;
     lv_obj_t *status_row;
     lv_obj_t *content;
@@ -744,11 +786,12 @@ struct psk_app {
     bool fit_due;          /* LIVE's fits to be made again once it is shown: its shape or the text
                             * size changed, which a quiet capture would not repaint */
     bool state_due;        /* the same for the state's line, on every view (the wide top row) */
-    bool top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
+    uint8_t top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
     lv_obj_t *later;     /* what leaving does to the capture */
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
     lv_obj_t *sig_cell[PPC_SIGNAL_COUNT];
     lv_obj_t *sig_val[PPC_SIGNAL_COUNT];
+    lv_obj_t *sig_word[PPC_SIGNAL_COUNT];
     lv_obj_t *diag_box;                  /* the two below: in SIGNALS, or (wide) under TRAFFIC */
     lv_obj_t *diag_row[PSK_LIVE_DIAGS];  /* the DNS and TCP diagnosis on SIGNALS (M11.1), */
     lv_obj_t *diag_sev[PSK_LIVE_DIAGS];  /* and the network's line (M12.1) */
@@ -1496,7 +1539,13 @@ void psk_paint_tabs(struct psk_app *a);
 void psk_shape(struct psk_app *a);
 /* The back slab and its target over the top row's spacer, where the row's
  * inset at the display's edge has put it (wide; layout and psk_shape). */
-void psk_back_reach_place(struct psk_app *a);
+/* The wide top row's targets (ui/psk_edge.c). */
+void psk_edge_build(struct psk_app *a);
+void psk_edge_place(struct psk_app *a);
+/* LIVE's flashes end by the clock. */
+void psk_live_tick(struct psk_app *a);
+/* A sheet is over the app. */
+bool psk_covered(const struct psk_app *a);
 /* Whether MARK is offered now: a capture is on the screen and, in the wide
  * shape, it is neither stopped nor being saved. There MARK leaves the top
  * row once the capture has ended, so the state's line has its room back

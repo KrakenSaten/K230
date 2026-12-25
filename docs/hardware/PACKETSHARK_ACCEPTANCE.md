@@ -314,3 +314,25 @@ times on `.seg-000060.pcapng.part is there`. The test stops opening segments
 at 60, and a fast host poured on into the last one past the recorder's own
 bound. Recovery is unchanged. Pull request #242 keeps the test within that
 bound, and makes the failure message give the file's size.
+
+### 10.5 Unit A, 2026-12-25: the wide row and LIVE (DS §59.18)
+
+The shell and `pos-capture` of `23b5d810` (pull request #240, with #245 and
+#246), cross-built and installed over Doors 0.6.0's own; not an image, not
+booted from a card. 1232 x 568 landscape, Neon, text size Large, a companion
+reading. Taps were injected through the shell's touch device: **no finger has
+tried the row.** eth0 on the owner's LAN. VERIFIED for this unit and these
+binaries only.
+
+| Check | Result |
+| --- | --- |
+| **The targets** at their far edges: START and STOP in the display's right corner (y 1 and y 103), a tab at y 2 and at y 100, Back at x 3 to 5 and y 100 to 103, HOLD at y 1, MARK at y 100 | **PASS**, each did its control's action |
+| **Processor time** at 2,000 small UDP packets a second, 7 to 8 s each, of one core (`/proc/<pid>/stat`) | LIVE: shell 4.7 %, `pos-capture` 0.1 %. PACKETS, following: shell 9.5 %, `pos-capture` 0.7 %. The shell's resident memory 17.7 MiB |
+| **Loss** | 0 dropped by the kernel; the count followed eth0's own `rx_packets` |
+| **Found and fixed here** | in Neon the tabs' words could not be seen (`d5b56a62`), and `COMPANION` was cut to `COMP...`. The app test now reads the row's contrast in every theme and mode, and the fullest row |
+| **Not run** | a finger test; a frame's time on this processor; the other themes, text sizes and the tall shape on the unit; P2's cable; the power cuts; the battery hours and the alarm |
+
+A trap in this bench: the unit had eth0 and wlan0 on one network, and the
+sending host's ARP entry moved from one to the other in the middle of a run,
+which looks like a capture that stopped. The figures above were taken with
+`arp_ignore` at 1 for the run, set back to 0 after it.

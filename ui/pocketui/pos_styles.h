@@ -362,6 +362,11 @@ lv_style_t *pos_style_text_size_sample(enum pos_text_size size);
  * a live picture, a web page's text, a file's contents. A role with no font
  * gives an empty style. */
 lv_style_t *pos_style_fixed_size(enum pos_style_role role);
+/* A font-only style: role's font as Medium draws it at Small and Medium, and
+ * as Large draws it at Large. Added over role on a control read and hit at
+ * the display's edge, where Small's own size is too small to find
+ * (PacketShark's wide top row, DS §59.18). */
+lv_style_t *pos_style_least_medium(enum pos_style_role role);
 /* Hold everything under root (root too) at the type Small draws it in,
  * whatever the text size: for screens laid out to fit exactly, which must
  * not grow past their one screen (DS §46.4: Fleet). except and what is under

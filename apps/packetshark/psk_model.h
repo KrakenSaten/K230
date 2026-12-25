@@ -26,6 +26,7 @@
 
 #define PSK_ROW_CACHE 48
 #define PSK_BINS 120
+#define PSK_STEP_MS 1500 /* bin_found, bin_lost: the longest step placed in a second */
 #define PSK_LAYERS 8
 #define PSK_FIELDS 64
 #define PSK_HEX_LINES 64
@@ -274,6 +275,14 @@ struct psk_model {
     /* the graph's bins, by elapsed second (M4 draws them) */
     uint32_t bins[PSK_BINS][PPC_CLASS_COUNT];
     uint32_t bin_held[PSK_BINS];
+    /* What the stats lines counted since the one before, by the second they
+     * were read in: findings (SIGNALS), and packets the kernel or the
+     * interface dropped. Not from a step longer than PSK_STEP_MS (a missed
+     * line, a file being replayed): which second it was is not known then. */
+    uint32_t bin_found[PSK_BINS];
+    uint32_t bin_lost[PSK_BINS];
+    uint32_t step_found;      /* counted in a second that has no bin yet */
+    uint32_t step_lost;
     uint64_t bin_next;        /* the second after the newest bin */
 
     /* the last refusal */
@@ -562,6 +571,8 @@ bool psk_class_legend_air(void);
 struct psk_graph_window {
     uint32_t cls[PSK_GRAPH_SECONDS][PPC_CLASS_COUNT];
     uint32_t held[PSK_GRAPH_SECONDS];
+    uint32_t found[PSK_GRAPH_SECONDS]; /* findings counted in it (bin_found) */
+    uint32_t lost[PSK_GRAPH_SECONDS];  /* packets dropped in it (bin_lost) */
     uint8_t watched[PSK_GRAPH_SECONDS];
     int64_t newest;     /* -1 before the first second has been binned */
 };

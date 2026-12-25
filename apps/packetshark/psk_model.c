@@ -161,6 +161,52 @@ bool psk_model_has_packets(const struct psk_model *m)
     return m->running && m->had_capture && m->state != PPC_STATE_IDLE;
 }
 
+static void bin_clear_steps(struct psk_model *m)
+{
+    memset(m->bin_found, 0, sizeof(m->bin_found));
+    memset(m->bin_lost, 0, sizeof(m->bin_lost));
+    m->step_found = 0;
+    m->step_lost = 0;
+}
+
+static uint32_t step_of(uint64_t now, uint64_t before)
+{
+    uint64_t d = now > before ? now - before : 0;
+
+    return d > UINT32_MAX ? UINT32_MAX : (uint32_t)d;
+}
+
+/* The new stats line against the one in force: what it counted more, in the
+ * newest second there is a bin for, or kept for the next bin when the line
+ * is of a second whose bin has not come yet. */
+static void stats_step(struct psk_model *m, const struct ppc_counters *now)
+{
+    const struct ppc_counters *was = &m->c;
+    uint64_t second = now->elapsed_ms / 1000u;
+    uint64_t f = 0;
+    uint64_t g = 0;
+    uint32_t found;
+    uint32_t lost;
+    unsigned i;
+
+    if (now->elapsed_ms < was->elapsed_ms || now->elapsed_ms - was->elapsed_ms > PSK_STEP_MS) {
+        return;
+    }
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        f += now->sig[i];
+        g += was->sig[i];
+    }
+    found = step_of(f, g);
+    lost = step_of(now->kdrop + now->ifdrop, was->kdrop + was->ifdrop);
+    if (second < m->bin_next && m->bin_next - second <= PSK_BINS) {
+        m->bin_found[second % PSK_BINS] += found;
+        m->bin_lost[second % PSK_BINS] += lost;
+    } else if (second >= m->bin_next) {
+        m->step_found += found;
+        m->step_lost += lost;
+    }
+}
+
 static void bin_store(struct psk_model *m, uint64_t second, const uint32_t cls[PPC_CLASS_COUNT], uint32_t held)
 {
     unsigned i = (unsigned)(second % PSK_BINS);
@@ -172,10 +218,20 @@ static void bin_store(struct psk_model *m, uint64_t second, const uint32_t cls[P
         for (s = m->bin_next; s < second; s++) {
             memset(m->bins[s % PSK_BINS], 0, sizeof(m->bins[0]));
             m->bin_held[s % PSK_BINS] = 0;
+            m->bin_found[s % PSK_BINS] = 0;
+            m->bin_lost[s % PSK_BINS] = 0;
         }
     } else if (second >= m->bin_next) {
         memset(m->bins, 0, sizeof(m->bins));
         memset(m->bin_held, 0, sizeof(m->bin_held));
+        memset(m->bin_found, 0, sizeof(m->bin_found));
+        memset(m->bin_lost, 0, sizeof(m->bin_lost));
+    }
+    if (second >= m->bin_next) {
+        m->bin_found[i] = m->step_found;
+        m->bin_lost[i] = m->step_lost;
+        m->step_found = 0;
+        m->step_lost = 0;
     }
     memcpy(m->bins[i], cls, sizeof(m->bins[i]));
     m->bin_held[i] = held;
@@ -335,6 +391,7 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             m->have_stats = false;
             memset(m->bins, 0, sizeof(m->bins));
             memset(m->bin_held, 0, sizeof(m->bin_held));
+            bin_clear_steps(m);
             m->bin_next = 0;
             m->save = PSK_SAVE_NONE;
             m->save_name[0] = '\0';
@@ -380,6 +437,7 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
         /* Counters only grow within a session; a stats line from before the
          * session's own state (there is none) cannot arrive, so this is a
          * plain replace. */
+        stats_step(m, &e->u.stats);
         m->c = e->u.stats;
         m->have_stats = true;
         m->stats_ms = now_ms;
@@ -1174,6 +1232,8 @@ void psk_model_graph(const struct psk_model *m, struct psk_graph_window *w)
         slot = (unsigned)(sec % PSK_BINS);
         memcpy(w->cls[i], m->bins[slot], sizeof(w->cls[i]));
         w->held[i] = m->bin_held[slot];
+        w->found[i] = m->bin_found[slot];
+        w->lost[i] = m->bin_lost[slot];
         w->watched[i] = 1;
     }
 }

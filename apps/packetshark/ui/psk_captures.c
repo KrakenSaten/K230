@@ -237,7 +237,7 @@ void psk_cap_shape(struct psk_app *a)
         lv_obj_set_width(c->l, LV_PCT(100));
         lv_obj_set_width(c->r, LV_PCT(100));
     }
-    lv_obj_set_style_pad_top(c->page, w ? 8 : 14, 0);
+    lv_obj_set_style_pad_top(c->page, w ? PSK_PAGE_TOP_WIDE : 14, 0);
 }
 
 bool psk_cap_shown(const struct psk_app *a)

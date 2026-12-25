@@ -485,7 +485,7 @@ static void fit_signals(struct psk_app *a)
 
     if (!a->wide) {
         for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
-            lv_obj_t *w = lv_obj_get_child(lv_obj_get_child(a->sig_cell[i], 0), 0);
+            lv_obj_t *w = a->sig_word[i];
             int32_t room = lv_obj_get_content_width(w);
             lv_point_t sz;
 
@@ -508,7 +508,7 @@ static void fit_signals(struct psk_app *a)
      * relayout for nothing. Every word as tall as the tallest wrapped one,
      * so the six cells are one height. */
     for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
-        lv_obj_t *w = lv_obj_get_child(lv_obj_get_child(a->sig_cell[i], 0), 0);
+        lv_obj_t *w = a->sig_word[i];
         lv_label_long_mode_t mode = want ? LV_LABEL_LONG_WRAP : LV_LABEL_LONG_DOT;
         int32_t h = want ? tallest : line;
 
@@ -623,6 +623,26 @@ static void fit_summary(struct psk_app *a)
     }
 }
 
+/* Wide: the findings' counts in one column, as wide as the widest of them
+ * at the text size in force, and never narrower than five digits. */
+static void sig_column(struct psk_app *a)
+{
+    int32_t w = pocketui_text_width(a->sig_val[0], "88 888");
+    int i;
+
+    if (!a->wide) {
+        return;
+    }
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        w = LV_MAX(w, pocketui_text_width(a->sig_val[i], lv_label_get_text(a->sig_val[i])));
+    }
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        if (lv_obj_get_style_width(a->sig_val[i], LV_PART_MAIN) != w + 1) {
+            lv_obj_set_width(a->sig_val[i], w + 1);
+        }
+    }
+}
+
 void psk_live_fit(struct psk_app *a)
 {
     static const char *const session[4] = { FIT_COUNT, FIT_BYTES, FIT_COUNT, "100%" };
@@ -643,7 +663,7 @@ void psk_live_fit(struct psk_app *a)
      * whose shape, text size or tab has just changed has not been laid out
      * again: lay out now (the poll timer calls this, outside a layout pass),
      * so the fits measure what will be drawn. */
-    if (a->fit_due || (live && lv_obj_get_content_width(a->proto_cell[0]) <= 0) ||
+    if (a->fit_due || (live && !a->wide && lv_obj_get_content_width(a->proto_cell[0]) <= 0) ||
         (error && lv_obj_get_content_width(lv_obj_get_parent(a->last[0])) <= 0)) {
         lv_obj_update_layout(a->frame);
     }
@@ -651,8 +671,11 @@ void psk_live_fit(struct psk_app *a)
     if (live) {
         int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
 
-        fit_cells(a->cell, session, &a->cells_two_by_two);
-        fit_protocols(a);
+        sig_column(a);
+        if (!a->wide) { /* wide: the strip and the buffer's line instead */
+            fit_cells(a->cell, session, &a->cells_two_by_two);
+            fit_protocols(a);
+        }
         fit_signals(a);
         fit_summary(a);
         /* PORT's line is one line of the caption role at the text size in
@@ -804,17 +827,25 @@ static const enum psk_tab tab_order[PSK_TAB_COUNT] = { PSK_TAB_LIVE,  PSK_TAB_PO
 static void build_tabs(struct psk_app *a)
 {
     lv_obj_t *strip;
+    lv_obj_t *chev;
     int i;
 
     /* The top row: the tabs, and in the wide shape a back slab before them
-     * and the state and the capture's buttons after (psk_shape). The slab
-     * itself lies over the row, in its target (build_back_reach); the row
-     * keeps its place. */
+     * and the state and the capture's buttons after (psk_shape). What a
+     * finger hits there is ui/psk_edge.c's. */
     a->top = row(a->frame, PSK_GAP);
     lv_obj_set_height(a->top, PSK_TOP_H);
-    a->back_space = psk_box(a->top);
-    lv_obj_set_size(a->back_space, PSK_BACK_W, PSK_TOP_H);
-    lv_obj_add_flag(a->back_space, LV_OBJ_FLAG_HIDDEN);
+    a->back = psk_box(a->top);
+    lv_obj_set_size(a->back, PSK_BACK_W, PSK_TOP_H_WIDE);
+    pos_style_add(a->back, POS_STYLE_BUTTON_SECONDARY, 0);
+    pos_style_add(a->back, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+    lv_obj_set_style_pad_all(a->back, 0, 0);
+    lv_obj_add_flag(a->back, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(a->back, on_back, LV_EVENT_CLICKED, a);
+    chev = pocketui_label(a->back, LV_SYMBOL_LEFT, POS_STYLE_SYMBOL);
+    pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
+    lv_obj_center(chev);
+    lv_obj_add_flag(a->back, LV_OBJ_FLAG_HIDDEN);
     /* Full width, not a grow item: this LVGL takes a gap from the space for
      * every grow item, the only one in a row included. */
     strip = row(a->top, PSK_GAP);
@@ -847,48 +878,6 @@ static void build_tabs(struct psk_app *a)
         lv_obj_set_style_opa(a->tab_rule[i], LV_OPA_TRANSP, 0);
     }
     lv_obj_add_flag(a->tab[PSK_TAB_INSPECT], LV_OBJ_FLAG_HIDDEN);
-}
-
-/* The back slab and its target (H6, the finger test on Unit A, 2026-11-26).
- * Wide, the slab sits against the display's top edge beside its rounded
- * corner, where a finger missed it at 72 x 56. It is as high as the row and
- * answers PSK_TOP_REACH around it (its extended click area): into the gap
- * before LIVE, toward the side and down over the page's top padding, where
- * no control is. LVGL finds a tapped object inside its parent's area only,
- * so the slab cannot be the row's: it lies in a holder of the frame,
- * as large as that target, laid over the pages and under the sheets, and a
- * spacer keeps its place in the row (build_tabs). The holder is neither
- * drawn nor tapped itself, so the pages and their panel titles, which reach
- * up into that padding, show as before (5920f5a4 took the padding from the
- * pages instead, and the page's edge cut the titles on Unit A). */
-static void build_back_reach(struct psk_app *a)
-{
-    lv_obj_t *chev;
-
-    a->back_reach = psk_box(a->frame);
-    lv_obj_add_flag(a->back_reach, LV_OBJ_FLAG_FLOATING);
-    lv_obj_set_size(a->back_reach, PSK_BACK_W + 2 * PSK_TOP_REACH, PSK_TOP_H + PSK_TOP_REACH);
-    lv_obj_add_flag(a->back_reach, LV_OBJ_FLAG_HIDDEN);
-    a->back = psk_box(a->back_reach);
-    lv_obj_set_pos(a->back, PSK_TOP_REACH, 0);
-    lv_obj_set_size(a->back, PSK_BACK_W, PSK_TOP_H);
-    pos_style_add(a->back, POS_STYLE_BUTTON_SECONDARY, 0);
-    pos_style_add(a->back, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
-    lv_obj_set_style_pad_all(a->back, 0, 0);
-    lv_obj_add_flag(a->back, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(a->back, on_back, LV_EVENT_CLICKED, a);
-    chev = pocketui_label(a->back, LV_SYMBOL_LEFT, POS_STYLE_SYMBOL);
-    pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
-    lv_obj_center(chev);
-    lv_obj_add_flag(a->back, LV_OBJ_FLAG_HIDDEN);
-}
-
-/* Where the row's spacer is: the row's inset in from the frame's content
- * box, at its top (a floating child is placed from that same box), with
- * the holder PSK_TOP_REACH further out. */
-void psk_back_reach_place(struct psk_app *a)
-{
-    lv_obj_set_pos(a->back_reach, a->top_inset_l - PSK_TOP_REACH, 0);
 }
 
 static lv_obj_t *page(lv_obj_t *parent)
@@ -1128,6 +1117,7 @@ static void build_traffic(struct psk_app *a, lv_obj_t *parent)
     /* The rate and the throughput: 76 px at Small, so the graph starts where
      * the mockup has it; taller at a larger text size. */
     head = row(t, 12);
+    a->lw.head = head;
     lv_obj_set_style_min_height(head, 76, 0);
     lv_obj_set_flex_align(head, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     left = row(head, 10);
@@ -1141,11 +1131,14 @@ static void build_traffic(struct psk_app *a, lv_obj_t *parent)
     lv_obj_set_style_pad_top(right, 6, 0);
     lv_obj_set_flex_align(right, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     a->throughput = one_line(right, "0 BIT/S", POS_STYLE_VALUE);
-    one_line(right, "THROUGHPUT", POS_STYLE_CAPTION);
+    a->lw.thr = one_line(right, "THROUGHPUT", POS_STYLE_CAPTION);
+    a->lw.totals = one_line(right, "", POS_STYLE_CAPTION); /* wide: what SESSION says, tall */
+    lv_obj_add_flag(a->lw.totals, LV_OBJ_FLAG_HIDDEN);
 
     /* The graph and its scale: fixed size at every text size (DS §59.3). */
     /* The scale stays beside the graph at every width (landscape too). */
     band = psk_box(t);
+    a->lw.band = band;
     lv_obj_set_size(band, PSK_GRAPH_W + SCALE_W, PSK_GRAPH_H);
     a->graph = psk_graph_create(band);
     lv_obj_add_flag(a->graph, LV_OBJ_FLAG_CLICKABLE);
@@ -1153,12 +1146,14 @@ static void build_traffic(struct psk_app *a, lv_obj_t *parent)
     lv_obj_add_event_cb(a->graph, on_graph, LV_EVENT_CLICKED, a);
     for (k = 0; k < 4; k++) {
         lb = pocketui_label(band, scale[k], POS_STYLE_CAPTION);
+        a->lw.scale[k] = lb;
         lv_obj_add_style(lb, pos_style_fixed_size(POS_STYLE_CAPTION), 0);
         y = PSK_GRAPH_BAND - psk_graph_height_of(decade[k]) - lh / 2;
         /* 10k sits 4 px below the band's top: its label stays inside. */
         lv_obj_align(lb, LV_ALIGN_TOP_RIGHT, 0, y < 0 ? 0 : y);
     }
     axis = psk_box(t);
+    a->lw.axis = axis;
     lv_obj_set_size(axis, PSK_GRAPH_W, lh);
     lv_obj_set_style_margin_top(axis, 7, 0);
     lb = pocketui_label(axis, "-60 S", POS_STYLE_CAPTION);
@@ -1250,6 +1245,134 @@ static void build_protocols(struct psk_app *a, lv_obj_t *parent)
     lv_obj_add_event_cb(a->proto_paint, protos_draw, LV_EVENT_DRAW_MAIN, NULL);
     lv_obj_add_event_cb(a->proto_paint, protos_delete, LV_EVENT_DELETE, NULL);
     pos_theme_watch(a->proto_paint);
+}
+
+/* LIVE's wide face (DS §59.18): the classes in one strip with the largest
+ * named under it, and the buffer in one line. The tall shape has PROTOCOLS
+ * and SESSION instead. */
+#define STRIP_H 14
+#define STRIP_CELL_H 64 /* a finger's height: the strip and its words */
+
+static void strip_draw(lv_event_t *e)
+{
+    const struct psk_app *a = lv_event_get_user_data(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t box;
+    uint32_t sum = 0;
+    int32_t room;
+    int32_t used = 0;
+    int32_t px[PPC_CLASS_COUNT];
+    unsigned present = 0;
+    unsigned largest = 0;
+    unsigned c;
+
+    lv_obj_get_coords(lv_event_get_target_obj(e), &box);
+    box.y2 = box.y1 + STRIP_H - 1;
+    for (c = 0; c < PPC_CLASS_COUNT; c++) {
+        sum += a->lw.share[c];
+        present += a->lw.share[c] > 0;
+        largest = a->lw.share[c] > a->lw.share[largest] ? c : largest;
+    }
+    if (sum == 0) {
+        paint_rect(layer, &box, pos_theme_color(POS_COLOR_SURFACE_RAISED));
+        return;
+    }
+    /* 2 px between two; a class that is there has 3 px, however small, and
+     * the largest gives what that takes. */
+    room = lv_area_get_width(&box) - 2 * (int32_t)(present - 1);
+    for (c = 0; c < PPC_CLASS_COUNT; c++) {
+        px[c] = a->lw.share[c] ? LV_MAX((int32_t)((int64_t)room * a->lw.share[c] / sum), 3) : 0;
+        used += px[c];
+    }
+    px[largest] += room - used;
+    for (c = 0; c < PPC_CLASS_COUNT; c++) {
+        lv_area_t r = box;
+
+        if (px[c] <= 0) {
+            continue;
+        }
+        r.x2 = r.x1 + px[c] - 1;
+        paint_rect(layer, &r, class_color(c));
+        box.x1 = r.x2 + 3;
+    }
+}
+
+static void on_strip_class(lv_event_t *e)
+{
+    struct psk_app *a = lv_event_get_user_data(e);
+    int c = a->lw.cls_of[index_of(e)];
+
+    if (c >= 0) {
+        psk_show_class(a, (unsigned)c);
+    }
+}
+
+/* The rest of the classes: NETWORK has every share. */
+static void on_strip_more(lv_event_t *e)
+{
+    psk_select_tab(lv_event_get_user_data(e), PSK_TAB_NETWORK);
+}
+
+static lv_obj_t *strip_cell(struct psk_app *a, int i, lv_event_cb_t cb, lv_obj_t **text)
+{
+    lv_obj_t *c = psk_box(a->lw.strip);
+
+    lv_obj_set_size(c, LV_SIZE_CONTENT, STRIP_CELL_H);
+    lv_obj_set_style_min_width(c, POCKETUI_TOUCH_MIN, 0);
+    lv_obj_set_style_pad_top(c, STRIP_H + 14, 0);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(c, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_set_user_data(c, (void *)(intptr_t)i);
+    lv_obj_add_event_cb(c, cb, LV_EVENT_CLICKED, a);
+    *text = pocketui_label(c, "", POS_STYLE_CAPTION);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+    return c;
+}
+
+static void build_strip(struct psk_app *a, lv_obj_t *parent)
+{
+    int i;
+
+    a->lw.strip = row(parent, PSK_GAP);
+    lv_obj_set_height(a->lw.strip, STRIP_CELL_H);
+    lv_obj_set_flex_align(a->lw.strip, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_add_event_cb(a->lw.strip, strip_draw, LV_EVENT_DRAW_MAIN, a);
+    pos_theme_watch(a->lw.strip);
+    for (i = 0; i < PSK_LW_CLASSES; i++) {
+        a->lw.cls[i] = strip_cell(a, i, on_strip_class, &a->lw.cls_text[i]);
+        a->lw.cls_of[i] = -1;
+    }
+    a->lw.more = strip_cell(a, i, on_strip_more, &a->lw.more_text);
+    lv_obj_set_style_text_align(a->lw.more_text, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_width(a->lw.more_text, LV_PCT(100));
+    lv_obj_add_flag(a->lw.strip, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void buffer_draw(lv_event_t *e)
+{
+    const struct psk_app *a = lv_event_get_user_data(e);
+    lv_layer_t *layer = lv_event_get_layer(e);
+    lv_area_t box;
+
+    lv_obj_get_coords(lv_event_get_target_obj(e), &box);
+    paint_rect(layer, &box, pos_theme_color(POS_COLOR_SURFACE_RAISED));
+    if (a->lw.fill > 0) {
+        box.x2 = box.x1 + LV_MAX((int32_t)((int64_t)lv_area_get_width(&box) * LV_MIN(a->lw.fill, 1000) / 1000), 1) - 1;
+        paint_rect(layer, &box, pos_theme_color(POS_COLOR_TEXT_PRIMARY));
+    }
+}
+
+static void build_buffer(struct psk_app *a, lv_obj_t *parent)
+{
+    a->lw.buf = row(parent, 12);
+    a->lw.buf_text = pocketui_label(a->lw.buf, "", POS_STYLE_CAPTION);
+    a->lw.buf_bar = psk_box(a->lw.buf);
+    lv_obj_set_height(a->lw.buf_bar, 4);
+    grow(a->lw.buf_bar);
+    lv_obj_add_event_cb(a->lw.buf_bar, buffer_draw, LV_EVENT_DRAW_MAIN, a);
+    pos_theme_watch(a->lw.buf_bar);
+    a->lw.buf_drop = pocketui_label(a->lw.buf, "", POS_STYLE_CAPTION);
+    lv_obj_add_flag(a->lw.buf, LV_OBJ_FLAG_HIDDEN);
 }
 
 /* PORT's line (protocol 11): the diagnosis lines' slab, first among them, a
@@ -1356,9 +1479,16 @@ static void build_port_line(struct psk_app *a, lv_obj_t *parent)
 static void build_signals(struct psk_app *a, lv_obj_t *parent)
 {
     lv_obj_t *p = panel(parent, "SIGNALS \xc2\xb7 TAP TO LIST", NULL);
+    lv_obj_t *look = row(p, 12);
     lv_obj_t *grid = psk_box(p);
     unsigned i;
 
+    /* Wide: what stands over the rows of the findings counted. */
+    a->lw.look = look;
+    a->lw.look_text = one_line(look, "", POS_STYLE_CAPTION);
+    grow(a->lw.look_text);
+    a->lw.look_quiet = one_line(look, "", POS_STYLE_CAPTION);
+    lv_obj_add_flag(look, LV_OBJ_FLAG_HIDDEN);
     a->signals = p;
     lv_obj_add_event_cb(p, on_fit_style, LV_EVENT_STYLE_CHANGED, a);
     lv_obj_set_style_pad_hor(p, 14, 0);
@@ -1380,6 +1510,7 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
 
         pos_style_add(c, POS_STYLE_SLAB, 0);
         pos_style_add(c, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+        pos_style_add(c, POS_STYLE_SLAB_PRESSED, LV_STATE_USER_1); /* wide: counted again (psk_live_tick) */
         lv_obj_set_style_radius(c, POCKETUI_RADIUS, 0);
         lv_obj_set_width(c, LV_PCT(32));
         lv_obj_set_height(c, LV_SIZE_CONTENT);
@@ -1399,6 +1530,7 @@ static void build_signals(struct psk_app *a, lv_obj_t *parent)
             /* One line: a dots-mode label with an automatic height wraps. */
             lv_obj_t *w = one_line(left, psk_signal_word(bit), POS_STYLE_CAPTION);
 
+            a->sig_word[bit] = w;
             lv_obj_set_width(w, LV_PCT(100));
             lv_obj_set_height(w, pocketui_role_line_height(POS_STYLE_CAPTION));
         }
@@ -1682,9 +1814,12 @@ static void build_live(struct psk_app *a, lv_obj_t *p)
     psk_recpanel_build(a, a->live_l); /* RECORDER: first, while and after a capture records */
     build_summary(a, a->live_l);
     build_traffic(a, a->live_l);
+    build_strip(a, a->live_r);
+    build_buffer(a, a->live_r);
     build_protocols(a, a->live_r);
 
     session = panel(a->live_r, "SESSION", NULL);
+    a->lw.session = session;
     lv_obj_set_style_pad_top(session, 18, 0);
     lv_obj_set_style_pad_bottom(session, 18, 0);
     r = row(session, 12);
@@ -1793,7 +1928,6 @@ void psk_live_build(struct psk_app *a)
         a->page[i] = page(content);
         psk_set_hidden(a->page[i], i != PSK_TAB_LIVE);
     }
-    build_back_reach(a); /* after the pages, before the bar and the sheets */
     build_status(a, a->page[PSK_TAB_LIVE]);
     build_setup(a, a->page[PSK_TAB_LIVE]);
     build_live(a, a->page[PSK_TAB_LIVE]);
@@ -1846,21 +1980,40 @@ static void two_columns(lv_obj_t *holder, lv_obj_t *left, lv_obj_t *right, bool 
  * own padding 4 px less each, so the state's chip stays whole (ADR-016 rule
  * 13) where five tabs, MARK and its count and the capture's buttons leave
  * it too little room (Large, on a panel with a wide inset: Unit A's). */
-static void top_close_up(struct psk_app *a, bool on)
+/* How: 0 as drawn, 1 narrower tabs with their words still apart, 2 and the
+ * state's line under its chip, 3 and the words as close as the row may have
+ * them. */
+static void top_close_up(struct psk_app *a, int how)
 {
-    int32_t gap = on ? PSK_GAP - 4 : PSK_GAP;
+    int32_t gap = how ? PSK_GAP - 4 : PSK_GAP;
     int i;
 
-    a->top_closed = on;
+    a->top_closed = (uint8_t)how;
     lv_obj_set_style_pad_column(a->top, gap, 0);
-    lv_obj_set_style_pad_column(a->tabs, gap, 0);
+    lv_obj_set_style_pad_column(a->tabs, how == 3 ? gap : PSK_GAP, 0);
+    lv_obj_set_flex_flow(a->status_row, how >= 2 ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(a->status_row, how >= 2 ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START,
+                          how >= 2 ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(a->status_row, 4, 0);
+    lv_obj_set_flex_grow(a->status_text, how >= 2 ? 0 : 1);
+    if (how >= 2) {
+        lv_obj_set_width(a->status_text, LV_PCT(100));
+    }
     lv_obj_set_style_pad_column(a->mark_strip, gap, 0);
     lv_obj_set_style_pad_column(a->bar, gap, 0);
     for (i = 0; i < PSK_TAB_COUNT; i++) {
         if (a->wide) {
-            lv_obj_set_style_pad_hor(a->tab[i], on ? 0 : 4, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], how == 3 ? 0 : how ? 4 : 8, 0);
+            lv_obj_set_style_min_width(a->tab[i], how ? PSK_TOUCH_W : PSK_TAB_W_WIDE, 0);
         }
     }
+}
+
+static bool state_fits(const struct psk_app *a, int32_t need)
+{
+    int32_t chip = lv_obj_get_width(a->chip);
+
+    return lv_obj_get_content_width(a->status_row) >= (a->top_closed >= 2 ? LV_MAX(chip, need) : chip + need);
 }
 
 /* Whether the state's chip has its whole width in the wide top row: the
@@ -1870,21 +2023,115 @@ static void top_close_up(struct psk_app *a, bool on)
  * a close-up shows at the next frame. */
 static void top_fit_chip(struct psk_app *a, bool fresh)
 {
+    int32_t need;
+
     if (!a->wide) {
         return;
     }
+    /* And the word that a companion is reading (rule 20), whole. */
+    need = a->reading ? pocketui_text_width(a->status_text, "COMPANION") + 12 : 0;
+    if (a->tl.src == PSK_TL_WINDOW) { /* which minutes of a recording these are, likewise */
+        char b[64];
+
+        psk_rec_window_minutes(a->model, b, sizeof(b));
+        need = LV_MAX(need, pocketui_text_width(a->status_text, b) + 12);
+    }
     if (fresh) {
         if (a->top_closed) {
-            top_close_up(a, false);
+            top_close_up(a, 0);
         }
         lv_obj_update_layout(a->top);
     }
-    if (!a->top_closed && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip)) {
-        top_close_up(a, true);
-        if (fresh) {
-            lv_obj_update_layout(a->top);
+    while (a->top_closed < 3 && !state_fits(a, need)) {
+        top_close_up(a, a->top_closed + 1);
+        if (!fresh) {
+            break; /* measured again at the next poll */
+        }
+        lv_obj_update_layout(a->top);
+    }
+}
+
+/* The wide top row's words, larger than Small's own at Small (DS §59.18). */
+static void top_words(struct psk_app *a, bool wide)
+{
+    lv_style_t *st = pos_style_least_medium(POS_STYLE_BUTTON_LABEL);
+    lv_obj_t *word[PSK_TAB_COUNT + 5];
+    int n = 0;
+    int i;
+
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        word[n++] = a->tab_label[i];
+    }
+    word[n++] = lv_obj_get_child(a->mark_btn, 0);
+    word[n++] = a->marks_text;
+    for (i = 0; i < 3; i++) {
+        word[n++] = lv_obj_get_child(a->btn[i], 0);
+    }
+    for (i = 0; i < n; i++) {
+        lv_obj_remove_style(word[i], st, 0);
+        if (wide) {
+            lv_obj_add_style(word[i], st, 0);
         }
     }
+}
+
+/* A panel without its frame and title, or with them again. */
+static void bare_panel(lv_obj_t *p, bool bare)
+{
+    psk_set_hidden(lv_obj_get_child(p, 0), bare);
+    if (bare) {
+        lv_obj_set_style_border_width(p, 0, 0);
+        lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0); /* Neon fills its panels */
+    } else {
+        lv_obj_remove_local_style_prop(p, LV_STYLE_BORDER_WIDTH, 0);
+        lv_obj_remove_local_style_prop(p, LV_STYLE_BG_OPA, 0);
+    }
+}
+
+/* LIVE's own parts in the shape in force (DS §59.18). Wide: the traffic
+ * without a frame, its graph as large as the column, and beside it the
+ * strip, the buffer's line and what needs a look. Tall: as mockup 01. */
+static void live_face(struct psk_app *a, bool w)
+{
+    static const uint64_t decade[4] = { 10, 100, 1000, 10000 };
+    int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
+    bool big = w && a->lw.big;
+    int k;
+
+    bare_panel(a->traffic, w);
+    bare_panel(a->signals, w);
+    if (w) {
+        lv_obj_set_style_pad_hor(a->traffic, 0, 0);
+        lv_obj_set_style_pad_top(a->traffic, 0, 0);
+        lv_obj_set_style_pad_bottom(a->traffic, 0, 0);
+        lv_obj_set_style_pad_hor(a->signals, 2, 0); /* a pressed row's frame is drawn outside it */
+        lv_obj_set_style_pad_top(a->signals, 0, 0);
+        lv_obj_set_style_pad_bottom(a->signals, 0, 0);
+    } else {
+        lv_obj_remove_local_style_prop(a->traffic, LV_STYLE_PAD_LEFT, 0);
+        lv_obj_remove_local_style_prop(a->traffic, LV_STYLE_PAD_RIGHT, 0);
+        lv_obj_set_style_pad_top(a->traffic, PANEL_PAD_TOP, 0);
+        lv_obj_set_style_pad_bottom(a->traffic, 14, 0);
+        lv_obj_set_style_pad_hor(a->signals, 14, 0);
+        lv_obj_set_style_pad_top(a->signals, 22, 0);
+        lv_obj_set_style_pad_bottom(a->signals, 14, 0);
+    }
+    lv_obj_set_style_min_height(a->lw.head, w ? 66 : 76, 0);
+    psk_set_hidden(a->lw.thr, w);
+    psk_set_hidden(a->lw.totals, !w);
+    psk_set_hidden(a->lw.axis, w);
+    psk_graph_wide(a->graph, big);
+    lv_obj_set_size(a->lw.band, big ? PSK_LIVE_BIG_LEFT_W : PSK_GRAPH_W + SCALE_W, lv_obj_get_style_height(a->graph, 0));
+    for (k = 0; k < 4; k++) {
+        int32_t y = lv_obj_get_style_height(a->graph, 0) - 1 - psk_graph_y_of(big, decade[k]) - lh / 2;
+
+        lv_obj_align(a->lw.scale[k], LV_ALIGN_TOP_RIGHT, 0, y < 0 ? 0 : y);
+    }
+    psk_set_hidden(a->protos, w);
+    psk_set_hidden(a->lw.session, w);
+    psk_set_hidden(a->lw.strip, !w);
+    psk_set_hidden(a->lw.buf, !w);
+    psk_set_hidden(a->lw.look, !w);
 }
 
 void psk_shape(struct psk_app *a)
@@ -1895,11 +2142,24 @@ void psk_shape(struct psk_app *a)
     /* The top row. */
     lv_obj_set_style_pad_left(a->top, w ? a->top_inset_l : 0, 0);
     lv_obj_set_style_pad_right(a->top, w ? a->top_inset_r : 0, 0);
-    psk_set_hidden(a->back_space, !w);
-    psk_set_hidden(a->back_reach, !w); /* the slab and its target (H6) */
     psk_set_hidden(a->back, !w);
-    lv_obj_set_ext_click_area(a->back, w ? PSK_TOP_REACH : 0);
-    psk_back_reach_place(a);
+    lv_obj_set_height(a->top, w ? PSK_TOP_H_WIDE : PSK_TOP_H);
+    lv_obj_set_height(a->tabs, w ? PSK_TOP_H_WIDE : PSK_TOP_H);
+    for (i = 0; i < PSK_TAB_COUNT; i++) {
+        /* Wide: a word and a rule along the row's foot, no box of its own
+         * until it is pressed; tall: as mockup 01 has it. */
+        lv_obj_set_height(a->tab[i], w ? PSK_TOP_H_WIDE : PSK_TOP_H);
+        lv_obj_set_style_pad_bottom(a->tab[i], w ? 0 : 14, 0);
+        lv_obj_set_style_pad_row(a->tab[i], w ? 30 : 6, 0);
+        lv_obj_set_size(a->tab_rule[i], w ? LV_PCT(100) : 46, w ? 4 : 2);
+        /* The button's role goes with its box: its ink is for its own fill
+         * (Neon's is dark), and the word is then the screen's. */
+        lv_obj_remove_style(a->tab[i], pos_style(POS_STYLE_BUTTON_SECONDARY), 0);
+        if (!w) {
+            pos_style_add(a->tab[i], POS_STYLE_BUTTON_SECONDARY, 0);
+        }
+    }
+    top_words(a, w);
     {
         /* The sheets over the app: their cards stay where they were. Tall,
          * the frame starts higher by what the top row grew (layout()). */
@@ -1920,15 +2180,15 @@ void psk_shape(struct psk_app *a)
         if (w) {
             lv_obj_set_flex_grow(a->tab[i], 0);
             lv_obj_set_width(a->tab[i], LV_SIZE_CONTENT);
-            lv_obj_set_style_min_width(a->tab[i], PSK_TOUCH_W, 0);
-            lv_obj_set_style_pad_hor(a->tab[i], 4, 0);
+            lv_obj_set_style_min_width(a->tab[i], PSK_TAB_W_WIDE, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], 8, 0);
         } else {
             lv_obj_set_style_min_width(a->tab[i], 0, 0);
             lv_obj_set_style_pad_hor(a->tab[i], 0, 0);
             grow(a->tab[i]);
         }
     }
-    top_close_up(a, false); /* a new shape: the state's line fits it again (top_fit_chip) */
+    top_close_up(a, 0); /* a new shape: the state's line fits it again (top_fit_chip) */
     /* The state: beside the tabs on every tab (ADR-016 rule 13), or the
      * first line of LIVE under the shell's header, which states it there. */
     lv_obj_set_parent(a->status_row, w ? a->top : a->page[PSK_TAB_LIVE]);
@@ -1950,10 +2210,10 @@ void psk_shape(struct psk_app *a)
     lv_obj_set_parent(a->mark_strip, w ? a->top : a->frame);
     lv_obj_move_to_index(a->mark_strip, -1);
     lv_obj_set_style_margin_top(a->mark_strip, w ? 0 : 12, 0);
-    lv_obj_set_height(a->mark_strip, w ? PSK_TOP_H : PSK_MARK_H);
+    lv_obj_set_height(a->mark_strip, w ? PSK_TOP_H_WIDE : PSK_MARK_H);
     lv_obj_set_width(a->mark_strip, w ? LV_SIZE_CONTENT : LV_PCT(100));
-    lv_obj_set_height(a->mark_btn, w ? PSK_TOP_H : PSK_MARK_H);
-    lv_obj_set_height(a->marks_btn, w ? PSK_TOP_H : PSK_MARK_H);
+    lv_obj_set_height(a->mark_btn, w ? PSK_TOP_H_WIDE : PSK_MARK_H);
+    lv_obj_set_height(a->marks_btn, w ? PSK_TOP_H_WIDE : PSK_MARK_H);
     lv_obj_set_ext_click_area(a->mark_btn, PSK_TOP_SIDE);
     lv_obj_set_ext_click_area(a->marks_btn, PSK_TOP_SIDE);
     if (w) {
@@ -1973,10 +2233,10 @@ void psk_shape(struct psk_app *a)
     lv_obj_set_parent(a->bar, w ? a->top : a->frame);
     lv_obj_move_to_index(a->bar, -1);
     lv_obj_set_style_margin_top(a->bar, w ? 0 : 12, 0);
-    lv_obj_set_height(a->bar, w ? PSK_TOP_H : PSK_BAR_H);
+    lv_obj_set_height(a->bar, w ? PSK_TOP_H_WIDE : PSK_BAR_H);
     lv_obj_set_width(a->bar, w ? LV_SIZE_CONTENT : LV_PCT(100));
     for (i = 0; i < 3; i++) {
-        lv_obj_set_height(a->btn[i], w ? PSK_TOP_H : PSK_BAR_H);
+        lv_obj_set_height(a->btn[i], w ? PSK_TOP_H_WIDE : PSK_BAR_H);
         lv_obj_set_ext_click_area(a->btn[i], PSK_TOP_SIDE);
         if (w) {
             lv_obj_set_flex_grow(a->btn[i], 0);
@@ -2004,44 +2264,34 @@ void psk_shape(struct psk_app *a)
         lv_obj_set_width(a->page[PSK_TAB_PACKETS], LV_PCT(100));
         lv_obj_set_width(a->page[PSK_TAB_INSPECT], LV_PCT(100));
     }
-    two_columns(a->live, a->live_l, a->live_r, w, PSK_LIVE_LEFT_W);
+    two_columns(a->live, a->live_l, a->live_r, w, a->lw.big ? PSK_LIVE_BIG_LEFT_W : PSK_LIVE_LEFT_W);
     two_columns(a->setup, a->setup_l, a->setup_r, w, PSK_LIVE_LEFT_W);
-    /* The findings: three to a row, or all six in the wider column; the
-     * DNS and TCP diagnosis one above the other, or side by side. */
+    live_face(a, w);
+    /* The findings: three to a row; wide, a row each, the count before the
+     * word, and only those counted (paint_counters). The DNS and TCP
+     * diagnosis one above the other, or side by side. */
     for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
         lv_obj_t *c = a->sig_cell[i];
         lv_obj_t *left = lv_obj_get_child(c, 0);
 
-        /* Wide: each cell as wide as its word, spread over the line, so the
-         * six fit one line at text size Small (larger sizes wrap to a second
-         * line); tall: three to a row. A grow item would take an equal share
-         * whatever its word. */
+        lv_obj_set_width(c, w ? LV_PCT(100) : LV_PCT(32));
+        lv_obj_set_flex_flow(left, w ? LV_FLEX_FLOW_ROW : LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_flex_align(left, LV_FLEX_ALIGN_START, w ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START,
+                              LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_column(left, w ? 16 : 0, 0);
+        lv_obj_set_width(a->sig_val[i], LV_PCT(100)); /* wide: sig_column() */
         if (w) {
-            lv_obj_set_width(c, LV_SIZE_CONTENT);
-            lv_obj_set_flex_grow(left, 0);
-            lv_obj_set_width(left, LV_SIZE_CONTENT);
-            lv_obj_set_width(lv_obj_get_child(left, 0), LV_SIZE_CONTENT);
-            lv_obj_set_width(lv_obj_get_child(left, 1), LV_SIZE_CONTENT);
+            grow(a->sig_word[i]);
         } else {
-            lv_obj_set_width(c, LV_PCT(32));
-            lv_obj_set_width(left, 1);
-            lv_obj_set_flex_grow(left, 1);
-            lv_obj_set_width(lv_obj_get_child(left, 0), LV_PCT(100));
-            lv_obj_set_width(lv_obj_get_child(left, 1), LV_PCT(100));
+            lv_obj_set_flex_grow(a->sig_word[i], 0);
+            lv_obj_set_width(a->sig_word[i], LV_PCT(100));
         }
-        /* The chevron has no room in the narrower cell. */
-        psk_set_hidden(lv_obj_get_child(c, 1), w);
-        lv_obj_set_style_min_height(c, w ? 56 : 68, 0);
-        lv_obj_set_style_pad_ver(c, w ? 4 : 8, 0);
-        lv_obj_set_style_pad_hor(c, w ? 8 : 12, 0);
-    }
-    lv_obj_set_flex_align(lv_obj_get_parent(a->sig_cell[0]), w ? LV_FLEX_ALIGN_SPACE_BETWEEN : LV_FLEX_ALIGN_START,
-                          LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    /* The DNS and TCP diagnosis: under the findings, one above the other;
-     * wide, under TRAFFIC side by side, where the left column has room. The
-     * same objects, moved (M9). */
-    if (lv_obj_get_parent(a->diag_box) != (w ? a->live_l : a->signals)) {
-        lv_obj_set_parent(a->diag_box, w ? a->live_l : a->signals);
+        /* The count first, wide; the word first, tall. */
+        lv_obj_move_to_index(a->sig_val[i], w ? 0 : 1);
+        lv_obj_set_style_min_height(c, w ? POCKETUI_TOUCH_MIN : 68, 0);
+        lv_obj_set_height(c, w ? POCKETUI_TOUCH_MIN : LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_ver(c, 8, 0);
+        lv_obj_set_style_pad_hor(c, 12, 0);
     }
     for (i = 0; i < PSK_LIVE_DIAGS; i++) {
         lv_obj_set_width(a->diag_row[i], w && i < PSK_DIAG_KINDS ? LV_PCT(49) : LV_PCT(100));
@@ -2055,7 +2305,7 @@ void psk_shape(struct psk_app *a)
     psk_recsheet_shape(a);
     /* Wide: LIVE's three panels and the top row fit the body's height. */
     lv_obj_set_style_pad_row(a->live_r, w ? 12 : PSK_PANEL_GAP, 0);
-    lv_obj_set_style_pad_top(a->page[PSK_TAB_LIVE], w ? 8 : 14, 0);
+    lv_obj_set_style_pad_top(a->page[PSK_TAB_LIVE], w ? PSK_PAGE_TOP_WIDE : 14, 0);
     psk_list_shape(a);
     psk_paint_tabs(a);
     a->window_due = true;
@@ -2360,18 +2610,30 @@ static void set_bar(struct psk_app *a, int n, const enum psk_action *acts, const
     int i;
 
     for (i = 0; i < 3; i++) {
-        enum psk_action act = i < n ? acts[i] : PSK_ACT_NONE;
+        enum psk_action act = i < n && words[i] ? acts[i] : PSK_ACT_NONE;
+        lv_obj_t *word;
 
         /* Other buttons are other widths: in the wide shape the state's
          * line beside them is fitted again (psk_live_paint). */
         a->top_moved |= act != a->act[i];
-        psk_set_hidden(a->btn[i], i >= n);
-        if (i >= n) {
+        psk_set_hidden(a->btn[i], i >= n || !words[i]);
+        if (i >= n || !words[i]) {
             a->act[i] = PSK_ACT_NONE;
             continue;
         }
         a->act[i] = acts[i];
-        psk_text(lv_obj_get_child(a->btn[i], 0), words[i]);
+        word = lv_obj_get_child(a->btn[i], 0);
+        psk_text(word, words[i]);
+        /* Wide: NEW CAPTURE on two lines, which the row's height has room
+         * for; the state's line keeps why the capture ended. */
+        if (a->wide && acts[i] == PSK_ACT_NEW) {
+            lv_label_set_long_mode(word, LV_LABEL_LONG_WRAP);
+            lv_obj_set_width(word, pocketui_text_width(word, "CAPTURE") + 2);
+            lv_obj_set_style_text_align(word, LV_TEXT_ALIGN_CENTER, 0);
+        } else {
+            lv_label_set_long_mode(word, LV_LABEL_LONG_CLIP);
+            lv_obj_set_width(word, LV_SIZE_CONTENT);
+        }
         psk_button_look(a->btn[i], i == primary, enabled[i]);
     }
 }
@@ -2491,6 +2753,11 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
             words[1] = hold ? "RESUME" : "HOLD";
             acts[2] = PSK_ACT_STOP;
             words[2] = "STOP";
+        }
+        if (a->wide && acts[0] == PSK_ACT_FILTER && a->cur != PSK_TAB_PACKETS) {
+            /* Wide: FILTER is PACKETS' own; elsewhere it would take the
+             * room of the tabs and of MARK (DS §59.18). */
+            words[0] = NULL;
         }
         set_bar(a, 3, acts, words, en, primary);
     }
@@ -2811,6 +3078,138 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
     psk_set_hidden(a->banner, text[0] == '\0');
 }
 
+/* The wide face's own figures (DS §59.18). */
+static void paint_wide(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    const struct ppc_counters *c = &m->c;
+    uint64_t drops = c->kdrop + c->ifdrop;
+    int64_t now = psk_now();
+    char b[64];
+    char n[24];
+    char t[24];
+    unsigned quiet = 0;
+    unsigned i;
+
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        /* Counted again after a quiet spell: its row flashes once. A count
+         * that climbs every second does not blink every second. */
+        if (c->sig[i] > a->lw.sig_was[i]) {
+            if (a->wide && now - a->lw.sig_rise_ms[i] >= PSK_LW_QUIET_MS && m->state == PPC_STATE_CAPTURING) {
+                lv_obj_add_state(a->sig_cell[i], LV_STATE_USER_1);
+                a->lw.sig_off_ms[i] = now + PSK_LW_FLASH_MS;
+            }
+            a->lw.sig_rise_ms[i] = now;
+        }
+        a->lw.sig_was[i] = c->sig[i];
+        quiet += c->sig[i] == 0;
+    }
+    if (!a->wide) {
+        return;
+    }
+    snprintf(b, sizeof(b), "%s PKT \xc2\xb7 %s", psk_fmt_count(c->seen, n, sizeof(n)), psk_fmt_bytes(c->bytes, t, sizeof(t)));
+    psk_text(a->lw.totals, b);
+    snprintf(b, sizeof(b), "BUFFER %u%%", (unsigned)((c->fill_permille + 5u) / 10u));
+    psk_text(a->lw.buf_text, b);
+    if (a->lw.fill != c->fill_permille) {
+        a->lw.fill = (uint16_t)c->fill_permille;
+        lv_obj_invalidate(a->lw.buf_bar);
+    }
+    snprintf(b, sizeof(b), "%s DROPPED", psk_fmt_count(drops, n, sizeof(n)));
+    psk_text(a->lw.buf_drop, b);
+    tone(a->lw.buf_drop, drops ? POS_STYLE_STATUS_WARN_TEXT : POS_STYLE_STATUS_OK_TEXT);
+    /* The findings counted have a row each; the others are one figure. */
+    psk_set_hidden(a->lw.look, m->air);
+    psk_text(a->lw.look_text, quiet < PPC_SIGNAL_COUNT ? "NEEDS A LOOK" : "SIGNALS");
+    snprintf(b, sizeof(b), "%u SIGNAL%s AT 0", quiet, quiet == 1 ? "" : "S");
+    psk_text(a->lw.look_quiet, quiet ? b : "");
+}
+
+/* The strip's classes: the largest named, as many as have room, the rest
+ * behind `+N`. Under a finger nothing changes place. */
+static void paint_strip(struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+    unsigned order[PPC_CLASS_COUNT];
+    bool moved = false;
+    int32_t room = lv_obj_get_content_width(a->lw.strip);
+    int32_t need = POCKETUI_TOUCH_MIN; /* +N */
+    unsigned present = 0;
+    unsigned named = 0;
+    unsigned i;
+    unsigned k;
+    char b[32];
+
+    for (i = 0; i < PPC_CLASS_COUNT; i++) {
+        uint16_t s = (uint16_t)psk_model_class_share_permille(m, i);
+
+        moved |= s != a->lw.share[i];
+        a->lw.share[i] = s;
+        if (s == 0) {
+            continue;
+        }
+        for (k = present++; k > 0 && a->lw.share[order[k - 1]] < s; k--) {
+            order[k] = order[k - 1];
+        }
+        order[k] = i;
+    }
+    if (moved) {
+        lv_obj_invalidate(a->lw.strip);
+    }
+    for (i = 0; i < PSK_LW_CLASSES; i++) {
+        if (lv_obj_has_state(a->lw.cls[i], LV_STATE_PRESSED)) {
+            return;
+        }
+    }
+    for (i = 0; i < PSK_LW_CLASSES; i++) {
+        int want = -1;
+
+        if (i == named && i < present) {
+            int32_t w;
+
+            snprintf(b, sizeof(b), "%s %u%%", psk_class_word(order[i]), (unsigned)((a->lw.share[order[i]] + 5u) / 10u));
+            w = LV_MAX(pocketui_text_width(a->lw.cls_text[i], b), POCKETUI_TOUCH_MIN) + PSK_GAP;
+            if (room <= 0 || need + w <= room) {
+                need += w;
+                want = (int)order[i];
+                named++;
+            }
+        }
+        if (want != a->lw.cls_of[i]) {
+            unsigned h;
+
+            for (h = 0; h < POS_IDENTITY_COUNT; h++) {
+                lv_obj_remove_style(a->lw.cls_text[i], pos_style_identity(h), 0);
+            }
+            if (want >= 0 && psk_class_hue((unsigned)want) >= 0) {
+                lv_obj_add_style(a->lw.cls_text[i], pos_style_identity((unsigned)psk_class_hue((unsigned)want)), 0);
+            }
+            a->lw.cls_of[i] = (int8_t)want;
+        }
+        psk_set_hidden(a->lw.cls[i], want < 0);
+        if (want >= 0) {
+            psk_text(a->lw.cls_text[i], b);
+        }
+    }
+    psk_set_hidden(a->lw.more, present <= named);
+    if (present > named) {
+        snprintf(b, sizeof(b), "+%u \xe2\x80\xba", present - named);
+        psk_text(a->lw.more_text, b);
+    }
+}
+
+void psk_live_tick(struct psk_app *a)
+{
+    int i;
+
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        if (a->lw.sig_off_ms[i] && psk_now() >= a->lw.sig_off_ms[i]) {
+            a->lw.sig_off_ms[i] = 0;
+            lv_obj_remove_state(a->sig_cell[i], LV_STATE_USER_1);
+        }
+    }
+}
+
 static void paint_counters(struct psk_app *a)
 {
     const struct psk_model *m = a->model;
@@ -2836,7 +3235,7 @@ static void paint_counters(struct psk_app *a)
     /* AIR (protocol 8): the Ethernet findings and the DNS and TCP lines
      * have nothing to read; the network's line becomes NEARBY's */
     for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
-        psk_set_hidden(a->sig_cell[i], m->air);
+        psk_set_hidden(a->sig_cell[i], m->air || (a->wide && c->sig[i] == 0));
     }
     /* PORT's line (protocol 11): from the identity and the totals, no list.
      * AIR has no PORT. */
@@ -2895,6 +3294,12 @@ static void paint_counters(struct psk_app *a)
                              : sev == PSK_SEV_OK ? POS_STYLE_STATUS_OK_TEXT
                                                  : TONE_NONE);
     }
+    paint_wide(a);
+    sig_column(a);
+    /* Wide: LEAVE's sheet says it where it matters; a recording's own words
+     * and a stopped capture's stay. */
+    psk_set_hidden(a->later, a->wide && !psk_rec_session(a) &&
+                                 (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD));
     psk_text(a->later, psk_rec_session(a) ? psk_rec_later(m)
                        : m->save == PSK_SAVE_DONE
                            ? "This capture is saved. Leaving PacketShark removes it from memory; the file stays."
@@ -2917,6 +3322,10 @@ static void paint_traffic(struct psk_app *a)
     }
     psk_model_graph(m, &w);
     psk_graph_set(a->graph, &w);
+    psk_graph_live(a->graph, m->state == PPC_STATE_CAPTURING);
+    if (a->wide) {
+        paint_strip(a);
+    }
     psk_text(a->readout, psk_model_readout(m, psk_graph_selected(a->graph), b, sizeof(b)));
     for (c = 0; c < PPC_CLASS_COUNT; c++) {
         uint32_t share = psk_model_class_share_permille(m, c);

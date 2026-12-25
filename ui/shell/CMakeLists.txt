@@ -523,6 +523,7 @@ set(PACKETSHARK_APP_SOURCES
     ${REPO_DIR}/apps/packetshark/ui/psk_flowmap.c
     ${REPO_DIR}/apps/packetshark/ui/psk_evidence.c
     ${REPO_DIR}/apps/packetshark/ui/psk_graph.c
+    ${REPO_DIR}/apps/packetshark/ui/psk_edge.c
     ${REPO_DIR}/apps/packetshark/ui/psk_sheets.c
     ${REPO_DIR}/apps/packetshark/ui/psk_list.c
     ${REPO_DIR}/apps/packetshark/ui/psk_inspect.c
