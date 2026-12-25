@@ -28,6 +28,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "psk_app.h"
+#include "psk_bg.h"
 
 #include "pocketlog/pocketlog.h"
 #include "pos_input.h"
@@ -1800,6 +1801,7 @@ static void react(struct psk_app *a, uint64_t changed)
         /* What this capture is asked for, kept as it is sent (the setup
          * rows take no tap from START on, psk_option). */
         a->run_full = a->keep == PPC_KEEP_FULL && !a->run_rec;
+        a->stay = a->stay && !(f && f->air);
         a->run_limit_s = a->run_rec ? psk_rec_dur_s(a->rec.dur) : psk_limit_min[a->limit_idx] * 60u;
         if (f && a->run_rec) {
             /* RECORDER: HEADERS, not promiscuous, with its duration, its
@@ -2295,14 +2297,72 @@ static void turn_watch(struct psk_app *a)
     }
 }
 
+/* ---- KEEP RUNNING WHEN I LEAVE (ADR-016 amendment 11) ----------------------------------------- */
+
+bool psk_stay_offered(const struct psk_app *a)
+{
+    bool here = psk_capture_present(a);
+
+    return here ? !a->model->air && !psk_reopened(a) : !(a->sel >= 0 && a->sel < a->nifs && a->ifs[a->sel].air);
+}
+
+void psk_stay_toggle(struct psk_app *a)
+{
+    if (a->starting) {
+        return; /* START has been tapped (psk_option) */
+    }
+    if (!psk_stay_offered(a)) {
+        snprintf(a->notice, sizeof(a->notice), "AIR ENDS WHEN YOU LEAVE");
+    } else {
+        a->stay = !a->stay;
+    }
+    psk_paint_options(a);
+    psk_live_paint(a, PSK_CHANGED_STATE);
+}
+
+bool psk_stays(const struct psk_app *a)
+{
+    const struct psk_model *m = a->model;
+
+    if (!a->stay || a->starting || a->discarding || a->failed_view || !psk_capture_present(a) || !psk_stay_offered(a) ||
+        !psk_session_active(a->session) || (a->turn_now_ms && psk_now() - a->turn_now_ms < PSK_TURN_NOW_MS)) {
+        return false;
+    }
+    switch (m->state) {
+    case PPC_STATE_CAPTURING:
+    case PPC_STATE_HOLD:
+    case PPC_STATE_SAVING:
+        return true;
+    case PPC_STATE_STOPPED:
+        /* A recording is on the card, a saved capture in its file. */
+        return !a->run_rec && m->save != PSK_SAVE_DONE;
+    default:
+        return false;
+    }
+}
+
+/* The screen may go dark over it, by the timer too (rule 78). */
+static void stay_watch(struct psk_app *a)
+{
+    bool runs = psk_stays(a) && (a->model->state == PPC_STATE_CAPTURING || a->model->state == PPC_STATE_HOLD);
+
+    a->stay_ran |= runs;
+    if (runs != a->dark_let) {
+        a->dark_let = runs;
+        pocketos_shell_let_dark(runs);
+    }
+}
+
 static void on_poll(lv_timer_t *t)
 {
     struct psk_app *a = lv_timer_get_user_data(t);
     int64_t t0 = now_us();
     int64_t c0 = cpu_us();
-    uint64_t changed = psk_session_poll(a->session, a->model, psk_now());
+    uint64_t changed = psk_session_poll(a->session, a->model, psk_now()) | a->taken;
 
+    a->taken = 0;
     react(a, changed);
+    stay_watch(a);
     request_watch(a);
     reader_watch(a);
     announce(a);
@@ -2504,6 +2564,9 @@ void psk_option(struct psk_app *a, int which)
             a->cfilter = (enum ppc_cfilter)((a->cfilter + 1) % PPC_CFILTER_COUNT);
         }
         break;
+    case PSK_OPT_STAY:
+        psk_stay_toggle(a);
+        return;
     default:
         return; /* promiscuous mode: not offered in this version */
     }
@@ -2528,6 +2591,8 @@ static void back_to_setup(struct psk_app *a)
     request_restore(a);
     /* FULL and no limit last one capture (ADR-016 rule 7, ARCHITECTURE §9). */
     a->keep = PPC_KEEP_HEADERS;
+    a->stay = false; /* never remembered (amendment 11, rule 72) */
+    a->stay_ran = false;
     if (psk_limit_min[a->limit_idx] == 0) {
         a->limit_idx = LIMIT_DEFAULT;
     }
@@ -2718,6 +2783,7 @@ static void request_answer(struct psk_app *a, bool go)
     a->sel = idx;
     snprintf(a->chosen, sizeof(a->chosen), "%s", a->ifs[idx].name);
     a->keep = PPC_KEEP_HEADERS;
+    a->stay = false;   /* nor asks for a capture that stays (amendment 11, rule 72) */
     a->rec.on = false; /* a companion's request never records (ADR-016 amendment 10, rule 71) */
     a->limit_idx = limit;
     request_over(a, 0); /* nothing of the request is kept past its sheet */
@@ -3144,23 +3210,98 @@ void psk_settle(struct psk_app *a)
     lv_obj_update_layout(a->frame);
 }
 
+/* The capture goes to psk_bg.c, with what the next screen needs of this one.
+ * False: it could not be marked, and ends as any other (rule 76). */
+static bool stay_behind(struct psk_app *a)
+{
+    struct psk_bg_ui u;
+
+    memset(&u, 0, sizeof(u));
+    u.cur = a->cur == PSK_TAB_INSPECT ? PSK_TAB_PACKETS : a->cur;
+    u.keep = a->keep;
+    u.limit_idx = a->limit_idx;
+    u.cfilter = a->cfilter;
+    snprintf(u.chosen, sizeof(u.chosen), "%s", a->chosen);
+    u.rec = a->rec;
+    u.run_full = a->run_full;
+    u.run_rec = a->run_rec;
+    u.run_limit_s = a->run_limit_s;
+    u.by_companion = a->by_companion;
+    u.req_saved = a->req_saved;
+    u.req_saved_limit = a->req_saved_limit;
+    snprintf(u.req_saved_chosen, sizeof(u.req_saved_chosen), "%s", a->req_saved_chosen);
+    u.save_format = a->save_format;
+    u.view_id = a->view_id;
+    u.sort = a->sort;
+    u.classes = a->classes;
+    snprintf(u.host, sizeof(u.host), "%s", a->host);
+    u.port = a->port;
+    u.pinned_only = a->pinned_only;
+    u.sigmask = a->sigmask;
+    u.diagf = a->diagf;
+    u.flowf = a->flowf;
+    snprintf(u.flowf_words, sizeof(u.flowf_words), "%s", a->flowf_words);
+    snprintf(u.vexpr, sizeof(u.vexpr), "%s", a->vexpr);
+    return psk_bg_take(a->session, a->model, &u);
+}
+
+/* And back, before anything of the new screen is built. */
+static bool stay_back(struct psk_app *a)
+{
+    struct psk_bg_ui u;
+
+    if (!psk_bg_active()) {
+        return false;
+    }
+    /* This screen holds turns of the display from here on, as the mark did
+     * until now: no gap for one that waited (turn_watch). */
+    a->turn_held = true;
+    pocketos_shell_hold_turn(true);
+    if (!psk_bg_give(&a->session, &a->model, &u, &a->taken)) {
+        a->turn_held = false;
+        pocketos_shell_hold_turn(false);
+        return false;
+    }
+    a->taken |= PSK_CHANGED_STATE;
+    a->stay = true;
+    a->cur = u.cur;
+    a->keep = u.keep;
+    a->limit_idx = u.limit_idx;
+    a->cfilter = u.cfilter;
+    snprintf(a->chosen, sizeof(a->chosen), "%s", u.chosen);
+    a->rec = u.rec;
+    a->run_full = u.run_full;
+    a->run_rec = u.run_rec;
+    a->run_limit_s = u.run_limit_s;
+    a->by_companion = u.by_companion;
+    a->req_saved = u.req_saved;
+    a->req_saved_limit = u.req_saved_limit;
+    snprintf(a->req_saved_chosen, sizeof(a->req_saved_chosen), "%s", u.req_saved_chosen);
+    a->save_format = u.save_format;
+    a->view_id = u.view_id;
+    a->sort = u.sort;
+    a->follow = u.sort != 2;
+    a->classes = u.classes;
+    snprintf(a->host, sizeof(a->host), "%s", u.host);
+    a->port = u.port;
+    a->pinned_only = u.pinned_only;
+    a->sigmask = u.sigmask;
+    a->diagf = u.diagf;
+    a->flowf = u.flowf;
+    snprintf(a->flowf_words, sizeof(a->flowf_words), "%s", u.flowf_words);
+    snprintf(a->vexpr, sizeof(a->vexpr), "%s", u.vexpr);
+    return true;
+}
+
 static void *psk_create(lv_obj_t *root)
 {
     struct psk_app *a = calloc(1, sizeof(*a));
+    enum psk_tab cur;
+    bool back;
 
     if (!a) {
         return NULL;
     }
-    a->session = malloc(sizeof(*a->session));
-    a->model = malloc(sizeof(*a->model));
-    if (!a->session || !a->model) {
-        free(a->session);
-        free(a->model);
-        free(a);
-        return NULL;
-    }
-    psk_session_init(a->session);
-    psk_model_init(a->model);
     a->sel = -1;
     a->keep = PPC_KEEP_HEADERS;
     a->limit_idx = LIMIT_DEFAULT;
@@ -3175,7 +3316,22 @@ static void *psk_create(lv_obj_t *root)
     a->row_h = PSK_ROW_H;
     a->marks_due = true;
     psk_rec_setup_init(&a->rec);
+    back = stay_back(a);
+    if (!back) {
+        a->session = malloc(sizeof(*a->session));
+        a->model = malloc(sizeof(*a->model));
+        if (!a->session || !a->model) {
+            free(a->session);
+            free(a->model);
+            free(a);
+            return NULL;
+        }
+        psk_session_init(a->session);
+        psk_model_init(a->model);
+    }
 
+    cur = a->cur;
+    a->cur = PSK_TAB_LIVE; /* built on LIVE, as ever */
     a->root_pad_top = lv_obj_get_style_pad_top(root, LV_PART_MAIN);
     a->frame = psk_box(root);
     lv_obj_set_size(a->frame, LV_PCT(100), LV_PCT(100));
@@ -3224,12 +3380,26 @@ static void *psk_create(lv_obj_t *root)
     }
     psk_live_paint(a, ~0u);
     psk_live_fit(a);
+    if (back) {
+        /* The tab that was left, and the list's view, which the helper is
+         * told again under a new number. */
+        a->cur = PSK_TAB_LIVE;
+        if (psk_session_active(a->session)) {
+            send_view(a);
+            if (a->vexpr[0]) {
+                psk_vexpr_apply(a, a->vexpr);
+            }
+            psk_select_tab(a, cur);
+        }
+        psk_paint_tabs(a);
+    }
     return a;
 }
 
 static void psk_destroy(void *priv)
 {
     struct psk_app *a = priv;
+    bool stays;
 
     if (!a) {
         return;
@@ -3256,7 +3426,8 @@ static void psk_destroy(void *priv)
             pocketos_shell_app_event("capture.state", data);
         }
     }
-    if (psk_capture_present(a)) {
+    stays = psk_stays(a) && stay_behind(a);
+    if (!stays && psk_capture_present(a)) {
         /* A capture goes with the app: say so, once, with no figure, past
          * the emitter's pacing (it is the last word). Only a capture that
          * is there now: not setup, not one whose helper already ended. If
@@ -3273,11 +3444,14 @@ static void psk_destroy(void *priv)
     }
     /* Leaving the app ends the capture and discards its packets (ADR-016
      * rule 5): at most PSK_DESTROY_GRACE_MS + PSK_KILL_REAP_MS. A save in
-     * hand is cut short; the helper removes its part file. */
-    if (psk_session_active(a->session)) {
-        LOG_INFO("packetshark: closed, the capture helper is ended");
+     * hand is cut short; the helper removes its part file. Unless the person
+     * chose otherwise for this one (amendment 11): then it changes hands. */
+    if (!stays) {
+        if (psk_session_active(a->session)) {
+            LOG_INFO("packetshark: closed, the capture helper is ended");
+        }
+        psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
     }
-    psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
     /* The evidence page's own screen is not under the app's root, nor
      * PORT's, nor FLOWS'. */
     psk_evp_destroy(a);
@@ -3293,8 +3467,10 @@ static void psk_destroy(void *priv)
         lv_obj_delete(a->fs_park);
         a->fs_park = NULL;
     }
-    free(a->session);
-    free(a->model);
+    if (!stays) {
+        free(a->session);
+        free(a->model);
+    }
     free(a);
 }
 
@@ -3383,6 +3559,9 @@ static int psk_back(void *priv)
         psk_tlp_show(a, true); /* RECORDER: a stretch is the timeline's: back to where it was opened */
         a->tl.hist_due = true;
         return 1;
+    }
+    if (psk_stays(a)) {
+        return 0; /* leaving loses nothing: nothing to ask */
     }
     if (psk_model_has_packets(a->model) && !a->discarding && !a->failed_view && !psk_reopened(a)) {
         psk_sheet_show(a, PSK_SHEET_LEAVE);
@@ -4289,6 +4468,9 @@ static const char *psk_screen_off(void *priv)
     if (!a) {
         return NULL;
     }
+    if (a->stay && a->stay_ran) {
+        return NULL; /* amendment 11, rule 78 */
+    }
     a->dark_rec = psk_model_recording(a->model);
     hold = a->model->running && a->model->state == PPC_STATE_HOLD;
     if (a->dark_rec || (!a->starting && !hold && !(a->model->running && a->model->state == PPC_STATE_CAPTURING))) {
@@ -4313,6 +4495,16 @@ static void psk_screen_on(void *priv)
     struct pocketos_notice n = { .app_id = "packetshark", .source = "PACKETSHARK", .title = title, .body = body,
                                  .accent = -1, .on_open = wake_read, .hold_ms = 6000 };
 
+    if (a && a->stay && a->stay_ran) {
+        char text[200];
+
+        a->stay_ran = false; /* said again only if it still runs (stay_watch) */
+        n.body = text;
+        psk_bg_title(a->model, a->run_rec, title, sizeof(title));
+        psk_bg_text(a->model, a->run_rec, a->run_full, a->run_limit_s, text, sizeof(text));
+        pocketos_shell_notify(&n);
+        return;
+    }
     if (!a || !a->dark_rec) {
         return;
     }
@@ -4347,4 +4539,7 @@ const struct pocketos_app app_packetshark = {
     .ipc_opens = psk_ipc_opens,
     .screen_off = psk_screen_off,
     .screen_on = psk_screen_on,
+    /* A capture that stayed when the app was left (psk_bg.h) */
+    .shutdown = psk_bg_end,
+    .ipc_away = psk_bg_status,
 };

@@ -919,7 +919,8 @@ static void build_status(struct psk_app *a, lv_obj_t *p)
     lv_obj_add_flag(a->banner, LV_OBJ_FLAG_HIDDEN);
 }
 
-static const char *const opt_key[4] = { "Stored bytes", "Stop after", "Capture filter", "Promiscuous mode" };
+static const char *const opt_key[PSK_OPTS] = { "Stored bytes", "Stop after", "Capture filter", "Promiscuous mode",
+                                               "Keep running when I leave" };
 
 /* The PRIVACY panel's words: Ethernet's (ADR-016 rule 7) and AIR's
  * (amendment 4, rules 24 to 26), set by psk_paint_options for the chosen
@@ -928,12 +929,29 @@ static const char priv_ether[] =
     "Packets stay in memory on this device and are discarded when you leave, unless you save "
     "them. Nothing is sent anywhere. HEADERS keeps addresses, ports and protocol fields; "
     "payload only for DNS, DHCP, ARP, ICMP and NTP.";
+/* With KEEP RUNNING WHEN I LEAVE (ADR-016 amendment 11, rule 74): what a
+ * capture behind other apps takes in is said before START. */
+static const char priv_stay[] =
+    "Packets stay in memory on this device until you save or discard them. Nothing is sent "
+    "anywhere. The capture goes on behind other apps and with the screen off, so what you do in "
+    "them is in it: which hosts, when, and names in DNS queries. A mark on every screen shows it "
+    "and stops it. HEADERS keeps payload only for DNS, DHCP, ARP, ICMP and NTP.";
+static const char priv_stay_full[] =
+    "Packets stay in memory on this device until you save or discard them. Nothing is sent "
+    "anywhere. The capture goes on behind other apps and with the screen off, so what you do in "
+    "them is in it. FULL keeps the content of what is not encrypted too, passwords among it. "
+    "A mark on every screen shows it and stops it.";
 static const char priv_air[] =
     "Frames stay in memory on this device and are discarded when you leave, unless you save "
     "them. Nothing is sent anywhere. Nearby devices appear only by pseudonym; networks by the "
     "name and address they broadcast. HEADERS keeps radiotap, 802.11 headers and what management "
     "frames say about networks: not the names devices search for, no data payload. A saved file "
     "replaces network names with pseudonyms.";
+
+static void on_stay(lv_event_t *e)
+{
+    psk_stay_toggle(lv_event_get_user_data(e));
+}
 
 static void build_setup(struct psk_app *a, lv_obj_t *p)
 {
@@ -974,13 +992,13 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
 
     opts = panel(a->setup_l, "CAPTURE OPTIONS", NULL);
     lv_obj_set_style_pad_row(opts, 0, 0);
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < PSK_OPTS; i++) {
         lv_obj_t *r = row(opts, 8);
         lv_obj_t *k;
         lv_obj_t *chev;
 
         lv_obj_set_height(r, POCKETUI_ROW_H);
-        if (i < 3) {
+        if (i < PSK_OPTS - 1) {
             pos_style_add(r, POS_STYLE_DIVIDER, 0);
         }
         pos_style_add(r, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
@@ -1830,6 +1848,14 @@ static void build_live(struct psk_app *a, lv_obj_t *p)
     a->cell[3] = cell(r, "BUFFER");
     build_signals(a, a->live_r);
     a->later = wrapping(a->live_r, "", POS_STYLE_TEXT_SECONDARY);
+    a->stay_row = row(a->live_r, 8);
+    lv_obj_set_height(a->stay_row, POCKETUI_ROW_H);
+    pos_style_add(a->stay_row, POS_STYLE_SLAB_PRESSED, LV_STATE_PRESSED);
+    lv_obj_add_flag(a->stay_row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(a->stay_row, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+    lv_obj_add_event_cb(a->stay_row, on_stay, LV_EVENT_CLICKED, a);
+    grow(one_line(a->stay_row, opt_key[PSK_OPT_STAY], POS_STYLE_TEXT_SECONDARY));
+    a->stay_val = one_line(a->stay_row, "OFF", POS_STYLE_VALUE);
 }
 
 static const char err_memory[] = "The capture helper stopped while it was running. The packets it held in memory went "
@@ -2564,14 +2590,21 @@ void psk_paint_options(struct psk_app *a)
         psk_text(a->opt_val[2], psk_cfilter_label(a->cfilter));
         if (a->rec.on) {
             char priv[PSK_REC_TEXT];
+            char both[PSK_REC_TEXT + 160];
 
-            psk_text(a->priv_text, psk_rec_privacy(&a->rec, priv, sizeof(priv)));
+            snprintf(both, sizeof(both), "%s%s", psk_rec_privacy(&a->rec, priv, sizeof(priv)),
+                     a->stay ? " It goes on behind other apps and with the screen off, so what you do in them is in it. A "
+                               "mark on every screen shows it and stops it."
+                             : "");
+            psk_text(a->priv_text, both);
         } else {
-            psk_text(a->priv_text, priv_ether);
+            psk_text(a->priv_text, !a->stay ? priv_ether : a->keep == PPC_KEEP_FULL ? priv_stay_full : priv_stay);
         }
     }
     psk_recrow_paint(a);
     psk_text(a->opt_val[3], "OFF");
+    psk_text(a->opt_val[PSK_OPT_STAY], a->stay && psk_stay_offered(a) ? "ON" : "OFF");
+    tone(a->opt_val[PSK_OPT_STAY], a->stay && psk_stay_offered(a) ? POS_STYLE_ACCENT_TEXT : TONE_NONE);
 }
 
 static enum psk_view view_of(const struct psk_app *a)
@@ -3313,7 +3346,11 @@ static void paint_counters(struct psk_app *a)
      * and a stopped capture's stay. */
     psk_set_hidden(a->later, a->wide && !psk_rec_session(a) &&
                                  (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD));
-    psk_text(a->later, psk_rec_session(a) ? psk_rec_later(m)
+    psk_set_hidden(a->stay_row, !psk_stay_offered(a) || (m->state != PPC_STATE_CAPTURING && m->state != PPC_STATE_HOLD));
+    psk_text(a->stay_val, a->stay ? "ON" : "OFF");
+    tone(a->stay_val, a->stay ? POS_STYLE_ACCENT_TEXT : TONE_NONE);
+    psk_text(a->later, psk_stays(a)          ? "Leaving PacketShark keeps this in hand. A mark on every screen shows it, with STOP."
+                       : psk_rec_session(a) ? psk_rec_later(m)
                        : m->save == PSK_SAVE_DONE
                            ? "This capture is saved. Leaving PacketShark removes it from memory; the file stays."
                            : "Leaving PacketShark discards the capture unless it is saved first: STOP, then SAVE.");

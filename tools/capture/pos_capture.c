@@ -135,6 +135,7 @@
 #define ROW_BYTES 2048
 #define PKT_TEXT (40 * 1024)
 #define HELPER_NICE 5
+#define HELPER_OOM_SCORE "500"
 #define LOCK_NAME "capture.lock"
 #define SIGNAL_EVERY_MS 500
 #define DIAG_EVERY_MS 1000
@@ -6456,6 +6457,21 @@ static int run_session(const char *source_spec)
     signal(SIGPIPE, SIG_IGN);
     umask(077);
     errno = 0;
+    {
+        /* The first to go when memory runs out, never the shell (ADR-016
+         * amendment 11, rule 84). Raising it needs no privilege, and it is
+         * before the drop: no call is added to the filter. The writer of a
+         * recording has it from the fork. */
+        int fd = open("/proc/self/oom_score_adj", O_WRONLY | O_CLOEXEC);
+
+        if (fd < 0 || write(fd, HELPER_OOM_SCORE, sizeof(HELPER_OOM_SCORE) - 1) < 0) {
+            LOG_WARN("capture: oom_score_adj not set: %s", strerror(errno));
+        }
+        if (fd >= 0) {
+            close(fd);
+        }
+        errno = 0;
+    }
     if (nice(HELPER_NICE) == -1 && errno != 0) {
         LOG_WARN("capture: nice %d refused: %s", HELPER_NICE, strerror(errno));
     }
