@@ -22,7 +22,11 @@ Both processes are closed to everyone but root (PR_SET_DUMPABLE 0), so the
 split needs root; UID is whom the helper is then started as.
 
 Measured with the buffer gone round and, with the writer stopped, the queue
-full: the most a recording can have of both. HOST figures; the unit's are
+full: the most a recording can have of both. That it grows until then is the
+buffer being touched for the first time, not a leak, and the two are told
+apart here: what is allocated (VmData) is the same from the first second to
+the last, and once the buffer has gone round the resident memory stays where
+it is while it goes round again. HOST figures; the unit's are
 measured on the unit (RECORDER.md section 9).
 
 Copyright (c) 2026 Doors authors.
@@ -38,6 +42,7 @@ import time
 
 BUDGET_KIB = 36 * 1024
 RATE = 20000
+AGAIN_S = 14  # at RATE the 16 MiB ring and the 65,536 summaries go round once more
 QUEUE_KIB = 2048
 checks = failed = 0
 
@@ -100,6 +105,8 @@ def main():
                              extra_groups=None if who is None else [])
         p.stdin.write(b"start synth0 headers 0 all 600 rec 1024 roll\n")
         p.stdin.flush()
+        time.sleep(1)
+        early = (status(p.pid, "VmData"), status(p.pid, "VmRSS"))
         # until its memory stands still: the buffer has gone round
         was = -1
         deadline = time.time() + 60
@@ -109,6 +116,8 @@ def main():
             if now == was:
                 break
             was = now
+        time.sleep(AGAIN_S)
+        again = status(p.pid, "VmRSS")
         writer = int(open(f"/proc/{p.pid}/task/{p.pid}/children").read().split()[0])
         rows = [("the buffer gone round", smaps(p.pid, split), smaps(writer, split))]
         before = int(rec_line(out)[16])
@@ -134,6 +143,9 @@ def main():
                 print(f"| {what} | {h['own']} | {h['shared']} | {w['own']} | {w['shared']} | {h['rss'] + w['rss']} | {h['pss'] + w['pss']} |")
             print(f"allocated, used or not (VmData): helper {data[0]}, writer {data[1]}")
         total = [h["rss"] + w["rss"] for _, h, w in rows]
+        check(f"it filled: {early[1]} KiB resident in the first second, {was} when the buffer had gone round", was > early[1])
+        check(f"and then stood still while the buffer went round again ({again - was:+d} KiB)", abs(again - was) <= 64)
+        check(f"nothing was allocated after START: {early[0]} KiB in the first second, {data[0]} in the last", data[0] == early[0])
         check("the queue was full: packets were refused, and only then", before == 0 and refused > 0)
         check(f"and took what it may, {QUEUE_KIB} KiB, and no more", total[1] - total[0] <= QUEUE_KIB + 256)
         check("the writer is small: the buffer and the history are not copied into it", all(w["rss"] < 4096 for _, _, w in rows))

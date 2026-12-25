@@ -1,10 +1,10 @@
 # PacketShark RECORDER: hours on the card, and the minute that mattered
 
-Status: **implemented, host-tested only** (protocol 14, pull request #234).
+Status: **released in Doors 0.7.0** (protocol 14, pull request #234).
 ADR-016 amendment 10
 ([../../decisions/ADR-016-amendment-10-recorder.md](../../decisions/ADR-016-amendment-10-recorder.md))
-and DS §59.17 were **accepted** by the owner on 2026-12-16. No unit has run any
-of it (§9).
+and DS §59.17 were **accepted** by the owner on 2026-12-16. Units A, B and C
+have run it, the power cuts included; what is left is in §9.
 
 A capture is a recent window: the buffer turns in seconds to minutes
 ([R2_VANTAGE_TRUST.md](R2_VANTAGE_TRUST.md)). RECORDER is for the fault that
@@ -483,6 +483,35 @@ static buffers some 1,200 KiB (without the 6,400 KiB of the bench mode, which a
 session never uses). Were every page of those used, the sum would be some
 35,700 KiB, 34.9 MiB: inside the budget.
 
+**It grows for hours, and that is the buffer filling.** Unit B's 3 h 13 min
+(2026-12-21) ended with the helper's resident memory still rising, 7.3 to 20.0
+MiB. Nothing is allocated for a packet: every table, the packet ring, the
+summaries, the history and the queue are allocated at START, and the first two
+are left untouched on purpose, so that a page becomes resident when the first
+packet lands in it (`ppc_store_init()`). So the two are told apart by one line
+of `/proc/<pid>/status`:
+- **VmData**, what is allocated, is the same from the first second to the last.
+  One that rises is a leak.
+- **VmRSS**, what is resident, rises until the buffer has gone round once, and
+  then stands still.
+
+`tests/pos_capture_rec_memory.py` holds both. On the build host at 20,000
+packets a second: VmData 37,168 KiB in the first second and in the last; VmRSS
+10,756 KiB after a second, 30,348 when the buffer had gone round, and the same
+to the KiB after it had gone round again.
+
+How long the filling takes depends on the traffic alone. A packet's summary is
+96 bytes, and 65,536 of them (6 MiB) are kept; its stored bytes take 8 more, in
+16 MiB. *Calculated* from Unit B's figures (59,225 packets, 5.1 a second, 225
+bytes of growth a packet, so about 129 in the ring): the summaries are full
+after 3.6 hours and the ring after about 7.1, with the helper at 29.3 MiB at
+most and some 30.8 with the writer. Unit A measured 30.8 MiB at 8,000 packets
+a second, where the ring is full in a minute, and +128 KiB in the 55 minutes
+after (H-REC-2). A network this quiet has not been watched to the end on a unit.
+
+The bound is the one above, whatever the length: 34.9 MiB for a recording were
+every page of every table used.
+
 A helper that opens a recording, or a stretch of one, captures nothing and has
 no writer. It is outside this budget and its memory was not measured.
 
@@ -574,16 +603,16 @@ specification for EVIDENCE OUT: no violation; tcpdump 4.99.1 read them all. As
 root (`wsl -u root`) the same test also holds the writer's identity, its
 network and its descriptors. Not tested: a live interface, with or without
 drops; a card that is really full, or filled from elsewhere (the recorder's rule
-for it is, with the card in memory); more than an hour of wall clock; anything
-on a unit; Wireshark's reading of the files.
+for it is, with the card in memory); more than an hour of wall clock. What
+units and Wireshark have shown is in §9.
 
 **The history** (`tests/ppc_hist_test`, `tests/ppc_export_test`,
 `tests/ppc_fuzz`): recordings are made second by second, and the history, which
 sees their journal alone, is held against the seconds themselves: a full day,
 one that keeps the newest, an interrupted one, quiet hours, and 150 at random
 in each run (20,000 in one run on 2026-12-16, `PPC_HIST_ROUNDS`). Fed live and loaded from the
-journal's bytes it gives the same answers. Not tested: the journal of a
-recording made on a unit.
+journal's bytes it gives the same answers. The journals of recordings made on
+units A, B and C were read by `tests/pos_capture_rec_read.py` (§9).
 
 ### The store: the journal, the writer, recovery
 
@@ -594,22 +623,29 @@ journal's reader in `tests/ppc_fuzz`, and the block "RECORDER store" in
 target also run under the address and undefined-behaviour sanitizers; the
 writer's and the filter's were also run as root, where the identity changes.
 
-Not tested:
+Not tested on the host:
 - **a power cut.** What one may leave was laid out by hand: a part file and a
-  journal cut at every byte, with and without zeros behind;
+  journal cut at every byte, with and without zeros behind. Six real ones, on
+  units B and C, left recordings that opened whole; none fell in the middle of
+  a write (§9);
 - **a card**: its sync latency, its errors. ENOSPC and EIO are made at the call,
   in the test build;
 - **a capture socket's ring** beside the writer: a shared memory file stands for
   it;
-- **riscv64**: it compiles with the SDK's compiler, and the C library's calls
-  were compared with the writer's filter; it has not run there.
+- **riscv64**: units run it (§9); no suite does.
 
-## 9. Hardware work this adds, all pending
+## 9. On units
 
-Nothing here has run on a unit, and nothing is to until the owner asks for it.
 The checks are H-REC-1 to H-REC-8, H-UI-1 to H-UI-3 and H-WSK-1 to H-WSK-2 of
 the one plan for all of PacketShark,
-[../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md):
-what the card takes and how long it stalls, the memory against the provisional
-36 MiB, retention and the reserve, eight hours with the screen lit and put out,
-power cuts, and a live interface with drops.
+[../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md);
+its §10 has the results, each for one unit and one build.
+
+- **Passed:** what the card takes (H-REC-1), memory for an hour at 8,000
+  packets a second (H-REC-2), reading and opening (H-REC-3), the reserve
+  (H-REC-4, twice), five power cuts and an unplanned one (H-REC-6), killed
+  processes (H-REC-7), Wireshark (H-WSK-1, H-WSK-2).
+- **In part:** the long run (H-REC-5), 3 h 13 min of 8 hours, which the owner
+  counts; H-UI-1 and H-UI-2.
+- **Not run:** the battery hours, the wakes and the alarm; a live interface
+  with drops (H-REC-8); H-UI-3.

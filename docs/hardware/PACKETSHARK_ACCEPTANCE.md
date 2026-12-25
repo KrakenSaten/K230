@@ -314,6 +314,20 @@ at 60, and a fast host poured on into the last one past the recorder's own
 bound. Recovery is unchanged. Pull request #242 keeps the test within that
 bound, and makes the failure message give the file's size.
 
+**Memory, to be added to the next long run (not run).** Resident memory rises
+for hours at a low rate because the buffer fills (RECORDER.md §7). Read both
+figures of the helper every minute, as root:
+
+```sh
+P=$(pidof pos-capture | tr ' ' '\n' | sort -n | head -1)
+while sleep 60; do date +%T; grep -E 'VmData|VmRSS' /proc/$P/status; done
+```
+
+Expected: `VmData` the same in every line; `VmRSS` rising more slowly from
+about 65,000 packets, and still from about 130,000 (packets of the size of
+§10.4's); together with the writer at most 36 MiB. A `VmData` that rises is a
+leak and a FAIL.
+
 ### 10.5 Unit A, 2026-12-25: the wide row and LIVE (DS §59.18)
 
 The shell and `pos-capture` of `23b5d810` (pull request #240, with #245 and
