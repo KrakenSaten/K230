@@ -620,7 +620,8 @@ static const char *caption_for(const struct deskbuddy_app *a)
     static char buf[64];
     unsigned n;
 
-    if (db_state_mode(b->state) == DB_MODE_GUARD && camera_off(a)) {
+    /* Visits not yet seen come first, whatever the camera does now. */
+    if (db_state_mode(b->state) == DB_MODE_GUARD && camera_off(a) && b->state != DB_ST_GUARD_ALERT_PENDING) {
         if (a->day.away) {
             char t[8];
 
@@ -681,6 +682,9 @@ static const char *note_for(const struct deskbuddy_app *a)
         return "SIMULATED VISION";
     }
     if (mode == DB_MODE_GUARD && camera_off(a)) {
+        if (b->state == DB_ST_GUARD_ALERT_PENDING) {
+            return "";
+        }
         return a->day.away ? "A sign for your desk. Pip is not watching: the camera is off."
                            : "The camera is off, so Pip cannot watch. AWAY puts up a sign.";
     }

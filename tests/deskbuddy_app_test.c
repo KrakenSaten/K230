@@ -1395,6 +1395,18 @@ static void test_camera_modes(void)
           !deskbuddy_app_provider_running(app) && !db_state_armed(brain()->state) &&
               strcmp(corner(), "CAMERA OFF") == 0 && shows(deskbuddy_app_action_button(app), "AWAY"));
     app_stop();
+    forget_seeing();
+    app_start();
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
+    tap_obj(deskbuddy_app_action_button(app));
+    deskbuddy_app_inject(app, DB_VISION_UNKNOWN_PERSON);
+    deskbuddy_app_inject(app, DB_VISION_NO_PERSON);
+    set_presence(false);
+    pump(300);
+    check("turned off with a visit nobody has seen: the visit is told first",
+          strcmp(caption(), "1 VISIT WHILE YOU WERE AWAY") == 0 && strcmp(note_text(), "") == 0 &&
+              shows(deskbuddy_app_action_button(app), "SEEN IT"));
+    app_stop();
     /* A file from before: camera_presence=1 was written for everybody, so it
      * is nobody's choice. */
     forget();
