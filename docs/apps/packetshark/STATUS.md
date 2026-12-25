@@ -28,7 +28,6 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
   and Unit B (2026-12-21, master `0e01e139`), both beside an installed Doors.
   No image of it has booted.
 - **What is left on hardware:**
-  - the pulled cable (P2);
   - eight hours (H-REC-5): 3 h 13 min run, ended by an unplanned power cut, the
     owner counts it; the battery hours, wakes and alarm not run;
   - power cuts (H-REC-6): one unplanned, recovered whole; the planned ones not run;
