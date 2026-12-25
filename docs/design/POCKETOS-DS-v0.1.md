@@ -6452,8 +6452,8 @@ recordings. The questions were:
 The owner chose this part of the visual refresh
 ([packetshark/refresh/README.md](packetshark/refresh/README.md)) for 0.7.0 on
 2026-12-25; the built screens are not accepted yet. They have run on Unit A
-with injected taps (docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.5); no finger
-has tried them. The rest of the refresh's mockups come after 0.7.0. The tall
+with injected taps (docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.5), and the
+owner's finger test of the row's buttons passed the same day. The rest of the refresh's mockups come after 0.7.0. The tall
 shape is not changed. Only existing colours, roles and tokens.
 
 **The row** is 92 px (`PSK_TOP_H_WIDE`, 10.5 mm; 72 before), along the
@@ -6514,7 +6514,8 @@ SUMMARY says it. Three of the findings' rows fit above the lines under them;
 with more, the column scrolls. The per-second rate of each class is not on
 LIVE in the wide shape (the readout and NETWORK have the shares).
 
-For the owner: whether to accept it, after a finger test on a unit.
+For the owner: whether to accept it. The row's buttons have had their finger
+test (2026-12-25, passed); LIVE has not been judged.
 
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 

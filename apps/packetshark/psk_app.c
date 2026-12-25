@@ -3134,6 +3134,16 @@ static void on_key(lv_event_t *e)
 
 /* ---- the app ------------------------------------------------------------------------------ */
 
+/* Lays out what has been built so far. This LVGL gives the display a handler
+ * for every label whose text changed, until the next layout, and walks all of
+ * them for every property set after it: the app's 2,000 labels built in one
+ * go took 8.8 s of the C908 (Unit A, 2026-12-25). So the list is kept short:
+ * every part built is settled before the next. */
+void psk_settle(struct psk_app *a)
+{
+    lv_obj_update_layout(a->frame);
+}
+
 static void *psk_create(lv_obj_t *root)
 {
     struct psk_app *a = calloc(1, sizeof(*a));
@@ -3171,14 +3181,23 @@ static void *psk_create(lv_obj_t *root)
     lv_obj_set_size(a->frame, LV_PCT(100), LV_PCT(100));
     lv_obj_set_flex_flow(a->frame, LV_FLEX_FLOW_COLUMN);
     psk_live_build(a);
+    psk_settle(a);
     psk_sheet_build(a);
+    psk_settle(a);
     psk_fsheet_build(a);
+    psk_settle(a);
     psk_ssheet_build(a);
+    psk_settle(a);
     psk_dsheet_build(a);
+    psk_settle(a);
     psk_fw_build(a);
+    psk_settle(a);
     psk_xsheet_build(a); /* EVIDENCE OUT: off the active screen until they show */
+    psk_settle(a);
     psk_recsheet_build(a); /* RECORDER */
+    psk_settle(a);
     psk_edge_build(a);     /* over the pages; a sheet turns it off */
+    psk_settle(a);
     psk_saves_refresh(a);
     read_ifaces(a);
     psk_paint_tabs(a);
