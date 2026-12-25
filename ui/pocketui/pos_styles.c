@@ -616,10 +616,32 @@ static int style_type(enum pos_style_role role)
 }
 
 static lv_style_t fixed_styles[POS_STYLE_COUNT];
+static lv_style_t medium_styles[POS_STYLE_COUNT];
 
 lv_style_t *pos_style_fixed_size(enum pos_style_role role)
 {
     return &fixed_styles[(role >= 0 && role < POS_STYLE_COUNT) ? role : POS_STYLE_SCREEN];
+}
+
+lv_style_t *pos_style_least_medium(enum pos_style_role role)
+{
+    return &medium_styles[(role >= 0 && role < POS_STYLE_COUNT) ? role : POS_STYLE_SCREEN];
+}
+
+static void fill_medium_styles(void)
+{
+    enum pos_text_size size = pos_theme_current_text_size() == POS_TEXT_SIZE_LARGE ? POS_TEXT_SIZE_LARGE : POS_TEXT_SIZE_MEDIUM;
+    int i;
+
+    for (i = 0; i < POS_STYLE_COUNT; i++) {
+        int t = style_type((enum pos_style_role)i);
+
+        reset(&medium_styles[i]);
+        if (t >= 0) {
+            lv_style_set_text_font(&medium_styles[i],
+                                   pos_type_font(pos_type_resolve((enum pos_type_role)t, size, pos_theme_current_mode())));
+        }
+    }
 }
 
 static void fill_fixed_styles(void)
@@ -2138,6 +2160,7 @@ static void fill_styles(void)
     fill_family_styles();
     fill_size_samples();
     fill_fixed_styles();
+    fill_medium_styles();
     fill_web_styles();
     fill_held_styles();
 }

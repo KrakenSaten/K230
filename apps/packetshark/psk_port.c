@@ -463,6 +463,14 @@ void psk_port_hero(const struct psk_model *m, unsigned cfilter, struct psk_port_
     }
 }
 
+/* The neighbour's power words are about power it takes, not power it gives:
+ * a phone's PC port, say. LLDP says PSE of a source, and CDP's power is
+ * always an allocation; what is neither is a powered device. */
+static bool takes_power(uint8_t poe)
+{
+    return (poe & PPC_POE_ADVERTISED) && !(poe & (PPC_POE_PSE | PPC_POE_ALLOC));
+}
+
 /* ---- the chips ---------------------------------------------------------------------------- */
 
 void psk_port_chips(const struct psk_model *m, char out[PSK_PORT_CHIPS][24])
@@ -483,7 +491,7 @@ void psk_port_chips(const struct psk_model *m, char out[PSK_PORT_CHIPS][24])
     if (heard && id->voice_vlan) {
         snprintf(out[PSK_CHIP_VOICE], 24, "VOICE %u", (unsigned)id->voice_vlan);
     }
-    if (heard && (id->poe & PPC_POE_ADVERTISED)) {
+    if (heard && (id->poe & PPC_POE_ADVERTISED) && !takes_power(id->poe)) {
         if (id->poe & PPC_POE_ALLOC) {
             snprintf(out[PSK_CHIP_POWER], 24, "POE %s", watts(id->poe_alloc_dw, w, sizeof(w)));
         } else if (id->poe & PPC_POE_CLASS) {
@@ -602,6 +610,9 @@ static void tile_power(const struct psk_model *m, unsigned state, struct psk_por
         if (id->poe & PPC_POE_ALLOC) {
             snprintf(t->value, sizeof(t->value), "%s", watts(id->poe_alloc_dw, w, sizeof(w)));
             snprintf(t->sub, sizeof(t->sub), "ALLOCATED, AS ADVERTISED" DOT "NOT MEASURED");
+        } else if (takes_power(id->poe)) {
+            snprintf(t->value, sizeof(t->value), "NONE ADVERTISED");
+            snprintf(t->sub, sizeof(t->sub), "THE NEIGHBOUR TAKES POWER ITSELF" DOT "NOT MEASURED HERE");
         } else if (id->poe & PPC_POE_CLASS) {
             snprintf(t->value, sizeof(t->value), "CLASS %u", (unsigned)id->poe_class);
             snprintf(t->sub, sizeof(t->sub), "AS ADVERTISED" DOT "NOT MEASURED");
@@ -1490,11 +1501,16 @@ static unsigned sheet_power(const struct psk_model *m, struct psk_diag_line *out
     }
     if (p && (poe & PPC_POE_REQ) && (l = add_line(out, &n, max, PSK_SEV_NOTE, PSK_TAG_ADVERTISED)) != NULL) {
         snprintf(l->text, sizeof(l->text), "REQUESTED %s", watts(p->poe_req_dw, w, sizeof(w)));
-        snprintf(l->why, sizeof(l->why), "The power the switch says the device on this port asked for.");
+        snprintf(l->why, sizeof(l->why), "%s",
+                 takes_power(poe) ? "The power the neighbour says it asks for itself. It takes power: none of this is "
+                                    "for this port."
+                                  : "The power the switch says the device on this port asked for.");
     }
     if ((poe & PPC_POE_CLASS) && (l = add_line(out, &n, max, PSK_SEV_NOTE, PSK_TAG_ADVERTISED)) != NULL) {
         snprintf(l->text, sizeof(l->text), "CLASS %u", (unsigned)(p ? p->poe_class : id->poe_class));
-        snprintf(l->why, sizeof(l->why), "The power class the switch advertises for this port (IEEE 802.3).");
+        snprintf(l->why, sizeof(l->why), "%s",
+                 takes_power(poe) ? "The neighbour's own power class, as a device that takes power (IEEE 802.3)."
+                                  : "The power class the switch advertises for this port (IEEE 802.3).");
     }
     if ((poe & (PPC_POE_PSE | PPC_POE_SUPPORTED | PPC_POE_ENABLED)) &&
         (l = add_line(out, &n, max, PSK_SEV_NOTE, PSK_TAG_ADVERTISED)) != NULL) {

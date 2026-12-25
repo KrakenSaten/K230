@@ -137,7 +137,7 @@ takes room and is not shown.
 | WHEN FULL: STOP | the recording ends and keeps what it has. It is told 512 KiB before the budget is reached, so the packets that come until the capture stops still have room |
 | WHEN FULL: KEEP THE NEWEST | its own oldest file goes, then the new one opens. Its time stays on the timeline as SUMMARY ONLY. Only a file the writer has named can go |
 | A mark | protects the files with a packet a minute either side of it, while protected files take at most half of what the files may take; after that a mark says once that it keeps no more |
-| The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back, as many as cover what the reserve is short of, the bytes the writer holds and not yet wrote, and a second's writing for the wait; then what the card says of it; a mark's files last; with none left, or with STOP, the recording ends (NO ROOM). Before 2026-12-17 it gave back one file per 2 s, which a burst after quiet hours outran (audit M1) |
+| The card fills from elsewhere | KEEP THE NEWEST gives its own oldest files back, as many as cover what the reserve is short of, the bytes the writer holds and not yet wrote, and a second's writing for the wait; then what the card says of it, from when the writer has removed them (a card that stalls is not given more meanwhile); a mark's files last; with none left, or with STOP, the recording ends (NO ROOM). Before 2026-12-17 it gave back one file per 2 s, which a burst after quiet hours outran (audit M1) |
 | The card is slow | packets wait in the queue, then are not written: counted, named as a gap on the next packet that is, noted at most every ten seconds, the capture untouched |
 | The card fails, or the writer is gone | the recording ends (NO ROOM when it was full, CARD when not); what was synced stands. The line and the history are then read again from what the card has, so neither says more than is there (`failed`; `done` when all of it is) |
 | The clock is set | a file ends there: its packets' times are of one clock. Opening a stretch tells them all by the clock as it was at the end, as SAVE does. A packet the kernel stamped before the step and the helper read after it keeps its place: it is read by the clock before the step, and no packet is placed later than now (audit H3, `ppc_timebase_pkt`); before 2026-12-17 such a packet could end a recording by its limit (a step back) or lose a file's packets from the timeline (a step forward) |
@@ -188,6 +188,10 @@ between the journal's records and the files, read without PacketShark's code
   as gone (its time is then SUMMARY ONLY), and the journal says INTERRUPTED,
   until when, what was cut and how many files were missing. Run again, it finds
   nothing to do.
+- A file without its close that cannot be read (a bad place on the card) does
+  not keep the rest from opening. It is left as it is, and so is the journal,
+  so the next opening tries it again; until then its packets count as not
+  written.
 - The counts of an end the recorder did not write (HELPER, INTERRUPTED) are
   those of the journal's buckets and of the files, each at least true, and the
   sums of §3 hold. What was lost is said to be not known.

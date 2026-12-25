@@ -23,7 +23,22 @@
 #define PSK_GRAPH_W (PSK_GRAPH_SECONDS * (PSK_GRAPH_COL_W + PSK_GRAPH_COL_GAP) - PSK_GRAPH_COL_GAP) /* 418 */
 #define PSK_GRAPH_H (PSK_GRAPH_BAND + 1)                                                          /* 209 */
 
+/* The wide shape's graph (DS §59.18): the same 60 columns and the same
+ * ladder, drawn larger. */
+#define PSK_GRAPH_WIDE_COL_W 7
+#define PSK_GRAPH_WIDE_COL_GAP 3
+#define PSK_GRAPH_WIDE_W \
+    (PSK_GRAPH_SECONDS * (PSK_GRAPH_WIDE_COL_W + PSK_GRAPH_WIDE_COL_GAP) - PSK_GRAPH_WIDE_COL_GAP) /* 597 */
+#define PSK_GRAPH_WIDE_BAND 256
+
 lv_obj_t *psk_graph_create(lv_obj_t *parent);
+/* Wide: larger, and each second says more: the newest glows while the capture
+ * runs (live), a diamond stands over a second a finding was counted in, and a
+ * second on HOLD or with packets dropped is hatched. */
+void psk_graph_wide(lv_obj_t *graph, bool wide);
+void psk_graph_live(lv_obj_t *graph, bool live);
+/* A ladder count's height in the shape in force. */
+int32_t psk_graph_y_of(bool wide, uint64_t n);
 /* Replace the data; redraws only when it changed. */
 void psk_graph_set(lv_obj_t *graph, const struct psk_graph_window *w);
 /* A tap at screen x: selects the column under it (the nearest), or clears the

@@ -131,7 +131,7 @@ static unsigned dhcp_sev(const struct psk_model *m)
     if (t->dhcp_no_offer || t->dhcp_no_ack || t->dhcp_decline || t->dhcp_servers >= 2) {
         return PSK_SEV_WARN;
     }
-    return t->dhcp_late || t->dhcp_nak ? PSK_SEV_NOTE : PSK_SEV_OK;
+    return t->dhcp_late || t->dhcp_nak || t->dhcp_unjudged ? PSK_SEV_NOTE : PSK_SEV_OK;
 }
 
 static unsigned arp_sev(const struct psk_model *m)
@@ -184,6 +184,9 @@ unsigned psk_net_summary(const struct psk_model *m, unsigned kind, char *buf, si
         }
         if (t->dhcp_decline) {
             part(buf, buflen, "%s DECLINED", count(t->dhcp_decline, a, sizeof(a)));
+        }
+        if (t->dhcp_unjudged) {
+            part(buf, buflen, "%s NOT JUDGED", count(t->dhcp_unjudged, a, sizeof(a)));
         }
         part(buf, buflen, "%s OF %s ACKNOWLEDGED", count(t->dhcp_complete, a, sizeof(a)), count(t->dhcp_tx, b, sizeof(b)));
         if (t->dhcp_servers == 1) {

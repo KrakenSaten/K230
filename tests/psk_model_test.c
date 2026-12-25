@@ -60,6 +60,65 @@ static void stats_line(char *buf, size_t n, uint64_t seen)
     ppc_evt_format_stats(buf, n, &c);
 }
 
+/* ---- the graph's seconds with findings and drops (DS §59.18) ------------------------------- */
+
+static void counted(uint64_t ms, uint64_t findings, uint64_t kdrop)
+{
+    char buf[PPC_LINE_MAX];
+    struct ppc_counters c;
+
+    memset(&c, 0, sizeof(c));
+    c.elapsed_ms = ms;
+    c.sig[1] = findings;
+    c.kdrop = kdrop;
+    ppc_evt_format_stats(buf, sizeof(buf), &c);
+    line(buf);
+}
+
+static void bin(unsigned second)
+{
+    char b[64];
+
+    snprintf(b, sizeof(b), "bin\t%u\t1\t0\t0\t0\t0\t0\t0\t0\t0", second);
+    line(b);
+}
+
+static void graph_steps(void)
+{
+    static struct psk_graph_window w;
+    int last = PSK_GRAPH_SECONDS - 1;
+
+    psk_model_init(&M);
+    psk_model_helper_started(&M, 0);
+    line("hello\t1\t0.4.0\tpcap");
+    line("state\tcapturing\tnone\teth0\t100\t1");
+    bin(0);
+    counted(500, 2, 0);
+    check("findings counted in a second with a bin are that second's", M.bin_found[0] == 2 && M.bin_lost[0] == 0);
+    counted(1500, 5, 7);
+    check("counted before the second's bin has come, they wait for it", M.bin_found[0] == 2 && M.bin_found[1] == 0 &&
+                                                                            M.step_found == 3 && M.step_lost == 7);
+    bin(1);
+    check("and are its when it comes", M.bin_found[1] == 3 && M.bin_lost[1] == 7 && M.step_found == 0 && M.step_lost == 0);
+    counted(1900, 5, 7);
+    check("a stats line that counted nothing more adds nothing", M.bin_found[1] == 3 && M.bin_lost[1] == 7);
+    psk_model_graph(&M, &w);
+    check("the graph's window has them by second", w.newest == 1 && w.found[last] == 3 && w.lost[last] == 7 &&
+                                                       w.found[last - 1] == 2 && w.lost[last - 1] == 0);
+    bin(2);
+    counted(9000, 90, 90);
+    check("a step longer than PSK_STEP_MS is placed in no second", M.bin_found[2] == 0 && M.bin_lost[2] == 0 &&
+                                                                       M.step_found == 0 && M.step_lost == 0);
+    bin(5);
+    check("skipped seconds have none", M.bin_found[3] == 0 && M.bin_found[4] == 0 && M.bin_lost[4] == 0);
+    bin(1000);
+    check("a jump past the ring clears them", M.bin_found[1] == 0 && M.bin_lost[1] == 0);
+    counted(9500, 95, 91);
+    line("state\tidle\tnone\t-\t0\t0");
+    line("state\tcapturing\tnone\teth0\t100\t1");
+    check("a new capture has none of the last one's", M.step_found == 0 && M.step_lost == 0 && M.bin_found[0] == 0);
+}
+
 /* ---- PORT (protocol 11): put into the model as the helper words it -------------------------- */
 
 static unsigned port_evt(enum ppc_evt_kind kind, uint32_t req)
@@ -745,6 +804,55 @@ int main(void)
         }
         check("one is one, and five segments give no share (Unit B, 2026-11-18: '1 RETRANSMISSIONS · 20.0%')",
               found == 3);
+        /* What could not be judged is never NO FINDINGS. */
+        memset(&d, 0, sizeof(d));
+        d.dns_queries = 3;
+        d.dns_waiting = 3;
+        d.tcp_attempts = 2;
+        ppc_evt_format_diag(buf, sizeof(buf), &d);
+        line(buf);
+        check("asked, not answered yet: neutral, not a verdict",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NONE && strcmp(t, "NO ANSWER SEEN YET") == 0 &&
+                  psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NONE &&
+                  strcmp(t, "NO CONNECTION OPENED YET") == 0);
+        check("and the sheets' first lines are neutral too",
+              psk_diag_lines(&M, PSK_DIAG_DNS, dl, PSK_DIAG_LINES) >= 1 && dl[0].sev == PSK_SEV_NONE &&
+                  psk_diag_lines(&M, PSK_DIAG_TCP, dl, PSK_DIAG_LINES) >= 1 && dl[0].sev == PSK_SEV_NONE);
+        d.dns_waiting = 0;
+        d.dns_unjudged = 3;
+        d.blinded = 1;
+        ppc_evt_format_diag(buf, sizeof(buf), &d);
+        line(buf);
+        check("let go when frames were lost: a note that says so",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
+                  strcmp(t, "3 NOT JUDGED \xc2\xb7 0 ANSWERED") == 0 &&
+                  psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NOTE &&
+                  strcmp(t, "2 NOT JUDGED \xc2\xb7 0 CONNECTED") == 0);
+        d.dns_queries = 23;
+        d.dns_answered = 20;
+        d.dns_rtt_sum_us = 20 * 23000u;
+        ppc_evt_format_diag(buf, sizeof(buf), &d);
+        line(buf);
+        check("some answered, some let go: still a note",
+              psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
+                  strcmp(t, "3 NOT JUDGED \xc2\xb7 20 ANSWERED \xc2\xb7 AVG 23 MS") == 0);
+        {
+            enum ppc_state was = M.state;
+
+            memset(&d, 0, sizeof(d));
+            d.dns_queries = 1;
+            d.dns_waiting = 1;
+            d.tcp_attempts = 1;
+            ppc_evt_format_diag(buf, sizeof(buf), &d);
+            line(buf);
+            M.state = PPC_STATE_STOPPED;
+            check("stopped with everything still waiting: a note",
+                  psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
+                      strcmp(t, "1 NOT JUDGED \xc2\xb7 0 ANSWERED") == 0 &&
+                      psk_diag_summary(&M, PSK_DIAG_TCP, t, sizeof(t)) == PSK_SEV_NOTE &&
+                      strcmp(t, "1 NOT JUDGED \xc2\xb7 0 CONNECTED") == 0);
+            M.state = was;
+        }
         {
             char note[512];
 
@@ -784,6 +892,7 @@ int main(void)
 
     port_state();
     flow_state();
+    graph_steps();
     printf("psk_model_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

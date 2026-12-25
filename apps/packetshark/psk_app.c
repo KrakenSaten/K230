@@ -2339,6 +2339,8 @@ static void on_poll(lv_timer_t *t)
     if (changed || a->fit_due) {
         psk_live_fit(a);
     }
+    psk_live_tick(a);
+    psk_edge_place(a);
     psk_list_fit(a);
     list_poll(a);
     net_poll(a);
@@ -2867,6 +2869,7 @@ static void layout(struct psk_app *a)
     w = lv_area_get_width(box) - in.left - in.right;
     h = lv_area_get_height(box) - in.top - in.bottom;
     wide = w > h && w >= PSK_WIDE_MIN_W;
+    a->lw.big = w >= PSK_LIVE_BIG_W;
     {
         /* Wide: the body's top padding is given up, so the top row starts
          * at the display's edge as the shell's header would (RIFT zeroes
@@ -2893,7 +2896,6 @@ static void layout(struct psk_app *a)
     } else if (a->wide) {
         lv_obj_set_style_pad_left(a->top, a->top_inset_l, 0);
         lv_obj_set_style_pad_right(a->top, a->top_inset_r, 0);
-        psk_back_reach_place(a);
     }
     a->fit_due = true; /* a new size: the fits follow at the next poll */
     a->state_due = true;
@@ -3132,6 +3134,16 @@ static void on_key(lv_event_t *e)
 
 /* ---- the app ------------------------------------------------------------------------------ */
 
+/* Lays out what has been built so far. This LVGL gives the display a handler
+ * for every label whose text changed, until the next layout, and walks all of
+ * them for every property set after it: the app's 2,000 labels built in one
+ * go took 8.8 s of the C908 (Unit A, 2026-12-25). So the list is kept short:
+ * every part built is settled before the next. */
+void psk_settle(struct psk_app *a)
+{
+    lv_obj_update_layout(a->frame);
+}
+
 static void *psk_create(lv_obj_t *root)
 {
     struct psk_app *a = calloc(1, sizeof(*a));
@@ -3169,13 +3181,23 @@ static void *psk_create(lv_obj_t *root)
     lv_obj_set_size(a->frame, LV_PCT(100), LV_PCT(100));
     lv_obj_set_flex_flow(a->frame, LV_FLEX_FLOW_COLUMN);
     psk_live_build(a);
+    psk_settle(a);
     psk_sheet_build(a);
+    psk_settle(a);
     psk_fsheet_build(a);
+    psk_settle(a);
     psk_ssheet_build(a);
+    psk_settle(a);
     psk_dsheet_build(a);
+    psk_settle(a);
     psk_fw_build(a);
+    psk_settle(a);
     psk_xsheet_build(a); /* EVIDENCE OUT: off the active screen until they show */
+    psk_settle(a);
     psk_recsheet_build(a); /* RECORDER */
+    psk_settle(a);
+    psk_edge_build(a);     /* over the pages; a sheet turns it off */
+    psk_settle(a);
     psk_saves_refresh(a);
     read_ifaces(a);
     psk_paint_tabs(a);
@@ -3386,7 +3408,7 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
         return a->graph;
     }
     if (strcmp(name, "protocols") == 0) {
-        return a->protos;
+        return a->wide ? a->lw.strip : a->protos;
     }
     if (strcmp(name, "readout") == 0) {
         return a->readout;
@@ -3405,6 +3427,16 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
         return a->btn[i];
     }
     if (strncmp(name, "proto", 5) == 0 && (i = name[5] - '0') >= 0 && i < PPC_CLASS_COUNT) {
+        if (a->wide) {
+            int k;
+
+            for (k = 0; k < PSK_LW_CLASSES; k++) {
+                if (a->lw.cls_of[k] == i) {
+                    return a->lw.cls[k];
+                }
+            }
+            return NULL;
+        }
         return a->proto_cell[i];
     }
     /* The figures' labels: SESSION's, LAST SESSION's, each class's rate and share. */
@@ -3561,7 +3593,7 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
         return a->back;
     }
     if (strcmp(name, "back_reach") == 0) {
-        return a->back_reach;
+        return a->edge.hit[0];
     }
     if (strcmp(name, "inspect") == 0) {
         return a->page[PSK_TAB_INSPECT];
@@ -3985,6 +4017,11 @@ static bool sheet_up(const struct psk_app *a)
 {
     return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
            psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
+}
+
+bool psk_covered(const struct psk_app *a)
+{
+    return sheet_up(a);
 }
 
 /* capture.hold {on} and capture.stop: what the button of the same name does,

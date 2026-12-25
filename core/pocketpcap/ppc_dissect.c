@@ -35,6 +35,12 @@ static uint16_t rd16(const uint8_t *p)
     return (uint16_t)((uint16_t)p[0] << 8 | p[1]);
 }
 
+/* Radiotap's and 802.11's own fields are little-endian. */
+static uint16_t le16(const uint8_t *p)
+{
+    return (uint16_t)((uint16_t)p[1] << 8 | p[0]);
+}
+
 static uint32_t rd32(const uint8_t *p)
 {
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
@@ -1878,7 +1884,7 @@ static void air_body_layer(struct walk *w, uint32_t hdr_end, uint32_t end)
     uint32_t stored = w->n > hdr_end ? w->n - hdr_end : 0;
 
     if (w->n >= 4) {
-        uint32_t rtl = rd16(w->b + 2);
+        uint32_t rtl = le16(w->b + 2);
         uint32_t frame_hdr = hdr_end > rtl ? hdr_end - rtl : 0;
 
         wire_body = r->wire_len > frame_hdr ? r->wire_len - frame_hdr : 0;
@@ -1902,9 +1908,9 @@ static void air_body_layer(struct walk *w, uint32_t hdr_end, uint32_t end)
     case PPC_AIR_ST_BEACON:
     case PPC_AIR_ST_PROBE_RESP:
         if (have(w, hdr_end, 12)) {
-            unsigned cap = rd16(w->b + hdr_end + 10);
+            unsigned cap = le16(w->b + hdr_end + 10);
 
-            field(w, "INTERVAL", (int32_t)hdr_end + 8, 2, NULL, "%u TU", (unsigned)rd16(w->b + hdr_end + 8));
+            field(w, "INTERVAL", (int32_t)hdr_end + 8, 2, NULL, "%u TU", (unsigned)le16(w->b + hdr_end + 8));
             field(w, "CAPABILITY", (int32_t)hdr_end + 10, 2, NULL, "0x%04x%s%s", cap, (cap & 1u) ? " · ESS" : "",
                   (cap & 0x10u) ? " · privacy" : "");
         }
@@ -1921,28 +1927,28 @@ static void air_body_layer(struct walk *w, uint32_t hdr_end, uint32_t end)
         if (r->b & PPC_AIRF_PROTECTED) {
             field(w, "REASON", -1, 0, NULL, "protected (802.11w): not readable");
         } else if (have(w, hdr_end, 2)) {
-            unsigned code = rd16(w->b + hdr_end);
+            unsigned code = le16(w->b + hdr_end);
 
             field(w, "REASON", (int32_t)hdr_end, 2, NULL, "%u · %s", code, ppc_air_reason_text(code));
         }
         break;
     case PPC_AIR_ST_AUTH:
         if (have(w, hdr_end, 6)) {
-            unsigned alg = rd16(w->b + hdr_end);
+            unsigned alg = le16(w->b + hdr_end);
 
             field(w, "ALGORITHM", (int32_t)hdr_end, 2, NULL, "%u%s", alg,
                   alg == 0 ? " · open system" : alg == 3 ? " · SAE" : alg == 2 ? " · fast transition" : "");
-            field(w, "SEQUENCE", (int32_t)hdr_end + 2, 2, NULL, "%u", (unsigned)rd16(w->b + hdr_end + 2));
-            field(w, "STATUS", (int32_t)hdr_end + 4, 2, NULL, "%u%s", (unsigned)rd16(w->b + hdr_end + 4),
-                  rd16(w->b + hdr_end + 4) == 0 ? " · success" : "");
+            field(w, "SEQUENCE", (int32_t)hdr_end + 2, 2, NULL, "%u", (unsigned)le16(w->b + hdr_end + 2));
+            field(w, "STATUS", (int32_t)hdr_end + 4, 2, NULL, "%u%s", (unsigned)le16(w->b + hdr_end + 4),
+                  le16(w->b + hdr_end + 4) == 0 ? " · success" : "");
         }
         break;
     case PPC_AIR_ST_ASSOC_RESP:
     case PPC_AIR_ST_REASSOC_RESP:
         if (have(w, hdr_end, 6)) {
-            field(w, "STATUS", (int32_t)hdr_end + 2, 2, NULL, "%u%s", (unsigned)rd16(w->b + hdr_end + 2),
-                  rd16(w->b + hdr_end + 2) == 0 ? " · success" : "");
-            field(w, "AID", (int32_t)hdr_end + 4, 2, NULL, "%u", (unsigned)(rd16(w->b + hdr_end + 4) & 0x3fffu));
+            field(w, "STATUS", (int32_t)hdr_end + 2, 2, NULL, "%u%s", (unsigned)le16(w->b + hdr_end + 2),
+                  le16(w->b + hdr_end + 2) == 0 ? " · success" : "");
+            field(w, "AID", (int32_t)hdr_end + 4, 2, NULL, "%u", (unsigned)(le16(w->b + hdr_end + 4) & 0x3fffu));
         }
         break;
     case PPC_AIR_ST_ASSOC_REQ:

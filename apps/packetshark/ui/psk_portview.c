@@ -442,7 +442,7 @@ void psk_port_shape(struct psk_app *a)
         lv_obj_set_width(a->pt_l, LV_PCT(100));
         lv_obj_set_width(a->pt_r, LV_PCT(100));
     }
-    lv_obj_set_style_pad_top(page, w ? 8 : 14, 0);
+    lv_obj_set_style_pad_top(page, w ? PSK_PAGE_TOP_WIDE : 14, 0);
 }
 
 void psk_port_place(struct psk_app *a)

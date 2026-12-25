@@ -5512,7 +5512,7 @@ Tall: 528 × 1116 under the shell's header, the capture bar at the foot of every
 tab, 30 px clear of the bottom corners. Wide: a top row of its own and list and
 inspector side by side (milestone M9, built: the top row at the display's
 top edge with a back slab, LIVE and PACKETS, the state and the capture's
-buttons, all 56 px as mockup 08 draws them, 72 px since 2026-12-16, §59.11; list rows of one 40 px line;
+buttons, all 56 px as mockup 08 draws them, 72 px since 2026-12-16, §59.11, and 92 as §59.18 proposes; list rows of one 40 px line;
 docs/apps/PACKETSHARK.md §7a).
 
 ### 59.8 Launcher place and icon
@@ -6446,6 +6446,76 @@ recordings. The questions were:
     over the 124 and 112 of two host measurements (RECORDER.md §7), to be
     looked at again with what a unit writes;
 13. a warning that goes on drawn as a line from where it began.
+
+### 59.18 The wide top row's targets, and LIVE in the wide shape [PROPOSED]
+
+The owner chose this part of the visual refresh
+([packetshark/refresh/README.md](packetshark/refresh/README.md)) for 0.7.0 on
+2026-12-25; the built screens are not accepted yet. They have run on Unit A
+with injected taps (docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.5), and the
+owner's finger test of the row's buttons passed the same day. The rest of the refresh's mockups come after 0.7.0. The tall
+shape is not changed. Only existing colours, roles and tokens.
+
+**The row** is 92 px (`PSK_TOP_H_WIDE`, 10.5 mm; 72 before), along the
+display's top edge. A tab is a word over a 4 px accent rule at the row's foot,
+as wide as the tab, at least 84 px (64 where the row closes up); it has no box
+until it is pressed, and its word is the page's text colour, not the
+button's (Neon's button ink is dark). Where the state does not fit, the row
+closes up in three steps, each only when the one before was not enough:
+narrower tabs and gaps; the state's line under its chip; the tabs' words close
+together. That a companion is reading, and which minutes of a recording are
+shown, are always whole. The row's words are `POS_STYLE_BUTTON_LABEL` at Medium at
+the least (`pos_style_least_medium`): at Small they are Medium's, at Medium
+and Large the text size's own. `NEW CAPTURE` is on two lines.
+
+**Its targets** (`apps/packetshark/ui/psk_edge.c`) are not what is drawn. They
+share the row's strip from glass to glass: Back has the left corner, the last
+button the right one, neighbours meet in the middle of their gap, and each
+reaches 12 px (`PSK_TOP_REACH`) below the row. None is over the state. The
+reach lies over the pages' top padding, so no page starts higher than 12 px
+under the row (LIVE, NETWORK, FLOWS, PORT, CAPTURES and a mark's evidence had
+8, the timeline 4). A finger on a target presses its control and lights an
+accent bar under the row, past the finger; one that slides off lets it go,
+and nothing happens, not even on the neighbour it slides onto. What a press
+means is decided when the finger lands, from the row as it is then. Under a
+sheet there are no targets.
+
+**FILTER** is in the wide row on PACKETS alone. On the other tabs it took the
+room of the tabs and of MARK; the key `F` works on all of them, as before.
+
+**LIVE.** On the left, 640 px: the rate, the throughput over what the capture
+has counted (`48 417 PKT · 9.9 MB`), and the graph 256 px high, its columns
+7 px and 3 apart, on the same fixed ladder (59.5). No frame, no titles, no
+time axis: the readout under the graph names a column's second. On the right:
+
+- *The classes* as one strip of their shares of the session's stored packets,
+  in 59.2's order, 2 px between two; a class that is there has at least 3 px.
+  Under it the largest, at most four, in words and percent, each a tap to its
+  packets, and `+N ›` for the rest, a tap to NETWORK. The names do not change
+  places under a finger.
+- *The buffer* as one line: `BUFFER 41%`, a bar, and `0 DROPPED` in the OK
+  tone or the count in the warning's.
+- *NEEDS A LOOK*: a row for each of the six findings that was counted, the
+  count first, 64 px, in the order they had; `3 SIGNALS AT 0` says how many
+  have none. With none counted the heading is `SIGNALS` and says `6 SIGNALS AT
+  0`. Then PORT's, FLOWS', the DNS, TCP and NETWORK lines as before.
+
+**What moves is the capture's own data.** The newest second has a halo while
+capturing, redrawn when the second is; an amber diamond stands over a second
+in which findings were counted; a second that dropped packets, or was on
+HOLD, is hatched. A finding's row lights once (350 ms) when it is counted
+again after five quiet seconds. A stats line that comes more than 1.5 s after
+the one before marks no second: which one it was is not known.
+
+**What this gives up.** The line of the state has less room. After STOP, with
+the count of marks beside the buttons, it says why (`BY YOU`) and no longer
+where; with a companion reading there may be room for neither, and SESSION
+SUMMARY says it. Three of the findings' rows fit above the lines under them;
+with more, the column scrolls. The per-second rate of each class is not on
+LIVE in the wide shape (the readout and NETWORK have the shares).
+
+For the owner: whether to accept it. The row's buttons have had their finger
+test (2026-12-25, passed); LIVE has not been judged.
 
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
