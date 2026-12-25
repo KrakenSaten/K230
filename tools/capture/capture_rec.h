@@ -132,6 +132,9 @@ int capture_rec_open_dir(int cap_dirfd, const char *name, const char **why);
  *     is removed;
  *   - RECOVERED and the END (PPC_REC_END_INTERRUPTED) are appended.
  *   - a segment that has its name but no SEG_CLOSE record gets one;
+ *   - a segment that cannot be read is left as it is. The rest is returned
+ *     closed, the journal on the card is not, and the next opening tries
+ *     again;
  *   - a segment closed and not removed whose file is not there gets a
  *     SEG_GONE, as its close had it, so nothing says it is kept. One opened
  *     and never closed needs none: only a close says a file is kept.
@@ -151,7 +154,7 @@ int capture_rec_seg_fd(int dirfd, uint32_t n, uint64_t *bytes);
 /* Test builds only (tests/capture_rec_test.c, tests/capture_rec_bench.c):
  * the nth durable step of a kind fails, or is the last thing the process
  * does, in the writer started next or in a recovery here. The kinds:
- * "make", "write", "segment" (its sync), "name", "folder" (its sync),
+ * "make", "write", "read" (a segment's walk), "segment" (its sync), "name", "folder" (its sync),
  * "remove", "cut", "journal-make", "jwrite", "journal" (its sync), "jcut".
  * The shipped helper has no such switch. */
 #define CAPTURE_REC_TEST_DIED 99

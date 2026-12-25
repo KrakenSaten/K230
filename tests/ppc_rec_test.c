@@ -101,6 +101,8 @@ static struct card {
     int no_room;          /* room() says no */
     int refuse_all;       /* so does the rest: the writer is gone */
     unsigned asked;       /* room() calls */
+    uint32_t dropped;     /* drop() calls */
+    int stalls;           /* the card does nothing: what was dropped is not said */
     int broken_rule;      /* what a card would not stand */
     const char *rule;
 } C;
@@ -211,6 +213,7 @@ static int k_drop(void *ctx, uint32_t n)
     }
     C.bytes -= C.f[n].n;
     C.f[n].state = F_GONE;
+    C.dropped++;
     return 0;
 }
 
@@ -354,6 +357,7 @@ static void names(void)
     for (n = C.last_n; n > 0 && C.f[n].state == F_OPEN; n--) {
     }
     CARD.closed = n;
+    CARD.dropped = C.stalls ? CARD.dropped : C.dropped;
 }
 
 static unsigned tick(uint32_t t_ms)
@@ -1321,6 +1325,36 @@ static void test_reserve(void)
     }
     finish(12000, PPC_REC_END_USER);
     check("M1: the recording holds", whole_ok());
+
+    /* The card stalls: what was given back is not removed for many seconds,
+     * so the card goes on saying it is short. */
+    begin(&c);
+    for (i = 0; i < 400; i++) {
+        packet(i * 10, 900);
+    }
+    ok = tick(5000) == 0 && status().segs_gone == 0;
+    CARD.free_bytes = (64u << 20) - 100u * 1024u;
+    C.stalls = 1;
+    ok &= tick(6000) == 0;
+    {
+        uint32_t gone = status().segs_gone;
+
+        ok &= gone >= 4;
+        for (i = 7000; i <= 20000; i += 1000) {
+            ok &= tick(i) == 0 && status().segs_gone == gone;
+        }
+        check("a card that stalls: one round of files is given back, and no other before the writer has come to it", ok);
+        C.stalls = 0;
+        ok = tick(21000) == 0 && status().segs_gone == gone;
+        CARD.free_bytes = 64u << 20;
+        ok &= tick(23000) == 0 && status().segs_gone == gone;
+        check("it goes on: nothing more is given back once it says it is clear", ok);
+        CARD.free_bytes = (64u << 20) - 1u;
+        ok = tick(24000) == 0 && status().segs_gone == gone + 1u && sums_ok();
+        check("and short again later, the next one goes", ok);
+    }
+    finish(25000, PPC_REC_END_USER);
+    check("the stalled recording holds", whole_ok());
 }
 
 /* ---- the card fails, the end -------------------------------------------------------------------------------------- */
