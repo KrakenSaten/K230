@@ -125,6 +125,10 @@ uint64_t psk_flow_talk_max(const struct psk_model *m);
 
 /* ---- the totals ---------------------------------------------------------------------------- */
 
+/* MIRROR: how long LIVE waits for traffic between others before it asks
+ * whether the cable is in the mirror's port. */
+#define PSK_MIRROR_ASK_MS 15000u
+
 /* The tab's headline figures: "42" active flows and "1.2 MBIT/S" now, and a
  * line under them: "118 FLOWS SEEN · 14 HOSTS · 3.1 MB · PEAK 4.2 MBIT/S". */
 void psk_flow_headline(const struct psk_model *m, char *active, size_t na, char *rate, size_t nr, char *line,

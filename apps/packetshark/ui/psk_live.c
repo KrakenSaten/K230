@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "psk_app.h"
+#include "psk_promisc.h"
 #include "psk_graph.h"
 
 #include <stdio.h>
@@ -1015,10 +1016,6 @@ static void build_setup(struct psk_app *a, lv_obj_t *p)
         a->opt_row[i] = r;
     }
     psk_recrow_build(a, opts); /* RECORDER: Record to the card, after Stop after */
-    /* Promiscuous mode is not offered in this version: its restoration has
-     * not been verified on the hardware (docs/apps/PACKETSHARK.md). */
-    lv_obj_clear_flag(a->opt_row[3], LV_OBJ_FLAG_CLICKABLE);
-    psk_set_hidden(lv_obj_get_child(a->opt_row[3], 2), true);
 
     priv = panel(a->setup_r, "PRIVACY", NULL);
     a->priv_text = wrapping(priv, priv_ether, POS_STYLE_TEXT_SECONDARY);
@@ -2602,7 +2599,23 @@ void psk_paint_options(struct psk_app *a)
         }
     }
     psk_recrow_paint(a);
-    psk_text(a->opt_val[3], "OFF");
+    {
+        /* MIRROR where it is offered (a test kit's build, a wired interface;
+         * ADR-016 amendment 12, rule 85). Elsewhere promiscuous mode is not
+         * offered: its removal has not been verified on the hardware
+         * (docs/apps/PACKETSHARK.md), and the row takes no tap. */
+        bool can = psk_mirror_can(a);
+
+        psk_text(a->opt_key[PSK_OPT_PORT], can ? "Port mode" : "Promiscuous mode");
+        psk_text(a->opt_val[PSK_OPT_PORT], !can ? "OFF" : a->mirror ? "MIRROR" : "PORT VIEW");
+        tone(a->opt_val[PSK_OPT_PORT], can && a->mirror ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
+        psk_set_hidden(lv_obj_get_child(a->opt_row[PSK_OPT_PORT], 2), !can);
+        if (can) {
+            lv_obj_add_flag(a->opt_row[PSK_OPT_PORT], LV_OBJ_FLAG_CLICKABLE);
+        } else {
+            lv_obj_clear_flag(a->opt_row[PSK_OPT_PORT], LV_OBJ_FLAG_CLICKABLE);
+        }
+    }
     psk_text(a->opt_val[PSK_OPT_STAY], a->stay && psk_stay_offered(a) ? "ON" : "OFF");
     tone(a->opt_val[PSK_OPT_STAY], a->stay && psk_stay_offered(a) ? POS_STYLE_ACCENT_TEXT : TONE_NONE);
 }
@@ -2812,21 +2825,22 @@ static void paint_bar(struct psk_app *a, enum psk_view v)
 static void paint_hint(struct psk_app *a, enum psk_view v)
 {
     char h[48];
-    char iface[PPC_IFACE_MAX];
+    char iface[PPC_IFACE_MAX + 8];
 
-    snprintf(iface, sizeof(iface), "%s", a->model->iface);
+    /* MIRROR: named in the top row of every page (amendment 12) */
+    snprintf(iface, sizeof(iface), "%s%s", a->model->mirror ? "MIRROR " : "", a->model->iface);
     upper(iface);
     if (v == PSK_VIEW_ERROR) {
         snprintf(h, sizeof(h), "CAPTURE ENDED");
     } else if (v == PSK_VIEW_SETUP) {
-        snprintf(h, sizeof(h), "%s", a->simulated ? "SIMULATED" : "NOT CAPTURING");
+        snprintf(h, sizeof(h), "%s", psk_mirror_offered ? "MIRROR TEST BUILD" : a->simulated ? "SIMULATED" : "NOT CAPTURING");
     } else if (a->tl.src == PSK_TL_WINDOW) {
         psk_rec_window_hint(a->model, h, sizeof(h)); /* RECORDER: which minutes of a recording */
     } else if (psk_rec_session(a) && psk_rec_hint(a->model, iface, h, sizeof(h))[0]) {
         /* RECORDER: it says so on every tab (rule 13) */
     } else if (psk_reopened(a)) {
         /* R5: what is on the screen is a file, not a capture running */
-        snprintf(h, sizeof(h), "%s", a->model->reopened ? "REOPENED · SAVED CAPTURE" : "REOPENING · SAVED CAPTURE");
+        snprintf(h, sizeof(h), "%s", a->model->reopened ? (a->model->mirror ? "REOPENED · MIRROR CAPTURE" : "REOPENED · SAVED CAPTURE") : "REOPENING · SAVED CAPTURE");
     } else {
         switch (a->model->state) {
         case PPC_STATE_HOLD:
@@ -2859,11 +2873,11 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
 {
     const struct psk_model *m = a->model;
     char text[160];
-    char iface[PPC_IFACE_MAX];
+    char iface[PPC_IFACE_MAX + 8];
     char el[24];
     bool warn = false;
 
-    snprintf(iface, sizeof(iface), "%s", m->iface);
+    snprintf(iface, sizeof(iface), "%s%s", m->mirror ? "MIRROR " : "", m->iface);
     upper(iface);
     if (psk_reopened(a)) {
         /* R5: a file, not an interface (the helper calls its source "saved") */
@@ -2918,7 +2932,10 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
             break;
         default:
             /* RECORDER: a capture that records says so on every tab (rule 13) */
-            chip_set(a->chip, CHIP_ACTIVE, psk_model_recording(m)            ? psk_rec_word(PSK_REC_W_CHIP)
+            /* MIRROR: the chip says it, where a narrow line may not (amendment 12) */
+            chip_set(a->chip, CHIP_ACTIVE, m->mirror && a->tl.src != PSK_TL_WINDOW
+                                               ? (psk_model_recording(m) ? "MIRROR REC" : "MIRROR")
+                                           : psk_model_recording(m)       ? psk_rec_word(PSK_REC_W_CHIP)
                                            : a->tl.src == PSK_TL_WINDOW ? psk_rec_word(PSK_REC_W_READING)
                                                                         : "CAPTURING");
             break;
@@ -3064,6 +3081,8 @@ static void paint_status(struct psk_app *a, enum psk_view v, bool fresh)
     text[0] = '\0';
     if (v == PSK_VIEW_SETUP && a->notice[0]) {
         snprintf(text, sizeof(text), "! %s", a->notice);
+    } else if (v == PSK_VIEW_SETUP && psk_promisc_said()[0]) {
+        snprintf(text, sizeof(text), "! %s", psk_promisc_said()); /* rule 87 */
         warn = true;
     } else if (v == PSK_VIEW_LIVE && a->tl.src == PSK_TL_WINDOW) {
         /* RECORDER: which recording, which minutes, and what of them is not here */

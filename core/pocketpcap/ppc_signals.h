@@ -72,6 +72,8 @@
  * 2026-12-17, M12): Linux retransmits no sooner than TCP_RTO_MIN, 200 ms,
  * after a loss it has not been told of by duplicate acknowledgements. */
 #define PPC_TCP_REORDER_MAX_NS 200000000ull
+/* MIRROR: how long acknowledged bytes may still be on their way here. */
+#define PPC_TCP_MISS_NS 200000000ull
 
 /* One direction of a connection. */
 struct ppc_sig_dir {
@@ -83,6 +85,14 @@ struct ppc_sig_dir {
     uint8_t have;
     uint8_t have_ack;
     uint8_t hole;
+    /* MIRROR (ADR-016 amendment 12, rule 89): the other end acknowledged up
+     * to miss_to, and some of it had not come by at miss_ns */
+    uint8_t miss;
+    uint8_t have_told;
+    uint8_t blind;    /* frames passed unseen: its next segment starts anew */
+    uint32_t miss_to;
+    uint32_t told;    /* bytes before this are settled */
+    uint64_t miss_ns;
 };
 
 /* Where a connection's handshake stands. */
@@ -147,6 +157,7 @@ struct ppc_signals {
     uint32_t dns_live;     /* entries in use */
     uint32_t dns_waiting;  /* entries waiting for an answer */
     struct ppc_diag st;    /* the running totals (M11.1); the scan fills the rest */
+    uint8_t mirror;        /* MIRROR: count acknowledgements of bytes never seen (set by the caller after init) */
     uint32_t dns_last_us;  /* the response time of the DNS message judged last; 0: not an answer to a query seen (N1.0) */
 };
 

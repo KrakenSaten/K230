@@ -189,7 +189,7 @@ static void put_session(struct wr *w, const struct ppc_rj_session *s)
     p8(w, s->roll);
     p8(w, s->cfilter);
     p8(w, s->live);
-    p8(w, s->wireless);
+    p8(w, s->mirror ? 2u : s->wireless); /* the link: 0 wired, 1 Wi-Fi, 2 a mirror port (protocol 15) */
     p_text(w, s->iface, sizeof(s->iface));
     p_text(w, s->version, sizeof(s->version));
 }
@@ -205,6 +205,10 @@ static void get_session(struct rd *r, struct ppc_rj_session *s)
     s->cfilter = g8(r);
     s->live = g8(r);
     s->wireless = g8(r);
+    s->mirror = s->wireless == 2;
+    if (s->mirror) {
+        s->wireless = 0;
+    }
     g_text(r, s->iface, sizeof(s->iface));
     g_text(r, s->version, sizeof(s->version));
 }
@@ -458,6 +462,7 @@ static int rec_ok(const struct ppc_rj_rec *r)
         return r->u.session.limit_s <= PPC_REC_LIMIT_MAX_S &&
                r->u.session.budget <= (uint64_t)PPC_REC_BUDGET_MAX_MIB << 20 && r->u.session.roll < PPC_REC_FULLS &&
                r->u.session.cfilter < PPC_CFILTER_COUNT && r->u.session.live <= 1 && r->u.session.wireless <= 1 &&
+               r->u.session.mirror <= 1 && !(r->u.session.mirror && r->u.session.wireless) &&
                (r->u.session.iface[0] == '\0' || ppc_iface_ok(r->u.session.iface));
     case PPC_RJ_BUCKET:
         return r->u.bucket.index < UINT32_MAX / PPC_RJ_BUCKET_MS && (r->u.bucket.flags & ~BUCKET_FLAGS) == 0;

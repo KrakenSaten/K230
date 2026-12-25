@@ -866,10 +866,10 @@ int ppc_evt_format_stats(char *buf, size_t n, const struct ppc_counters *c)
     X(dns_rtt_max_seq) X(tcp_attempts) X(tcp_connected) X(tcp_timed) X(tcp_hs_max_us) X(tcp_hs_sum_us)               \
     X(tcp_hs_max_seq) X(tcp_refused) X(tcp_aborted) X(tcp_rst_closed) X(tcp_rst_unseen) X(tcp_segments)              \
     X(tcp_retrans) X(tcp_retrans_acked) X(tcp_retrans_unseen) X(tcp_syn_again) X(tcp_ooo) X(tcp_midstream)           \
-    X(tcp_flows) X(tcp_oneway) X(tcp_replaced) X(blinded)
+    X(tcp_flows) X(tcp_oneway) X(tcp_replaced) X(blinded) X(tcp_ack_unseen) X(copies)
 #define DIAG_ONE(name) +1
 _Static_assert((0 DIAG_LIST(DIAG_ONE)) == PPC_DIAG_FIELDS, "the diag line names every figure of struct ppc_diag");
-_Static_assert(sizeof(struct ppc_diag) == (PPC_DIAG_FIELDS + 2) * 4, "struct ppc_diag: 34 figures of 32 bits and 2 of 64, no padding");
+_Static_assert(sizeof(struct ppc_diag) == (PPC_DIAG_FIELDS + 2) * 4, "struct ppc_diag: 36 figures of 32 bits and 2 of 64, no padding");
 #undef DIAG_ONE
 
 int ppc_evt_format_diag(char *buf, size_t n, const struct ppc_diag *d)
@@ -4221,7 +4221,7 @@ uint32_t ppc_rec_seg_of(const char *name, int *part)
     return n;
 }
 
-int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,
                              uint32_t budget_mib, unsigned roll)
 {
     if (!ppc_iface_ok(iface) || (unsigned)cf >= PPC_CFILTER_COUNT || limit_s < PPC_REC_LIMIT_MIN_S ||
@@ -4229,19 +4229,20 @@ int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, enum ppc_cf
         roll >= PPC_REC_FULLS) {
         return -1;
     }
-    return fmt(buf, n, "start\t%s\theaders\t0\t%s\t%u\trec\t%u\t%s", iface, ppc_cfilter_id(cf), (unsigned)limit_s,
+    return fmt(buf, n, "start\t%s\theaders\t%d\t%s\t%u\trec\t%u\t%s", iface, promisc ? 1 : 0, ppc_cfilter_id(cf), (unsigned)limit_s,
                (unsigned)budget_mib, rec_full_words[roll]);
 }
 
 /* start's nine words: the six every start has (parsed by the caller), then
- * rec, the budget and WHEN FULL. HEADERS only, not promiscuous, always a
- * duration (ADR-016 amendment 10, rules 59 and 60). */
+ * rec, the budget and WHEN FULL. HEADERS only, always a duration
+ * (ADR-016 amendment 10, rules 59 and 60); a mirror port's too (amendment 12,
+ * rule 91). */
 static int rec_start_parse(char **f, struct ppc_cmd *c)
 {
     uint32_t limit;
     int roll = word_in(f[8], rec_full_words, PPC_REC_FULLS);
 
-    if (strcmp(f[6], "rec") != 0 || strcmp(f[2], "headers") != 0 || strcmp(f[3], "0") != 0 || u32(f[5], &limit) != 0 ||
+    if (strcmp(f[6], "rec") != 0 || strcmp(f[2], "headers") != 0 || u32(f[5], &limit) != 0 ||
         limit < PPC_REC_LIMIT_MIN_S || limit > PPC_REC_LIMIT_MAX_S || u32(f[7], &c->rec_budget_mib) != 0 ||
         c->rec_budget_mib < PPC_REC_BUDGET_MIN_MIB || c->rec_budget_mib > PPC_REC_BUDGET_MAX_MIB || roll < 0) {
         return -1;

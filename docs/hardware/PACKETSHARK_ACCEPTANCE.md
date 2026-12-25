@@ -176,9 +176,21 @@ the table's. P1 to P3 are not repeated when part B passed on the same image.
 
 ## 7. Part E: SPAN
 
-**Not authorized.** Amendment 8 is accepted as direction; MIRROR is not built
-into any image, and promiscuous mode is offered nowhere. Part E needs an
-approval of its own and a test kit that is not made.
+**Not authorized.** Amendment 8 is accepted as direction; MIRROR is built
+(amendment 12) and off in every image. Part E needs an approval of its own and the
+test kit: `doors-shell` with `-DPOCKETOS_PPC_MIRROR=ON` and `pos-capture` with
+`PPC_MIRROR=1`, from the same commit. Setup then says `MIRROR TEST BUILD`.
+
+**H-PROMISC, step by step.** Cable in, `cat /sys/class/net/eth0/flags` first (bit
+`0x100` is promiscuous; the flag word of `ip link` does not show it). Port mode
+MIRROR, START, START MIRROR; read the flags again: the bit is set. Then end it, and
+read them within 2 s. Ten times each: STOP, DISCARD, Home, the cable out, `kill -9`
+of `pos-capture`, `kill -9` of `doors-shell`. **Passes** when the bit is gone every
+time. If it stays once, MIRROR may not be offered; restart the unit.
+
+**H-SPAN also records** the time between a packet and its `[COPY]`, whether
+`ACKNOWLEDGED BUT NOT SEEN` rises with the switch's own drop counter, and whether
+the unit keeps its network on the mirror's port.
 
 | ID | Priority | Needs |
 | --- | --- | --- |

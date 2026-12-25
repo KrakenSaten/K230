@@ -422,7 +422,12 @@ void psk_port_hero(const struct psk_model *m, unsigned cfilter, struct psk_port_
         } else if (id->seq) {
             part(h->from, sizeof(h->from), "ITS PACKET HAS LEFT THE BUFFER");
         }
-        if (p && station(p)) {
+        if (m->mirror) {
+            /* rule 50: both readings of what was heard */
+            snprintf(h->note, sizeof(h->note),
+                     "SEEN ON THE MIRROR: THIS CABLE'S SWITCH PORT, OR A NEIGHBOUR OF A PORT THAT IS COPIED. NOT CERTAIN "
+                     "WHICH");
+        } else if (p && station(p)) {
             snprintf(h->note, sizeof(h->note),
                      "THE NEIGHBOUR ADVERTISES AS A STATION (A PHONE OR A COMPUTER), NOT AS A SWITCH: THE SWITCH "
                      "ITSELF MAY SEND NOTHING HERE");
@@ -2037,6 +2042,10 @@ unsigned psk_port_live(const struct psk_model *m, unsigned cfilter, char *buf, s
     switch (psk_port_state(m, cfilter)) {
     case PSK_PS_HEARD:
         sev = events_sev(m, word);
+        if (m->mirror) {
+            snprintf(buf, buflen, "MIRROR" DOT "IDENTITY NOT CERTAIN"); /* rule 50 */
+            return sev;
+        }
         snprintf(buf, buflen, "%s", id->name[0] ? id->name : id->chassis);
         if (id->port[0]) {
             part(buf, buflen, "%s", id->port);

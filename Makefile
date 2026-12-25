@@ -2394,10 +2394,18 @@ PACKETSHARK_PCAP ?= 0
 PACKETSHARK_PCAP_CFLAGS ?=
 PACKETSHARK_PCAP_LIBS ?= -lpcap
 PPC_DIR := core/pocketpcap
+# PPC_MIRROR=1 is the test kit's build of MIRROR (ADR-016 amendment 12,
+# rule 85): the helper takes a promiscuous start. 0 in every shipped build.
+# tests/pos-capture-testhooks has it always. A tree built with the other
+# value needs its objects removed first (make clean).
+PPC_MIRROR ?= 0
+ifeq ($(PPC_MIRROR),1)
+tools/capture/pos_capture.o: ALL_CFLAGS += -DPPC_MIRROR=1
+endif
 PPC_APP_OBJS := $(PPC_DIR)/ppc_proto.o
 PPC_CORE_OBJS := $(PPC_APP_OBJS) $(PPC_DIR)/ppc_format.o $(PPC_DIR)/ppc_decode.o $(PPC_DIR)/ppc_pcapfile.o \
                  $(PPC_DIR)/ppc_store.o $(PPC_DIR)/ppc_stats.o $(PPC_DIR)/ppc_view.o $(PPC_DIR)/ppc_dissect.o \
-                 $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o \
+                 $(PPC_DIR)/ppc_signals.o $(PPC_DIR)/ppc_mirror.o $(PPC_DIR)/ppc_net.o $(PPC_DIR)/ppc_evid.o $(PPC_DIR)/ppc_air.o \
                  $(PPC_DIR)/ppc_l2ctl.o $(PPC_DIR)/ppc_nd6.o $(PPC_DIR)/ppc_port.o $(PPC_DIR)/ppc_flow.o
 # EVIDENCE OUT (protocol 13): the display and export filter's expressions.
 PPC_CORE_OBJS += $(PPC_DIR)/ppc_expr.o
@@ -2450,7 +2458,7 @@ PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_sto
                      tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
                      tests/psk_remote_test tests/ppc_intel_test tests/ppc_report_test tests/ppc_reread_test tests/psk_summary_test \
                      tests/psk_port_test tests/psk_flow_test tests/capture_priv_test tests/capture_tune_test
-PACKETSHARK_TESTS += tests/ppc_pcapng_test
+PACKETSHARK_TESTS += tests/ppc_pcapng_test tests/ppc_mirror_test
 
 tools/capture/pos-capture: $(POS_CAPTURE_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
@@ -2479,6 +2487,9 @@ tests/ppc_expr_test tests/ppc_expr_bench: tests/%: tests/%.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 tests/ppc_expr_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
 PACKETSHARK_TESTS += tests/ppc_expr_test
+tests/ppc_mirror_test: tests/ppc_mirror_test.o $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
+
 tests/ppc_pcapng_test: tests/ppc_pcapng_test.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS)
 # EVIDENCE OUT (EVIDENCE.md §3): the export engine on a capture in miniature;
@@ -2519,7 +2530,7 @@ tests/ppc_reread_test: tests/ppc_reread_test.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OB
 # net), for tests/pos_capture_evid_test.sh. Only this object carries the
 # hook; the shipped helper has none (tests/packetshark_lint.sh).
 tests/pos_capture_hooks.o: tools/capture/pos_capture.c
-	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
+	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -UPPC_MIRROR -DPPC_MIRROR=1 -c -o $@ $<
 
 tests/capture_priv_hooks.o: tools/capture/capture_priv.c tools/capture/capture_priv.h
 	$(CC) $(ALL_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -c -o $@ $<
@@ -2657,6 +2668,9 @@ PACKETSHARK_TEST_RUN += && ./tests/ppc_hist_test
 PACKETSHARK_TEST_RUN += && ./tests/ppc_rec_test && \
     bash tests/pos_capture_rec_test.sh tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_mkfixtures && \
     python3 tests/pos_capture_rec_memory.py tools/capture/pos-capture
+# MIRROR (ADR-016 amendment 12): copies, what was not seen, and the helper.
+PACKETSHARK_TEST_RUN += && ./tests/ppc_mirror_test && \
+    python3 tests/pos_capture_mirror_test.py tools/capture/pos-capture tests/pos-capture-testhooks
 packetshark-test: tools/capture/pos-capture $(PACKETSHARK_TESTS) tests/ppc_join_drv
 	$(PACKETSHARK_TEST_RUN)
 	# the source's group memberships (audit M20: it was in no run but the
@@ -2690,7 +2704,7 @@ packetshark-san-test:
 	rm -rf $(PSK_SAN_DIR) && mkdir -p $(PSK_SAN_DIR)/tests/data $(PSK_SAN_DIR)/tools/capture
 	cp -r tests/data/packetshark $(PSK_SAN_DIR)/tests/data/
 	set -e; for t in ppc_decode_test ppc_pcapfile_test ppc_store_test ppc_stats_test ppc_proto_test ppc_fuzz ppc_mkfixtures \
-	    ppc_pcapng_test \
+	    ppc_pcapng_test ppc_mirror_test \
 	    ppc_view_test ppc_dissect_test ppc_signals_test ppc_net_test ppc_l2ctl_test ppc_nd6_test ppc_port_test \
 	    ppc_flow_test ppc_air_test ppc_evid_test ppc_evid_mkfixtures; do \
 	    $(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/$$t tests/$$t.c $(PPC_SAN_SRCS); done
@@ -2723,7 +2737,7 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tools/capture/pos-capture tools/capture/pos_capture.c \
 	    tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
-	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/pos-capture-testhooks \
+	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -DPPC_MIRROR=1 -o $(PSK_SAN_DIR)/tests/pos-capture-testhooks \
 	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
@@ -2751,7 +2765,9 @@ packetshark-san-test:
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_flow_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_expr_test tests/ppc_expr_test.c $(PPC_SAN_SRCS)
-	cd $(PSK_SAN_DIR) && ./tests/ppc_expr_test
+	cd $(PSK_SAN_DIR) && ./tests/ppc_expr_test && ./tests/ppc_mirror_test 5
+	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_mirror_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_vexpr_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_export_test tests/ppc_export_test.c $(PSK_DIR)/psk_port.c \
@@ -2838,6 +2854,7 @@ packetshark-priv-test: tools/capture/pos-capture tests/pos-capture-testhooks tes
 	./tests/capture_priv_test && \
 	    bash tests/pos_capture_priv_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
 	    bash tests/ppc_source_join_test.sh tests/ppc_join_drv tools/capture/pos-capture && \
+	    python3 tests/pos_capture_mirror_test.py tools/capture/pos-capture tests/pos-capture-testhooks && \
 	    bash tests/packetshark_lint.sh
 
 # PORT's receive-side memberships alone (ADR-016 amendment 7, rule 42). As

@@ -329,7 +329,7 @@ static int head_make(const struct ppc_rec *rc, uint32_t n, uint8_t *b, size_t ca
                  s->wireless ? "Wi-Fi in managed mode" : "Ethernet");
         snprintf(l[k++], LINE, "%slosses are counted at the capture socket only", p);
         snprintf(l[k++], LINE, "%slosses before the socket are not counted: %sNIC, driver, bus", p,
-                 s->wireless ? "radio, " : "");
+                 s->wireless ? "radio, " : s->mirror ? "mirror source, " : "");
     } else {
         snprintf(l[k++], LINE, "%sa replayed or generated source, not an interface; Ethernet", p);
         snprintf(l[k++], LINE, "%sa replay: no loss is counted", p);

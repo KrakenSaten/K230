@@ -173,7 +173,7 @@ int psk_session_pin(struct psk_session *s, uint32_t seq, bool on);
  * any other. A recording opened by its folder's name (never a path), and a
  * stretch of one read into a new helper's buffer; seq: a packet of the
  * recording to find again, 0 none. */
-int psk_session_record(struct psk_session *s, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+int psk_session_record(struct psk_session *s, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,
                             uint32_t budget_mib, unsigned roll);
 int psk_session_hopen(struct psk_session *s, const char *name);
 int psk_session_hwindow(struct psk_session *s, const char *name, uint32_t from_ms, uint32_t to_ms, uint32_t seq);

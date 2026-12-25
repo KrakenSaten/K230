@@ -286,6 +286,10 @@ enum ppc_open_err ppc_source_open_live(struct ppc_source *s, const struct ppc_op
         return fail(s, NULL, PPC_OPEN_NOMEM, "out of memory");
     }
     ps->fd = -1;
+    if (o->promisc && iface_wireless(o->iface)) {
+        /* MIRROR is a wired port's (ADR-016 amendment 12, rule 86) */
+        return fail(s, ps, PPC_OPEN_BADARG, "a mirror capture is of wired Ethernet");
+    }
     ps->p = pcap_create(o->iface, errbuf);
     if (!ps->p) {
         return fail(s, ps, PPC_OPEN_OTHER, errbuf);

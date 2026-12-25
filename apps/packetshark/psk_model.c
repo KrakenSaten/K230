@@ -35,6 +35,7 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms)
     m->err_text[0] = '\0';
     /* a new helper: Ethernet's words until its medium line says otherwise */
     m->air = false;
+    m->mirror = false;
     memset(&m->plan, 0, sizeof(m->plan));
     m->reopening = false; /* R5: the app says so when this helper reopens a file */
     m->reopened = false;
@@ -455,6 +456,9 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             snprintf(m->caps, sizeof(m->caps), "%s", e->u.note.value);
         } else if (strcmp(e->u.note.key, "shed") == 0) {
             m->shed = strcmp(e->u.note.value, "1") == 0;
+        } else if (strcmp(e->u.note.key, "mirror") == 0) {
+            m->mirror = strcmp(e->u.note.value, "1") == 0;
+            return PSK_CHANGED_NOTE | PSK_CHANGED_STATE;
         }
         return PSK_CHANGED_NOTE;
     case PPC_EVT_ROWS_BEGIN:
@@ -1451,10 +1455,10 @@ static unsigned dns_sev(const struct psk_model *m)
 {
     const struct ppc_diag *d = &m->d;
 
-    if (d->dns_servfail || d->dns_refused || d->dns_other || d->dns_noreply || d->dns_rtt_max_us >= 1000000u) {
+    if (d->dns_servfail || d->dns_refused || d->dns_other || (d->dns_noreply && !m->mirror) || d->dns_rtt_max_us >= 1000000u) {
         return PSK_SEV_WARN;
     }
-    if (d->dns_nxdomain || d->dns_orphan || d->dns_late || d->dns_retries || dns_unjudged(m)) {
+    if (d->dns_nxdomain || d->dns_orphan || d->dns_late || d->dns_retries || d->dns_noreply || dns_unjudged(m)) {
         return PSK_SEV_NOTE;
     }
     return d->dns_answered ? PSK_SEV_OK : PSK_SEV_NONE; /* asked and not answered yet is not health */
@@ -1523,7 +1527,7 @@ unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, s
         o = 0;
         buf[0] = '\0';
         if (d->dns_noreply) {
-            o = append(buf, buflen, o, "%s NO REPLY", psk_fmt_count(d->dns_noreply, n, sizeof(n)));
+            o = append(buf, buflen, o, m->mirror ? "%s REPLY NOT SEEN" : "%s NO REPLY", psk_fmt_count(d->dns_noreply, n, sizeof(n)));
         }
         if (dns_failed(d)) {
             o = append(buf, buflen, o, "%s FAILED", psk_fmt_count(dns_failed(d), n, sizeof(n)));
@@ -1548,7 +1552,7 @@ unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, s
     o = 0;
     buf[0] = '\0';
     if (m->c.sig[4]) {
-        o = append(buf, buflen, o, "%s NO ANSWER", psk_fmt_count(m->c.sig[4], n, sizeof(n)));
+        o = append(buf, buflen, o, m->mirror ? "%s ANSWER NOT SEEN" : "%s NO ANSWER", psk_fmt_count(m->c.sig[4], n, sizeof(n)));
     }
     if (d->tcp_aborted) {
         o = append(buf, buflen, o, "%s ABORTED", psk_fmt_count(d->tcp_aborted, n, sizeof(n)));
@@ -1647,8 +1651,9 @@ static unsigned dns_lines(const struct psk_model *m, struct psk_diag_line *out, 
                  "The server refused this client or could not handle the query: it may not serve this network.");
         list_of(l, PPC_SIG_DNS_FAIL, 0);
     }
-    if (d->dns_noreply && (l = add_line(out, &n, max, PSK_SEV_WARN)) != NULL) {
-        snprintf(l->text, sizeof(l->text), "%s NOT ANSWERED WITHIN 5 S", psk_fmt_count(d->dns_noreply, a, sizeof(a)));
+    if (d->dns_noreply && (l = add_line(out, &n, max, m->mirror ? PSK_SEV_NOTE : PSK_SEV_WARN)) != NULL) {
+        snprintf(l->text, sizeof(l->text), m->mirror ? "%s ANSWER NOT SEEN ON THE MIRROR" : "%s NOT ANSWERED WITHIN 5 S",
+                 psk_fmt_count(d->dns_noreply, a, sizeof(a)));
         snprintf(l->why, sizeof(l->why),
                  "No answer seen. The query or its answer may have been lost, the answer may have come in on another "
                  "interface, or the server is down. Not proof of a DNS failure.%s%s%s",
@@ -1715,11 +1720,26 @@ static unsigned tcp_lines(const struct psk_model *m, struct psk_diag_line *out, 
             snprintf(l->why, sizeof(l->why), "No handshake has been seen whole yet, so none is timed.");
         }
     }
-    if (m->c.sig[4] && (l = add_line(out, &n, max, PSK_SEV_WARN)) != NULL) {
-        snprintf(l->text, sizeof(l->text), "%s SYN NOT ANSWERED WITHIN 3 S", psk_fmt_count(m->c.sig[4], a, sizeof(a)));
+    if (m->mirror && d->tcp_ack_unseen && (l = add_line(out, &n, max, PSK_SEV_NOTE)) != NULL) {
+        /* MIRROR (ADR-016 amendment 12, rule 89) */
+        snprintf(l->text, sizeof(l->text), "ACKNOWLEDGED BUT NOT SEEN: %s", psk_fmt_count(d->tcp_ack_unseen, a, sizeof(a)));
         snprintf(l->why, sizeof(l->why),
-                 "Nothing came back: the host may be down, a firewall may drop the SYN, or the answer took another "
-                 "path.");
+                 "One end confirmed data that never came by here: the mirror did not copy it, or this port did not "
+                 "take it in. The least there was, not a loss rate.");
+    }
+    if (m->mirror && d->copies && (l = add_line(out, &n, max, PSK_SEV_OK)) != NULL) {
+        snprintf(l->text, sizeof(l->text), "%s COPIES NOT JUDGED", psk_fmt_count(d->copies, a, sizeof(a)));
+        snprintf(l->why, sizeof(l->why),
+                 "The mirror gave these packets twice. They are listed with [COPY] and left out of the findings and "
+                 "the flows.");
+    }
+    if (m->c.sig[4] && (l = add_line(out, &n, max, m->mirror ? PSK_SEV_NOTE : PSK_SEV_WARN)) != NULL) {
+        snprintf(l->text, sizeof(l->text), m->mirror ? "%s SYN: ANSWER NOT SEEN ON THE MIRROR" : "%s SYN NOT ANSWERED WITHIN 3 S",
+                 psk_fmt_count(m->c.sig[4], a, sizeof(a)));
+        snprintf(l->why, sizeof(l->why), "%s",
+                 m->mirror ? "No answer came by within 3 seconds. The mirror may not copy that direction, or there was none."
+                           : "Nothing came back: the host may be down, a firewall may drop the SYN, or the answer took "
+                             "another path.");
         list_of(l, PPC_SIG_SYN_UNANSWERED, 0);
     }
     if (d->tcp_refused && (l = add_line(out, &n, max, PSK_SEV_NOTE)) != NULL) {

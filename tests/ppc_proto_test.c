@@ -596,8 +596,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 14 (RECORDER adds start's rec, hopen, hwindow, hist, hevents and hflows; EVIDENCE OUT brought 13)",
-          PPC_PROTO_VERSION == 14);
+    check("protocol 15 (MIRROR adds copies, tcp_ack_unseen and note mirror; RECORDER brought 14)",
+          PPC_PROTO_VERSION == 15);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
@@ -2600,15 +2600,17 @@ static void test_recorder(void)
     int part;
     int ok;
 
-    ok = ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 28800, 1024, PPC_REC_ROLL) > 0 &&
+    ok = ppc_cmd_format_start_rec(l, sizeof(l), "eth0", 0, PPC_CFILTER_ALL, 28800, 1024, PPC_REC_ROLL) > 0 &&
          strcmp(l, "start\teth0\theaders\t0\tall\t28800\trec\t1024\troll") == 0 && ppc_cmd_parse(l, &c) == PPC_CMD_START &&
          c.rec && c.rec_roll == PPC_REC_ROLL && c.rec_budget_mib == 1024 && c.limit_s == 28800 && !c.air &&
          c.keep == PPC_KEEP_HEADERS;
-    ok = ok && ppc_cmd_parse("start eth0 headers 0 all 900", &c) == PPC_CMD_START && !c.rec;
+    ok = ok && ppc_cmd_parse("start eth0 headers 0 all 900", &c) == PPC_CMD_START && !c.rec && !c.promisc;
+    ok = ok && ppc_cmd_format_start_rec(l, sizeof(l), "eth0", 1, PPC_CFILTER_ALL, 600, 64, PPC_REC_STOP) > 0 &&
+         ppc_cmd_parse(l, &c) == PPC_CMD_START && c.rec && c.promisc && c.keep == PPC_KEEP_HEADERS;
     check("start ... rec: what it records with; an ordinary start has none of it", ok);
     {
         static const char *const bad[] = {
-            "start eth0 full 0 all 3600 rec 256 roll",     "start eth0 headers 1 all 3600 rec 256 roll",
+            "start eth0 full 0 all 3600 rec 256 roll",     "start eth0 full 1 all 3600 rec 256 roll",
             "start eth0 headers 0 all 0 rec 256 roll",     "start eth0 headers 0 all 59 rec 256 roll",
             "start eth0 headers 0 all 86401 rec 256 roll", "start eth0 headers 0 all 3600 rec 63 roll",
             "start eth0 headers 0 all 3600 rec 4097 stop", "start eth0 headers 0 all 3600 rec 256 keep",
@@ -2619,10 +2621,10 @@ static void test_recorder(void)
         for (i = 0, ok = 1; i < sizeof(bad) / sizeof(bad[0]); i++) {
             ok = ok && ppc_cmd_parse(bad[i], &c) == PPC_CMD_BAD;
         }
-        ok = ok && ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 0, 256, PPC_REC_STOP) < 0 &&
-             ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 60, 63, PPC_REC_STOP) < 0 &&
-             ppc_cmd_format_start_rec(l, sizeof(l), "eth0", PPC_CFILTER_ALL, 60, 64, PPC_REC_FULLS) < 0;
-        check("a recording of FULL, promiscuous, without an end, or past its limits is no command", ok);
+        ok = ok && ppc_cmd_format_start_rec(l, sizeof(l), "eth0", 0, PPC_CFILTER_ALL, 0, 256, PPC_REC_STOP) < 0 &&
+             ppc_cmd_format_start_rec(l, sizeof(l), "eth0", 0, PPC_CFILTER_ALL, 60, 63, PPC_REC_STOP) < 0 &&
+             ppc_cmd_format_start_rec(l, sizeof(l), "eth0", 0, PPC_CFILTER_ALL, 60, 64, PPC_REC_FULLS) < 0;
+        check("a recording of FULL, without an end, or past its limits is no command", ok);
     }
     ok = ppc_cmd_format_hopen(l, sizeof(l), "recording-20261216-081500") > 0 && ppc_cmd_parse(l, &c) == PPC_CMD_HOPEN &&
          strcmp(c.rec_name, "recording-20261216-081500") == 0 &&

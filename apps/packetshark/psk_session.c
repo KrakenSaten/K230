@@ -435,11 +435,11 @@ int psk_session_pin(struct psk_session *s, uint32_t seq, bool on)
 
 /* ---- RECORDER (protocol 14) ----------------------------------------------------- */
 
-int psk_session_record(struct psk_session *s, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+int psk_session_record(struct psk_session *s, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,
                             uint32_t budget_mib, unsigned roll)
 {
     char line[128];
-    int n = ppc_cmd_format_start_rec(line, sizeof(line), iface, cf, limit_s, budget_mib, roll);
+    int n = ppc_cmd_format_start_rec(line, sizeof(line), iface, promisc, cf, limit_s, budget_mib, roll);
 
     return n < 0 ? -1 : send_raw(s, line, n);
 }
