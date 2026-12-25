@@ -78,12 +78,13 @@ lets it go. A running session ends only with END.
 
 ## Checked on the host (2026-12-25)
 
-- `db_day_test` 45 checks, `deskbuddy_app_test` 257, the other
-  DeskBuddy suites and
-  `deskbuddy_lint`: 0 failures. The live camera checks ran against the real
+- `db_day_test` 45 checks, `deskbuddy_app_test` 257, the other DeskBuddy suites
+  and `deskbuddy_lint`: 0 failures. The live camera checks ran against the real
   helper on the fake camera.
-- The shell's layout audit is clean on the day, each card, NIGHT, GUARD and
-  AWAY, in both orientations and at Small and Large text.
+- The shell's layout audit has no finding on the day, SOON, MAIL, FOCUS, NIGHT,
+  GUARD and AWAY in landscape, and on the day, MAIL and FOCUS in portrait; some
+  of them at Large text. The settings list reports the row its scrolling cuts.
+  The cards at a session's end were checked in the app test only.
 - RIFT's and Terminal's app tests: as on master (RIFT's "each tab is a visible
   face" fails there too).
 
