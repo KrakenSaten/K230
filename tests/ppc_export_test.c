@@ -1509,6 +1509,288 @@ static void test_reopened(struct cap *c)
     view_of(c);
 }
 
+/* ---- H1: an export follows the capture's own privacy level ------------------------------------ */
+
+static struct ppc_view LV; /* SHOWN's list */
+
+/* One spec of every scope a person can choose, each of which holds the
+ * phone's frames or the ones with payload. */
+static void every_scope(struct cap *c, unsigned format, unsigned table, struct ppc_export_spec sc[PPC_XS_COUNT])
+{
+    static uint32_t id = 900;
+    static const struct ppc_filter all;
+    struct ppc_evt_port_event e;
+    uint32_t last = c->store.last_seq; /* the HTTP request; the identity before it */
+    char arg[48] = "port:0:0";
+    uint32_t i;
+
+    LV.ctx.flow = c->fl;
+    ppc_view_set(&LV, &c->store, ++id, PPC_SORT_TIME, &all);
+    ppc_view_prepare(&LV, &c->store, 1);
+    c->v.view = &LV;
+    for (i = 0; ppc_port_event(c->port, i, &e) == 0; i++) {
+        if (e.kind == PPC_PK_NBR_CHANGED) {
+            snprintf(arg, sizeof(arg), "port:%u:%u", (unsigned)e.kind, (unsigned)e.seq);
+        }
+    }
+    sc[PPC_XS_ALL] = spec(PPC_XS_ALL, format, table, 0, NULL, NULL);
+    sc[PPC_XS_SHOWN] = spec(PPC_XS_SHOWN, format, table, id, NULL, NULL);
+    sc[PPC_XS_FLOW] = spec(PPC_XS_FLOW, format, table, ppc_flow_of(c->fl, ppc_store_get(&c->store, last)), NULL, NULL);
+    sc[PPC_XS_DEVICE] = spec(PPC_XS_DEVICE, format, table, 0, "00:00:5e:00:53:3c", NULL); /* the phone, id 60 */
+    sc[PPC_XS_FINDING] = spec(PPC_XS_FINDING, format, table, 0, arg, NULL);
+    sc[PPC_XS_TIME] = spec(PPC_XS_TIME, format, table, 0, NULL, NULL);
+    sc[PPC_XS_TIME].to_ms = c->ns / 1000000u + 1000u;
+    sc[PPC_XS_PINNED] = spec(PPC_XS_PINNED, format, table, 0, NULL, NULL);
+}
+
+/* What names the phone, in a text export. A switch keeps its name. */
+static int names_phone(void)
+{
+    return has("phone-of-bob") || has("bobs-port") || has("bob's desk") || has("bob&#39;s desk");
+}
+
+/* Every table and the report, over every scope. Returns how many were
+ * written; *named counts those that name the phone, *said_full those that
+ * say the capture kept FULL, *scopes a bit for each scope that wrote PORT. */
+static unsigned text_exports(struct cap *c, unsigned *named, unsigned *said_full, unsigned *scopes)
+{
+    static const unsigned tables[] = { PPC_XT_FLOWS, PPC_XT_TALKERS,  PPC_XT_DEVICES, PPC_XT_FINDINGS,
+                                       PPC_XT_PORT,  PPC_XT_SERVICES, 0 /* the report */ };
+    struct ppc_export_spec sc[PPC_XS_COUNT];
+    unsigned done = 0;
+    unsigned s;
+    unsigned t;
+
+    *named = *said_full = *scopes = 0;
+    for (t = 0; t < sizeof(tables) / sizeof(tables[0]); t++) {
+        int report = t == sizeof(tables) / sizeof(tables[0]) - 1u;
+
+        every_scope(c, report ? PPC_XF_REPORT : PPC_XF_CSV, tables[t], sc);
+        for (s = 0; s < PPC_XS_COUNT; s++) {
+            if (run(c, &sc[s], 1024) != PPC_XE_OK) {
+                continue; /* a table with no row in this scope */
+            }
+            done++;
+            *named += names_phone();
+            *said_full += has("here, the capture kept FULL") || has("the FULL capture file names them");
+            *scopes |= report ? 1u << s : 0u;
+        }
+    }
+    return done;
+}
+
+static void test_level(void)
+{
+    static struct cap c;
+    static struct ppc_export_orig o;
+    static const struct {
+        const char *what;
+        int have_orig;
+        uint8_t known;
+        uint8_t keep;
+    } strict[] = {
+        { "its record says HEADERS", 1, 1, PPC_KEEP_HEADERS },
+        { "its record says no mode", 1, 1, PPC_XO_UNKNOWN },
+        { "its record says a mode there is not", 1, 1, 7 },
+        { "no readable record (keep FULL left in the struct)", 1, 0, PPC_KEEP_FULL },
+        { "nothing at all", 0, 0, 0 },
+    };
+    struct ppc_export_spec xs;
+    char what[200];
+    const unsigned every = (1u << PPC_XS_COUNT) - 1u;
+    unsigned named;
+    unsigned full;
+    unsigned scopes;
+    unsigned done;
+    uint32_t packets = 0;
+    size_t i;
+    unsigned f;
+
+    /* a file that holds everything, read whole: the worst a record can lie
+     * or be missing about */
+    eth_cap(&c, PPC_KEEP_FULL, 8192, 2u * 1024u * 1024u, 2000);
+    pf_eapol_frame(&F, 61, PPC_EAPOL_EAP, PPC_EAP_RESPONSE, 8, 1, EAP_ID, (uint32_t)strlen(EAP_ID), 0);
+    feed_fb(&c, PPC_PKT_UNKNOWN);
+    {
+        uint32_t ip;
+
+        fb_reset(&F);
+        fb_eth(&F, MAC_GW, MAC_ME, 0x0800);
+        ip = fb_ip4(&F, 6, ME, SERVER, 0, 9);
+        fb_tcp(&F, 50124, 80, 1, 1, PPC_TCP_ACK);
+        fb_put(&F, "GET /?password=hunter2 HTTP/1.1", 31);
+        fb_ip4_end(&F, ip);
+        feed_fb(&c, PPC_PKT_OUTGOING);
+    }
+    view_of(&c);
+    check("H1 setup: a list, and the last packets pinned", ppc_view_init(&LV, 8192) == 0 &&
+                                                                  ppc_store_pin(&c.store, c.store.last_seq) == 0 &&
+                                                                  ppc_store_pin(&c.store, c.store.last_seq - 1u) == 0 &&
+                                                                  ppc_store_pin(&c.store, c.store.last_seq - 3u) == 0);
+    done = text_exports(&c, &named, &full, &scopes);
+    check("H1 a live FULL capture: CSV and report name the phone, and say FULL", done >= 20 && named > 3 && full > 3 && scopes == every);
+    c.v.reopened = 1;
+    c.v.orig = &o;
+    memset(&o, 0, sizeof(o));
+    o.known = 1;
+    o.keep = PPC_KEEP_FULL;
+    done = text_exports(&c, &named, &full, &scopes);
+    check("H1 reopened, its record says FULL: named as the file names them, as the live one", done >= 20 && named > 3 && full > 3 && scopes == every);
+    for (f = PPC_XF_PCAPNG; f <= PPC_XF_PCAP; f++) {
+        xs = spec(PPC_XS_ALL, f, 0, 0, NULL, NULL);
+        check(f == PPC_XF_PCAP ? "H1 reopened FULL, pcap: the payload it kept" : "H1 reopened FULL, pcapng: the payload it kept",
+              run(&c, &xs, 1024) == PPC_XE_OK && has("hunter2") && has(EAP_ID));
+    }
+    for (i = 0; i < sizeof(strict) / sizeof(strict[0]); i++) {
+        memset(&o, 0, sizeof(o));
+        o.known = strict[i].known;
+        o.keep = strict[i].keep;
+        c.v.orig = strict[i].have_orig ? &o : NULL;
+        done = text_exports(&c, &named, &full, &scopes);
+        snprintf(what, sizeof(what), "H1 reopened, %s: no table and no report names the phone, in any scope (%u exports)",
+                 strict[i].what, done);
+        check(what, done >= 20 && named == 0 && full == 0 && scopes == every);
+        xs = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_PORT, 0, NULL, NULL);
+        snprintf(what, sizeof(what), "H1 reopened, %s: the switch is still named, the phone's row says WITHHELD", strict[i].what);
+        check(what, run(&c, &xs, 1024) == PPC_XE_OK && has("Te1/0/1") && has(",WITHHELD\r\n"));
+        if (i == 0) {
+            continue; /* a HEADERS file holds no payload to leave out */
+        }
+        for (f = PPC_XF_PCAPNG; f <= PPC_XF_PCAP; f++) {
+            struct ppc_export_spec sc[PPC_XS_COUNT];
+            unsigned k;
+            int ok = 1;
+            unsigned n = 0;
+
+            every_scope(&c, f, 0, sc);
+            for (k = 0; k < PPC_XS_COUNT; k++) {
+                n += run(&c, &sc[k], 1024) == PPC_XE_OK && OUTN > 24;
+                ok &= !has("hunter2") && !has(EAP_ID) && (f == PPC_XF_PCAP || walk(&packets) == 0);
+            }
+            snprintf(what, sizeof(what), "H1 reopened, %s, %s: no payload and no identity in any scope (%u)", strict[i].what,
+                     f == PPC_XF_PCAP ? "pcap" : "pcapng", n);
+            check(what, ok && n == PPC_XS_COUNT);
+        }
+    }
+    ppc_view_free(&LV);
+    cap_free(&c);
+
+    /* What HEADERS stores is what the cut leaves: a HEADERS file whose record
+     * is lost exports the same packets. */
+    eth_cap(&c, PPC_KEEP_HEADERS, 8192, 2u * 1024u * 1024u, 4000);
+    xs = spec(PPC_XS_ALL, PPC_XF_PCAP, 0, 0, NULL, NULL);
+    {
+        static char first[sizeof(OUT)];
+        size_t n;
+        int rc = run(&c, &xs, 1024);
+
+        n = OUTN;
+        memcpy(first, OUT, n);
+        c.v.reopened = 1;
+        check("H1 a HEADERS file without its record: its packets byte for byte", rc == PPC_XE_OK && n > 100000 &&
+                                                                                       run(&c, &xs, 1024) == PPC_XE_OK &&
+                                                                                       OUTN == n && memcmp(first, OUT, n) == 0);
+    }
+    cap_free(&c);
+}
+
+/* The names an AIR export holds: a name of the synthetic source's? */
+static int air_named(const struct cap *c)
+{
+    unsigned i;
+
+    for (i = 0; i < PPC_AIR_BSS; i++) {
+        const struct ppc_air_bss *b = &c->air.bss[i];
+
+        if (!b->hidden && b->ssid_len > 3 && has(b->ssid)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void test_level_air(void)
+{
+    static struct cap c;
+    static struct ppc_export_orig o;
+    struct ppc_export_spec png = spec(PPC_XS_ALL, PPC_XF_PCAPNG, 0, 0, NULL, NULL);
+    struct ppc_export_spec pcap = spec(PPC_XS_ALL, PPC_XF_PCAP, 0, 0, NULL, NULL);
+    struct ppc_export_spec dev = spec(PPC_XS_ALL, PPC_XF_CSV, PPC_XT_DEVICES, 0, NULL, NULL);
+    struct ppc_export_spec rep = spec(PPC_XS_ALL, PPC_XF_REPORT, 0, 0, NULL, NULL);
+    const struct ppc_export_spec *all[4] = { &png, &pcap, &dev, &rep };
+    size_t whole_n;
+    int named = 0;
+    int bad = 0;
+    unsigned i;
+
+    air_cap(&c, PPC_KEEP_FULL);
+    c.v.reopened = 1;
+    c.v.orig = &o;
+    memset(&o, 0, sizeof(o));
+    o.known = 1;
+    o.keep = PPC_KEEP_FULL;
+    for (i = 0; i < 4; i++) {
+        bad |= run(&c, all[i], 1024) != PPC_XE_OK;
+        named += air_named(&c);
+    }
+    check("H1 AIR reopened, its record says FULL: every format names the networks", !bad && named == 4);
+    bad = run(&c, &pcap, 1024) != PPC_XE_OK;
+    whole_n = OUTN;
+    o.known = 0;
+    named = 0;
+    for (i = 0; i < 4; i++) {
+        bad |= run(&c, all[i], 1024) != PPC_XE_OK;
+        named += air_named(&c);
+    }
+    check("H1 AIR reopened, no record: no format names one", !bad && named == 0);
+    bad = run(&c, &pcap, 1024) != PPC_XE_OK;
+    check("H1 AIR reopened, no record: data bodies are left out of the packets", !bad && OUTN < whole_n);
+    bad = run(&c, &dev, 1024) != PPC_XE_OK;
+    check("H1 AIR: and each is said to be a pseudonym", !bad && has(",PSEUDONYM,") && !has(",NAME,"));
+    o.known = 1;
+    o.keep = PPC_KEEP_HEADERS;
+    /* a HEADERS file has pseudonyms already: they are written as it has them
+     * (here the source's names stand in for them) */
+    bad = run(&c, &dev, 1024) != PPC_XE_OK;
+    check("H1 AIR reopened, HEADERS: the file's own pseudonyms, not a second one, said to be such",
+          !bad && has(",PSEUDONYM,") && !has(",NAME,") && air_named(&c));
+    cap_free(&c);
+
+    /* minimising what HEADERS stored changes nothing; what FULL stored
+     * becomes what HEADERS would have, its addresses untouched */
+    {
+        static struct cap h;
+        static uint8_t a[4096];
+        static uint8_t b[4096];
+        uint32_t s;
+        unsigned differs = 0;
+        unsigned seen = 0;
+
+        air_cap(&c, PPC_KEEP_FULL);
+        air_cap(&h, PPC_KEEP_HEADERS);
+        for (s = h.store.first_seq; s <= h.store.last_seq; s++) {
+            const struct ppc_record *rf = ppc_store_get(&c.store, s);
+            const struct ppc_record *rh = ppc_store_get(&h.store, s);
+            uint32_t nf = rf ? ppc_store_copy(&c.store, rf, a, sizeof(a)) : 0;
+            uint32_t nh = rh ? ppc_store_copy(&h.store, rh, b, sizeof(b)) : 0;
+
+            if (nf == 0 || nh == 0) {
+                continue;
+            }
+            seen++;
+            nf = ppc_air_minimise(a, nf);
+            differs += nf != nh || memcmp(a, b, nh) != 0;
+            differs += ppc_air_minimise(b, nh) != nh || memcmp(a, b, nh) != 0;
+        }
+        check("H1 AIR: a FULL copy minimised is the HEADERS copy, and a HEADERS copy stays as it is", seen > 5000 && differs == 0);
+        if (differs) {
+            printf("     %u of %u differ\n", differs, seen);
+        }
+        cap_free(&h);
+        cap_free(&c);
+    }
+}
+
 /* Audit 2026-12-17, M2: a switch that calls itself a formula. */
 static void test_csv_formula(void)
 {
@@ -1535,6 +1817,8 @@ int main(void)
     static struct cap c;
 
     test_words();
+    test_level();
+    test_level_air();
     test_csv_formula();
     /* a small store, so the oldest packets expire and bytes go first */
     eth_cap(&c, PPC_KEEP_HEADERS, 8192, 256u * 1024u, 12000);

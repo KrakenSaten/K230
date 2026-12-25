@@ -1265,6 +1265,29 @@ static int stored_ies(const uint8_t *b, uint32_t n, struct ies *ie)
     return 1;
 }
 
+uint32_t ppc_air_minimise(uint8_t *b, uint32_t n)
+{
+    struct ppc_air_frame af;
+    struct ppc_record r;
+    uint32_t body;
+
+    if (n < 4) {
+        return 0;
+    }
+    ppc_air_decode(NULL, b, n, n, &r, &af);
+    if (af.keep_headers > n) {
+        return 0; /* cannot be: a copy is never longer than the frame */
+    }
+    body = (uint32_t)le16(b + 2) + 24u;
+    if (((unsigned)r.app >> 4) == PPC_AIR_T_MGMT && body < n) {
+        body += (b[body - 23u] & 0x80u) ? 4u : 0u;
+        if (body < af.keep_headers) {
+            memcpy(b + body, af.bytes + body, af.keep_headers - body);
+        }
+    }
+    return af.keep_headers;
+}
+
 void ppc_air_export(const struct ppc_air *a, uint8_t *b, uint32_t n)
 {
     uint32_t rtl;

@@ -309,6 +309,11 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
  * name. A hidden (empty or zero) name stays as it is. Live views keep the
  * names (rule 26). Nothing else changes. */
 void ppc_air_export(const struct ppc_air *a, uint8_t *b, uint32_t n);
+/* Cut a stored copy to what HEADERS keeps of it (rule 25), in place: no data
+ * body, of a management body only its fixed fields and the listed elements.
+ * Its addresses stay as stored. For a reopened file nothing says the mode
+ * of. Returns the length left, never more than n. */
+uint32_t ppc_air_minimise(uint8_t *b, uint32_t n);
 /* The pseudonym of a network name of n bytes (n <= 32) into out (n bytes). */
 void ppc_air_ssid_pseudonym(const uint8_t key[PPC_AIR_KEY], const uint8_t *ssid, unsigned n, uint8_t *out);
 /* Frames pass unseen from here (HOLD, shedding). */

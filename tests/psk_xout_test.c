@@ -457,7 +457,8 @@ static void test_sheet(void)
           n == 1 && warn[0] && strstr(lines[0], "PASSWORDS OR PERSONAL DATA") && strncmp(lines[0], "! FULL", 6) == 0);
     x.keep = PPC_REOPEN_KEEP_UNKNOWN;
     n = psk_xo_privacy(&x, lines, warn, 6);
-    check("not known: it may hold payload", n == 1 && warn[0] && strstr(lines[0], "MAY HOLD PAYLOAD"));
+    check("not known: payload is left out, as the helper leaves it out (H1)",
+          n == 1 && !warn[0] && strstr(lines[0], "PAYLOAD LEFT OUT") && !strstr(lines[0], "MAY HOLD"));
     x.keep = PPC_KEEP_HEADERS;
     x.format = PPC_XF_CSV;
     n = psk_xo_privacy(&x, lines, warn, 6);

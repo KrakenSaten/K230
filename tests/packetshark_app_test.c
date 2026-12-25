@@ -9357,8 +9357,8 @@ static void evidence_part(bool portrait)
     CHECK("the count is asked, and the helper counts the reopened capture: its three packets, whole",
           m->want_xcount != 0 && x_counted() && m->xc.packets == 3 && m->xc.whole == 3 && m->xc.summary_only == 0 &&
               x_says("xshold0", "3 PACKETS IN SCOPE") && x_says("xshold1", "3 KEEP THEIR BYTES"));
-    CHECK("a reopened capture kept without its record: it may hold payload",
-          x_says("xspriv0", "MAY HOLD PAYLOAD"));
+    CHECK("a reopened capture without its record: its export leaves payload out, and says so (H1)",
+          x_says("xspriv0", "PAYLOAD LEFT OUT"));
     app_packetshark.back(app_priv);
     pump(60);
     CHECK("Back closes the sheet", !psk_xsheet_shown(a));
