@@ -14,6 +14,10 @@ developer tooling, not for applications.
   said (app.h `pocketos_shell_set_background`, DS §51; RIFT's session:
   `{"app":"rift","label":"RIFT","help":"RIFT active in background"}`) -
   and `background_mark`: whether the status cluster's mark for it is up,
+  `live`: `{label, running, mark, sheet}` - work that must be seen while it goes
+  on (app.h `pocketos_shell_set_live`): the word of the mark over every screen
+  (`""` with none), whether the work still runs, whether the mark is on the
+  screen, whether its sheet is open,
   `display`: `{width, height, backend}` - the
   logical size this run lays out in, 568x1232 or 1232x568 - and the
   orientation fields `shell.rotation` returns; `chrome`: the status chrome
@@ -410,6 +414,7 @@ section 9:
 
 #### `capture.status`
 
+
 The state of PacketShark's capture and its aggregate figures, read from the
 model the app already holds (`apps/packetshark/psk_remote.[ch]`). It reads
 and nothing else: it starts no capture and no helper, sends the helper
@@ -418,7 +423,11 @@ parameters.
 
 While PacketShark is not in front (closed, behind the lock, under an alarm)
 the answer is `{"available": false}` and nothing else (also in front, should
-the app have failed to start). In front:
+the app have failed to start). The one addition: with a capture that goes on
+behind another screen (ADR-016 amendment 11) it is
+`{"available": false, "background": true, "state": "capturing"}`, the state's
+word and no figure; `capture.hold`, `capture.stop` and `capture.request_start`
+are errors then, as with PacketShark closed. In front:
 
 ```json
 {"available": true, "state": "capturing", "reason": "none", "iface": "eth0", "keep": "headers",

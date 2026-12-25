@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #include "shell_power_menu.h"
 
+#include "app.h"
 #include "lvgl.h"
 #include "pocketlog/pocketlog.h"
 #include "pocketui.h"
@@ -122,6 +123,8 @@ void shell_power_menu_open(void)
 {
     lv_obj_t *box;
     lv_obj_t *body;
+    char live[96];
+    char words[224];
 
     if (pm.scrim) {
         return;
@@ -150,7 +153,14 @@ void shell_power_menu_open(void)
     lv_obj_center(box);
 
     pocketui_label(box, "Power", POS_STYLE_TITLE);
-    body = pocketui_label(box, "Holding the power key for 5 seconds powers off.", POS_STYLE_TEXT_SECONDARY);
+    if (pocketos_shell_live_line(live, sizeof(live))) {
+        /* ADR-016 amendment 11, rule 80: what runs is said before it is ended */
+        snprintf(words, sizeof(words), "%s: it ends with a restart or a power off.\n\nHolding the power key for 5 "
+                                       "seconds powers off.", live);
+    } else {
+        snprintf(words, sizeof(words), "Holding the power key for 5 seconds powers off.");
+    }
+    body = pocketui_label(box, words, POS_STYLE_TEXT_SECONDARY);
     lv_label_set_long_mode(body, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(body, LV_PCT(100));
     lv_obj_set_style_pad_top(body, 12, 0);

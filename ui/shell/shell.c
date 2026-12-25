@@ -44,6 +44,7 @@
 #include "shell_ipc.h"
 #include "shell_kb_state.h"
 #include "shell_kbd.h"
+#include "shell_live.h"
 #include "shell_notice.h"
 #include "shell_overlay.h"
 #include "shell_evkey.h"
@@ -871,12 +872,23 @@ int pocketos_shell_set_debug_overlay(int on)
  * other way to a dark panel: it asks the open app (app.h screen_off). */
 static const char *const awake_apps[] = { "video", "camera", "vision", "deskbuddy", "packetshark", "wave" };
 
+/* The open app lets the timer put the screen out though it is one of them. */
+static bool let_dark;
+
+void pocketos_shell_let_dark(bool let)
+{
+    let_dark = let && sh.app;
+}
+
 static bool power_hold(void)
 {
     size_t k;
 
     if (shell_alarm_visible()) {
         return true;
+    }
+    if (let_dark) {
+        return false; /* the open app said so (app.h pocketos_shell_let_dark) */
     }
     for (k = 0; sh.app && k < sizeof(awake_apps) / sizeof(awake_apps[0]); k++) {
         if (strcmp(sh.app->id, awake_apps[k]) == 0) {
@@ -911,8 +923,20 @@ static void screen_on_requested(void *user)
     }
 }
 
+static void live_woke(void *user)
+{
+    (void)user;
+    if (!shell_power_screen_off()) {
+        shell_live_woke();
+    }
+}
+
 static void power_woke(void)
 {
+    /* Work behind another screen says first that it runs, or that it ended
+     * (ADR-016 amendment 11, rule 78). */
+    lv_async_call_cancel(live_woke, NULL);
+    lv_async_call(live_woke, NULL);
     if (sh.app && sh.app->screen_on) {
         lv_async_call_cancel(screen_on_requested, (void *)sh.app);
         lv_async_call(screen_on_requested, (void *)sh.app);
@@ -1326,13 +1350,24 @@ static void rotate_settled(lv_timer_t *timer)
     }
     /* Settled, and held off by the open app (pocketos_shell_hold_turn): it
      * waits for the app to let go. An app's own turn is never held. */
-    if (turn_hold && !turn_app && !app_turn) {
+    if ((turn_hold && !turn_app && !app_turn) || (shell_live_active() && !turn_app)) {
         if (!turn_waiting) {
             turn_waiting = true;
             LOG_INFO("display: rotation %d waits: %s holds the display while its work is in memory",
-                     pos_rotation_degrees(next), sh.app ? sh.app->id : "the open app");
+                     pos_rotation_degrees(next),
+                     shell_live_active() ? shell_live_label() : sh.app ? sh.app->id : "the open app");
             announce_rotation();
+            if (shell_live_active()) {
+                /* Work with no screen of its own to say it on (ADR-016
+                 * amendment 11, rule 79). */
+                struct pocketos_notice n = { .app_id = "", .source = "DOORS", .title = "The screen turns later",
+                                             .body = "It turns when what runs in the background has ended.",
+                                             .accent = -1, .on_open = notice_read };
+
+                shell_notice_post(&n);
+            }
         }
+        app_turn = false; /* let go, it comes back in the app open then (turn_let_go) */
         return;
     }
     if (turn_resume) {
@@ -1464,8 +1499,8 @@ static void turn_let_go(const char *who)
 {
     char why[64];
 
-    if (!turn_waiting) {
-        return;
+    if (!turn_waiting || turn_hold || shell_live_active()) {
+        return; /* nothing waits, or something else still holds it */
     }
     turn_waiting = false;
     announce_rotation();
@@ -1488,6 +1523,32 @@ void pocketos_shell_hold_turn(bool hold)
     if (!hold) {
         turn_let_go(sh.app->id);
     }
+}
+
+bool pocketos_shell_set_live(const struct pocketos_live *live)
+{
+    return shell_live_set(live);
+}
+
+void pocketos_shell_live_ended(const char *app_id, const char *title, const char *body)
+{
+    shell_live_ended(app_id, title, body);
+}
+
+bool pocketos_shell_live_line(char *buf, size_t n)
+{
+    return shell_live_line(buf, n);
+}
+
+static void live_let_go(void)
+{
+    turn_let_go(sh.app ? sh.app->id : "the background");
+}
+
+/* The mark's OPEN: outside the tap that asked, as every other opening. */
+static void live_open(const char *id)
+{
+    (void)pocketos_shell_open_app(id);
 }
 
 bool pocketos_shell_turn_waiting(void)
@@ -1764,6 +1825,7 @@ static void app_close(void)
     /* A hold on turns ends with the app (app.h), whatever destroy() says;
      * a turn that waited for it is applied below, once the app is gone. */
     turn_hold = false;
+    let_dark = false;
     turn_closing = true;
     if (sh.app->destroy) {
         sh.app->destroy(sh.app_priv);
@@ -1837,6 +1899,7 @@ static void on_lock_engaged(void)
 {
     /* The touch keyboard belongs to a field the lock now covers. */
     pocketos_shell_keyboard_hide();
+    shell_live_locked();
     environment_apply();
 }
 
@@ -1979,6 +2042,13 @@ static bool app_turns_first(const struct pocketos_app *app)
         LOG_WARN("open app %s: the display turned for it once and is still at rotation %d; opening it as it is",
                  app->id, pos_rotation_degrees(sh.display.geometry.rotation));
         return false;
+    }
+    if (shell_live_active()) {
+        /* The turn is a restart of the shell, which ends what runs behind
+         * another screen: asked first. */
+        sh.display.portrait_app = was;
+        LOG_INFO("open app %s: it would turn the display and end what runs; asking", app->id);
+        return shell_live_asks_turn(app->id, app->name);
     }
     LOG_INFO("open app %s: it runs in portrait only; turning the display first", app->id);
     turn_app = app;
@@ -2267,7 +2337,8 @@ static void home_build(void)
 {
     static const struct home_actions ha = { open_app_from_home, shell_lock_now, controls_open, favorite_get,
                                             favorite_set };
-    static const struct controls_actions ca = { open_by_id, shell_lock_now, controls_close };
+    static const struct controls_actions ca = { open_by_id, shell_lock_now, controls_close, shell_live_line,
+                                                  shell_live_sheet };
     const struct chrome_rect *r = &sh.cluster_reserve_env;
     lv_area_t home_keepout = { r->x, r->y, r->x + r->w - 1, r->y + r->h - 1 };
     struct controls_rect controls_keepout = { r->x, r->y, r->w, r->h };
@@ -2388,6 +2459,28 @@ static int screenshot_save(const char *path)
             dst[x * 3] = src[x * 3 + 2];
             dst[x * 3 + 1] = src[x * 3 + 1];
             dst[x * 3 + 2] = src[x * 3];
+        }
+    }
+    if (lv_obj_get_child_count(lv_layer_top()) > 0) {
+        /* What lies over the screen is on the screen: a notice, the power
+         * menu, the mark of work behind another screen. */
+        lv_draw_buf_t *top = lv_snapshot_take(lv_layer_top(), LV_COLOR_FORMAT_ARGB8888);
+
+        for (y = 0; top && top->header.w == snap->header.w && y < snap->header.h && y < top->header.h; y++) {
+            const unsigned char *src = (const unsigned char *)top->data + (size_t)y * top->header.stride;
+            unsigned char *dst = rgb + (size_t)y * snap->header.w * 3;
+            uint32_t x;
+
+            for (x = 0; x < snap->header.w; x++, src += 4, dst += 3) {
+                unsigned a = src[3];
+
+                dst[0] = (unsigned char)((src[2] * a + dst[0] * (255u - a)) / 255u);
+                dst[1] = (unsigned char)((src[1] * a + dst[1] * (255u - a)) / 255u);
+                dst[2] = (unsigned char)((src[0] * a + dst[2] * (255u - a)) / 255u);
+            }
+        }
+        if (top) {
+            lv_draw_buf_destroy(top);
         }
     }
     rc = lodepng_encode24_file(path, rgb, snap->header.w, snap->header.h);
@@ -3490,6 +3583,9 @@ static void serve_app_method(struct pocketipc_server *s, struct pocketipc_client
             ipc_stats.closed_status++;
             result = cJSON_CreateObject();
             cJSON_AddBoolToObject(result, "available", false);
+            if (owner->ipc_away) {
+                owner->ipc_away(method, result);
+            }
             pocketipc_server_reply(s, c, pocketipc_response(id, result));
             return;
         case APP_IPC_CLOSED_OPEN:
@@ -3649,6 +3745,15 @@ static void on_shell_request(struct pocketipc_server *s, struct pocketipc_client
                 cJSON_AddItemToArray(bg, o);
             }
             cJSON_AddItemToObject(result, "background", bg);
+            {
+                /* The stronger mark (app.h pocketos_shell_set_live) */
+                cJSON *l = cJSON_AddObjectToObject(result, "live");
+
+                cJSON_AddStringToObject(l, "label", shell_live_label());
+                cJSON_AddBoolToObject(l, "running", shell_live_running());
+                cJSON_AddBoolToObject(l, "mark", shell_live_mark_visible());
+                cJSON_AddBoolToObject(l, "sheet", shell_live_sheet_visible());
+            }
             cJSON_AddBoolToObject(result, "background_mark",
                                   sh.status_bg[0] && !lv_obj_has_flag(sh.status_bg[0], LV_OBJ_FLAG_HIDDEN));
         }
@@ -4381,6 +4486,7 @@ static void on_tick(lv_timer_t *timer)
     clock_runtime_step();
     status_update();
     shell_power_tick();
+    shell_live_tick();
     /* A menu nobody can see is a menu nobody chose: the screen went dark
      * under it, so it goes, as Cancel. */
     if (shell_power_menu_visible() && shell_power_screen_off()) {
@@ -4811,6 +4917,11 @@ int main(int argc, char **argv)
                                                             "for Home" };
         static const struct shell_evkey_hooks back_key_hooks = { on_back_press, on_back_short, on_back_long };
 
+        {
+            static const struct shell_live_hooks live_hooks = { live_open, live_let_go };
+
+            shell_live_init(&live_hooks);
+        }
         shell_power_init(&power_hooks);
         shell_overlay_init(sh.content);
         shell_evkey_init(&power_key_dev, &power_cfg, &power_key_hooks);

@@ -71,6 +71,10 @@ static struct {
     int radio_failed_ticks; /* a switch radiod refused or did not answer */
     int tick;
     int sysd_tick;
+    lv_obj_t *title;
+    lv_obj_t *subtitle;
+    lv_obj_t *live;      /* work marked behind another screen, over the subtitle */
+    lv_obj_t *live_text;
 } ct;
 
 /* ---- building blocks ------------------------------------------------------ */
@@ -512,6 +516,33 @@ static void on_lock(lv_event_t *e)
     }
 }
 
+static void on_live(lv_event_t *e)
+{
+    (void)e;
+    if (ct.actions.live_sheet) {
+        ct.actions.live_sheet();
+    }
+}
+
+static void refresh_live(void)
+{
+    char line[96];
+    bool on = ct.actions.live_line && ct.actions.live_line(line, sizeof(line));
+
+    if (on) {
+        set_text(ct.live_text, line);
+        lv_obj_remove_flag(ct.live, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ct.subtitle, LV_OBJ_FLAG_HIDDEN);
+        if (!ct.landscape) {
+            lv_obj_add_flag(ct.title, LV_OBJ_FLAG_HIDDEN); /* the shell's mark lies there */
+        }
+    } else {
+        lv_obj_remove_flag(ct.title, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(ct.live, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_remove_flag(ct.subtitle, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void on_close(lv_event_t *e)
 {
     (void)e;
@@ -739,9 +770,24 @@ lv_obj_t *controls_create(lv_obj_t *parent, bool landscape, const struct control
      * Controls starts at the top edge. */
     pocketui_back_corner(back, L->back.x, L->back.y, POS_STYLE_ENV_PANEL, POS_STYLE_ENV_PANEL_PRESSED);
     o = text(ct.root, POS_STYLE_ENV_TITLE, "Controls");
+    ct.title = o;
     lv_obj_set_pos(o, L->header.x, 12);
     o = text(ct.root, POS_STYLE_ENV_TEXT_SECONDARY, "Quick state of this device");
     lv_obj_set_pos(o, L->header.x + 2, landscape ? 60 : 64);
+    ct.subtitle = o;
+    {
+        /* In the subtitle's place while something runs behind another screen
+         * (ADR-016 amendment 11, rule 77): what, and a tap to its STOP. */
+        struct controls_rect r = { L->header.x, 56, L->header.w, L->tile[0].y - 56 - 4 };
+
+        ct.live = glass(ct.root, &r, true);
+        ct.live_text = text(ct.live, POS_STYLE_ENV_TEXT, "");
+        lv_label_set_long_mode(ct.live_text, LV_LABEL_LONG_DOT);
+        lv_obj_set_size(ct.live_text, r.w - 32, lv_font_get_line_height(lv_obj_get_style_text_font(ct.live_text, LV_PART_MAIN)));
+        lv_obj_align(ct.live_text, LV_ALIGN_LEFT_MID, 16, 0);
+        lv_obj_add_event_cb(ct.live, on_live, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_flag(ct.live, LV_OBJ_FLAG_HIDDEN);
+    }
 
     /* Radios first, then state, then the display. Bluetooth and the battery
      * are read-only: nothing on this board switches either (docs/api/
@@ -789,6 +835,7 @@ void controls_tick(void)
         ct.radio_failed_ticks--;
     }
     setup_poll();
+    refresh_live();
     refresh_radio();
     refresh_rotation();
     refresh_mode();
@@ -812,6 +859,7 @@ void controls_show(void)
     lv_obj_remove_flag(ct.root, LV_OBJ_FLAG_HIDDEN);
     ct.tick = 0;
     ct.sysd_tick = 0;
+    refresh_live();
     refresh_radio();
     refresh_wifi();
     refresh_sysd();

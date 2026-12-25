@@ -177,6 +177,11 @@ struct pocketos_app {
      * after the cover went, never inside the touch that woke it. NULL:
      * nothing is said. */
     void (*screen_on)(void *priv);
+    /* What an ipc_status method answers while the app is not in front but has
+     * work behind another screen (pocketos_shell_set_live): fields added to
+     * {"available": false}. From memory, as ipc_request. NULL: nothing is
+     * added. Appended and zero, so the API version stays. */
+    void (*ipc_away)(const char *method, struct cJSON *result);
 };
 
 /* Shell services available to apps. */
@@ -246,6 +251,48 @@ const char *pocketos_shell_radio_state(void);
  * again when the next screen is laid out. */
 #define POCKETOS_BACKGROUND_MAX 4
 void pocketos_shell_set_background(const char *app_id, const char *label, const char *help);
+
+/* ---- work that must be seen while it goes on (shell_live.h) ------------- *
+ *
+ * The stronger mark, for work a person has to be able to see and stop from
+ * anywhere (ADR-016 amendment 11): on the shell's top layer, over every app
+ * whatever its chrome, the launcher, Controls, the lock and an alarm. A tap
+ * opens a sheet of the shell's with the words `describe` gives and STOP. One
+ * at a time.
+ *
+ * _set_live marks it, or changes what the mark says; NULL when there is
+ * nothing to mark any more. It returns false when the mark cannot be shown:
+ * the caller then ends its work, as the shell does through `end` should the
+ * mark go while it runs. While something is marked the display is not
+ * turned (pocketos_shell_hold_turn, for work with no screen of its own).
+ *
+ * The strings are copied, the functions must outlive the app: they are
+ * called on the LVGL thread with no app open. `stop` ends the work and keeps
+ * what it made (the caller then marks it `ended`); `discard` lets that go,
+ * and is offered only then; `end` does both at once. */
+struct pocketos_live {
+    const char *app_id; /* OPEN opens it */
+    const char *label;  /* the mark's word: "CAPTURE" */
+    const char *title;  /* the sheet's: "Capturing on eth0" */
+    bool warn;          /* in the warning tone */
+    bool held;          /* on hold: a ring, not a disc */
+    bool ended;         /* it runs no more, and what it made waits */
+    void (*describe)(char *buf, size_t n); /* a sentence or two; asked once a second while shown */
+    void (*stop)(void);
+    void (*discard)(void);
+    void (*end)(void);
+};
+bool pocketos_shell_set_live(const struct pocketos_live *live);
+/* Work of this app's that was marked is over: said as a notice at once, or
+ * when the screen is back on. */
+void pocketos_shell_live_ended(const char *app_id, const char *title, const char *body);
+/* What is marked now, as one line, for a question that would end it (power
+ * off). False when nothing is. */
+bool pocketos_shell_live_line(char *buf, size_t n);
+/* The open app is one that keeps the screen on (shell.c awake_apps); true
+ * lets the ordinary timer put it out all the same, until the app closes or
+ * says false. */
+void pocketos_shell_let_dark(bool let);
 
 /* ---- what an app may tell about the day --------------------------------- *
  *
