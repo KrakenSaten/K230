@@ -26,14 +26,13 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
   FLOW, EVIDENCE OUT and RECORDER. Protocol 14, record schema 5.
 - **All of it has run on a unit**: Unit A (2026-12-16, master `6c1d8287`)
   and Unit B (2026-12-21, master `0e01e139`), both beside an installed Doors.
-  No image of it has booted.
+  The 0.7.0 rc2 image has booted on Unit C (2026-12-25).
 - **What is left on hardware:**
   - eight hours (H-REC-5): 3 h 13 min run, ended by an unplanned power cut, the
     owner counts it; the battery hours, wakes and alarm not run;
   - power cuts (H-REC-6): one unplanned, recovered whole; the planned ones not run;
   - the Ethernet adapter's own loss (H-ETH, H-REC-8);
-  - an authorized test network for PORT (part D);
-  - a booted image.
+  - an authorized test network for PORT (part D).
 
   It is all in one plan:
   [../../hardware/PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md).
