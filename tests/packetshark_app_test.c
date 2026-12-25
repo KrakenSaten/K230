@@ -1483,6 +1483,7 @@ static void capture_journey(void)
  * keep the capture as it was; TURN NOW discards it as DISCARD does, which
  * lets the turn go. Run alone with PACKETSHARK_ONLY=turn (and in journey). */
 static void clear_saved(void);
+static void r_clear(void);
 
 /* KEEP RUNNING WHEN I LEAVE (ADR-016 amendment 11), app side: off for every
  * START; a capture it is chosen for changes hands when the app is left, goes
@@ -1928,6 +1929,8 @@ static void stay_journey(void)
     CHECK("stay: stopped from the mark: said to be in Captures, its helper and writer gone, the mark too",
           g_live_told == told + 1 && strstr(g_live_said, "in Captures") && no_child() && !g_live_on);
     clear_saved();
+    r_clear(); /* a recording is a folder: clear_saved() takes files alone */
+    CHECK("stay: nothing of it is left in Captures", saved_files() == 0);
 }
 
 static void turn_journey(void)
