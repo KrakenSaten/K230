@@ -753,7 +753,7 @@ void psk_flows_shape(struct psk_app *a)
         lv_obj_set_width(f->r, LV_PCT(100));
     }
     fm_place(a);
-    lv_obj_set_style_pad_top(page, w ? 8 : 14, 0);
+    lv_obj_set_style_pad_top(page, w ? PSK_PAGE_TOP_WIDE : 14, 0);
     f->line_h = -1; /* the map's labels are placed again */
     psk_fw_place(a);
 }

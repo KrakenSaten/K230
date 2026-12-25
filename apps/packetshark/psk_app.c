@@ -2339,6 +2339,8 @@ static void on_poll(lv_timer_t *t)
     if (changed || a->fit_due) {
         psk_live_fit(a);
     }
+    psk_live_tick(a);
+    psk_edge_place(a);
     psk_list_fit(a);
     list_poll(a);
     net_poll(a);
@@ -2867,6 +2869,7 @@ static void layout(struct psk_app *a)
     w = lv_area_get_width(box) - in.left - in.right;
     h = lv_area_get_height(box) - in.top - in.bottom;
     wide = w > h && w >= PSK_WIDE_MIN_W;
+    a->lw.big = w >= PSK_LIVE_BIG_W;
     {
         /* Wide: the body's top padding is given up, so the top row starts
          * at the display's edge as the shell's header would (RIFT zeroes
@@ -2893,7 +2896,6 @@ static void layout(struct psk_app *a)
     } else if (a->wide) {
         lv_obj_set_style_pad_left(a->top, a->top_inset_l, 0);
         lv_obj_set_style_pad_right(a->top, a->top_inset_r, 0);
-        psk_back_reach_place(a);
     }
     a->fit_due = true; /* a new size: the fits follow at the next poll */
     a->state_due = true;
@@ -3176,6 +3178,7 @@ static void *psk_create(lv_obj_t *root)
     psk_fw_build(a);
     psk_xsheet_build(a); /* EVIDENCE OUT: off the active screen until they show */
     psk_recsheet_build(a); /* RECORDER */
+    psk_edge_build(a);     /* over the pages; a sheet turns it off */
     psk_saves_refresh(a);
     read_ifaces(a);
     psk_paint_tabs(a);
@@ -3386,7 +3389,7 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
         return a->graph;
     }
     if (strcmp(name, "protocols") == 0) {
-        return a->protos;
+        return a->wide ? a->lw.strip : a->protos;
     }
     if (strcmp(name, "readout") == 0) {
         return a->readout;
@@ -3405,6 +3408,16 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
         return a->btn[i];
     }
     if (strncmp(name, "proto", 5) == 0 && (i = name[5] - '0') >= 0 && i < PPC_CLASS_COUNT) {
+        if (a->wide) {
+            int k;
+
+            for (k = 0; k < PSK_LW_CLASSES; k++) {
+                if (a->lw.cls_of[k] == i) {
+                    return a->lw.cls[k];
+                }
+            }
+            return NULL;
+        }
         return a->proto_cell[i];
     }
     /* The figures' labels: SESSION's, LAST SESSION's, each class's rate and share. */
@@ -3561,7 +3574,7 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
         return a->back;
     }
     if (strcmp(name, "back_reach") == 0) {
-        return a->back_reach;
+        return a->edge.hit[0];
     }
     if (strcmp(name, "inspect") == 0) {
         return a->page[PSK_TAB_INSPECT];
@@ -3981,7 +3994,7 @@ static int psk_ipc_read(const struct psk_app *a, cJSON **result, const char **me
 
 /* A sheet is up over the capture bar: a confirmation, the filter, the saved
  * captures or a diagnosis. */
-static bool sheet_up(const struct psk_app *a)
+bool psk_sheet_up(const struct psk_app *a)
 {
     return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
            psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
@@ -4028,7 +4041,7 @@ static int psk_ipc_command(struct psk_app *a, const char *method, const cJSON *p
         *message = "a recording runs on the unit";
         return POCKETIPC_ERR_POLICY;
     }
-    if (sheet_up(a)) {
+    if (psk_sheet_up(a)) {
         /* A sheet covers the capture bar: no finger and no key reaches
          * HOLD or STOP now (psk_key), so no request does either. */
         *message = "a sheet is open on the unit";
@@ -4129,7 +4142,7 @@ static int psk_ipc_ask(struct psk_app *a, const cJSON *params, cJSON **result, c
         *message = "PacketShark is not on its setup screen";
         return POCKETIPC_ERR_POLICY;
     }
-    if (sheet_up(a)) {
+    if (psk_sheet_up(a)) {
         *message = "a sheet is open on the unit";
         return POCKETIPC_ERR_POLICY;
     }

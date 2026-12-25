@@ -599,7 +599,7 @@ void psk_tlp_shape(struct psk_app *a)
     beside(t->r, w);
     as_wide(t->evt_panel, w, 1);
     as_wide(t->r2, w, 1);
-    lv_obj_set_style_pad_top(t->page, w ? 4 : 14, 0);
+    lv_obj_set_style_pad_top(t->page, w ? PSK_PAGE_TOP_WIDE : 14, 0);
 }
 
 /* ---- painting ----------------------------------------------------------------------------------- */
