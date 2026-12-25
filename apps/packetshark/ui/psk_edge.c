@@ -62,28 +62,80 @@ static void press(struct psk_app *a, int i, bool on)
     }
 }
 
+/* The target under the finger, -1 none. */
+static int under_finger(const struct psk_app *a)
+{
+    lv_indev_t *in = lv_indev_active();
+    lv_point_t p;
+    int i;
+
+    if (!in) {
+        return -1;
+    }
+    lv_indev_get_point(in, &p);
+    for (i = 0; i < PSK_EDGES; i++) {
+        lv_area_t h;
+
+        lv_obj_get_coords(a->edge.hit[i], &h);
+        if (a->edge.ctl[i] && p.x >= h.x1 && p.x <= h.x2 && p.y >= h.y1 && p.y <= h.y2) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void let_go(struct psk_app *a)
+{
+    if (a->edge.at >= 0) {
+        press(a, a->edge.at, false);
+    }
+    a->edge.at = -1;
+}
+
 static void on_edge(lv_event_t *e)
 {
     struct psk_app *a = lv_event_get_user_data(e);
-    int i = (int)(intptr_t)lv_obj_get_user_data(lv_event_get_current_target(e));
-    lv_obj_t *o = a->edge.ctl[i];
+    lv_obj_t *o;
+    int i;
 
-    if (psk_covered(a)) { /* it came up under the finger, before the poll */
-        press(a, i, false);
+    if (psk_covered(a)) { /* a sheet came up, before the poll */
+        let_go(a);
         return;
     }
     switch (lv_event_get_code(e)) {
     case LV_EVENT_PRESSED:
-        press(a, i, true);
+        /* The row may have changed since the poll placed the targets (a tab
+         * chosen a moment ago): what is under the finger is asked now. */
+        let_go(a);
+        psk_edge_place(a);
+        lv_obj_update_layout(a->edge.box);
+        a->edge.at = under_finger(a);
+        if (a->edge.at >= 0) {
+            press(a, a->edge.at, true);
+        }
         break;
-    case LV_EVENT_RELEASED:
-    case LV_EVENT_PRESS_LOST:
-        press(a, i, false);
+    case LV_EVENT_PRESSING:
+        /* A finger that slides off lets go, for good: it does not press the
+         * neighbour it slides onto (STOP, from HOLD). */
+        if (a->edge.at >= 0 && under_finger(a) != a->edge.at) {
+            let_go(a);
+        }
         break;
-    case LV_EVENT_CLICKED:
+    case LV_EVENT_CLICKED: /* after RELEASED, which leaves `at` for it */
+        i = a->edge.at;
+        a->edge.at = -1;
+        o = i >= 0 ? a->edge.ctl[i] : NULL;
         if (o && lv_obj_has_flag(o, LV_OBJ_FLAG_CLICKABLE)) {
             lv_obj_send_event(o, LV_EVENT_CLICKED, lv_event_get_param(e));
         }
+        break;
+    case LV_EVENT_RELEASED:
+        if (a->edge.at >= 0) {
+            press(a, a->edge.at, false);
+        }
+        break;
+    case LV_EVENT_PRESS_LOST:
+        let_go(a);
         break;
     default:
         break;
@@ -94,15 +146,15 @@ void psk_edge_build(struct psk_app *a)
 {
     int i;
 
+    a->edge.at = -1;
     a->edge.box = psk_box(lv_obj_get_parent(a->frame));
     lv_obj_add_flag(a->edge.box, LV_OBJ_FLAG_FLOATING | LV_OBJ_FLAG_HIDDEN);
     for (i = 0; i < PSK_EDGES; i++) {
         lv_obj_t *h = psk_box(a->edge.box);
 
         lv_obj_add_flag(h, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
-        /* No press lock: a finger that slides off the target lets it go. */
-        lv_obj_clear_flag(h, LV_OBJ_FLAG_CLICK_FOCUSABLE | LV_OBJ_FLAG_PRESS_LOCK);
-        lv_obj_set_user_data(h, (void *)(intptr_t)i);
+        lv_obj_clear_flag(h, LV_OBJ_FLAG_CLICK_FOCUSABLE);
+        lv_obj_add_flag(h, LV_OBJ_FLAG_PRESS_LOCK);
         lv_obj_add_event_cb(h, on_edge, LV_EVENT_ALL, a);
         a->edge.hit[i] = h;
         /* A fill role, as the tabs' rule: the accent. */
@@ -116,8 +168,8 @@ void psk_edge_build(struct psk_app *a)
     }
 }
 
-/* The targets where the row's controls are now. Called by the poll: the row
- * is laid out by then, and only what moved is set. */
+/* The targets where the row's controls are now. Called by the poll and by a
+ * press; only what moved is set. */
 void psk_edge_place(struct psk_app *a)
 {
     lv_obj_t *root = lv_obj_get_parent(a->frame);
@@ -138,6 +190,7 @@ void psk_edge_place(struct psk_app *a)
         }
         return;
     }
+    lv_obj_update_layout(a->top); /* nothing, where nothing changed */
     lv_obj_get_coords(root, &rc);
     lv_obj_get_coords(a->top, &top);
     lv_obj_set_pos(a->edge.box, -lv_obj_get_style_pad_left(root, LV_PART_MAIN),
@@ -149,6 +202,7 @@ void psk_edge_place(struct psk_app *a)
 
         if (a->edge.ctl[i] && a->edge.ctl[i] != o) {
             press(a, i, false); /* it went from under the finger */
+            a->edge.at = a->edge.at == i ? -1 : a->edge.at;
         }
         a->edge.ctl[i] = o;
         if (!o) {

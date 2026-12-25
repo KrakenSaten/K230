@@ -623,6 +623,26 @@ static void fit_summary(struct psk_app *a)
     }
 }
 
+/* Wide: the findings' counts in one column, as wide as the widest of them
+ * at the text size in force, and never narrower than five digits. */
+static void sig_column(struct psk_app *a)
+{
+    int32_t w = pocketui_text_width(a->sig_val[0], "88 888");
+    int i;
+
+    if (!a->wide) {
+        return;
+    }
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        w = LV_MAX(w, pocketui_text_width(a->sig_val[i], lv_label_get_text(a->sig_val[i])));
+    }
+    for (i = 0; i < PPC_SIGNAL_COUNT; i++) {
+        if (lv_obj_get_style_width(a->sig_val[i], LV_PART_MAIN) != w + 1) {
+            lv_obj_set_width(a->sig_val[i], w + 1);
+        }
+    }
+}
+
 void psk_live_fit(struct psk_app *a)
 {
     static const char *const session[4] = { FIT_COUNT, FIT_BYTES, FIT_COUNT, "100%" };
@@ -651,6 +671,7 @@ void psk_live_fit(struct psk_app *a)
     if (live) {
         int32_t lh = pocketui_role_line_height(POS_STYLE_CAPTION);
 
+        sig_column(a);
         if (!a->wide) { /* wide: the strip and the buffer's line instead */
             fit_cells(a->cell, session, &a->cells_two_by_two);
             fit_protocols(a);
@@ -1959,20 +1980,22 @@ static void two_columns(lv_obj_t *holder, lv_obj_t *left, lv_obj_t *right, bool 
  * own padding 4 px less each, so the state's chip stays whole (ADR-016 rule
  * 13) where five tabs, MARK and its count and the capture's buttons leave
  * it too little room (Large, on a panel with a wide inset: Unit A's). */
-static void top_close_up(struct psk_app *a, bool on)
+/* How: 0 as drawn, 1 narrower tabs with their words still apart, 2 the words
+ * as close as the row may have them. */
+static void top_close_up(struct psk_app *a, int how)
 {
-    int32_t gap = on ? PSK_GAP - 4 : PSK_GAP;
+    int32_t gap = how ? PSK_GAP - 4 : PSK_GAP;
     int i;
 
-    a->top_closed = on;
+    a->top_closed = (uint8_t)how;
     lv_obj_set_style_pad_column(a->top, gap, 0);
-    lv_obj_set_style_pad_column(a->tabs, gap, 0);
+    lv_obj_set_style_pad_column(a->tabs, how == 2 ? gap : PSK_GAP, 0);
     lv_obj_set_style_pad_column(a->mark_strip, gap, 0);
     lv_obj_set_style_pad_column(a->bar, gap, 0);
     for (i = 0; i < PSK_TAB_COUNT; i++) {
         if (a->wide) {
-            lv_obj_set_style_pad_hor(a->tab[i], on ? 0 : 8, 0);
-            lv_obj_set_style_min_width(a->tab[i], on ? PSK_TOUCH_W : PSK_TAB_W_WIDE, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], how == 2 ? 0 : how ? 4 : 8, 0);
+            lv_obj_set_style_min_width(a->tab[i], how ? PSK_TOUCH_W : PSK_TAB_W_WIDE, 0);
         }
     }
 }
@@ -1991,17 +2014,24 @@ static void top_fit_chip(struct psk_app *a, bool fresh)
     }
     /* And the word that a companion is reading (rule 20), whole. */
     need = a->reading ? pocketui_text_width(a->status_text, "COMPANION") + 12 : 0;
+    if (a->tl.src == PSK_TL_WINDOW) { /* which minutes of a recording these are, likewise */
+        char b[64];
+
+        psk_rec_window_minutes(a->model, b, sizeof(b));
+        need = LV_MAX(need, pocketui_text_width(a->status_text, b) + 12);
+    }
     if (fresh) {
         if (a->top_closed) {
-            top_close_up(a, false);
+            top_close_up(a, 0);
         }
         lv_obj_update_layout(a->top);
     }
-    if (!a->top_closed && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip) + need) {
-        top_close_up(a, true);
-        if (fresh) {
-            lv_obj_update_layout(a->top);
+    while (a->top_closed < 2 && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip) + need) {
+        top_close_up(a, a->top_closed + 1);
+        if (!fresh) {
+            break; /* measured again at the next poll */
         }
+        lv_obj_update_layout(a->top);
     }
 }
 
@@ -2142,7 +2172,7 @@ void psk_shape(struct psk_app *a)
             grow(a->tab[i]);
         }
     }
-    top_close_up(a, false); /* a new shape: the state's line fits it again (top_fit_chip) */
+    top_close_up(a, 0); /* a new shape: the state's line fits it again (top_fit_chip) */
     /* The state: beside the tabs on every tab (ADR-016 rule 13), or the
      * first line of LIVE under the shell's header, which states it there. */
     lv_obj_set_parent(a->status_row, w ? a->top : a->page[PSK_TAB_LIVE]);
@@ -2233,7 +2263,7 @@ void psk_shape(struct psk_app *a)
         lv_obj_set_flex_align(left, LV_FLEX_ALIGN_START, w ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START,
                               LV_FLEX_ALIGN_START);
         lv_obj_set_style_pad_column(left, w ? 16 : 0, 0);
-        lv_obj_set_width(a->sig_val[i], w ? pocketui_text_width(a->sig_val[i], "88 888") : LV_PCT(100));
+        lv_obj_set_width(a->sig_val[i], LV_PCT(100)); /* wide: sig_column() */
         if (w) {
             grow(a->sig_word[i]);
         } else {
@@ -3249,6 +3279,7 @@ static void paint_counters(struct psk_app *a)
                                                  : TONE_NONE);
     }
     paint_wide(a);
+    sig_column(a);
     /* Wide: LEAVE's sheet says it where it matters; a recording's own words
      * and a stopped capture's stay. */
     psk_set_hidden(a->later, a->wide && !psk_rec_session(a) &&

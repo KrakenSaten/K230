@@ -4249,6 +4249,42 @@ static void edge_targets(const char *panel)
              "slid off, nothing is stopped", panel);
     CHECK(what, bad == 0 && a->model->state == PPC_STATE_CAPTURING);
 
+    /* From HOLD onto STOP: neither. */
+    {
+        lv_area_t h;
+
+        lv_obj_get_coords(a->btn[1], &h);
+        finger_point.x = h.x2 - 10;
+        finger_point.y = 40;
+        finger_state = LV_INDEV_STATE_PRESSED;
+        pump(40);
+        finger_point.x = g->width - 20;
+        pump(40);
+        finger_state = LV_INDEV_STATE_RELEASED;
+        pump(200);
+    }
+    snprintf(what, sizeof(what), "wide, %s: a finger that slides from HOLD to STOP does neither", panel);
+    CHECK(what, a->model->state == PPC_STATE_CAPTURING && !lv_obj_has_state(a->btn[2], LV_STATE_PRESSED));
+
+    /* A tap right after the row changed, before the poll has placed its
+     * targets: what is there now is what is tapped (MARK, where FILTER was). */
+    psk_key(a, '5');
+    pump(200);
+    {
+        uint32_t marks = a->model->nmarks;
+        lv_area_t h;
+
+        psk_key(a, '1');
+        lv_obj_update_layout(a->frame);
+        lv_obj_get_coords(a->mark_btn, &h);
+        tap_point((h.x1 + h.x2) / 2, 40);
+        pump(400);
+        snprintf(what, sizeof(what), "wide, %s: a tap at once after another tab is the button there now", panel);
+        CHECK(what, a->model->nmarks == marks + 1);
+        psk_key(a, '1');
+        pump(150);
+    }
+
     /* A sheet covers the row: no target of it is there. */
     psk_key(a, 'f');
     pump(200);

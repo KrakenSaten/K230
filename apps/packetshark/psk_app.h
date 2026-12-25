@@ -702,6 +702,7 @@ struct psk_app {
         lv_obj_t *hit[PSK_EDGES];
         lv_obj_t *bar[PSK_EDGES]; /* lit under the row while pressed */
         lv_obj_t *ctl[PSK_EDGES]; /* the control each answers for, NULL none */
+        int at;                   /* the one pressed, -1 none */
     } edge;
     struct {              /* LIVE in the wide shape (DS §59.18) */
         bool big;                 /* the larger graph fits */
@@ -785,7 +786,7 @@ struct psk_app {
     bool fit_due;          /* LIVE's fits to be made again once it is shown: its shape or the text
                             * size changed, which a quiet capture would not repaint */
     bool state_due;        /* the same for the state's line, on every view (the wide top row) */
-    bool top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
+    uint8_t top_closed;       /* the wide top row closed up so the state's chip stays whole (psk_live.c) */
     lv_obj_t *later;     /* what leaving does to the capture */
     lv_obj_t *signals;   /* the SIGNALS panel (M7) */
     lv_obj_t *sig_cell[PPC_SIGNAL_COUNT];
