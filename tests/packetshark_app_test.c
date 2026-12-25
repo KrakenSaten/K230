@@ -4300,6 +4300,27 @@ static void edge_targets(const char *panel)
     tap_point(g->width - 1, 0);
     snprintf(what, sizeof(what), "wide, %s: the display's corner itself is STOP", panel);
     CHECK(what, wait_for("STOPPED", 2000));
+
+    /* The row at its fullest: marks, SAVE, NEW CAPTURE and DISCARD. On Unit A
+     * (2026-12-25) it said COMP... */
+    {
+        int32_t need;
+
+        pos_theme_select("neon", "normal", what, sizeof(what));
+        pos_theme_select_text_size(POS_TEXT_SIZE_LARGE);
+        pump(150);
+        cJSON_Delete(remote_status());
+        pump(400);
+        need = pocketui_text_width(a->status_text, "COMPANION");
+        snprintf(what, sizeof(what), "wide, %s, Neon at Large, stopped with a mark: chip and COMPANION whole", panel);
+        CHECK(what, a->model->nmarks > 0 && containing_in(a->top, "COMPANION") && !containing_in(a->top, "...") &&
+                        lv_obj_get_width(a->status_text) >= need &&
+                        lv_obj_get_width(a->status_row) >= lv_obj_get_width(a->chip));
+        shot("edge-fullest");
+        pos_theme_select("doors", "normal", what, sizeof(what));
+        pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+        pump(150);
+    }
     app_stop();
     CHECK("closing leaves no helper", no_child());
 }

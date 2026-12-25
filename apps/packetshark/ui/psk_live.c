@@ -1981,7 +1981,7 @@ static void two_columns(lv_obj_t *holder, lv_obj_t *left, lv_obj_t *right, bool 
  * 13) where five tabs, MARK and its count and the capture's buttons leave
  * it too little room (Large, on a panel with a wide inset: Unit A's). */
 /* How: 0 as drawn, 1 narrower tabs with their words still apart, 2 the words
- * as close as the row may have them. */
+ * as close as the row may have them, 3 the state's line under its chip. */
 static void top_close_up(struct psk_app *a, int how)
 {
     int32_t gap = how ? PSK_GAP - 4 : PSK_GAP;
@@ -1989,12 +1989,20 @@ static void top_close_up(struct psk_app *a, int how)
 
     a->top_closed = (uint8_t)how;
     lv_obj_set_style_pad_column(a->top, gap, 0);
-    lv_obj_set_style_pad_column(a->tabs, how == 2 ? gap : PSK_GAP, 0);
+    lv_obj_set_style_pad_column(a->tabs, how >= 2 ? gap : PSK_GAP, 0);
+    lv_obj_set_flex_flow(a->status_row, how == 3 ? LV_FLEX_FLOW_COLUMN : LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(a->status_row, how == 3 ? LV_FLEX_ALIGN_CENTER : LV_FLEX_ALIGN_START,
+                          how == 3 ? LV_FLEX_ALIGN_START : LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_row(a->status_row, 4, 0);
+    lv_obj_set_flex_grow(a->status_text, how == 3 ? 0 : 1);
+    if (how == 3) {
+        lv_obj_set_width(a->status_text, LV_PCT(100));
+    }
     lv_obj_set_style_pad_column(a->mark_strip, gap, 0);
     lv_obj_set_style_pad_column(a->bar, gap, 0);
     for (i = 0; i < PSK_TAB_COUNT; i++) {
         if (a->wide) {
-            lv_obj_set_style_pad_hor(a->tab[i], how == 2 ? 0 : how ? 4 : 8, 0);
+            lv_obj_set_style_pad_hor(a->tab[i], how >= 2 ? 0 : how ? 4 : 8, 0);
             lv_obj_set_style_min_width(a->tab[i], how ? PSK_TOUCH_W : PSK_TAB_W_WIDE, 0);
         }
     }
@@ -2026,7 +2034,7 @@ static void top_fit_chip(struct psk_app *a, bool fresh)
         }
         lv_obj_update_layout(a->top);
     }
-    while (a->top_closed < 2 && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip) + need) {
+    while (a->top_closed < 3 && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip) + need) {
         top_close_up(a, a->top_closed + 1);
         if (!fresh) {
             break; /* measured again at the next poll */

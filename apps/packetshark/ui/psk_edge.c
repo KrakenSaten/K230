@@ -107,6 +107,9 @@ static void on_edge(lv_event_t *e)
         /* The row may have changed since the poll placed the targets (a tab
          * chosen a moment ago): what is under the finger is asked now. */
         let_go(a);
+        /* Laid out here only: in the poll it would be a layout of the whole
+         * page for every poll that painted (10 ms at 8,000 pps). */
+        lv_obj_update_layout(a->top);
         psk_edge_place(a);
         lv_obj_update_layout(a->edge.box);
         a->edge.at = under_finger(a);
@@ -190,7 +193,6 @@ void psk_edge_place(struct psk_app *a)
         }
         return;
     }
-    lv_obj_update_layout(a->top); /* nothing, where nothing changed */
     lv_obj_get_coords(root, &rc);
     lv_obj_get_coords(a->top, &top);
     lv_obj_set_pos(a->edge.box, -lv_obj_get_style_pad_left(root, LV_PART_MAIN),
