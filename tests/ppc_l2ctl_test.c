@@ -653,6 +653,67 @@ static void test_lldp_edges(void)
           F.n > 14 + 1024 && stored(F.b, F.n, PPC_KEEP_HEADERS) == 14 + 1024 && stored(F.b, F.n, PPC_KEEP_FULL) == F.n);
 }
 
+/* ---- the shapes of several vendors (synthetic: ppc_portframes.h) ------------------------------ */
+
+static void test_vendors(void)
+{
+    char what[240];
+    unsigned i;
+
+    for (i = 0; i < PF_VENDORS; i++) {
+        const struct pf_vendor *v = &PF_VENDOR[i];
+        struct ppc_lldp l;
+        struct ppc_cdp c;
+        uint32_t pdu;
+        enum ppc_l2c_kind k;
+        int ok;
+
+        pf_vendor_frame(&F, i);
+        k = ppc_l2c_classify(F.b, F.n, &pdu);
+        if (v->cdp) {
+            ok = k == PPC_L2C_CDP && ppc_cdp_parse(F.b + pdu, F.n - pdu, &c) == 0 && c.flags == v->flags &&
+                 strcmp(c.device_id, v->chassis) == 0 && strcmp(c.port, v->port) == 0 && strcmp(c.platform, v->port_desc) == 0 &&
+                 c.caps == v->caps && c.native_vlan == v->vlan && c.voice_vlan == v->voice;
+        } else {
+            ok = k == PPC_L2C_LLDP && ppc_lldp_parse(F.b + pdu, F.n - pdu, &l) == 0 && l.flags == v->flags &&
+                 strcmp(l.chassis, v->chassis) == 0 && strcmp(l.port, v->port) == 0 && strcmp(l.port_desc, v->port_desc) == 0 &&
+                 strcmp(l.sys_name, v->name) == 0 && l.caps == v->caps && l.pvid == v->vlan &&
+                 ((l.voice & 7u) == 3u ? l.voice_vlan : 0) == v->voice;
+        }
+        snprintf(what, sizeof(what), "synthetic, %s: read whole", v->what);
+        check(what, ok);
+        if (!ok) {
+            printf("     kind %d, %s\n", (int)k, v->cdp ? c.device_id : l.chassis);
+        }
+        snprintf(what, sizeof(what), "synthetic %u: every cut of it, on the heap", i);
+        check(what, all_cuts(F.b, F.n));
+        /* one byte wrong anywhere: read or refused, never past the end */
+        {
+            uint32_t at;
+
+            for (at = 14, ok = 1; at < F.n && ok; at++) {
+                uint8_t *h = malloc(F.n);
+                struct ppc_record r;
+                struct ppc_row_text t;
+                uint32_t pay;
+
+                memcpy(h, F.b, F.n);
+                h[at] ^= 0xffu;
+                pay = decode(h, F.n, &r);
+                ppc_format_row(&r, h, F.n, &t);
+                memset(&S, 0, sizeof(S));
+                S.n = F.n;
+                S.r = &r;
+                ppc_dissect(&r, h, F.n, on_item, &S);
+                ok = pay <= F.n && printable(t.info, sizeof(t.info)) && S.bad == 0;
+                free(h);
+            }
+            snprintf(what, sizeof(what), "synthetic %u: any one byte turned over is read or refused inside the frame", i);
+            check(what, ok);
+        }
+    }
+}
+
 /* ---- CDP --------------------------------------------------------------------------------- */
 
 static void test_cdp(void)
@@ -1059,6 +1120,7 @@ int main(void)
     test_classify();
     test_lldp();
     test_lldp_edges();
+    test_vendors();
     test_cdp();
     test_stp();
     test_eapol();

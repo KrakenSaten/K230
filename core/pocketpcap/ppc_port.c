@@ -831,14 +831,16 @@ static struct nbr *nbr_of(struct ppc_port *pt, unsigned proto, const uint8_t *ma
 
         if (e->used && e->proto == proto) {
             int same_mac = memcmp(e->mac, mac, 6) == 0;
-            int same_chassis = chassis[0] && strcmp(nbr_chassis(e), chassis) == 0;
+            int same_chassis = strcmp(nbr_chassis(e), chassis) == 0;
 
             if (same_mac && same_chassis && strcmp(nbr_port(e), port) == 0) {
                 return e;
             }
             if (same_mac && !by_mac) {
                 by_mac = e;
-            } else if (same_chassis && !by_chassis) {
+            } else if (same_chassis && chassis[0] && !by_chassis) {
+                /* (two that give no id are not one for it; one that gives none
+                 * is itself again by its MAC and port, above) */
                 by_chassis = e;
             }
         }
