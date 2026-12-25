@@ -4128,6 +4128,70 @@ static int edge_wrong(struct psk_app *a, const char *where)
     return bad;
 }
 
+/* The row's words that cannot be read on what is under them: Neon's button
+ * ink is dark, and on Unit A (2026-12-25) the tabs' words, on no fill, were
+ * not there to see. Every theme and mode; 3:1 as large text needs. */
+static double luminance(lv_color_t c)
+{
+    double v[3] = { c.red / 255.0, c.green / 255.0, c.blue / 255.0 };
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        v[i] = v[i] * v[i]; /* near enough to sRGB's curve */
+    }
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+}
+
+static int unreadable(lv_obj_t *obj, const char *where)
+{
+    int n = 0;
+    uint32_t i;
+
+    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        return 0;
+    }
+    /* A word: the chevrons are their themes' own, as on every screen. A
+     * chip is a label with a fill of its own. */
+    if (lv_obj_check_type(obj, &lv_label_class) && lv_label_get_text(obj)[0] > ' ') {
+        lv_obj_t *p = obj;
+        double a = luminance(lv_obj_get_style_text_color(obj, LV_PART_MAIN));
+        double b;
+
+        while (p && lv_obj_get_style_bg_opa(p, LV_PART_MAIN) < LV_OPA_50) {
+            p = lv_obj_get_parent(p);
+        }
+        b = p ? luminance(lv_obj_get_style_bg_color(p, LV_PART_MAIN)) : luminance(pos_theme_color(POS_COLOR_BG));
+        if ((LV_MAX(a, b) + 0.05) / (LV_MIN(a, b) + 0.05) < 3.0) {
+            printf("     %s: '%s' cannot be read on what is under it\n", where, lv_label_get_text(obj));
+            n++;
+        }
+    }
+    for (i = 0; i < lv_obj_get_child_count(obj); i++) {
+        n += unreadable(lv_obj_get_child(obj, (int32_t)i), where);
+    }
+    return n;
+}
+
+static int row_unreadable(void)
+{
+    char why[96];
+    int bad = 0;
+    int t;
+    int m;
+
+    for (t = 0; t < pos_theme_count(); t++) {
+        for (m = 0; m < POS_MODE_COUNT; m++) {
+            pos_theme_select(pos_theme_at(t)->id, pos_mode_name((enum pos_mode)m), why, sizeof(why));
+            pump(40);
+            snprintf(why, sizeof(why), "%s %s", pos_theme_at(t)->id, pos_mode_name((enum pos_mode)m));
+            bad += unreadable(app()->top, why);
+        }
+    }
+    pos_theme_select("doors", "normal", why, sizeof(why));
+    pump(40);
+    return bad;
+}
+
 static void edge_targets(const char *panel)
 {
     const struct pos_display_geometry *g = pocketui_display_geometry();
@@ -4157,6 +4221,17 @@ static void edge_targets(const char *panel)
     snprintf(what, sizeof(what), "wide, %s, every tab and text size: the row's targets share it from glass to glass, "
              "none over the state or a control of the page", panel);
     CHECK(what, bad == 0);
+
+    snprintf(what, sizeof(what), "wide, %s, every theme and display mode: every word of the row can be read", panel);
+    CHECK(what, row_unreadable() == 0);
+    pos_theme_select_text_size(POS_TEXT_SIZE_LARGE);
+    pump(150);
+    cJSON_Delete(remote_status());
+    pump(300);
+    snprintf(what, sizeof(what), "wide, %s, Large: that a companion is reading is said whole", panel);
+    CHECK(what, containing_in(a->top, "COMPANION") && !containing_in(a->top, "..."));
+    pos_theme_select_text_size(POS_TEXT_SIZE_SMALL);
+    pump(150);
 
     /* The other corner, at the glass and under the row: STOP. A press shows
      * on the button and under the row; one let go elsewhere does nothing. */

@@ -1984,16 +1984,20 @@ static void top_close_up(struct psk_app *a, bool on)
  * a close-up shows at the next frame. */
 static void top_fit_chip(struct psk_app *a, bool fresh)
 {
+    int32_t need;
+
     if (!a->wide) {
         return;
     }
+    /* And the word that a companion is reading (rule 20), whole. */
+    need = a->reading ? pocketui_text_width(a->status_text, "COMPANION") + 12 : 0;
     if (fresh) {
         if (a->top_closed) {
             top_close_up(a, false);
         }
         lv_obj_update_layout(a->top);
     }
-    if (!a->top_closed && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip)) {
+    if (!a->top_closed && lv_obj_get_content_width(a->status_row) < lv_obj_get_width(a->chip) + need) {
         top_close_up(a, true);
         if (fresh) {
             lv_obj_update_layout(a->top);
@@ -2031,8 +2035,10 @@ static void bare_panel(lv_obj_t *p, bool bare)
     psk_set_hidden(lv_obj_get_child(p, 0), bare);
     if (bare) {
         lv_obj_set_style_border_width(p, 0, 0);
+        lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0); /* Neon fills its panels */
     } else {
         lv_obj_remove_local_style_prop(p, LV_STYLE_BORDER_WIDTH, 0);
+        lv_obj_remove_local_style_prop(p, LV_STYLE_BG_OPA, 0);
     }
 }
 
@@ -2100,12 +2106,11 @@ void psk_shape(struct psk_app *a)
         lv_obj_set_style_pad_bottom(a->tab[i], w ? 0 : 14, 0);
         lv_obj_set_style_pad_row(a->tab[i], w ? 30 : 6, 0);
         lv_obj_set_size(a->tab_rule[i], w ? LV_PCT(100) : 46, w ? 4 : 2);
-        if (w) {
-            lv_obj_set_style_border_width(a->tab[i], 0, 0);
-            lv_obj_set_style_bg_opa(a->tab[i], LV_OPA_TRANSP, 0);
-        } else {
-            lv_obj_remove_local_style_prop(a->tab[i], LV_STYLE_BORDER_WIDTH, 0);
-            lv_obj_remove_local_style_prop(a->tab[i], LV_STYLE_BG_OPA, 0);
+        /* The button's role goes with its box: its ink is for its own fill
+         * (Neon's is dark), and the word is then the screen's. */
+        lv_obj_remove_style(a->tab[i], pos_style(POS_STYLE_BUTTON_SECONDARY), 0);
+        if (!w) {
+            pos_style_add(a->tab[i], POS_STYLE_BUTTON_SECONDARY, 0);
         }
     }
     top_words(a, w);

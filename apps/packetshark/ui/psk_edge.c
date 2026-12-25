@@ -109,6 +109,7 @@ void psk_edge_build(struct psk_app *a)
         a->edge.bar[i] = psk_box(h);
         pos_style_add(a->edge.bar[i], POS_STYLE_BUTTON_PRIMARY, 0);
         lv_obj_set_style_radius(a->edge.bar[i], 0, 0);
+        lv_obj_set_style_border_width(a->edge.bar[i], 0, 0);
         lv_obj_set_size(a->edge.bar[i], LV_PCT(100), PSK_TOP_REACH);
         lv_obj_align(a->edge.bar[i], LV_ALIGN_BOTTOM_LEFT, 0, 0);
         lv_obj_add_flag(a->edge.bar[i], LV_OBJ_FLAG_HIDDEN);
