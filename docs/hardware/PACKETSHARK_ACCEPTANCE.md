@@ -328,7 +328,7 @@ binaries only.
 | --- | --- |
 | **The targets** at their far edges: START and STOP in the display's right corner (y 1 and y 103), a tab at y 2 and at y 100, Back at x 3 to 5 and y 100 to 103, HOLD at y 1, MARK at y 100 | **PASS**, each did its control's action |
 | **Processor time** at 2,000 small UDP packets a second, 7 to 8 s each, of one core (`/proc/<pid>/stat`) | LIVE: shell 4.7 %, `pos-capture` 0.1 %. PACKETS, following: shell 9.5 %, `pos-capture` 0.7 %. The shell's resident memory 17.7 MiB |
-| **The owner's finger test** of the row's buttons | **PASS**: "much easier to press" (translated). LIVE's new face was not judged |
+| **The owner's finger test** of the row's buttons | **PASS**: "much easier to press" (translated). LIVE was accepted as seen on the unit the same day |
 | **Opening the app**, processor time | 8.8 s before (three starts), **0.95 s** with `e4fe8d54`, pull request #247 (four starts) |
 | **Loss** | 0 dropped by the kernel; the count followed eth0's own `rx_packets` |
 | **Found and fixed here** | in Neon the tabs' words could not be seen (`d5b56a62`), and `COMPANION` was cut to `COMP...`. The app test now reads the row's contrast in every theme and mode, and the fullest row |

@@ -5512,7 +5512,7 @@ Tall: 528 × 1116 under the shell's header, the capture bar at the foot of every
 tab, 30 px clear of the bottom corners. Wide: a top row of its own and list and
 inspector side by side (milestone M9, built: the top row at the display's
 top edge with a back slab, LIVE and PACKETS, the state and the capture's
-buttons, all 56 px as mockup 08 draws them, 72 px since 2026-12-16, §59.11, and 92 as §59.18 proposes; list rows of one 40 px line;
+buttons, all 56 px as mockup 08 draws them, 72 px since 2026-12-16, §59.11, and 92 since 2026-12-25, §59.18; list rows of one 40 px line;
 docs/apps/PACKETSHARK.md §7a).
 
 ### 59.8 Launcher place and icon
@@ -6447,13 +6447,14 @@ recordings. The questions were:
     looked at again with what a unit writes;
 13. a warning that goes on drawn as a line from where it began.
 
-### 59.18 The wide top row's targets, and LIVE in the wide shape [PROPOSED]
+### 59.18 The wide top row's targets, and LIVE in the wide shape [ACCEPTED]
 
 The owner chose this part of the visual refresh
 ([packetshark/refresh/README.md](packetshark/refresh/README.md)) for 0.7.0 on
-2026-12-25; the built screens are not accepted yet. They have run on Unit A
-with injected taps (docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.5), and the
-owner's finger test of the row's buttons passed the same day. The rest of the refresh's mockups come after 0.7.0. The tall
+2026-12-25, and **accepted it the same day** as built, on Unit A: the row's
+buttons after a finger test, and LIVE as seen there
+(docs/hardware/PACKETSHARK_ACCEPTANCE.md 10.5, which also says what was not
+run). The rest of the refresh's mockups come after 0.7.0. The tall
 shape is not changed. Only existing colours, roles and tokens.
 
 **The row** is 92 px (`PSK_TOP_H_WIDE`, 10.5 mm; 72 before), along the
@@ -6513,9 +6514,6 @@ where; with a companion reading there may be room for neither, and SESSION
 SUMMARY says it. Three of the findings' rows fit above the lines under them;
 with more, the column scrolls. The per-second rate of each class is not on
 LIVE in the wide shape (the readout and NETWORK have the shares).
-
-For the owner: whether to accept it. The row's buttons have had their finger
-test (2026-12-25, passed); LIVE has not been judged.
 
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
