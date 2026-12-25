@@ -1,6 +1,7 @@
 # ADR-016 amendment 11: a capture that goes on when PacketShark is left
 
-Status: **Proposed**, 2026-12-25. Nothing of it is implemented, and nothing is
+Status: **Proposed**, 2026-12-25, revised the same day on the owner's direction:
+more is captured and less is asked, and the isolation stays. Nothing of it is implemented, and nothing is
 to be until the product owner has accepted it.
 
 ADR-016 rule 5 ends a capture when the app is left and says that background
@@ -63,7 +64,9 @@ five power cuts and killed helpers passed on units).
 - **Rule 3 and amendment 8.** Not promiscuous, and no MIRROR capture behind
   another screen.
 - **Rule 4.** One capture at a time.
-- **Rules 7 to 12, 15 to 18, 44, 58 to 63 and 65 to 71.** What is kept, SAVE, the
+- **HEADERS stays the default**, and FULL a confirmed choice for each capture
+  (rule 7).
+- **Rules 8 to 12, 15 to 18, 44, 58 to 63 and 65 to 71.** What is kept, SAVE, the
   helper's privileges and filter, and the recording's bounds.
 - A capture this was not chosen for ends when the app is left, as today.
 
@@ -75,13 +78,17 @@ five power cuts and killed helpers passed on units).
 every START and never remembered. It can also be turned on and off while the
 capture runs. A companion's request (rule 1a) cannot ask for it.
 
-**73. HEADERS, with an end.** It is offered for HEADERS on Ethernet and managed
-Wi-Fi, for an ordinary capture of 5, 15 or 60 minutes and for a recording. Not
-with NO LIMIT, FULL or AIR: those end when the app is left, and setup says so.
+**73. HEADERS or FULL, with or without a limit.** It is offered on Ethernet and
+managed Wi-Fi for every ordinary capture, FULL and NO LIMIT among them, and for
+a recording. With NO LIMIT the capture runs until a person or an error stops
+it; the buffer turns as it does today, so it always holds the latest packets
+and takes no storage. A recording keeps its own bounds and HEADERS (rules 59 and
+60). AIR ends when the app is left, and setup says so.
 
 **74. What it takes in is said before START.** Other apps on this unit use the
 same network, so what the person does in them is in the capture: which hosts,
-when, and names in DNS queries. Setup says that beside the choice.
+when, and names in DNS queries; under FULL the content of what is not encrypted
+too, passwords among it. Setup says that beside the choice.
 
 **While it runs**
 
@@ -89,7 +96,7 @@ when, and names in DNS queries. Setup says that beside the choice.
 ends, a capture mark is on the screen: over every app, those that take the whole
 screen among them, over the launcher, Controls and the lock, and on an external
 display. The shell draws it on its top layer. It has a word and a shape beside
-its colour, and says whether it captures, records or is on HOLD. No app can hide
+its colour, and says whether it captures, records or is on HOLD, and FULL when it is. No app can hide
 it, move it or ask for it to go. This is stronger than DS §51's mark and does
 not replace it for RIFT and Terminal.
 
@@ -99,12 +106,14 @@ capture. If it goes while the capture runs, the capture ends.
 **77. STOP without the app.** A tap on the mark opens a small sheet of the
 shell's: what runs, since when, when it ends, OPEN and STOP. Controls has the
 same as a row. Both work from any app. STOP needs no second question. Under the
-lock the mark is shown and the sheet opens after unlocking.
+lock a tap on the mark offers STOP alone; OPEN needs unlocking, since it shows
+what was captured.
 
-**78. The dark screen stays as decided.** PacketShark's awake rule (14) follows
-the capture and not the app: no timer puts the screen out. By hand, a
-recording goes on, and on waking the first thing said is that it runs or why
-it ended (rule 64). An ordinary capture still refuses the power key and says why.
+**78. The screen may go dark.** A capture with this choice goes on when the
+screen goes out, by the ordinary timer or by the power key, whether PacketShark
+is in front or not. On waking the first thing said is that it runs and for how
+long, or that it ended and why. A capture without the choice follows rules 14
+and 64 as they are.
 
 **79. A turn waits.** The display is not turned while a capture runs behind
 another screen, as it is not while one runs in front. An app that runs in
@@ -156,11 +165,17 @@ PacketShark is in front, as today; a start request is refused as busy.
 ## Consequences
 
 - **Privacy.** The capture sees more of the person's own use of the unit than
-  today. That is why it is chosen each time, HEADERS only, bounded and marked.
+  today, and of others' where it is used on their network. FULL holds payload.
+  A saved file can be read by anyone who can log in as root over SSH. The
+  owner weighed this and chose function; what remains is that a person starts
+  it, that it is marked, and that setup says what it takes in.
+- **A dark screen shows no mark.** "Always marked" is then true from the moment
+  the screen is on again, and not before.
+- **A forgotten capture** with NO LIMIT runs until the unit is turned off.
 - **The filter and the drop** are unchanged. `oom_score_adj` is written before
   the drop, so no system call is added.
-- **Battery.** The screen stays on for as long as the capture runs, unless a
-  recording's owner puts it out. Not measured.
+- **Battery.** The screen no longer has to stay lit, which saves what it took. The
+  capture itself is not measured on the battery.
 - **The shell** gains a mark on its top layer, a sheet, a row in Controls and a
   hold on turns that is not the open app's. `app.h` grows; its version stays.
 - **Load.** A capture beside Vision, Camera or a game has never been run. What
@@ -171,7 +186,8 @@ PacketShark is in front, as today; a start request is refused as busy.
 On the host: every row of rule 80's table, the helper and writer gone after
 each (also `kill -9` of the shell at any moment, repeated); the mark over every
 registered app in both shapes and three text sizes; STOP from the mark and from
-Controls; a turn, a portrait-only app; the card full; a companion's requests;
+Controls; a turn, a portrait-only app; the card full; the screen put out by the timer and by hand;
+STOP under the lock; FULL and NO LIMIT; a companion's requests;
 a lint that no app touches the mark and that nothing but START starts.
 
 On a unit, new checks:
@@ -181,22 +197,23 @@ On a unit, new checks:
 | **H-BG-1** ends | the shell killed 10 times during a capture and 10 during a recording: no `pos-capture` left after 2 s, no group left on eth0, nothing starts again |
 | **H-BG-2** the mark | seen by the owner over every app, the lock and an external display; STOP hit by a finger |
 | **H-BG-3** beside others | 1,000 packets a second for 10 minutes each beside Browser, a game, Video and Vision: losses, frame rate, both processes' time and memory written down |
-| **H-BG-4** an hour | a recording behind other apps with turns, the lock and the dark screen: every second KEPT, PARTLY, SUMMARY ONLY or NOT RECORDED |
+| **H-BG-4** an hour | a recording, and a FULL capture with NO LIMIT, behind other apps with turns, the lock and the dark screen: every second of the recording KEPT, PARTLY, SUMMARY ONLY or NOT RECORDED; the FULL capture inside 32 MiB |
 
 Until H-BG-1 and H-BG-2 have passed the choice is not shown in a release.
 
-## For the owner to decide
+## The owner's direction, 2026-12-25
 
-1. **Option A**, with the loss of a capture at a shell crash. *Proposed: yes.*
-2. **HEADERS only** behind another screen; FULL and AIR end when the app is
-   left. *Proposed: yes.*
-3. **The screen** stays on by itself, and only a recording goes on in the dark.
-   The alternative is to let the ordinary screen timer work, which saves the
-   battery and leaves an unseen capture. *Proposed: as today.*
-4. **STOP under the lock** needs unlocking first. The alternative lets anyone
-   who holds the unit end a capture. *Proposed: unlock first.*
-5. **No NO LIMIT** behind another screen; 60 minutes at most, and a recording
-   for longer. *Proposed: yes.*
+Function before caution, on the owner's own responsibility as an IT
+professional. In this draft that is FULL and NO LIMIT behind another screen, a
+dark screen for any capture with the choice, and STOP under the lock.
+
+Kept, because it protects the unit and costs no function: the confined helper,
+its filter and its network namespace. PacketShark reads bytes that anyone on the
+network can send.
+
+Not in this amendment, each a step of its own: FULL recordings (rule 59; they
+need new figures for storage and memory), AIR behind another screen, and a
+capture that survives a shell crash.
 
 ## Revisit when
 
@@ -208,3 +225,4 @@ packets, or MIRROR is wanted behind another screen.
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-25 | Proposed | AI engineering partner |
+| 2026-12-25 | Revised on the owner's direction (above). Acceptance is still to come | Product owner, AI engineering partner |
