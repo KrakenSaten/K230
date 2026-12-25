@@ -211,7 +211,7 @@ check "retransmissions, resets, failed lookups, unreachables, unanswered SYNs an
 # not seen; TCP handshakes completed and timed, refusals.
 dg=$(grep -P '^diag\t' "$T/s3" | tail -1)
 check "a diag line every second while capturing, and one on stop ($(grep -cP '^diag\t' "$T/s3"))" \
-    "$([ "$(grep -cP '^diag\t' "$T/s3")" -ge 4 ] && [ "$(echo "$dg" | awk -F'\t' '{ print NF }')" = "37" ] && echo 1 || echo 0)"
+    "$([ "$(grep -cP '^diag\t' "$T/s3")" -ge 4 ] && [ "$(echo "$dg" | awk -F'\t' '{ print NF }')" = "39" ] && echo 1 || echo 0)"
 check "DNS transactions: answered and timed, a few unanswered, failures by code ($(echo "$dg" | cut -f2-16))" \
     "$(echo "$dg" | awk -F'\t' '{ print ($4 > 50 && $6 > 0 && $10 > 0 && $14 > 0 && $15 > 0 && $16 > 0) ? 1 : 0 }')"
 check "TCP connections: handshakes completed and timed, refusals ($(echo "$dg" | cut -f17-24))" \

@@ -290,7 +290,7 @@ static void test_list_and_inspector(void)
         check("a diag line short of a figure, or with a 32-bit figure too large, is refused",
               ppc_evt_parse("diag\t1\t2\t3", &e) == PPC_EVT_BAD &&
                   ppc_evt_parse("diag\t4294967296\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"
-                                "\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
+                                "\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0",
                                 &e) == PPC_EVT_BAD);
         check("the detail line", ppc_evt_format_detail(line, sizeof(line), 2, "CONNECTION REFUSED \xc2\xb7 SYN #4") > 0 &&
                                      ppc_evt_parse(line, &e) == PPC_EVT_DETAIL && e.u.finding.layer == 2 &&
