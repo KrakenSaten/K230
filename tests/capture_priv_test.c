@@ -14,6 +14,8 @@
  *     already in it stay root's;
  *   - a folder that is a link, not a folder, or someone else's is refused;
  *   - a forced failure of the last check fails closed.
+ * As root and without: the drop leaves the process not dumpable, and a
+ * kernel that refuses that, or clearing the ambient set, fails it closed.
  * As root and without (amendment 3), the system call filter:
  *   - installs and reads back (Seccomp 2), refusing a socket;
  *   - keeps the capture socket (a real AF_PACKET socket as root) receive-
@@ -24,7 +26,8 @@
  *     on the shell's socket, SAVE through a folder descriptor, counters,
  *     time, memory;
  *   - ends the process on anything else (prctl, execve, ptrace, kill, the
- *     x32 ABI): killed by SIGSYS;
+ *     x32 ABI): killed by SIGSYS; so does renameat2 with any flag but
+ *     RENAME_NOREPLACE, here and in the writer's filter;
  *   - refuses a capture socket on a standard descriptor, fails closed on a
  *     forced failure, and the socket's number stays taken after STOP.
  * The filter of a recording's writer (RECORDER, amendment 10): a shorter
@@ -45,6 +48,7 @@
 #include <linux/filter.h>
 #include <linux/if_ether.h>
 #include <linux/if_packet.h>
+#include <linux/seccomp.h>
 #include <net/if.h>
 #include <netinet/in.h>
 #include <poll.h>
@@ -57,6 +61,8 @@
 #include <sys/vfs.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +111,45 @@ static char work[512];
 static void path_of(char *out, size_t n, const char *name)
 {
     snprintf(out, n, "%s/%s", work, name);
+}
+
+/* ---- the prctls of the drop ---------------------------------------------------------------- */
+
+static int not_dumpable_child(const char *unused)
+{
+    struct capture_priv p;
+
+    (void)unused;
+    return prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 1 && capture_drop(&p) == 0 && prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 0 ? 0 : 1;
+}
+
+/* prctl(option) answers EPERM from here on, as a kernel or a policy that
+ * refuses it would: the drop has to notice. */
+static int prctl_refused_child(const char *which)
+{
+    uint32_t option = strcmp(which, "ambient") == 0 ? PR_CAP_AMBIENT : PR_SET_DUMPABLE;
+    struct sock_filter f[] = {
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_prctl, 0, 3),
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args)), /* little endian, as both hosts are */
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, option, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    struct sock_fprog prog = { sizeof(f) / sizeof(f[0]), f };
+    struct capture_priv p;
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog, 0, 0) != 0) {
+        return 2;
+    }
+    return capture_drop(&p) == -1 && strstr(p.why, option == PR_SET_DUMPABLE ? "dumpable" : "ambient") ? 0 : 1;
+}
+
+static void the_prctls(void)
+{
+    check("the drop leaves the process not dumpable, read back", in_child(not_dumpable_child, NULL) == 0);
+    check("PR_SET_DUMPABLE refused: the drop fails closed and says so", in_child(prctl_refused_child, "dumpable") == 0);
+    check("PR_CAP_AMBIENT refused: the drop fails closed and says so", in_child(prctl_refused_child, "ambient") == 0);
 }
 
 /* ---- as root ------------------------------------------------------------------------------- */
@@ -403,6 +448,9 @@ static int filter_child(const char *unused)
         clock_gettime(CLOCK_MONOTONIC, &ts) != 0 || fd < 0 || write(fd, "x", 1) != 1 ||
         fsync(fd) != 0 ||
         close(fd) != 0 || renameat(dfd, ".capture-1.pcap.part", dfd, "capture-1.pcap") != 0 ||
+        /* SAVE's two ways to name a file: without replacing, and riscv64's plain renameat() */
+        renameat2(dfd, "capture-1.pcap", dfd, "capture-2.pcap", RENAME_NOREPLACE) != 0 ||
+        syscall(SYS_renameat2, dfd, "capture-2.pcap", dfd, "capture-1.pcap", 0) != 0 ||
         fstatat(dfd, "capture-1.pcap", &sb, AT_SYMLINK_NOFOLLOW) != 0 || fstatvfs(dfd, &vfs) != 0 ||
         unlinkat(dfd, "capture-1.pcap", 0) != 0 || !malloc(8 << 20) || getppid() <= 0) {
         bad |= S_ALLOWED;
@@ -417,6 +465,18 @@ static int filter_child(const char *unused)
         bad |= S_RESERVE;
     }
     return bad;
+}
+
+/* renameat2 on nothing, with flags: were it let through it would only fail. */
+static const char *const rename_flags[] = { "EXCHANGE", "WHITEOUT", "NOREPLACE|EXCHANGE", "0x80000000" };
+static void rename_flagged(const char *flags)
+{
+    unsigned long v = strcmp(flags, "EXCHANGE") == 0             ? 2ul
+                      : strcmp(flags, "WHITEOUT") == 0           ? 4ul
+                      : strcmp(flags, "NOREPLACE|EXCHANGE") == 0 ? 3ul
+                                                                 : 0x80000000ul;
+
+    syscall(SYS_renameat2, -1L, "a", -1L, "b", v);
 }
 
 /* After the filter, a call it does not allow ends the process (SIGSYS). */
@@ -466,6 +526,8 @@ static int killed_child(const char *which)
         syscall(SYS_clone, (long)SIGCHLD, 0L, 0L, 0L, 0L);
     } else if (strcmp(which, "linkat") == 0) {
         syscall(SYS_linkat, (long)AT_FDCWD, "/tmp/a", (long)AT_FDCWD, "/tmp/b", 0L);
+    } else if (strncmp(which, "rename ", 7) == 0) {
+        rename_flagged(which + 7);
     }
     return 3; /* still alive */
 }
@@ -569,6 +631,23 @@ static void the_filter(void)
                  "clone and linkat end the process with SIGSYS (%s )", got);
         check(what, all);
     }
+    {
+        char got[160] = "";
+        char which[40];
+        int all = 1;
+        size_t i;
+
+        for (i = 0; i < sizeof(rename_flags) / sizeof(rename_flags[0]); i++) {
+            int rc;
+
+            snprintf(which, sizeof(which), "rename %s", rename_flags[i]);
+            rc = child_signal(which);
+            all &= rc == 0;
+            snprintf(got + strlen(got), sizeof(got) - strlen(got), " %s=%d", rename_flags[i], rc);
+        }
+        snprintf(what, sizeof(what), "filter: renameat2 with any flag but RENAME_NOREPLACE ends the process with SIGSYS (%s )", got);
+        check(what, all);
+    }
     check("filter: a capture socket on a standard descriptor is refused", in_child(standard_fd_child, NULL) == 0);
     check("filter: a forced failure of its last check fails closed", in_child(forced_filter_child, NULL) == 0);
 }
@@ -611,6 +690,8 @@ static int writer_child(const char *unused)
     if (fd < 0 || write(fd, buf, 5) != 5 || lseek(fd, 0, SEEK_SET) != 0 || read(fd, buf, 5) != 5 || ftruncate(fd, 4) != 0 ||
         lseek(fd, 0, SEEK_END) != 4 || fsync(fd) != 0 ||
         renameat2(dfd, ".seg-000001.pcapng.part", dfd, "seg-000001.pcapng", RENAME_NOREPLACE) != 0 || fsync(dfd) != 0 ||
+        syscall(SYS_renameat2, dfd, "seg-000001.pcapng", dfd, "seg-000002.pcapng", 0) != 0 ||
+        syscall(SYS_renameat2, dfd, "seg-000002.pcapng", dfd, "seg-000001.pcapng", 0) != 0 ||
         close(fd) != 0 || fstatat(dfd, "seg-000001.pcapng", &sb, AT_SYMLINK_NOFOLLOW) != 0 || sb.st_size != 4 ||
         fstatfs(dfd, &fs) != 0 || clock_gettime(CLOCK_MONOTONIC, &ts) != 0 ||
         unlinkat(dfd, "seg-000001.pcapng", 0) != 0) {
@@ -647,6 +728,9 @@ static int writer_killed_child(const char *which)
     if (capture_drop(&p) != 0 || capture_confine_writer(&p) != 0) {
         return 1;
     }
+    if (strncmp(which, "rename ", 7) == 0) {
+        rename_flagged(which + 7);
+    }
     for (i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
         if (strcmp(which, calls[i].name) == 0) {
             syscall(calls[i].nr, -1L, 0L, 0L, 0L, 0L, 0L);
@@ -670,7 +754,8 @@ static void the_writer(void)
                                          "setsockopt", "socketpair", "clone",   "execve",    "ptrace",    "kill",
                                          "tgkill",   "prctl",     "ioctl",      "dup",       "fcntl",     "mmap",
                                          "mprotect", "linkat",    "symlinkat",  "mkdirat",   "fchmodat",  "fchownat",
-                                         "getdents64", "flock",   "setresuid",  "unshare",   "sendfile",  "splice" };
+                                         "getdents64", "flock",   "setresuid",  "unshare",   "sendfile",  "splice",
+                                         "rename EXCHANGE", "rename WHITEOUT", "rename NOREPLACE|EXCHANGE" };
     char got[200] = "";
     char what[400];
     unsigned ended = 0;
@@ -755,6 +840,7 @@ int main(void)
         return 2;
     }
     as_user();
+    the_prctls();
     the_filter();
     the_writer();
     if (geteuid() == 0) {
