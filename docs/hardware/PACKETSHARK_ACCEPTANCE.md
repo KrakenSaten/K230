@@ -338,3 +338,21 @@ A trap in this bench: the unit had eth0 and wlan0 on one network, and the
 sending host's ARP entry moved from one to the other in the middle of a run,
 which looks like a capture that stopped. The figures above were taken with
 `arp_ignore` at 1 for the run, set back to 0 after it.
+
+### 10.6 Unit C, 2026-12-25: the 0.7.0 rc2 image, and P2's cable
+
+The image `doors-0.7.0-rc2-tdisplay-k230-56f5af8a.img.gz`, written to a card,
+read back identical, and booted. Portrait, first settings, eth0 on the owner's
+LAN at 100 Mbit/s, HEADERS, EVERYTHING. Taps were injected through the touch
+device; the owner pulled the cable. VERIFIED for this unit and this image only.
+
+| Check | Result |
+| --- | --- |
+| **Opening the app**, from the command to the shell's next answer | 0.83 to 0.87 s, three times |
+| **A capture** of 66 s, with 10,000 small UDP packets sent to the unit in 10 s | 10,357 packets seen, 0 dropped by the kernel. Processor time over 8 s of it, of one core: shell 5.2 %, `pos-capture` 0.2 % |
+| **P2, STOP**, once | **PASS**: no group left on eth0, its flags as before |
+| **P2, the pulled cable**, five captures, the first two with a recording | **PASS, 5 of 5**: each stopped with reason `link` (`carrier lost`), no group was left on eth0, and its flags were as before. In one of them the state was still `capturing` 0.5 s after the carrier was seen gone, and `stopped` 2.5 s later. One capture was only 2 s old. After the app was left, no `pos-capture` process was left |
+| **The two recordings** of those, read by `tests/pos_capture_rec_read.py check` | 290 and 60 packets: seen = stored = written, `why=link`, `torn=0`, `bad=none`. Removed from the unit after the check |
+| **Not run** | the planned power cuts, the battery hours and the alarm, Wi-Fi and AIR on this unit, the wide shape on it |
+
+This closes P2, whose other endings ran on Unit A (§10.1).
