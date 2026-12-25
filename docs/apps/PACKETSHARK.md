@@ -428,7 +428,7 @@ The image sets `fs.protected_hardlinks` and `fs.protected_symlinks` to 1 (`/etc/
 3. read `fs.protected_hardlinks` and `fs.protected_symlinks` as 1 after a cold boot;
 4. confirm that a capture ended by unplugging the cable reports the link loss, not `FILTERED`.
 
-Promiscuous mode is not offered in this version. The helper accepts the flag (libpcap sets it by socket membership, which the kernel reverts when the socket closes, DOCUMENTED, packet(7)), but the app shows OFF and takes no tap on the row until the reversion is verified on the hardware.
+Promiscuous mode is not offered in this version: the app shows OFF and takes no tap on the row, and the helper refuses a start that asks for it. A test kit's build has it as MIRROR (ADR-016 amendment 12; [packetshark/STATUS.md](packetshark/STATUS.md) §9): libpcap sets it by socket membership, and the kernel takes it back when the socket closes (tested on the build host for every way a capture ends; on the unit it is gate H-PROMISC, not run).
 
 ## 6. The line protocol
 

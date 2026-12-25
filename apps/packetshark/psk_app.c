@@ -29,6 +29,7 @@
  */
 #include "psk_app.h"
 #include "psk_bg.h"
+#include "psk_promisc.h"
 
 #include "pocketlog/pocketlog.h"
 #include "pos_input.h"
@@ -239,6 +240,7 @@ static void start_capture(struct psk_app *a)
      * (ADR-016 amendment 10, rule 58), never AIR (rule 59); the timeline
      * that was is another recording's */
     a->run_rec = a->rec.on && !psk_rec_air(a);
+    a->run_mirror = false; /* psk_sheet_answer, after its sheet alone (rule 47) */
     psk_tl_reset(a);
     psk_model_clear_hist(a->model);
     a->starting = true;
@@ -268,6 +270,7 @@ static const char *refusal(const char *code)
         { "toolarge", "NOT REOPENED: LARGER THAN A SAVED CAPTURE CAN BE" },
         { "badfile", "NOT REOPENED: THE FILE IS DAMAGED, CUT SHORT OR NOT A CAPTURE" },
         { "nodir", "THE CAPTURES FOLDER CANNOT BE USED" },
+        { "nomirror", "THIS BUILD OFFERS NO MIRROR CAPTURE" },
         { "badarg", "NOT REOPENED: NOT A SAVED CAPTURE'S NAME" },
     };
     unsigned i;
@@ -1802,11 +1805,14 @@ static void react(struct psk_app *a, uint64_t changed)
          * rows take no tap from START on, psk_option). */
         a->run_full = a->keep == PPC_KEEP_FULL && !a->run_rec;
         a->stay = a->stay && !(f && f->air);
+        if (f && a->run_mirror) {
+            psk_promisc_begin(f->name); /* how the interface is before it (rule 87) */
+        }
         a->run_limit_s = a->run_rec ? psk_rec_dur_s(a->rec.dur) : psk_limit_min[a->limit_idx] * 60u;
         if (f && a->run_rec) {
-            /* RECORDER: HEADERS, not promiscuous, with its duration, its
+            /* RECORDER: HEADERS, a mirror port's when that was answered, with its duration, its
              * budget and WHEN FULL (ADR-016 amendment 10, rules 58 to 62) */
-            if (psk_session_record(a->session, f->name, a->cfilter, a->run_limit_s, psk_rec_budget_mib(a->rec.budget),
+            if (psk_session_record(a->session, f->name, a->run_mirror, a->cfilter, a->run_limit_s, psk_rec_budget_mib(a->rec.budget),
                                         a->rec.roll) != 0) {
                 f = NULL;
             }
@@ -1821,12 +1827,15 @@ static void react(struct psk_app *a, uint64_t changed)
             }
         }
         if (!f || (!f->air && !a->run_rec && psk_session_capture(a->session, f->name, a->run_full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS,
-                                                  0, a->cfilter, a->run_limit_s) != 0)) {
+                                                  a->run_mirror, a->cfilter, a->run_limit_s) != 0)) {
             snprintf(a->notice, sizeof(a->notice), "THE CAPTURE COULD NOT START");
             a->starting = false;
             start_failed(a);
             psk_session_discard(a->session);
         }
+    }
+    if ((changed & PSK_CHANGED_EXITED) || ((changed & PSK_CHANGED_STATE) && m->state == PPC_STATE_STOPPED)) {
+        psk_promisc_ended();
     }
     if (a->starting && m->had_capture && m->state != PPC_STATE_IDLE) {
         a->starting = false;
@@ -2523,9 +2532,17 @@ void psk_select_iface(struct psk_app *a, int index)
             a->rec.on = false;
             snprintf(a->notice, sizeof(a->notice), "%s", psk_rec_word(PSK_REC_W_AIR_OFF));
         }
+        if (!psk_mirror_can(a)) {
+            a->mirror = false; /* a mirror port is a cable's */
+        }
         psk_paint_options(a); /* the third row is the filter, or AIR's channels */
         psk_live_paint(a, PSK_CHANGED_STATE);
     }
+}
+
+bool psk_mirror_can(const struct psk_app *a)
+{
+    return psk_mirror_offered && a->sel >= 0 && a->sel < a->nifs && !a->ifs[a->sel].wifi && !a->ifs[a->sel].air;
 }
 
 void psk_option(struct psk_app *a, int which)
@@ -2567,8 +2584,14 @@ void psk_option(struct psk_app *a, int which)
     case PSK_OPT_STAY:
         psk_stay_toggle(a);
         return;
+    case PSK_OPT_PORT:
+        if (!psk_mirror_can(a)) {
+            return; /* promiscuous mode: not offered in this version, or not of this interface */
+        }
+        a->mirror = !a->mirror;
+        break;
     default:
-        return; /* promiscuous mode: not offered in this version */
+        return;
     }
     psk_paint_options(a);
 }
@@ -2592,6 +2615,8 @@ static void back_to_setup(struct psk_app *a)
     /* FULL and no limit last one capture (ADR-016 rule 7, ARCHITECTURE §9). */
     a->keep = PPC_KEEP_HEADERS;
     a->stay = false; /* never remembered (amendment 11, rule 72) */
+    a->mirror = false; /* nor is MIRROR (amendment 12) */
+    a->run_mirror = false;
     a->stay_ran = false;
     if (psk_limit_min[a->limit_idx] == 0) {
         a->limit_idx = LIMIT_DEFAULT;
@@ -2682,6 +2707,11 @@ void psk_do(struct psk_app *a, enum psk_action act)
         if (a->sel >= 0 && a->sel < a->nifs && a->ifs[a->sel].air) {
             /* AIR: every START says what monitor mode sees (rule 22) */
             psk_sheet_show(a, PSK_SHEET_AIR);
+            return;
+        }
+        if (a->mirror && psk_mirror_can(a)) {
+            /* MIRROR: every START says whose traffic it takes (rule 46) */
+            psk_sheet_show(a, PSK_SHEET_MIRROR);
             return;
         }
         start_capture(a);
@@ -2814,6 +2844,12 @@ void psk_sheet_answer(struct psk_app *a, bool go)
     case PSK_SHEET_AIR:
         if (!a->starting) {
             start_capture(a);
+        }
+        break;
+    case PSK_SHEET_MIRROR:
+        if (!a->starting && psk_mirror_can(a)) {
+            start_capture(a);
+            a->run_mirror = a->starting;
         }
         break;
     case PSK_SHEET_FULL:
@@ -3451,6 +3487,7 @@ static void psk_destroy(void *priv)
             LOG_INFO("packetshark: closed, the capture helper is ended");
         }
         psk_session_abandon(a->session, PSK_DESTROY_GRACE_MS);
+        psk_promisc_ended();
     }
     /* The evidence page's own screen is not under the app's root, nor
      * PORT's, nor FLOWS'. */

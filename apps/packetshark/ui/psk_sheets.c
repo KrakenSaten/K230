@@ -162,6 +162,32 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
         safe = "CANCEL";
         go = "LISTEN";
         break;
+    case PSK_SHEET_MIRROR: {
+        /* ADR-016 amendment 12, rule 46: every MIRROR START, in three steps.
+         * What is kept is said here too, so FULL does not ask again. */
+        char lim[24];
+
+        if (a->rec.on) {
+            snprintf(lim, sizeof(lim), "for %s", psk_rec_dur_word(a->rec.dur));
+        } else if (psk_limit_min[a->limit_idx]) {
+            snprintf(lim, sizeof(lim), "for %u minutes", (unsigned)psk_limit_min[a->limit_idx]);
+        } else {
+            snprintf(lim, sizeof(lim), "until you stop it");
+        }
+        title = "Capture a mirror port?";
+        snprintf(text, sizeof(text),
+                 "1. Switch: copy the port you look at to this one, both ways. One source port; more can lose packets "
+                 "in the switch, which this port cannot see (100 Mb/s).\n"
+                 "2. Cable: in the mirror's destination port. This device may have no network there, SSH and Companion "
+                 "included.\n"
+                 "3. This captures other people's traffic. Use it only where you are authorized. Kept: %s, %s.",
+                 a->keep == PPC_KEEP_FULL && !a->rec.on ? "FULL packets, passwords in clear text among them"
+                                                        : "headers",
+                 lim);
+        safe = "CANCEL";
+        go = "START MIRROR";
+        break;
+    }
     case PSK_SHEET_FULL:
         title = "Keep full packets?";
         snprintf(text, sizeof(text),

@@ -592,6 +592,7 @@ enum psk_sheet {
     PSK_SHEET_NONE = 0,
     PSK_SHEET_FULL,     /* stored bytes FULL: confirm */
     PSK_SHEET_AIR,      /* an AIR capture: what monitor mode sees (ADR-016 amendment 4, rule 22) */
+    PSK_SHEET_MIRROR,   /* a MIRROR capture: switch, cable, what is taken in (amendment 12, rule 46) */
     PSK_SHEET_NOLIMIT,  /* no time limit: confirm */
     PSK_SHEET_DISCARD,  /* DISCARD: its packets go */
     PSK_SHEET_NEW,      /* NEW CAPTURE: its packets go */
@@ -682,6 +683,7 @@ struct psk_fieldrow {
 };
 
 #define PSK_OPTS 5
+#define PSK_OPT_PORT 3 /* PORT VIEW or MIRROR, where MIRROR is offered (psk_promisc.h) */
 #define PSK_OPT_STAY 4 /* KEEP RUNNING WHEN I LEAVE */
 
 struct psk_app {
@@ -1268,6 +1270,10 @@ struct psk_app {
      * spoken of; taken: opened with a capture that ran behind another
      * screen, and what happened to it meanwhile (psk_bg.h). */
     bool stay;
+    /* MIRROR (ADR-016 amendment 12): chosen on setup for one START, never
+     * remembered; run_mirror: this START's, after its sheet was answered */
+    bool mirror;
+    bool run_mirror;
     bool dark_let;
     bool stay_ran;
     uint64_t taken;
@@ -1369,6 +1375,8 @@ void psk_do(struct psk_app *a, enum psk_action act);
 /* Whether KEEP RUNNING WHEN I LEAVE can be had: not with AIR, nor for a file
  * (ADR-016 amendment 11, rule 73). */
 bool psk_stay_offered(const struct psk_app *a);
+/* The chosen interface can be a mirror's port: wired, and this build offers it. */
+bool psk_mirror_can(const struct psk_app *a);
 void psk_stay_toggle(struct psk_app *a);
 /* Whether leaving now keeps the capture. */
 bool psk_stays(const struct psk_app *a);

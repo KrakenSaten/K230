@@ -498,6 +498,8 @@ endif()
 # only the line protocol of core/pocketpcap (tests/packetshark_lint.sh): the
 # decoder, the packets and the capture socket are in pos-capture.
 option(POCKETOS_WITH_PACKETSHARK "Build PacketShark into the shell" ON)
+# MIRROR's test kit (ADR-016 amendment 12, rule 85): off in every shipped build.
+option(POCKETOS_PPC_MIRROR "Offer PacketShark's MIRROR capture (test kit only)" OFF)
 set(PACKETSHARK_APP_SOURCES
     ${REPO_DIR}/apps/packetshark/psk_app.c
     ${REPO_DIR}/apps/packetshark/psk_session.c
@@ -508,6 +510,7 @@ set(PACKETSHARK_APP_SOURCES
     ${REPO_DIR}/apps/packetshark/psk_in.c
     ${REPO_DIR}/apps/packetshark/psk_saves.c
     ${REPO_DIR}/apps/packetshark/psk_bg.c
+    ${REPO_DIR}/apps/packetshark/psk_promisc.c
     ${REPO_DIR}/apps/packetshark/psk_summary.c
     ${REPO_DIR}/apps/packetshark/psk_port.c
     ${REPO_DIR}/apps/packetshark/psk_flow.c
@@ -536,6 +539,9 @@ if(POCKETOS_WITH_PACKETSHARK)
     target_sources(pocketos-shell PRIVATE ${PACKETSHARK_APP_SOURCES})
     target_include_directories(pocketos-shell PRIVATE "${REPO_DIR}/apps/packetshark")
     target_compile_definitions(pocketos-shell PRIVATE POCKETOS_WITH_PACKETSHARK=1)
+    if(POCKETOS_PPC_MIRROR)
+        target_compile_definitions(pocketos-shell PRIVATE PPC_MIRROR=1)
+    endif()
     if(POCKETOS_DISPLAY STREQUAL "sdl")
         # The simulator has no network to capture: the helper generates
         # synthetic traffic and the header says SIMULATED;

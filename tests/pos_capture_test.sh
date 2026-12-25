@@ -84,7 +84,7 @@ check "the backend is named" "$("$HELPER" backend | grep -qxE 'pcap|none' && ech
 } | "$HELPER" session --source synth:500:1 > "$T/s1" 2>&1
 rc=$?
 check "the session leaves with 0" "$([ "$rc" = "0" ] && echo 1 || echo 0)"
-check "hello first" "$(head -1 "$T/s1" | grep -qP '^hello\t14\t' && echo 1 || echo 0)"
+check "hello first" "$(head -1 "$T/s1" | grep -qP '^hello\t15\t' && echo 1 || echo 0)"
 check "capturing, hold, capturing, stopped by the user" \
     "$(grep -P '^state\t' "$T/s1" | cut -f2,3 | tr '\t\n' ' ' | grep -q 'idle none capturing none hold none capturing none stopped user' && echo 1 || echo 0)"
 check "a window of 5 rows" "$([ "$(grep -cP '^row\t' "$T/s1")" = "5" ] && grep -qP '^rows.end\t1$' "$T/s1" && echo 1 || echo 0)"
@@ -211,7 +211,7 @@ check "retransmissions, resets, failed lookups, unreachables, unanswered SYNs an
 # not seen; TCP handshakes completed and timed, refusals.
 dg=$(grep -P '^diag\t' "$T/s3" | tail -1)
 check "a diag line every second while capturing, and one on stop ($(grep -cP '^diag\t' "$T/s3"))" \
-    "$([ "$(grep -cP '^diag\t' "$T/s3")" -ge 4 ] && [ "$(echo "$dg" | awk -F'\t' '{ print NF }')" = "37" ] && echo 1 || echo 0)"
+    "$([ "$(grep -cP '^diag\t' "$T/s3")" -ge 4 ] && [ "$(echo "$dg" | awk -F'\t' '{ print NF }')" = "39" ] && echo 1 || echo 0)"
 check "DNS transactions: answered and timed, a few unanswered, failures by code ($(echo "$dg" | cut -f2-16))" \
     "$(echo "$dg" | awk -F'\t' '{ print ($4 > 50 && $6 > 0 && $10 > 0 && $14 > 0 && $15 > 0 && $16 > 0) ? 1 : 0 }')"
 check "TCP connections: handshakes completed and timed, refusals ($(echo "$dg" | cut -f17-24))" \

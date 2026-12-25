@@ -71,8 +71,25 @@ check "PORT: the memberships are made in the source's open, on wired Ethernet on
                       END { exit n == 1 ? 0 : 1 }' &&
        code $P | grep -qE 'if \(!ps->air && pcap_datalink\(ps->p\) == DLT_EN10MB && !iface_wireless\(o->iface\)\)' &&
        [ -n "$open_at" ] && [ -n "$drop_at" ] && [ "$open_at" -lt "$drop_at" ] && echo 1 || echo 0)"
-check "protocol 14 (RECORDER): start ... rec, hopen, hwindow, hist, hevents and hflows (13 brought EVIDENCE OUT)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 14 ' $C/ppc_proto.h && echo 1 || echo 0)"
+
+# ---- MIRROR (ADR-016 amendment 12) ------------------------------------------------
+# Held off in the helper as well as in the app: PPC_MIRROR is 0 unless a build
+# says otherwise, and nothing that makes an image says so. The helper refuses
+# before it makes or opens anything, and never on Wi-Fi.
+check "MIRROR: off by default, and no file that builds an image turns it on" \
+    "$(grep -A1 '^#ifndef PPC_MIRROR$' $C/ppc_proto.h | grep -qx '#define PPC_MIRROR 0' && grep -qx 'PPC_MIRROR ?= 0' Makefile &&
+       grep -qE '^option\(POCKETOS_PPC_MIRROR .* OFF\)$' ui/shell/CMakeLists.txt &&
+       ! git grep -lE 'PPC_MIRROR(=| +)(1|ON)' -- ':!tests' ':!docs' ':!Makefile' ':!.github' ':!ui/shell/CMakeLists.txt' 2>/dev/null | grep -q . && echo 1 || echo 0)"
+check "MIRROR: the helper refuses a promiscuous start of a build without it, before the lock, a table or the source" \
+    "$(sed -n '/^static void cmd_start(/,/^}/p' $H | grep -n 'if (c->promisc && !PPC_MIRROR) {\|h->lock_fd = take_lock();\|ppc_store_init(\|ppc_source_open(' |
+       cut -d: -f2- | tr '\n' ' ' | grep -q 'if (c->promisc && !PPC_MIRROR) {.*take_lock().*ppc_store_init(.*ppc_source_open(' && echo 1 || echo 0)"
+check "MIRROR: refused on Wi-Fi before the interface is opened" \
+    "$(code $P | grep -n 'if (o->promisc && iface_wireless(o->iface)) {\|pcap_create(o->iface' | cut -d: -f2- | tr '\n' ' ' |
+       grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
+hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
+check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
+check "protocol 15 (MIRROR): copies and what was not seen, note mirror, start ... rec of a mirror (14 brought RECORDER)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 15 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -371,7 +388,7 @@ check "the record writes no name a DNS answer gave (a flow's or a talker's), and
     "$([ -z "$hits" ] && [ "$(sed -n -E '/^static void (flow_entry|sec_flows)\(/,/^}/p' $C/ppc_report.c | grep -c .)" -gt 100 ] &&
        grep -q 'k_str(&w, "flow_names", "withheld");' $C/ppc_report.c && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
-hits=$(grep -rlE ':mirror|"mirror"' $A ui/shell platforms/k230/rootfs_overlay 2>/dev/null | tr '\n' ' ')
+hits=$(grep -rlE ':mirror' $A ui/shell platforms/k230/rootfs_overlay 2>/dev/null | tr '\n' ' ')
 check "FLOW's MIRROR fixture is the synthetic source's option alone: nothing in the app or the image offers it ($hits)" \
     "$([ -z "$hits" ] && grep -q 'strcmp(tok, "mirror") == 0' $C/ppc_source_synth.c && echo 1 || echo 0)"
 
@@ -732,10 +749,12 @@ check "the helper is told to hold or stop in one function only (3 calls, psk_ses
 # raises a sheet and starts nothing; a capture starts in one function, which
 # only START on the setup screen and START on that sheet reach.
 hits=$(code $A/*.c $A/ui/*.c | grep -cE '\bstart_capture\(a\)')
-check "a capture is started in three places: START on setup, START on a request's sheet, LISTEN on AIR's sheet (rule 22)" \
-    "$([ "$hits" = "3" ] && body psk_do | grep -q 'start_capture(a);' && body request_answer | grep -q 'start_capture(a);' &&
+check "a capture is started in four places: START on setup, START on a request's sheet, LISTEN on AIR's sheet (rule 22), START MIRROR on its own (rule 46)" \
+    "$([ "$hits" = "4" ] && body psk_do | grep -q 'start_capture(a);' && body request_answer | grep -q 'start_capture(a);' &&
        body psk_sheet_answer | grep -A3 'case PSK_SHEET_AIR:' | grep -q 'start_capture(a);' &&
        body psk_do | grep -B6 'psk_sheet_show(a, PSK_SHEET_AIR);' | grep -q 'a->ifs\[a->sel\].air' &&
+       body psk_sheet_answer | grep -A3 'case PSK_SHEET_MIRROR:' | grep -q 'start_capture(a);' &&
+       body psk_do | grep -B3 'psk_sheet_show(a, PSK_SHEET_MIRROR);' | grep -q 'if (a->mirror && psk_mirror_can(a)) {' &&
        echo 1 || echo 0)"
 hits=$(code $A/*.c $A/ui/*.c | grep -cE '\brequest_answer\(')
 check "the sheet's answer is reached only from a tap on one of its buttons, or Back as REFUSE" \
@@ -805,7 +824,8 @@ check "and is refused under a sheet, by the rule the keys are" \
 check "from START on, no setup row takes a tap: the interface, the options, a sheet answered late" \
     "$([ "$(body psk_select_iface | grep -c 'if (a->starting) {')" = "1" ] &&
        [ "$(body psk_option | grep -c 'if (a->starting) {')" = "1" ] &&
-       [ "$(body psk_sheet_answer | grep -c 'if (!a->starting) {')" = "3" ] && echo 1 || echo 0)"
+       [ "$(body psk_sheet_answer | grep -c 'if (!a->starting) {')" = "3" ] &&
+       [ "$(body psk_sheet_answer | grep -c 'if (!a->starting && psk_mirror_can(a)) {')" = "1" ] && echo 1 || echo 0)"
 check "nothing is made to be raised while the app is not in front" \
     "$(body announce | grep -q 'if (!pocketos_shell_app_in_front()) {' && echo 1 || echo 0)"
 hits=$(grep -ohE '"capture\.[a-z_]+"' $A/*.c $A/ui/*.c | LC_ALL=C sort -u | tr '\n' ' ')
@@ -967,7 +987,7 @@ check "RECORDER: a capture in memory is let go for a stretch only by the answer 
 # The recorder decides and counts: one allocation, no file, no clock, no
 # process, nothing of a socket, every loop with a bound; a PORT event's a
 # and b only as rule 44 lets them, no name a packet gave. The helper alone
-# runs it: started with HEADERS, not promiscuous, not AIR and with a limit,
+# runs it: started with HEADERS, not AIR and with a limit,
 # its writer made before the privilege drop, fed what the buffer took and
 # after it took it, ended wherever a capture ends; the card is never waited
 # for while one runs; a recording is opened through its folder's descriptor
@@ -993,8 +1013,8 @@ check "recorder: a file's removal is journaled before it is asked for, its close
 hits=$(grep -lE 'ppc_rec_(new|begin|packet|mark|note|tick|end|settle|status)\(|ppc_hist_(new|feed|load)\(|capture_rec_' \
        $A/*.c $A/*.h $A/ui/*.c $A/ui/*.h ui/shell/*.c 2>/dev/null | tr '\n' ' ')
 check "recorder: in the helper alone, the app asks with protocol 14's lines ($hits)" "$([ -z "$hits" ] && echo 1 || echo 0)"
-check "a recording starts by a START that asks for it, HEADERS, not promiscuous, not AIR, with a limit" \
-    "$(hbody cmd_start | grep -qF 'if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->promisc || c->air || !c->limit_s)) {' &&
+check "a recording starts by a START that asks for it, HEADERS, not AIR, with a limit" \
+    "$(hbody cmd_start | grep -qF 'if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->air || !c->limit_s)) {' &&
        hbody cmd_start | grep -qF 'if (h->air && c->rec) {' && [ "$(code $H | grep -cE '\brcd_begin\(h, c\)')" = "1" ] && echo 1 || echo 0)"
 check "its folder and its writer are made first, before a table or the source and before the drop; its first record after it" \
     "$([ "$(code $H | grep -c 'capture_rec_start(')" = "1" ] && hbody rcd_prepare | grep -q 'capture_rec_start(h->cap_dirfd, h->rcd_name,' &&
@@ -1124,6 +1144,16 @@ check "the shell ends it before it exits, restarts or turns (rule 80)" \
 check "the helper is the first to go when memory runs out: set before a session begins, so before the drop (rule 84)" \
     "$(grep -q '^#define HELPER_OOM_SCORE "500"$' $H && [ "$(code $H | grep -c 'oom_score_adj"')" = "1" ] &&
        hbody run_session | grep -q 'oom_score_adj' && echo 1 || echo 0)"
+
+# ---- MIRROR on the screen (ADR-016 amendment 12) -----------------------------------
+check "MIRROR: this START's only by its own sheet's answer, never remembered, never a companion's or a key's (rules 46, 47)" \
+    "$([ "$(code $A/*.c $A/ui/*.c | grep -cE '[>]run_mirror = ')" = "3" ] && body psk_sheet_answer | grep -A3 'case PSK_SHEET_MIRROR:' | grep -q 'psk_mirror_can(a)' &&
+       body psk_sheet_answer | grep -q 'a->run_mirror = a->starting;' && body start_capture | grep -q 'a->run_mirror = false;' &&
+       body back_to_setup | grep -q 'a->mirror = false;' && [ "$(code $A/*.c $A/ui/*.c | grep -cE '[>]mirror = !a->mirror')" = "1" ] &&
+       ! { body psk_ipc_request; body psk_ipc_ask; body psk_ipc_command; body request_answer; } | grep -q 'mirror' && echo 1 || echo 0)"
+check "MIRROR: what a capture leaves of the interface is read, never set, and looked at after every end (rule 87)" \
+    "$(! code $A/psk_promisc.c | grep -qE 'ioctl|socket\(|system\(|exec[lv]|fopen\([^)]*"[wa]' && [ "$(code $A/psk_app.c | grep -c 'psk_promisc_ended();')" = "2" ] &&
+       [ "$(code $A/psk_bg.c | grep -c 'psk_promisc_ended();')" = "2" ] && body react | grep -q 'psk_promisc_begin(f->name);' && echo 1 || echo 0)"
 
 # ---- lifecycle ------------------------------------------------------------------
 check "the helper is spawned with PR_SET_PDEATHSIG and a parent check" \

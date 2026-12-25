@@ -1,6 +1,6 @@
 # ADR-016 amendment 12: MIRROR, the design to build
 
-Status: **Accepted** by the product owner on 2026-12-25, to be built switched off. It turns
+Status: **Accepted** by the product owner on 2026-12-25, and built switched off. It turns
 [amendment 8](ADR-016-amendment-8-span.md) (accepted as direction) into a design
 that can be built, and changes it in four places that the code and the kernel
 speak against. **MIRROR stays off in every shipped build until H-PROMISC and
@@ -59,15 +59,15 @@ Rules 46, 47 and 49 to 52 stand otherwise.
 - **88. Copies are counted, shown and kept out of the diagnosis.** In MIRROR a
   unicast IP packet equal to one seen less than 2 ms ago, the link header, VLAN
   tag, TTL and header checksum aside, is a copy.
-  - It is stored and listed, marked `COPY`. It is left out of findings and of
-    flows' counts. LIVE, the summary and the record give the number.
+  - It is stored and listed, marked `[COPY]`. It is left out of findings and of
+    flows' counts. The TCP sheet and the record give the number.
   - Broadcast and multicast are never called copies: equal frames there can be a loop.
   - The table is fixed: 4,096 hashes with their times. A packet pushed out of it
     is judged as today.
   - 2 ms is a first value (ASSUMED). H-SPAN measures the real distance.
 - **89. What the mirror lost is counted where it shows.** When both ends of a TCP
   connection are seen, and one acknowledges bytes that never arrived here, the
-  bytes existed and were not copied or not received. LIVE and the record say
+  bytes existed and were not copied or not received. The TCP sheet and the record say
   `ACKNOWLEDGED BUT NOT SEEN: n`. It is a lower bound, not a loss rate, and `LOST`
   stays what the capture socket dropped.
 - **90. Whether the mirror works is shown at once.** Until a unicast packet between
@@ -93,7 +93,7 @@ sheet of three short steps:
    you are authorized. What is kept: HEADERS or FULL, and for how long.
    `START MIRROR` or `CANCEL`.
 
-While it runs, `MIRROR` stands in the top row of every page. It cannot be started by
+While it runs, the state in the top row of every page reads `MIRROR`. It cannot be started by
 a key, a companion or a saved setting.
 
 ## Limits that are said in the app
@@ -148,9 +148,10 @@ mirror port. None of this has been run.
 
 ## The owner's choice on rule 91
 
-MIRROR goes on behind other screens and with RECORDER: **yes**. Intermittent faults on another device are what the mode is for. The cost is that
-others' traffic is captured while the screen shows something else, with the mark
-   as the only sign.
+MIRROR goes on behind other screens and with RECORDER: **yes**. Intermittent
+faults on another device are what the mode is for. The cost is that others'
+traffic is captured while the screen shows something else, with the mark as the
+only sign.
 
 ## Decision record
 

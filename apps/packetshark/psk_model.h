@@ -377,6 +377,8 @@ struct psk_model {
     /* AIR (protocol 8): what the capture is, its totals, and the lists of
      * the newest `air` request's answer (filled in air_next, copied whole) */
     bool air;
+    /* MIRROR (protocol 15): a mirror port's traffic, live or read back */
+    bool mirror;
     struct ppc_air_plan plan; /* n 0: a replayed file */
     bool have_air;
     struct ppc_air_totals at;

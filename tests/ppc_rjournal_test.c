@@ -108,6 +108,7 @@ static void any_record(unsigned type, struct ppc_rj_rec *r)
         s->cfilter = (uint8_t)(rnd() % PPC_CFILTER_COUNT);
         s->live = rnd() & 1u;
         s->wireless = rnd() & 1u;
+        s->mirror = !s->wireless && (rnd() & 1u);
         snprintf(s->iface, sizeof(s->iface), "%s", rnd() % 3u == 0 ? "" : rnd() & 1u ? "eth0" : "wlx0123456789ab");
         any_text(s->version, sizeof(s->version));
         break;
@@ -455,7 +456,7 @@ static void wrong_contents(void)
             { "a WHEN FULL that is none", PPC_RJ_SESSION, 26, 1, PPC_REC_FULLS, PPC_REC_FULLS - 1 },
             { "a capture filter that is none", PPC_RJ_SESSION, 27, 1, PPC_CFILTER_COUNT, PPC_CFILTER_COUNT - 1 },
             { "live neither 0 nor 1", PPC_RJ_SESSION, 28, 1, 2, 1 },
-            { "wireless neither 0 nor 1", PPC_RJ_SESSION, 29, 1, 2, 1 },
+            { "a link that is none (wired, Wi-Fi, a mirror port)", PPC_RJ_SESSION, 29, 1, 3, 2 },
             { "a bucket that ends past 32 bits of ms", PPC_RJ_BUCKET, 0, 4, UINT32_MAX / PPC_RJ_BUCKET_MS,
               UINT32_MAX / PPC_RJ_BUCKET_MS - 1u },
             { "a bucket's flag that is none", PPC_RJ_BUCKET, 96, 1, 0x20, 0x1f },

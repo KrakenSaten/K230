@@ -220,6 +220,44 @@ static void timed(uint64_t *sum, uint32_t *max, uint32_t *max_seq, uint32_t us, 
     }
 }
 
+/* MIRROR (ADR-016 amendment 12, rule 89). Whether bytes d's end sent, which
+ * the other end has acknowledged up to miss_to, have still not come by: at
+ * its end, or in the gap it is known to have. */
+static int unseen(const struct ppc_sig_dir *d)
+{
+    if (!d->have || d->blind) {
+        return 0;
+    }
+    return (int32_t)(d->miss_to - d->next) > 0 ||
+           (d->hole && (int32_t)(d->miss_to - d->hole_hi) >= 0 && (!d->have_told || (int32_t)(d->hole_hi - d->told) > 0));
+}
+
+/* Before a segment is judged: what was missed long enough is counted, once. */
+static void miss_settle(struct ppc_signals *sg, struct ppc_sig_dir *d, uint64_t now)
+{
+    if (!d->miss || now < d->miss_ns || now - d->miss_ns < PPC_TCP_MISS_NS) {
+        return;
+    }
+    d->miss = 0;
+    if (unseen(d)) {
+        sg->st.tcp_ack_unseen++;
+        d->told = d->miss_to;
+        d->have_told = 1;
+    }
+}
+
+/* An acknowledgement of o's bytes up to ack: the wait begins if some of them
+ * are not here. */
+static void miss_note(struct ppc_sig_dir *o, uint32_t ack, uint64_t now)
+{
+    if (o->miss || (o->have_told && (int32_t)(ack - o->told) <= 0)) {
+        return;
+    }
+    o->miss_to = ack;
+    o->miss_ns = now;
+    o->miss = (uint8_t)unseen(o);
+}
+
 static uint16_t tcp_signals(struct ppc_signals *sg, const struct ppc_record *r, uint32_t tcp_len, uint32_t seq)
 {
     struct ppc_diag *st = &sg->st;
@@ -253,6 +291,18 @@ static uint16_t tcp_signals(struct ppc_signals *sg, const struct ppc_record *r, 
     if ((fl & PPC_TCP_ACK) && (!d->have_ack || (int32_t)(r->b - d->ack) > 0)) {
         d->ack = r->b;
         d->have_ack = 1;
+    }
+    if (sg->mirror) {
+        miss_settle(sg, d, now);
+        miss_settle(sg, o, now);
+        if ((fl & PPC_TCP_ACK) && !(fl & PPC_TCP_RST)) {
+            miss_note(o, r->b, now);
+        }
+        if (d->blind && space && !(fl & PPC_TCP_RST)) {
+            d->blind = 0;
+            d->told = r->a; /* what went before it passed unseen here */
+            d->have_told = 1;
+        }
     }
 
     /* Anything from the other end answers a waiting SYN. */
@@ -689,6 +739,8 @@ void ppc_signals_blind(struct ppc_signals *sg)
         forget_syn(sg, f);
         f->d[0].hole = 0;
         f->d[1].hole = 0;
+        f->d[0].miss = f->d[1].miss = 0;
+        f->d[0].blind = f->d[1].blind = 1;
         if (f->hs == PPC_HS_SYN || f->hs == PPC_HS_SYNACK) {
             f->hs = PPC_HS_MID; /* its next step may pass unseen */
         }

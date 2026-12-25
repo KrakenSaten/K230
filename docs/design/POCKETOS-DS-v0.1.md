@@ -6531,6 +6531,20 @@ owner to accept on a unit (H-BG-2).
 - **Controls**: a glass row in the subtitle's place. In portrait the title goes
   while it shows, since the mark lies there.
 
+### 59.20 MIRROR, a mirror port's capture [PROPOSED]
+
+Behaviour is ADR-016 amendment 12 (accepted 2026-12-25), switched off in every
+shipped build. How it looks is for the owner to accept on a unit.
+
+- **Setup**: the row *Promiscuous mode* becomes *Port mode*, `PORT VIEW` or
+  `MIRROR` in `status_warn`, on a wired interface of a build that offers it.
+- **Its sheet**: the confirmation sheet, three numbered sentences, CANCEL first
+  and START MIRROR.
+- **While it runs**: the state's chip reads `MIRROR` or `MIRROR REC` in place of
+  `CAPTURING` and `RECORDING`, and `MIRROR` stands before the interface's name.
+  The mark (§59.19) reads `MIRROR`, `MIRROR FULL`, `MIRROR REC` or `MIRROR HELD`.
+- **A second copy** ends its row's text with `[COPY]`.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual

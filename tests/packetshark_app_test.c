@@ -69,6 +69,7 @@
 #include "pocketui_audit.h"
 #include "pos_theme.h"
 #include "psk_app.h"
+#include "psk_promisc.h"
 #include "ui/psk_graph.h"
 #include "psk_model.h"
 #include "shell_ipc.h"
@@ -1511,6 +1512,269 @@ static bool stay_start(const char *source)
     }
     tap("START CAPTURE");
     return wait_for("CAPTURING", 3500) && a->stay;
+}
+
+/* MIRROR (ADR-016 amendment 12): offered by a test kit's build alone; its
+ * sheet at every START; named on every page and on the mark; what it leaves
+ * of the interface; the words that a mirror's traffic changes. */
+static char mir_dir[96];
+
+static void mir_flags(const char *iface, unsigned flags)
+{
+    char path[200];
+    FILE *f;
+
+    snprintf(path, sizeof(path), "%s/%s", mir_dir, iface);
+    mkdir(path, 0700);
+    snprintf(path, sizeof(path), "%s/%s/flags", mir_dir, iface);
+    f = fopen(path, "w");
+    if (f) {
+        fprintf(f, "0x%x\n", flags);
+        fclose(f);
+    }
+}
+
+/* setup with MIRROR chosen; its sheet is up */
+static struct psk_app *mir_ask(void)
+{
+    struct psk_app *a;
+
+    app_start();
+    a = app_priv;
+    pump(200);
+    tap_obj(in_view(a->opt_row[PSK_OPT_PORT]));
+    pump(60);
+    tap(shown("START RECORDING") ? "START RECORDING" : "START CAPTURE");
+    pump(60);
+    return a;
+}
+
+static bool wait_mirror(void)
+{
+    int64_t end = psk_now() + 3500;
+
+    while (psk_now() < end) {
+        struct psk_app *a = app_priv;
+
+        if (a->model->state == PPC_STATE_CAPTURING && a->model->mirror) {
+            pump(60);
+            return shown("MIRROR") != NULL;
+        }
+        pump(50);
+    }
+    return false;
+}
+
+static void mirror_journey(void)
+{
+    struct psk_app *a;
+    struct psk_model *m;
+    char iface[PPC_IFACE_MAX];
+    char t[200];
+    char cmd[160];
+    const char *word;
+    int told;
+
+    if (!getenv("PACKETSHARK_HOOKS")) {
+        CHECK("MIRROR needs the helper's test build: make tests/pos-capture-testhooks, and PACKETSHARK_HOOKS", false);
+        return;
+    }
+    snprintf(mir_dir, sizeof(mir_dir), "/tmp/psk-mirror-XXXXXX");
+    if (!mkdtemp(mir_dir)) {
+        CHECK("a folder for the interfaces", false);
+        return;
+    }
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1:mirror", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    snprintf(iface, sizeof(iface), "%s", chosen_iface());
+    CHECK("mirror: a shipped build does not offer it",
+          !psk_mirror_offered && shown("Promiscuous mode") && !shown("Port mode") &&
+              !lv_obj_has_flag(a->opt_row[PSK_OPT_PORT], LV_OBJ_FLAG_CLICKABLE));
+    app_stop();
+
+    psk_mirror_offered = true;
+    psk_promisc_root(mir_dir);
+    mir_flags(iface, 0x1003);
+    setenv("POCKETOS_CAPTURE_HELPER", getenv("PACKETSHARK_HOOKS"), 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    CHECK("mirror: a test kit's build says that it is one, and opens with PORT VIEW",
+          hint_is("MIRROR TEST BUILD") && shown("Port mode") && shown("PORT VIEW") && !a->mirror);
+    CHECK("mirror: its row is a finger's", target_ok(in_view(a->opt_row[PSK_OPT_PORT]), POCKETUI_TOUCH_MIN, "Port mode"));
+    tap_obj(in_view(a->opt_row[PSK_OPT_PORT]));
+    pump(60);
+    CHECK("mirror: chosen", a->mirror && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_PORT]), "MIRROR") == 0);
+    shot("mirror-setup");
+    tap("START CAPTURE");
+    pump(60);
+    CHECK("mirror: START asks: switch, cable, whose traffic, what is kept and for how long",
+          a->sheet_kind == PSK_SHEET_MIRROR && no_child() && containing_in(app_body, "One source port") &&
+              containing_in(app_body, "destination port") && containing_in(app_body, "other people's traffic") &&
+              containing_in(app_body, "Kept: headers, for 15 minutes"));
+    CHECK("mirror: the sheet is whole on the screen",
+          lv_obj_get_height(lv_obj_get_child(a->sheet, 0)) + PSK_TAB_H + 14 <= lv_obj_get_height(a->sheet));
+    shot("mirror-sheet");
+    tap("CANCEL");
+    CHECK("mirror: CANCEL starts nothing", no_child() && !a->starting && shown("START CAPTURE"));
+    a->keep = PPC_KEEP_FULL;
+    tap("START CAPTURE");
+    pump(60);
+    CHECK("mirror: FULL is said on the same sheet", containing_in(app_body, "FULL packets, passwords in clear text") != NULL);
+    tap("CANCEL");
+    a->keep = PPC_KEEP_HEADERS;
+    tap("START CAPTURE");
+    pump(60);
+    tap("START MIRROR");
+    CHECK("mirror: capturing", wait_mirror());
+    m = a->model;
+    pump(1200);
+    mir_flags(iface, 0x1103);
+    CHECK("mirror: the helper was asked for one, and says it is", m->mirror && a->run_mirror);
+    CHECK("mirror: the top row names it, on every page", strstr(g_hint, "MIRROR ") != NULL && strcmp(lv_label_get_text(a->chip), "MIRROR") == 0);
+    CHECK("mirror: traffic between others is in the flows", m->have_flow && m->ft.others > 0);
+    shot("mirror-live");
+
+    /* the words, on figures set here */
+    {
+        struct psk_model *k = malloc(sizeof(*k));
+        struct psk_diag_line l[PSK_DIAG_LINES];
+        struct psk_port_hero h;
+        unsigned n;
+        unsigned i;
+        bool seen = false;
+        bool twice = false;
+        bool late = false;
+
+        if (k) {
+            memcpy(k, m, sizeof(*k));
+            k->ft.others = 0;
+            k->c.elapsed_ms = 5000;
+            CHECK("mirror: nothing between others yet: said, not judged",
+                  strcmp(psk_flow_live(k, t, sizeof(t)), "NO TRAFFIC BETWEEN OTHERS YET") == 0);
+            k->c.elapsed_ms = 20000;
+            CHECK("mirror: after 15 s it asks about the port", strstr(psk_flow_live(k, t, sizeof(t)), "IS THIS THE MIRROR'S PORT?") != NULL);
+            CHECK("mirror: FLOWS says that it is as the switch copied it",
+                  strstr(psk_flow_visibility(k, t, sizeof(t)), "AS THE SWITCH COPIED IT") != NULL);
+            k->d.copies = 480;
+            k->d.tcp_ack_unseen = 3;
+            k->c.sig[4] = 2;
+            n = psk_diag_lines(k, PSK_DIAG_TCP, l, PSK_DIAG_LINES);
+            for (i = 0; i < n; i++) {
+                seen |= strcmp(l[i].text, "ACKNOWLEDGED BUT NOT SEEN: 3") == 0;
+                twice |= strcmp(l[i].text, "480 COPIES NOT JUDGED") == 0;
+                late |= strstr(l[i].text, "ANSWER NOT SEEN ON THE MIRROR") != NULL && l[i].sev == PSK_SEV_NOTE;
+            }
+            CHECK("mirror: the TCP sheet counts copies and what was acknowledged but not seen", seen && twice);
+            CHECK("mirror: a SYN without its answer is not called unanswered (rule 49)", late);
+            k->have_port = true;
+            k->pid.nbrs = 1;
+            k->pid.src = 1;
+            snprintf(k->pid.name, sizeof(k->pid.name), "sw1");
+            snprintf(k->pid.port, sizeof(k->pid.port), "Gi1/0/1");
+            if (psk_port_state(k, PPC_CFILTER_ALL) == PSK_PS_HEARD) {
+                psk_port_hero(k, PPC_CFILTER_ALL, &h);
+                psk_port_live(k, PPC_CFILTER_ALL, t, sizeof(t), &word);
+                CHECK("mirror: PORT's identity is not certain (rule 50)",
+                      strstr(h.note, "SEEN ON THE MIRROR") && strstr(t, "IDENTITY NOT CERTAIN"));
+            } else {
+                printf("note: mirror: PORT had not heard a switch in this state\n");
+                CHECK("mirror: PORT's identity could be looked at", false);
+            }
+            free(k);
+        }
+    }
+    told = g_notice.n;
+    tap("STOP");
+    CHECK("mirror: stopped", wait_has("BY YOU", 2500));
+    mir_flags(iface, 0x1003);
+    pump(2000);
+    CHECK("mirror: promiscuous mode lifted: nothing to say", g_notice.n == told && !psk_promisc_said()[0]);
+    app_stop();
+
+    /* behind another screen */
+    a = mir_ask();
+    tap("CANCEL");
+    psk_stay_toggle(a);
+    tap("START CAPTURE");
+    pump(60);
+    tap("START MIRROR");
+    CHECK("mirror: again, to go on when left", wait_mirror());
+    pump(500);
+    app_stop();
+    live_says(t, sizeof(t));
+    CHECK("mirror: the mark reads MIRROR, and its sheet says whose traffic it is",
+          g_live_on && strcmp(g_live_label, "MIRROR") == 0 && strstr(t, "Other people's traffic"));
+    mir_flags(iface, 0x1103); /* as if the kernel had not lifted it */
+    g_live.stop();
+    pump(2600);
+    CHECK("mirror: still promiscuous after the end: said, with what clears it",
+          g_notice.n == told + 1 && strstr(g_notice.body, "Restart the device") && strstr(psk_promisc_said(), "STILL IN PROMISCUOUS MODE"));
+    g_live.discard();
+    pump(100);
+    app_start();
+    a = app_priv;
+    pump(300);
+    CHECK("mirror: setup says it too, and MIRROR was not remembered",
+          containing_in(app_body, "STILL IN PROMISCUOUS MODE") != NULL && !a->mirror && !a->run_mirror);
+    shot("mirror-still");
+    app_stop();
+
+    /* it was so before: not blamed on the capture */
+    told = g_notice.n;
+    a = mir_ask();
+    tap("START MIRROR");
+    CHECK("mirror: a third", wait_mirror());
+    pump(300);
+    tap("STOP");
+    pump(2600);
+    CHECK("mirror: promiscuous before START already: said as that, no notice",
+          g_notice.n == told && strstr(psk_promisc_said(), "AS IT WAS BEFORE") != NULL);
+    app_stop();
+    mir_flags(iface, 0x1003);
+
+    /* RECORDER */
+    r_clear();
+    app_start();
+    a = app_priv;
+    pump(200);
+    a->rec.on = true;
+    psk_paint_options(a);
+    tap_obj(in_view(a->opt_row[PSK_OPT_PORT]));
+    pump(60);
+    tap(shown("START RECORDING") ? "START RECORDING" : "START CAPTURE");
+    pump(60);
+    tap("START MIRROR");
+    CHECK("mirror: a recording of it runs", wait_for("MIRROR REC", 4000) && a->model->mirror && a->run_rec);
+    app_stop();
+    r_clear();
+
+    /* a cable's alone */
+    app_start();
+    a = app_priv;
+    pump(200);
+    a->mirror = true;
+    a->ifs[a->sel].wifi = true;
+    psk_paint_options(a);
+    CHECK("mirror: not offered of Wi-Fi", !psk_mirror_can(a) && shown("Promiscuous mode") && !shown("MIRROR"));
+    app_stop();
+
+    /* the shipped helper refuses, whatever the app asks */
+    setenv("POCKETOS_CAPTURE_HELPER", getenv("PACKETSHARK_HELPER"), 1);
+    a = mir_ask();
+    tap("START MIRROR");
+    pump(1500);
+    CHECK("mirror: the shipped helper refuses, and setup says why", shown("START CAPTURE") && containing_in(app_body, "OFFERS NO MIRROR CAPTURE") && no_child());
+    app_stop();
+    CHECK("mirror: nothing of it is left in Captures", saved_files() == 0);
+    psk_mirror_offered = false;
+    psk_promisc_root(NULL);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s'", mir_dir);
+    if (system(cmd) != 0) {
+        printf("note: could not remove %s\n", mir_dir);
+    }
 }
 
 static void stay_journey(void)
@@ -11698,6 +11962,18 @@ int main(void)
             printf("packetshark_app_test (stay): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
+        if (only && strcmp(only, "mirror") == 0) {
+            mirror_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            mirror_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (mirror): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "turn") == 0) {
             /* A turn of the display while packets are in memory, both shapes. */
             turn_journey();
@@ -11791,6 +12067,7 @@ int main(void)
     capture_journey();
     turn_journey();
     stay_journey();
+    mirror_journey();
     air_journey();
     remote_control();
     remote_request();
@@ -11817,6 +12094,7 @@ int main(void)
     capture_journey();
     turn_journey();
     stay_journey();
+    mirror_journey();
     request_shape();
     m4_live(false);
     m5_m6(false);

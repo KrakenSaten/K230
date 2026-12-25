@@ -75,6 +75,7 @@ struct ppc_rj_session {
     uint8_t cfilter;              /* enum ppc_cfilter */
     uint8_t live;                 /* 0: a replay or the generator */
     uint8_t wireless;
+    uint8_t mirror;               /* a mirror port (amendment 12, rule 91); never with wireless */
     char iface[PPC_IFACE_MAX];    /* what the person chose; "" when not plain */
     char version[24];             /* "0.6.0" */
 };

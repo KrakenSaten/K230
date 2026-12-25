@@ -518,6 +518,14 @@ const char *psk_flow_live(const struct psk_model *m, char *buf, size_t buflen)
     if (m->air) {
         return buf;
     }
+    if (m->mirror && m->ft.others == 0) {
+        /* MIRROR (ADR-016 amendment 12, rule 90): what the port has shown so
+         * far, and after a while the question it raises; not a verdict */
+        snprintf(buf, buflen, "%s",
+                 m->c.elapsed_ms < PSK_MIRROR_ASK_MS ? "NO TRAFFIC BETWEEN OTHERS YET"
+                                                     : "NONE BETWEEN OTHERS YET" DOT "IS THIS THE MIRROR'S PORT?");
+        return buf;
+    }
     if (!m->have_flow || m->ft.flows == 0) {
         snprintf(buf, buflen, "NO FLOW SEEN YET");
     } else if (running) {
@@ -561,7 +569,11 @@ const char *psk_flow_summary(const struct psk_model *m, char *buf, size_t buflen
 
 const char *psk_flow_visibility(const struct psk_model *m, char *buf, size_t buflen)
 {
-    if (m->have_flow && m->ft.others > 0) {
+    if (m->mirror) {
+        snprintf(buf, buflen,
+                 "AS THE SWITCH COPIED IT: WHAT IT DID NOT COPY, OR LOST WHEN THE COPIES CAME FASTER THAN THIS PORT'S LINK, "
+                 "IS NOT COUNTED HERE");
+    } else if (m->have_flow && m->ft.others > 0) {
         snprintf(buf, buflen,
                  "UNICAST BETWEEN OTHER DEVICES WAS SEEN HERE" DOT "THIS PORT MAY BE A MIRROR PORT OR A HUB'S");
     } else if (strncmp(m->iface, "wlan", 4) == 0) {

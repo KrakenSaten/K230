@@ -863,6 +863,14 @@ static void diag_section(struct jw *w, const struct ppc_report_in *in)
     k_u64(w, "one_way", d.tcp_oneway);
     close_(w, '}');
     k_u64(w, "times_blind", d.blinded);
+    if (in->mirror) {
+        /* MIRROR (amendment 12, rules 88 and 89): how far the mirror's copy
+         * can be trusted; a lower bound, not a loss rate */
+        k_obj(w, "mirror");
+        k_u64(w, "copies_not_judged", in->copies);
+        k_u64(w, "acknowledged_but_not_seen", d.tcp_ack_unseen);
+        close_(w, '}');
+    }
     close_(w, '}');
 }
 

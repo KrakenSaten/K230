@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "psk_bg.h"
+#include "psk_promisc.h"
 
 #include "psk_remote.h"
 
@@ -77,7 +78,7 @@ void psk_bg_title(const struct psk_model *m, bool rec, char *buf, size_t n)
     if (!is_running(m)) {
         snprintf(buf, n, "%s", rec ? "The recording has ended" : m->running ? "Capture stopped" : "The capture has ended");
     } else {
-        snprintf(buf, n, "%s%s %s", rec ? "Recording" : "Capturing", m->state == PPC_STATE_HOLD ? " on hold," : " on", m->iface);
+        snprintf(buf, n, "%s%s %s", m->mirror ? (rec ? "Recording a mirror port" : "Capturing a mirror port") : rec ? "Recording" : "Capturing", m->state == PPC_STATE_HOLD ? " on hold," : " on", m->iface);
     }
 }
 
@@ -97,7 +98,7 @@ void psk_bg_text(const struct psk_model *m, bool rec, bool full, uint32_t limit_
     if (limit_s) {
         span((uint64_t)limit_s * 1000u, l, sizeof(l));
     }
-    snprintf(buf, n, "%s so far, %s packets.%s It ends %s%s.", t, c, full ? " FULL: payload is kept too." : "",
+    snprintf(buf, n, "%s so far, %s packets.%s%s It ends %s%s.", t, c, m->mirror ? " Other people's traffic is in it." : "", full ? " FULL: payload is kept too." : "",
              limit_s ? "by itself after " : "when you stop it", limit_s ? l : "");
 }
 
@@ -132,6 +133,7 @@ void psk_bg_end(void)
     }
     LOG_INFO("packetshark: the capture behind another screen is ended");
     psk_session_abandon(bg.session, PSK_DESTROY_GRACE_MS);
+    psk_promisc_ended();
     release();
     pocketos_shell_set_live(NULL);
 }
@@ -155,7 +157,10 @@ static bool mark(void)
     };
 
     psk_bg_title(m, bg.ui.run_rec, title, sizeof(title));
-    l.label = bg.ended ? (bg.ui.run_rec ? "RECORDING ENDED" : "CAPTURE STOPPED")
+    l.label = m->mirror && !bg.ended
+                  ? (bg.ui.run_rec ? (held && run ? "MIRROR REC HELD" : "MIRROR REC")
+                                   : (held && run ? "MIRROR HELD" : bg.ui.run_full ? "MIRROR FULL" : "MIRROR"))
+              : bg.ended ? (bg.ui.run_rec ? "RECORDING ENDED" : "CAPTURE STOPPED")
               : held && run ? (bg.ui.run_rec ? "RECORDING HELD" : "CAPTURE HELD")
               : bg.ui.run_rec ? "RECORDING"
               : bg.ui.run_full ? "CAPTURE FULL"
@@ -199,6 +204,7 @@ static void on_poll(lv_timer_t *t)
     if (bg.ui.run_rec && m->running && psk_model_rec_alive(m)) {
         return; /* its last file is being closed */
     }
+    psk_promisc_ended();
     LOG_INFO("packetshark: the capture behind another screen ended (%s)", m->running ? "stopped" : "helper gone");
     if (bg.ui.run_rec) {
         tell_end();

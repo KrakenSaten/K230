@@ -75,6 +75,7 @@
 #include "pocketpcap/ppc_pcapng.h"
 #include "pocketpcap/ppc_port.h"
 #include "pocketpcap/ppc_proto.h"
+#include "pocketpcap/ppc_mirror.h"
 #include "pocketpcap/ppc_net.h"
 #include "pocketpcap/ppc_hist.h"
 #include "pocketpcap/ppc_hist_answer.h"
@@ -357,6 +358,7 @@ struct helper {
     uint64_t rec_bytes;
     enum ppc_cfilter cfilter; /* what the source applied: a replay applies none */
     int promisc;
+    int mirror;               /* a mirror port's traffic, live or read back: its copies are recognised (rule 88) */
     uint64_t start_wall_s;    /* the wall clock at START and at STOP; 0: not set */
     uint64_t stop_wall_s;
     enum ppc_keep keep;
@@ -974,6 +976,19 @@ static void on_late_signal(void *ctx, uint32_t seq, uint16_t bit)
     }
 }
 
+/* A session record, as written beside a saved capture or read back (R5). */
+static char rec_buf[PPC_REPORT_MAX]; /* (tentative: defined with the record, below) */
+
+/* MIRROR: the packets seen lately. One helper captures once. */
+static struct ppc_mirror mirror_seen;
+
+/* The diagnosis's figures, with what the mirror gave twice. */
+static void diag_now(const struct helper *h, struct ppc_diag *d)
+{
+    ppc_signals_diag(&h->sig, d);
+    d->copies = h->mirror ? mirror_seen.copies : 0;
+}
+
 /* The DNS and TCP diagnosis (M11.1). A snapshot: when the shell has not
  * read what went before, it waits for the next turn. */
 static int say_diag(struct helper *h, int snapshot)
@@ -984,7 +999,7 @@ static int say_diag(struct helper *h, int snapshot)
     if (!h->sig_ready) {
         return 0;
     }
-    ppc_signals_diag(&h->sig, &d);
+    diag_now(h, &d);
     return out_line(h, line, ppc_evt_format_diag(line, sizeof(line), &d), snapshot);
 }
 
@@ -1132,7 +1147,7 @@ static int say_figures(struct helper *h)
     int k;
 
     if (h->sig_ready) {
-        ppc_signals_diag(&h->sig, &d);
+        diag_now(h, &d);
         k = ppc_evt_format_diag(line, PPC_LINE_MAX, &d);
         len = k > 0 ? k : 0;
     }
@@ -1730,6 +1745,7 @@ static int rcd_begin(struct helper *h, const struct ppc_cmd *c)
     s.cfilter = (uint8_t)h->cfilter;
     s.live = h->src.live != 0;
     s.wireless = h->wireless != 0;
+    s.mirror = h->mirror != 0;
     snprintf(s.iface, sizeof(s.iface), "%s", h->src.live && ppc_iface_ok(h->iface) ? h->iface : "");
     snprintf(s.version, sizeof(s.version), "%s", pocketlog_version());
     snprintf(os, sizeof(os), "Doors %s", pocketlog_version());
@@ -1745,6 +1761,7 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
     struct ppc_record r;
     uint32_t pay;
     uint32_t t_ms = 0;
+    int copy;
 
     if (h->state != PPC_STATE_CAPTURING) {
         /* HOLD (and SAVING): drained from the kernel, counted, not decoded
@@ -1835,7 +1852,13 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         ppc_stats_frame(&h->st, r.cls, r.wire_len, PPC_FATE_SHED);
         return;
     }
-    if (h->sig_ready) {
+    /* MIRROR (amendment 12, rule 88): the second copy of a packet is kept and
+     * listed as what it is, and no analyser is given it. */
+    copy = h->mirror && ppc_mirror_copy(&mirror_seen, f->data, f->cap_len, r.rel_ns);
+    if (copy) {
+        r.flags |= PPC_F_COPY;
+    }
+    if (h->sig_ready && !copy) {
         r.signal = ppc_signals_frame(&h->sig, &r,
                                      r.info == PPC_INFO_TCP ? ppc_tcp_payload_len(f->data, f->cap_len, pay) : 0,
                                      h->store.last_seq + 1u);
@@ -1854,13 +1877,13 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
             }
         }
     }
-    if (h->net_ready) {
+    if (h->net_ready && !copy) {
         ppc_net_frame(&h->net, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
     }
-    if (h->port) {
+    if (h->port && !copy) {
         ppc_port_frame(h->port, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);
     }
-    if (h->flow) {
+    if (h->flow && !copy) {
         /* FLOW counts the frames the store keeps (its findings set above,
          * the whole frame for a DNS answer's names); a shed frame never
          * reaches it, and the shedding made its flows PARTIAL (ingest) */
@@ -2215,9 +2238,15 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "state", "this helper has captured once; a new capture is a new helper");
         return;
     }
-    if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->promisc || c->air || !c->limit_s)) {
+    if (c->rec && (c->keep != PPC_KEEP_HEADERS || c->air || !c->limit_s)) {
         /* (the line's reader refuses these already) */
-        say_error(h, "badarg", "a recording keeps headers, of an interface as it is, for a time chosen for it");
+        say_error(h, "badarg", "a recording keeps headers, of an Ethernet interface, for a time chosen for it");
+        return;
+    }
+    if (c->promisc && !PPC_MIRROR) {
+        /* Before anything is made or opened (amendment 12, rule 85) */
+        LOG_WARN("capture: a mirror capture was asked for; this build has none");
+        say_error(h, "nomirror", "this build offers no mirror capture");
         return;
     }
     h->lock_fd = take_lock();
@@ -2526,12 +2555,24 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     h->limit_s = c->limit_s;
     h->cfilter = h->src.live ? (enum ppc_cfilter)c->cfilter : PPC_CFILTER_ALL;
     h->promisc = c->promisc ? 1 : 0;
+    h->mirror = h->promisc && !h->air;
+    if (h->reopen && !h->air && h->reopen_rec == PPC_RR_OK) {
+        /* A saved mirror capture is judged as it was when it was made. Its
+         * record says so: read here, confined, for that word alone
+         * (say_reopened weighs the rest against the file). */
+        static struct ppc_reread rr;
+
+        ppc_reread_parse(rec_buf, h->reopen_rec_len, h->reopen_name, &rr);
+        h->mirror = rr.status == PPC_RR_OK && rr.promisc == 1;
+    }
     ppc_stats_init(&h->st);
     ppc_timebase_init(&h->tb);
     if (h->hread && hread_load(h) != 0) {
         start_undo(h); /* it said why */
         return;
     }
+    ppc_mirror_init(&mirror_seen);
+    h->sig.mirror = h->mirror != 0;
     test_clock_start(h, spec);
     clock_check(h);
     h->start_ms = mono_ms();
@@ -2554,6 +2595,9 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         char line[PPC_LINE_MAX];
 
         out_line(h, line, ppc_evt_format_medium(line, sizeof(line), h->air, h->plan.n ? &h->plan : NULL), 0);
+    }
+    if (h->mirror) {
+        say_note(h, "mirror", "1");
     }
     if (h->flow) {
         /* what FLOW's tables take, said once: the bench's figure (FLOW.md §6) */
@@ -3609,7 +3653,6 @@ static int save_writes(const struct helper *h, const struct ppc_record *r)
     return r && r->cap_len > 0 && ppc_store_has_bytes(&h->store, r);
 }
 
-static char rec_buf[PPC_REPORT_MAX]; /* (tentative: defined with the record, below) */
 
 /* ---- reopening a saved capture (R5; ADR-016 amendment 6, accepted 2026-12-02) ----------------------- *
  *
@@ -4035,6 +4078,7 @@ static int hread_load(struct helper *h)
     if (info.s.cfilter < PPC_CFILTER_COUNT) {
         h->cfilter = (enum ppc_cfilter)info.s.cfilter; /* what an export says of it */
     }
+    h->mirror = info.s.mirror != 0;
     if (h->hread == HREAD_WINDOW) {
         n = ppc_hist_segs(h->hist, d->from_ms, d->to_ms, hr_segs, PPC_HIST_SEGS);
         n = n < PPC_HIST_SEGS ? n : PPC_HIST_SEGS;
@@ -4665,6 +4709,8 @@ static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_loc
     in->keep = h->keep;
     in->cfilter = h->cfilter;
     in->promisc = h->promisc;
+    in->mirror = h->mirror;
+    in->copies = h->mirror ? mirror_seen.copies : 0;
     in->wireless = h->wireless;
     in->limit_s = h->limit_s;
     in->plan = h->air ? &h->plan : NULL;
@@ -5001,6 +5047,7 @@ static void xp_orig_fill(struct helper *h)
         o->keep = PPC_KEEP_HEADERS; /* a recording keeps headers only (amendment 10) */
         o->cfilter = in.s.cfilter < PPC_CFILTER_COUNT ? in.s.cfilter : PPC_XO_UNKNOWN;
         o->live = in.s.live ? 1 : 0;
+        o->promisc = in.s.mirror;
         snprintf(o->iface, sizeof(o->iface), "%s", in.s.iface);
         to = in.dur_ms;
         if (h->hread == HREAD_WINDOW) {

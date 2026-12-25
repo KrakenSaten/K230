@@ -294,7 +294,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 14 /* RECORDER: start ... rec, hopen, hwindow, hist, hevents, hflows */
+#define PPC_PROTO_VERSION 15 /* MIRROR: diag's copies and tcp_ack_unseen, note mirror, start ... rec of a mirror */
+
+/* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
+ * port, the one that asks for promiscuous mode. 0, as every shipped build
+ * has it: the helper refuses a promiscuous start and the app does not offer
+ * one. 1 is the test kit's, until gates H-PROMISC and H-SPAN have passed on
+ * the unit and the product owner turns it on. */
+#ifndef PPC_MIRROR
+#define PPC_MIRROR 0
+#endif
 #define PPC_LINE_MAX 1024
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
@@ -1248,8 +1257,11 @@ struct ppc_diag {
     uint32_t tcp_oneway;       /* of those, seen in one direction only (three segments or more) */
     uint32_t tcp_replaced;     /* entries replaced for lack of room */
     uint32_t blinded;          /* times frames passed unjudged (HOLD, shedding) */
+    /* MIRROR (protocol 15; ADR-016 amendment 12): 0 in any other capture */
+    uint32_t tcp_ack_unseen;   /* times one end acknowledged bytes of the other's that never came by */
+    uint32_t copies;           /* packets the mirror gave twice: the second ones, not judged */
 };
-#define PPC_DIAG_FIELDS 36
+#define PPC_DIAG_FIELDS 38
 
 /* ---- the network intelligence (M12.1, docs/apps/PACKETSHARK.md §4c) ----------- */
 
@@ -2240,7 +2252,7 @@ const char *ppc_export_format_word(unsigned format);
 const char *ppc_export_table_word(unsigned table);
 
 /* RECORDER (protocol 14): the lines of the section above. */
-int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, enum ppc_cfilter cf, uint32_t limit_s,
+int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,
                              uint32_t budget_mib, unsigned roll);
 int ppc_cmd_format_hopen(char *buf, size_t n, const char *name);
 int ppc_cmd_format_hwindow(char *buf, size_t n, const char *name, uint32_t from_ms, uint32_t to_ms, uint32_t seq);

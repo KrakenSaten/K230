@@ -1104,6 +1104,10 @@ void ppc_format_row(const struct ppc_record *r, const uint8_t *bytes, uint32_t n
         snprintf(out->info + len, sizeof(out->info) - len, " [GRO]");
         len = strlen(out->info);
     }
+    if ((r->flags & PPC_F_COPY) && len + 7 < sizeof(out->info)) {
+        snprintf(out->info + len, sizeof(out->info) - len, " [COPY]");
+        len = strlen(out->info);
+    }
     if ((r->flags & PPC_F_MALFORMED) && r->info != PPC_INFO_NONE && r->info != PPC_INFO_RUNT &&
         len + 12 < sizeof(out->info)) {
         snprintf(out->info + len, sizeof(out->info) - len, " [malformed]");

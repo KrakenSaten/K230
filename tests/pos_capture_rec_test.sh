@@ -172,8 +172,8 @@ ls -A "$SV" > "$T/ls0"
     done
     printf 'stats\nquit\n'
 } | "$HELPER" session --source synth:100:1 > "$T/x1" 2>&1
-check "FULL, promiscuous, no limit, a limit or a budget out of range, AIR: refused, nothing captured" \
-    "$([ "$(grep -cP '^error\tbadarg\t' "$T/x1")" = "9" ] && ! grep -qP '^state\tcapturing' "$T/x1" && echo 1 || echo 0)"
+check "FULL, a mirror port (a shipped build has none), no limit, a limit or a budget out of range, AIR: refused, nothing captured" \
+    "$([ "$(grep -cP '^error\tbadarg\t' "$T/x1")" = "8" ] && [ "$(grep -cP '^error\tnomirror\t' "$T/x1")" = "1" ] && ! grep -qP '^state\tcapturing' "$T/x1" && echo 1 || echo 0)"
 "$MKFIX" "$T/fx" > /dev/null 2>&1
 { printf 'start air0 headers 0 all 60 rec 64 roll\n'; sleep 0.5; printf 'quit\n'; } |
     "$HELPER" session --source synthair:100:1 > "$T/x2" 2>&1

@@ -47,7 +47,7 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
 | AIR, R1 to R5 | #198 to #206 (0.6.0) | amendments 4, 5, 6 | tested | Unit B; 2.4 GHz reception at 62 % is not explained |
 | PORT | #229 | amendment 7, DS §59.14 | tested | Unit A (no LLDP there); Unit B with LLDP and STP from an HP 2530. Part D not run |
 | FLOW | #231 | DS §59.15 | tested | Unit A (known HTTP transfers); Unit B (§8; a replay's PEAK fixed, #241) |
-| MIRROR (a mirror port) | designed, not built | amendment 8 as direction; **not authorized** on hardware | nothing to test | **not run** (H-PROMISC, H-SPAN) |
+| MIRROR (a mirror port) | built, **switched off** (§9) | amendments 8 and 12; **not authorized** on hardware | tested, on a virtual interface | **not run** (H-PROMISC, H-SPAN) |
 | EVIDENCE OUT | #233 | amendment 9, DS §59.16, SHOWN as the list itself | tested; tcpdump reads its files | Unit A (Wireshark 4.6.10, H-WSK-1 and -2); Unit B (§8 H2, Wireshark 3.6.2) |
 | RECORDER | #234 | amendment 10 with four clarifications, DS §59.17 | tested; an hour of wall clock | Unit A (H-REC-1 to -4, -7); Unit B (H-REC-4 again after M1; 3 h 13 min of H-REC-5); Unit C (H-REC-6, five power cuts). H-REC-8 not run |
 
@@ -139,7 +139,7 @@ In this order. Each needs the owner's word first.
    - whether Unit A must run before a release.
 5. **A release with PORT to RECORDER in it**: done, Doors 0.7.0 (2026-12-25).
 6. Then one of these, the owner's choice, none started:
-   - **MIRROR**: needs part E and an approval of its own;
+   - **MIRROR**: built and off; needs part E, and then the owner turning it on;
    - **AIR W2**, Wi-Fi's health: needs H-AIR-1 to H-AIR-3 first;
    - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts
      from WHEN; needs an ADR and evidence from the field. The 10-minute report
@@ -197,3 +197,32 @@ Limits:
   capture runs, or how it ended;
 - FULL recordings, AIR behind another screen and a capture that survives a shell
   crash are not in it.
+
+## 9. MIRROR, a mirror port's capture (ADR-016 amendment 12)
+
+Off in every shipped build: the helper refuses it and the app does not offer it.
+Tested on the host; **not run on a unit**.
+
+| Part | Where |
+| --- | --- |
+| The switch, `PPC_MIRROR`, 0 | `core/pocketpcap/ppc_proto.h`; the test kit: `make PPC_MIRROR=1` and `-DPOCKETOS_PPC_MIRROR=ON` |
+| Copies recognised | `core/pocketpcap/ppc_mirror.[ch]` |
+| Acknowledged but not seen | `core/pocketpcap/ppc_signals.c` |
+| Port mode, its sheet, the words | `apps/packetshark/` |
+| Whether promiscuous mode was lifted | `apps/packetshark/psk_promisc.[ch]` |
+| Tests | `tests/ppc_mirror_test.c`, `tests/pos_capture_mirror_test.py` (real interface as root), the `mirror` part of the app test |
+
+Protocol 15. The privileges and the system call filter are unchanged.
+
+Limits:
+- a broadcast or multicast frame that the mirror gives twice is counted twice:
+  it could be a loop;
+- a copy more than 2 ms after its first is judged as traffic (the figure is
+  ASSUMED; H-SPAN measures it);
+- under IPv6 two identical packets within 2 ms are called a copy even when both
+  were sent, since IPv6 has no identification; that is pure acknowledgements;
+- the findings' names in the packet list, on LIVE's tiles and in exports still say
+  `NO ANSWER` and `NO DNS REPLY`; the sheets and LIVE's lines say `NOT SEEN`;
+- the store is an ordinary capture's until H-ETH-1.
+- the driver may join segments before the capture sees them (GRO); whether that
+  hides copies on the unit is for H-SPAN.
