@@ -322,6 +322,7 @@ BUILD_ID
 /tests/db_guard_test
 /tests/db_pipeline_test
 /tests/db_sound_test
+/tests/db_day_test
 
 # Relay Nine foreground audio effects owner
 /tools/audio-effects/pos-audio-effects

@@ -20,10 +20,10 @@ failed=0
 check() { if [ "$2" -eq 1 ]; then echo "ok   $1"; else echo "FAIL $1"; failed=$((failed + 1)); fi; }
 
 APP=apps/deskbuddy
-CORE="$APP/db_brain.c $APP/db_brain.h $APP/db_face.c $APP/db_face.h $APP/db_gesture.c $APP/db_gesture.h $APP/db_guard.c $APP/db_guard.h
+CORE="$APP/db_brain.c $APP/db_brain.h $APP/db_day.c $APP/db_day.h $APP/db_face.c $APP/db_face.h $APP/db_gesture.c $APP/db_gesture.h $APP/db_guard.c $APP/db_guard.h
       $APP/db_prefs.c $APP/db_prefs.h $APP/db_vision.c $APP/db_vision.h $APP/db_vision_mock.c $APP/db_vision_mock.h"
 STORE="$APP/db_store.c $APP/db_store.h"
-SCREEN="$APP/deskbuddy_app.c $APP/deskbuddy_app.h"
+SCREEN="$APP/deskbuddy_app.c $APP/deskbuddy_app.h $APP/db_card.c $APP/db_card.h"
 IDENTITY="$APP/db_identity.h"
 ALL="$CORE $STORE $SCREEN $IDENTITY"
 
@@ -109,13 +109,14 @@ check "DeskBuddy picks it unless simulated or \$DESKBUDDY_VISION is none" \
     "$(awk '/^static void choose_provider/,/^}/' $APP/deskbuddy_app.c | grep -q 'db_vision_pipeline_ops' && awk '/^static void choose_provider/,/^}/' $APP/deskbuddy_app.c | grep -q '"none"' && echo 1 || echo 0)"
 check "stop() is called in destroy" \
     "$(awk '/^static void deskbuddy_destroy/,/^}/' $APP/deskbuddy_app.c | grep -q 'provider.ops->stop' && echo 1 || echo 0)"
-# The camera is started for Guard and Night, and for Companion only with
-# Camera presence on (camera_wanted), in one place, and stopped again on the
-# way back to a Companion without it.
+# The camera is started only while the owner has it on (camera_wanted), in one
+# place, and stopped again when it is turned off.
 SYNC=$( (awk '/^static bool camera_wanted\(/,/^}/' $APP/deskbuddy_app.c
          awk '/^static void sync_provider\(struct deskbuddy_app \*a, int64_t now\)$/,/^}/' $APP/deskbuddy_app.c) | strip_prose)
-check "camera_wanted names Companion's switch" \
-    "$(printf '%s\n' "$SYNC" | grep -q 'DB_PREF_CAMERA_PRESENCE' && echo 1 || echo 0)"
+check "camera_wanted: with the owner's switch off, no mode runs it" \
+    "$(printf '%s\n' "$SYNC" | tr -d '\n' | grep -qE 'if \(!p->on\[DB_PREF_CAMERA\]\) \{ +return false;' && echo 1 || echo 0)"
+check "and the switch starts off" \
+    "$(grep -q 'p->on\[DB_PREF_CAMERA\] = false;' $APP/db_prefs.c && echo 1 || echo 0)"
 check "the provider is started and stopped only by the mode (sync_provider)" \
     "$(printf '%s\n' "$SYNC" | grep -q 'DB_MODE_COMPANION' && printf '%s\n' "$SYNC" | grep -q 'ops->start' &&
        printf '%s\n' "$SYNC" | grep -q 'ops->stop' &&
@@ -176,6 +177,19 @@ check "the switch starts off" \
 check "character audio shares the volume and foreground backend" \
     "$(awk '/^static bool voice_play\(/,/^}/' $APP/deskbuddy_app.c |
         grep -q 'db_sound_play_cue(cue, pocketos_shell_volume_effective())' && echo 1 || echo 0)"
+
+# ---- 10. the day --------------------------------------------------------------------------
+# What Pip knows of Clock and RIFT is what the shell tells every app: the next
+# alarm, and a number. Neither app is read, and no message can reach him.
+hits=$(code $ALL | grep -nE '#include[[:space:]]*[<"]([^">]*/)?(clock_|rift_|pocketipc)')
+check "DeskBuddy includes nothing of Clock, RIFT or the mesh's socket" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -3
+check "RIFT tells the shell a number, and takes it back when it ends" \
+    "$(grep -q 'pocketos_shell_set_unread(RIFT_APP_ID, rift_model_unread_but(' apps/rift/rift_background.c &&
+       awk '/^void rift_bg_end\(/,/^}/' apps/rift/rift_background.c | grep -q 'pocketos_shell_set_unread(RIFT_APP_ID, -1)' &&
+       echo 1 || echo 0)"
+check "the session's file is in the runtime directory: this boot's only" \
+    "$(awk '/^static const char \*dir_of\(/,/^}/' $APP/db_store.c | grep -q 'pocketos_runtime_dir()' && echo 1 || echo 0)"
 
 echo "deskbuddy_lint: $failed failure(s)"
 exit $((failed > 0))

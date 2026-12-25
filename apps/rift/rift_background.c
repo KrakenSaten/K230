@@ -61,6 +61,20 @@ void rift_bg_adopt(struct rift_app *a)
     session = a;
 }
 
+static int muted(const char *conv_key, const void *prefs)
+{
+    return rift_prefs_channel_muted(prefs, conv_key);
+}
+
+void rift_bg_say_unread(struct rift_app *a, int64_t now)
+{
+    if (a->unread_said_ms && now - a->unread_said_ms < 1000) {
+        return;
+    }
+    a->unread_said_ms = now;
+    pocketos_shell_set_unread(RIFT_APP_ID, rift_model_unread_but(&a->model, muted, &a->prefs));
+}
+
 /* Only what is RIFT's: its timer, its one meshcored connection
  * (the subscription given back, the socket closed), its memory and its mark
  * in the status cluster. meshcored, and the radio meshcored owns, carry on
@@ -86,6 +100,7 @@ void rift_bg_end(void)
     rift_engine_close(&a->engine);
     session = NULL;
     pocketos_shell_set_background(RIFT_APP_ID, NULL, NULL);
+    pocketos_shell_set_unread(RIFT_APP_ID, -1);
     LOG_INFO("rift: session ended after %u open(s)", a->opens);
     free(a);
 }

@@ -124,9 +124,9 @@ static void test_prefs(void)
 
     db_prefs_defaults(&p);
     for (k = 0; k < DB_PREF_TOGGLE_COUNT; k++) {
-        all_on &= k == DB_PREF_GUARD_SOUND ? !p.on[k] : p.on[k];
+        all_on &= k == DB_PREF_GUARD_SOUND || k == DB_PREF_CAMERA || k == DB_PREF_BREAKS ? !p.on[k] : p.on[k];
     }
-    check("everything on by default but the visit sound, disarmed, in Companion",
+    check("everything on by default but the camera, the visit sound and the nudges, disarmed, in Companion",
           all_on && !p.guard_armed && p.mode == DB_MODE_COMPANION);
     p.on[DB_PREF_GREETING] = false;
     p.on[DB_PREF_GUARD_SOUND] = true;

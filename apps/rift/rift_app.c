@@ -561,6 +561,7 @@ static void pump(lv_timer_t *t)
     /* A message that has just arrived is said on whatever screen is up -
      * RIFT's or another app's (rift_banner.c). */
     rift_app_banner_pass(a);
+    rift_bg_say_unread(a, now);
     if (!a->frame) {
         /* No screen: the session takes the mesh in and nothing else - no
          * repaint, no focus, nothing of the screen's touched, because there

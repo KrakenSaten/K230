@@ -1075,6 +1075,9 @@ int rift_model_thread(const struct rift_model *m, const char *peer_key,
 int rift_model_mark_read(struct rift_model *m, const char *peer_key);
 int rift_model_unread(const struct rift_model *m, const char *peer_key);
 int rift_model_unread_total(const struct rift_model *m);
+/* The same, leaving out the conversations skip says yes to (NULL: none). */
+int rift_model_unread_but(const struct rift_model *m, int (*skip)(const char *conv_key, const void *user),
+                          const void *user);
 
 /* The peer's display name from the newest message that carried one, else
  * the node cache, else NULL. */

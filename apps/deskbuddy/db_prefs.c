@@ -11,22 +11,28 @@
 
 #define LINE_MAX_LEN 128
 
-static const char *const keys[DB_PREF_TOGGLE_COUNT] = { "companion",   "camera_presence",   "guard",
+static const char *const keys[DB_PREF_TOGGLE_COUNT] = { "companion",   "camera",            "guard",
                                                         "guard_sound", "night",             "owner_recognition",
-                                                        "greeting",    "idle_animation" };
-/* Camera presence is Companion's alone: Guard and Night are built on the
- * camera and run it whatever this says, so the label names its mode. The
- * visit sound is Guard's alone, and says so the same way. */
-static const char *const labels[DB_PREF_TOGGLE_COUNT] = { "Companion mode",    "Camera presence \xC2\xB7 Buddy",
+                                                        "greeting",    "idle_animation",    "day_alarm",
+                                                        "day_mail",    "breaks",            "quiet" };
+/* The visit sound is Guard's alone, and its label says so. */
+static const char *const labels[DB_PREF_TOGGLE_COUNT] = { "Companion mode",    "Camera",
                                                           "Desk guard",        "Visit sound \xC2\xB7 Guard",
                                                           "Night mode",        "Owner recognition",
-                                                          "Greeting",          "Idle animation" };
+                                                          "Greeting",          "Idle animation",
+                                                          "Next alarm",        "RIFT mail",
+                                                          "Break reminders",   "Quiet 22:00 to 07:00" };
 static const char *const modes[DB_MODE_COUNT] = { "companion", "guard", "night" };
 
 static const char *const voices[DB_VOICE_MODE_COUNT] = { "off", "touch", "all" };
 
 #define KEY_ARMED "guard_armed"
 #define KEY_MODE "mode"
+#define KEY_FOCUS "focus_min"
+
+static const int focus_lengths[] = { 15, 25, 45, 60 };
+#define FOCUS_LENGTHS ((int)(sizeof(focus_lengths) / sizeof(focus_lengths[0])))
+#define FOCUS_DEFAULT 25
 
 void db_prefs_defaults(struct db_prefs *p)
 {
@@ -39,11 +45,27 @@ void db_prefs_defaults(struct db_prefs *p)
     for (k = 0; k < DB_PREF_TOGGLE_COUNT; k++) {
         p->on[k] = true;
     }
-    /* The one switch that starts off: a device that makes a noise nobody
-     * asked for is a surprise, not a guard. */
+    /* What starts off: a device that makes a noise nobody asked for is a
+     * surprise, not a guard; one that looks at the room unasked is worse;
+     * and a nudge is only kind to who wants one. */
     p->on[DB_PREF_GUARD_SOUND] = false;
+    p->on[DB_PREF_CAMERA] = false;
+    p->on[DB_PREF_BREAKS] = false;
+    p->focus_min = FOCUS_DEFAULT;
     p->guard_armed = false;
     p->mode = DB_MODE_COMPANION;
+}
+
+int db_prefs_next_focus(int minutes)
+{
+    int k;
+
+    for (k = 0; k < FOCUS_LENGTHS; k++) {
+        if (focus_lengths[k] > minutes) {
+            return focus_lengths[k];
+        }
+    }
+    return focus_lengths[0];
 }
 
 const char *db_pref_key(enum db_pref pref)
@@ -145,6 +167,18 @@ static int parse_line(struct db_prefs *p, char *line)
         }
         return 1;
     }
+    if (strcmp(key, KEY_FOCUS) == 0) {
+        for (k = 0; k < FOCUS_LENGTHS; k++) {
+            char want[8];
+
+            snprintf(want, sizeof(want), "%d", focus_lengths[k]);
+            if (strcmp(value, want) == 0) {
+                p->focus_min = focus_lengths[k];
+                return 0;
+            }
+        }
+        return 1;
+    }
     if (strcmp(key, KEY_ARMED) == 0) {
         return parse_bool(value, &p->guard_armed);
     }
@@ -202,7 +236,8 @@ int db_prefs_format(const struct db_prefs *p, char *out, size_t out_len)
         }
         used += (size_t)n;
     }
-    n = snprintf(out + used, out_len - used, "sound=%s\n%s=%d\n%s=%s\n", voices[p->voice], KEY_ARMED, p->guard_armed ? 1 : 0, KEY_MODE,
+    n = snprintf(out + used, out_len - used, "sound=%s\n%s=%d\n%s=%d\n%s=%s\n", voices[p->voice], KEY_FOCUS,
+                 p->focus_min, KEY_ARMED, p->guard_armed ? 1 : 0, KEY_MODE,
                  db_mode_name(p->mode));
     if (n < 0 || (size_t)n >= out_len - used) {
         return -1;

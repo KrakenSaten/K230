@@ -247,6 +247,33 @@ const char *pocketos_shell_radio_state(void);
 #define POCKETOS_BACKGROUND_MAX 4
 void pocketos_shell_set_background(const char *app_id, const char *label, const char *help);
 
+/* ---- what an app may tell about the day --------------------------------- *
+ *
+ * Two facts one app holds and another may show (DeskBuddy's Pip), told
+ * through the shell so that neither knows the other. Both are read from
+ * memory: no service is asked and nothing waits. LVGL thread. */
+
+/* The alarm that rings next, by PocketClock's own rules (clock_face.h). */
+#define POCKETOS_ALARM_LABEL_MAX 24
+struct pocketos_next_alarm {
+    int minutes; /* from now until it rings; 0 when it is due this minute */
+    int wday;    /* 0 = Sunday */
+    int hour;
+    int minute;
+    bool snoozed;
+    char label[POCKETOS_ALARM_LABEL_MAX]; /* what the owner called it, or "" */
+};
+/* 1 and *out filled, 0 when no alarm will ring, -1 when the wall clock is
+ * not set and so none can. */
+int pocketos_shell_next_alarm(struct pocketos_next_alarm *out);
+
+/* How many things wait unread in an app, as the app itself last said: a
+ * number and nothing else - never who, where or what. The app says it while
+ * it runs, also behind another screen, and says -1 when it ends. Only RIFT
+ * does so far; unread() is -1 for an app that has said nothing. */
+void pocketos_shell_set_unread(const char *app_id, int count);
+int pocketos_shell_unread(const char *app_id);
+
 /* ---- notices (shell_notice.h) ------------------------------------------- *
  *
  * A short banner at the top of whatever screen is showing, for something

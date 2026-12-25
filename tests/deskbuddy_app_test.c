@@ -67,7 +67,25 @@ void pocketos_shell_set_status_hint(const char *text) { (void)text; }
 void pocketos_shell_go_home(void) {}
 int pocketos_shell_reduced_motion(void) { return reduced_motion; }
 int pocketos_shell_volume_effective(void) { return system_volume; }
-int64_t pocketos_shell_system_day(void) { return -1; } /* the board's clock is not set */
+/* The board's clock is not set, until a test sets it. */
+static int64_t system_day = -1;
+int64_t pocketos_shell_system_day(void) { return system_day; }
+/* The day, as Clock and RIFT would have the shell tell it. */
+static struct pocketos_next_alarm fake_alarm;
+static int fake_alarm_rc;
+static int fake_unread = -1;
+static char opened[24];
+int pocketos_shell_next_alarm(struct pocketos_next_alarm *out)
+{
+    *out = fake_alarm;
+    return fake_alarm_rc;
+}
+int pocketos_shell_unread(const char *app_id) { return strcmp(app_id, "rift") == 0 ? fake_unread : -1; }
+int pocketos_shell_open_app(const char *id)
+{
+    snprintf(opened, sizeof(opened), "%s", id);
+    return 0;
+}
 const char *pocketos_shell_radio_state(void) { return NULL; }
 void pocketos_shell_keyboard_show(enum pocketos_kb_return ret, void (*on_done)(void *user), void *user)
 {
@@ -115,6 +133,12 @@ static void read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 }
 
 static void demo_frame(void);
+
+/* The test's own time, which the app's file of the session is in too. */
+static int64_t test_ms(void)
+{
+    return (int64_t)lv_tick_get() + 1000000;
+}
 
 static void pump(int ms)
 {
@@ -281,10 +305,19 @@ static void forget(void)
 {
     char cmd[600];
 
-    snprintf(cmd, sizeof(cmd), "rm -rf '%s/deskbuddy'", state_dir);
+    snprintf(cmd, sizeof(cmd), "rm -rf '%s/deskbuddy' '%s/run/deskbuddy'", state_dir, state_dir);
     if (system(cmd) != 0) {
         printf("note: could not clear the store\n");
     }
+}
+
+static void write_prefs(const char *text);
+
+/* A fresh store with the camera on, as an owner who wants a guard has it. */
+static void forget_seeing(void)
+{
+    forget();
+    write_prefs("camera=1\n");
 }
 
 #include "games_frame.h"
@@ -369,7 +402,7 @@ static void test_guard(void)
 {
     lv_obj_t *action;
 
-    forget();
+    forget_seeing();
     app_start();
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
     action = deskbuddy_app_action_button(app);
@@ -426,7 +459,7 @@ static void test_reopen(void)
     int ok = 1;
     int i;
 
-    forget();
+    forget_seeing();
     app_start();
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
     tap_obj(deskbuddy_app_action_button(app));
@@ -522,7 +555,7 @@ static void test_guard_sound(void)
     fake_plays = fake_stops = fake_busy = 0;
     fake_ok = 1;
     system_volume = 60;
-    forget();
+    forget_seeing();
     app_start();
     tap_obj(deskbuddy_app_settings_button(app));
     check("Visit sound is a switch of its own, labelled for Guard, and starts OFF",
@@ -664,7 +697,7 @@ static void test_settings(void)
     app_start();
     tap_obj(deskbuddy_app_settings_button(app));
     check("SET opens the settings", !hidden(deskbuddy_app_settings_panel(app)));
-    check("every switch starts ON", shows(deskbuddy_app_toggle(app, DB_PREF_NIGHT), "ON") &&
+    check("the day's and the modes' switches start ON", shows(deskbuddy_app_toggle(app, DB_PREF_NIGHT), "ON") &&
                                         shows(deskbuddy_app_toggle(app, DB_PREF_IDLE_ANIMATION), "ON"));
     tap_obj(deskbuddy_app_toggle(app, DB_PREF_NIGHT));
     check("a tap turns Night mode off", shows(deskbuddy_app_toggle(app, DB_PREF_NIGHT), "OFF") &&
@@ -748,7 +781,7 @@ static void test_rapid(void)
 {
     int i;
 
-    forget();
+    forget_seeing();
     app_start();
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
     tap_obj(deskbuddy_app_action_button(app));
@@ -807,7 +840,7 @@ static void test_landscape(void)
     lv_area_t face;
     lv_area_t action;
 
-    forget();
+    forget_seeing();
     games_use_display(g_disp, g_content, POS_ROTATION_270, status_h);
     pump(60);
     app_start();
@@ -958,8 +991,7 @@ static void test_touch(void)
     check("poked again and again: briefly annoyed", brain()->react == DB_REACT_ANNOYED);
     pump(3500);
     check("and calm again", brain()->react == DB_REACT_NONE);
-    check("nothing of it started the camera: the one start is opening's (Camera presence)",
-          deskbuddy_app_provider_starts(app) == 1);
+    check("nothing of it started the camera", deskbuddy_app_provider_starts(app) == 0);
     app_stop();
     check("play wrote nothing", !stored(DB_STORE_PREFS) && !stored(DB_STORE_GUARD));
 }
@@ -1126,8 +1158,8 @@ static void test_feed(void)
     check("R rests", brain()->state == DB_ST_SLEEP);
     push_key('r');
     check("R wakes", brain()->react == DB_REACT_STIR);
-    check("opening started the camera (Camera presence), NIGHT and back kept it; feeding started none",
-          deskbuddy_app_provider_starts(app) == 1 && deskbuddy_app_provider_running(app));
+    check("neither NIGHT and back nor feeding started the camera",
+          deskbuddy_app_provider_starts(app) == 0 && !deskbuddy_app_provider_running(app));
     app_stop();
     check("feeding kept no log (only the mode it was left in is saved)", !stored(DB_STORE_GUARD) &&
                                                                               file_has(DB_STORE_PREFS, "mode=companion"));
@@ -1285,12 +1317,17 @@ static const char *note_text(void)
     return lv_label_get_text(deskbuddy_app_note(app));
 }
 
-/* Camera presence by the SET panel, as the owner turns it. */
+static const char *corner(void)
+{
+    return lv_label_get_text(deskbuddy_app_corner(app));
+}
+
+/* The camera by the SET panel, as the owner turns it. */
 static void set_presence(bool on)
 {
     tap_obj(deskbuddy_app_settings_button(app));
-    if (brain()->prefs.on[DB_PREF_CAMERA_PRESENCE] != on) {
-        tap_obj(deskbuddy_app_toggle(app, DB_PREF_CAMERA_PRESENCE));
+    if (brain()->prefs.on[DB_PREF_CAMERA] != on) {
+        tap_obj(deskbuddy_app_toggle(app, DB_PREF_CAMERA));
     }
     tap_obj(deskbuddy_app_settings_done(app));
 }
@@ -1318,59 +1355,54 @@ static void test_camera_modes(void)
 
     forget();
     app_start();
-    check("opened in Companion, Camera presence on by default: the Vision pipeline is started",
-          strcmp(deskbuddy_app_provider(app), "vision") == 0 && brain()->prefs.on[DB_PREF_CAMERA_PRESENCE] &&
-              deskbuddy_app_provider_running(app) && deskbuddy_app_provider_starts(app) == 1);
+    check("opened: the camera is off, nothing was started, and the corner says so",
+          strcmp(deskbuddy_app_provider(app), "vision") == 0 && !brain()->prefs.on[DB_PREF_CAMERA] &&
+              !deskbuddy_app_provider_running(app) && deskbuddy_app_provider_starts(app) == 0 &&
+              strcmp(corner(), "CAMERA OFF") == 0);
+    tap_obj(deskbuddy_app_face(app));
+    check("and touch plays", brain()->poked == 1);
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_NIGHT));
+    pump(1100);
+    check("NIGHT does not start it", deskbuddy_app_provider_starts(app) == 0 && strcmp(corner(), "CAMERA OFF") == 0);
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
+    pump(1100);
+    check("nor does GUARD", deskbuddy_app_provider_starts(app) == 0);
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_COMPANION));
+    set_presence(true);
+    pump(300);
+    check("turned on: the pipeline starts, once, and the corner says ON",
+          deskbuddy_app_provider_running(app) && deskbuddy_app_provider_starts(app) == 1 &&
+              strcmp(corner(), "CAMERA ON") == 0);
     check("no helper on this host: Companion says the camera is unavailable, never that nobody is there",
           brain()->seen == DB_SEEN_UNAVAILABLE && strcmp(note_text(), "CAMERA UNAVAILABLE") == 0);
-    tap_obj(deskbuddy_app_face(app));
-    check("and touch still plays", brain()->poked == 1);
-    pump(3000);
-    tap_obj(deskbuddy_app_settings_button(app));
-    check("the switch is labelled, with its mode",
-          strcmp(lv_label_get_text(lv_obj_get_child(lv_obj_get_parent(deskbuddy_app_toggle(app, DB_PREF_CAMERA_PRESENCE)), 0)),
-                 "Camera presence \xC2\xB7 Buddy") == 0 &&
-              shows(deskbuddy_app_toggle(app, DB_PREF_CAMERA_PRESENCE), "ON"));
-    tap_obj(deskbuddy_app_settings_done(app));
-    set_presence(false);
-    check("Camera presence off: the helper stops, Companion plays by touch and shows CAMERA OFF",
-          !deskbuddy_app_provider_running(app) && brain()->seen == DB_SEEN_UNAVAILABLE && strcmp(note_text(), "CAMERA OFF") == 0);
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
-    check("GUARD starts it all the same: the switch is Companion's", deskbuddy_app_provider_running(app) &&
-                                                                         deskbuddy_app_provider_starts(app) == 2);
-    check("and Guard still says when it cannot see", (strcmp(note_text(), "CAMERA UNAVAILABLE") == 0 || strcmp(note_text(), "STARTING CAMERA") == 0));
-    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_COMPANION));
-    check("BUDDY without Camera presence stops it, and Companion is told it cannot see",
-          !deskbuddy_app_provider_running(app) && brain()->seen == DB_SEEN_UNAVAILABLE);
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_NIGHT));
-    check("NIGHT starts it", deskbuddy_app_provider_running(app) && deskbuddy_app_provider_starts(app) == 3);
-    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
-    check("Night to Guard keeps the one helper", deskbuddy_app_provider_running(app) &&
-                                                     deskbuddy_app_provider_starts(app) == 3);
-    set_presence(true);
-    check("Camera presence on in Guard: still the one helper", deskbuddy_app_provider_running(app) &&
-                                                                   deskbuddy_app_provider_starts(app) == 3);
-    set_presence(false);
-    app_deskbuddy.tick(app);
-    check("the switch is saved", file_has(DB_STORE_PREFS, "camera_presence=0"));
-    app_stop();
-    app_start();
-    check("reopened in Guard: started at once, as before", brain()->state == DB_ST_GUARD_DISARMED &&
-                                                               deskbuddy_app_provider_running(app) &&
-                                                               deskbuddy_app_provider_starts(app) == 1);
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_COMPANION));
+    check("a change of mode keeps the one helper", deskbuddy_app_provider_running(app) &&
+                                                       deskbuddy_app_provider_starts(app) == 1);
+    app_deskbuddy.tick(app);
+    check("the switch is saved", file_has(DB_STORE_PREFS, "camera=1"));
     app_stop();
     app_start();
-    check("reopened in Companion with it off: no camera", !brain()->prefs.on[DB_PREF_CAMERA_PRESENCE] &&
-                                                             !deskbuddy_app_provider_running(app) &&
-                                                             deskbuddy_app_provider_starts(app) == 0);
+    check("reopened with it on: started at once", deskbuddy_app_provider_running(app) &&
+                                                      deskbuddy_app_provider_starts(app) == 1);
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
+    tap_obj(deskbuddy_app_action_button(app));
+    check("armed", db_state_armed(brain()->state));
+    set_presence(false);
+    pump(300);
+    check("turned off in an armed GUARD: the helper stops, the guard stands down, the sign is offered",
+          !deskbuddy_app_provider_running(app) && !db_state_armed(brain()->state) &&
+              strcmp(corner(), "CAMERA OFF") == 0 && shows(deskbuddy_app_action_button(app), "AWAY"));
     app_stop();
+    /* A file from before: camera_presence=1 was written for everybody, so it
+     * is nobody's choice. */
     forget();
-    write_prefs("companion=1\nguard=1\nnight=1\nowner_recognition=1\ngreeting=1\nidle_animation=1\n"
-                "guard_armed=0\nmode=companion\n");
+    write_prefs("companion=1\ncamera_presence=1\nguard=1\nnight=1\nguard_armed=1\nmode=guard\n");
     app_start();
-    check("a file from before the switch: Camera presence on", brain()->prefs.on[DB_PREF_CAMERA_PRESENCE] &&
-                                                                  deskbuddy_app_provider_running(app));
+    check("a file from before the switch: the camera is off, and no blind guard goes on",
+          !brain()->prefs.on[DB_PREF_CAMERA] && !deskbuddy_app_provider_running(app) &&
+              brain()->state == DB_ST_GUARD_DISARMED);
     app_stop();
 
     /* The hold: on the panel the display's rotation; on an external display
@@ -1413,9 +1445,9 @@ static void test_camera_modes(void)
     /* BUDDY with Camera presence: somebody arrives (the fake detector's
      * person for its first 120 frames, about 2.4 s), then leaves. */
     setenv("POCKETOS_VISION_KPU_SCRIPT", "box=0:900:200:60:120:260,until=120", 1);
-    forget();
+    forget_seeing();
     app_start();
-    check("live: BUDDY opened with Camera presence: one helper", wait_real(helper_up, 5000));
+    check("live: BUDDY opened with the camera on: one helper", wait_real(helper_up, 5000));
     check("live: it sees the person arrive", wait_real(helper_seen_somebody, 10000));
     check("live: and wakes for them - a person, no owner and no stranger claimed",
           (brain()->state == DB_ST_WAKE || brain()->state == DB_ST_RECOGNIZING) &&
@@ -1437,43 +1469,37 @@ static void test_camera_modes(void)
     check("live: never a greeting or a stranger's look from a detection",
           brain()->owner_seen_ms < 0 && brain()->unknown_seen_ms < 0);
     set_presence(false);
-    check("live: Camera presence off stops the helper", helpers_alive() == 0);
+    check("live: the camera off stops the helper", helpers_alive() == 0);
     app_stop();
     check("live: and closing leaves none", helpers_alive() == 0);
 
-    /* Guard and Night as before, with Camera presence off. */
+    /* The guard, from the sign: the camera on by hand, and armed once the
+     * person at the desk has gone. */
     setenv("POCKETOS_VISION_KPU_SCRIPT", "box=0:900:200:60:120:260", 1); /* somebody, always */
     forget();
-    write_prefs("camera_presence=0\n");
     app_start();
     pump(500);
     usleep(500000);
     pump(500);
-    check("live: Companion opened without Camera presence, no helper running", helpers_alive() == 0);
+    check("live: opened with the camera off, no helper running", helpers_alive() == 0);
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
-    tap_obj(deskbuddy_app_action_button(app));
-    check("live: ARM before the new helper has said anything waits for nobody",
+    tap_obj(deskbuddy_app_watch_button(app));
+    check("live: GUARD WITH CAMERA waits for nobody before the helper has said anything",
           brain()->state == DB_ST_GUARD_ARMING);
-    check("live: GUARD started the helper", wait_real(helper_up, 5000));
+    check("live: and started the helper", wait_real(helper_up, 5000));
     check("live: it sees the person at the desk", wait_real(helper_seen_somebody, 10000));
     check("live: still waiting for them to leave, nobody logged",
           brain()->state == DB_ST_GUARD_ARMING && db_guard_count(brain()->log) == 0);
-    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_COMPANION));
-    check("live: BUDDY stopped the helper", helpers_alive() == 0);
+    set_presence(false);
+    check("live: turned off, no helper", helpers_alive() == 0);
     check("live: disarmed, blind, nothing logged", !brain()->prefs.guard_armed &&
                                                       brain()->seen == DB_SEEN_UNAVAILABLE &&
                                                       db_guard_count(brain()->log) == 0);
+    set_presence(true);
     tap_obj(deskbuddy_app_mode_button(app, DB_MODE_NIGHT));
-    check("live: NIGHT started it again", wait_real(helper_up, 5000));
+    check("live: on again, in NIGHT", wait_real(helper_up, 5000));
     app_stop();
     check("live: closing in Night leaves no helper", helpers_alive() == 0);
-    app_start();
-    pump(500);
-    usleep(300000);
-    check("live: reopened (in Night) it starts one helper, not two", wait_real(helper_up, 5000));
-    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_COMPANION));
-    check("live: and BUDDY stops it", helpers_alive() == 0);
-    app_stop();
     unsetenv("POCKETOS_VISION_HELPER");
     unsetenv("POCKETOS_CAMERA_BACKEND");
     unsetenv("POCKETOS_CAMERA_FAKE");
@@ -1483,6 +1509,273 @@ static void test_camera_modes(void)
     unsetenv("POCKETOS_VISION_MODEL");
     unlink(r0);
     live_helper = NULL;
+}
+
+/* ---- the day ---------------------------------------------------------------------------- */
+
+static lv_obj_t *card_btn(int k)
+{
+    return deskbuddy_app_card_ui(app)->btn[k];
+}
+
+static const char *card_head(void)
+{
+    struct db_card *c = deskbuddy_app_card_ui(app);
+
+    return lv_label_get_text(lv_obj_has_flag(c->clock, LV_OBJ_FLAG_HIDDEN) ? c->head : c->clock);
+}
+
+static const char *row_says(int k, int part)
+{
+    return lv_label_get_text(lv_obj_get_child(deskbuddy_app_day_row(app, k), part));
+}
+
+static int main_hidden(void)
+{
+    return hidden(lv_obj_get_parent(deskbuddy_app_caption(app)));
+}
+
+static void day_reset(void)
+{
+    forget();
+    fake_alarm_rc = 0;
+    fake_unread = -1;
+    opened[0] = '\0';
+    memset(&fake_alarm, 0, sizeof(fake_alarm));
+}
+
+static void test_day_rows(void)
+{
+    day_reset();
+    app_start();
+    check("no clock: his name, and no alarm promised", strcmp(lv_label_get_text(deskbuddy_app_title(app)), "Pip") == 0 &&
+                                                           strcmp(row_says(0, 1), "No alarm set") == 0);
+    check("RIFT not running is said, not taken for no mail", strcmp(row_says(1, 1), "RIFT is not running") == 0);
+    fake_alarm_rc = -1;
+    fake_unread = 0;
+    pump(1100);
+    check("a clock that is not set is said", strcmp(row_says(0, 1), "Clock not set") == 0);
+    check("nothing unread", strcmp(row_says(1, 1), "No new mail") == 0 && deskbuddy_app_card(app) == DB_CARD_NONE);
+    fake_alarm_rc = 1;
+    fake_alarm = (struct pocketos_next_alarm){ .minutes = 90, .wday = 5, .hour = 10, .minute = 5, .label = "Design review" };
+    pump(1100);
+    check("an alarm by its name and time", strcmp(row_says(0, 1), "Design review") == 0 && strcmp(row_says(0, 2), "10:05") == 0);
+    fake_alarm.minutes = 3000;
+    pump(1100);
+    check("days away, its day too", strcmp(row_says(0, 2), "Fri 10:05") == 0);
+    tap_obj(deskbuddy_app_day_row(app, 0));
+    check("the row opens Clock", strcmp(opened, "clock") == 0);
+    tap_obj(deskbuddy_app_day_row(app, 1));
+    check("and the other RIFT", strcmp(opened, "rift") == 0);
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_NIGHT));
+    pump(300);
+    check("NIGHT keeps the alarm, not the mail", !hidden(deskbuddy_app_day_row(app, 0)) && hidden(deskbuddy_app_day_row(app, 1)));
+    check("and fits", games_screen_fits(app_body, app_body, "night with an alarm") == 0);
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_COMPANION));
+    tap_obj(deskbuddy_app_settings_button(app));
+    tap_obj(deskbuddy_app_toggle(app, DB_PREF_DAY_ALARM));
+    tap_obj(deskbuddy_app_toggle(app, DB_PREF_DAY_MAIL));
+    tap_obj(deskbuddy_app_settings_done(app));
+    pump(300);
+    check("switched off, the rows go", hidden(deskbuddy_app_day_row(app, 0)) && hidden(deskbuddy_app_day_row(app, 1)));
+    fake_alarm.minutes = 5;
+    fake_unread = 5;
+    pump(1100);
+    check("and nothing is said", deskbuddy_app_card(app) == DB_CARD_NONE);
+    app_stop();
+}
+
+static void test_day_cards(void)
+{
+    day_reset();
+    app_start();
+    fake_unread = 2;
+    pump(1100);
+    check("two unread: the mail card in place of the rest", deskbuddy_app_card(app) == DB_CARD_MAIL && main_hidden() &&
+                                                                strcmp(card_head(), "You have mail") == 0);
+    check("it says how many, and that is all it knows", tree_has(app_body, "2 unread messages. Names and text stay in RIFT, "
+                                                                         "so nobody passing your desk can read them."));
+    check("it fits", games_screen_fits(app_body, app_body, "mail") == 0);
+    tap_obj(card_btn(1));
+    pump(300);
+    check("LATER: gone, and the day is back", deskbuddy_app_card(app) == DB_CARD_NONE && !main_hidden());
+    pump(3000);
+    check("and not said again", deskbuddy_app_card(app) == DB_CARD_NONE);
+    fake_unread = 3;
+    pump(1100);
+    check("until another comes", deskbuddy_app_card(app) == DB_CARD_MAIL);
+    app_deskbuddy.tick(app);
+    app_stop();
+    app_start();
+    pump(300);
+    check("reopened, an unanswered one is still said", deskbuddy_app_card(app) == DB_CARD_MAIL);
+    check("Back lets it go", app_deskbuddy.back(app) == 1);
+    pump(300);
+    check("as LATER does", deskbuddy_app_card(app) == DB_CARD_NONE && app_deskbuddy.back(app) == 0);
+    app_stop();
+    app_start();
+    pump(300);
+    check("reopened, an answered one is not", deskbuddy_app_card(app) == DB_CARD_NONE);
+    fake_alarm_rc = 1;
+    fake_alarm = (struct pocketos_next_alarm){ .minutes = 10, .wday = 5, .hour = 10, .minute = 30, .label = "Design review" };
+    pump(1100);
+    check("ten minutes before an alarm: its name", deskbuddy_app_card(app) == DB_CARD_SOON &&
+                                                       strcmp(card_head(), "Design review") == 0 &&
+                                                       tree_has(app_body, "IN 10 MINUTES"));
+    push_key(LV_KEY_ENTER);
+    pump(300);
+    check("Enter is GOT IT", deskbuddy_app_card(app) == DB_CARD_NONE && !opened[0]);
+    fake_alarm.snoozed = true;
+    fake_alarm.minute = 31;
+    pump(1100);
+    check("a snooze is no news", deskbuddy_app_card(app) == DB_CARD_NONE && strcmp(row_says(0, 1), "Snoozed") == 0);
+    tap_obj(deskbuddy_app_feed_button(app));
+    fake_unread = 9;
+    pump(1100);
+    check("a card puts the snack away", deskbuddy_app_card(app) == DB_CARD_MAIL && !brain()->snack &&
+                                            hidden(deskbuddy_app_snack(app)));
+    tap_obj(card_btn(0));
+    check("OPEN RIFT opens it", strcmp(opened, "rift") == 0);
+    app_stop();
+}
+
+static void test_focus(void)
+{
+    unsigned poked;
+    unsigned paints;
+    int timers = timer_count();
+
+    day_reset();
+    fake_unread = 0;
+    app_start();
+    tap_obj(deskbuddy_app_focus_button(app));
+    pump(300);
+    check("FOCUS: 25 minutes, counting", deskbuddy_app_card(app) == DB_CARD_FOCUS && strncmp(card_head(), "2", 1) == 0 &&
+                                             (strcmp(card_head(), "25:00") == 0 || strcmp(card_head(), "24:59") == 0));
+    check("it fits", games_screen_fits(app_body, app_body, "focus") == 0);
+    pump(10000);
+    check("ten seconds on", strncmp(card_head(), "24:4", 4) == 0 || strcmp(card_head(), "24:50") == 0);
+    poked = brain()->poked;
+    tap_obj(deskbuddy_app_face(app));
+    check("a tap on Pip is only a blink", brain()->poked == poked && brain()->react == DB_REACT_NONE);
+    fake_unread = 1;
+    fake_alarm_rc = 1;
+    fake_alarm = (struct pocketos_next_alarm){ .minutes = 4, .hour = 9 };
+    pump(1100);
+    check("mail and an alarm to come are held back", deskbuddy_app_card(app) == DB_CARD_FOCUS);
+    check("Back does not end it", app_deskbuddy.back(app) == 0);
+    tap_obj(card_btn(0));
+    pump(300);
+    check("+ 5 MIN", strncmp(card_head(), "29:", 3) == 0);
+    paints = deskbuddy_app_face_paints(app);
+    pump(20000);
+    check("Pip is still", deskbuddy_app_face_paints(app) - paints < 120);
+    app_stop();
+    check("closed in a session: no timer left", timer_count() == timers);
+    app_start();
+    pump(300);
+    check("reopened: it went on", deskbuddy_app_card(app) == DB_CARD_FOCUS && strncmp(card_head(), "29:", 3) == 0);
+    check("kept for this boot only, not in the store", !stored(DB_STORE_DAY));
+    fake_alarm_rc = 0;
+    deskbuddy_app_day(app)->end_ms -= 30 * 60000;
+    pump(1300);
+    check("its end: well done", deskbuddy_app_card(app) == DB_CARD_FOCUS_DONE && strcmp(card_head(), "Well done!") == 0);
+    check("and the one that came", tree_has(app_body, "1 message came while you worked. It can wait, if you want a break first."));
+    check("four buttons fit", games_screen_fits(app_body, app_body, "focus done") == 0);
+    tap_obj(card_btn(0));
+    pump(300);
+    check("a break of five", deskbuddy_app_card(app) == DB_CARD_BREAK && (strncmp(card_head(), "04:5", 4) == 0 || strcmp(card_head(), "05:00") == 0));
+    deskbuddy_app_day(app)->end_ms -= 5 * 60000;
+    pump(1300);
+    check("and its end", deskbuddy_app_card(app) == DB_CARD_BREAK_DONE);
+    tap_obj(card_btn(1));
+    pump(300);
+    check("DONE: the ordinary day, and the mail told once", deskbuddy_app_card(app) == DB_CARD_NONE);
+    push_key('o');
+    pump(300);
+    check("the O key starts one too", deskbuddy_app_card(app) == DB_CARD_FOCUS);
+    tap_obj(card_btn(1));
+    pump(300);
+    check("END ends it", deskbuddy_app_card(app) == DB_CARD_NONE);
+    tap_obj(deskbuddy_app_settings_button(app));
+    tap_obj(deskbuddy_app_length_button(app));
+    tap_obj(deskbuddy_app_settings_done(app));
+    app_deskbuddy.tick(app);
+    check("the length is a choice, and kept", brain()->prefs.focus_min == 45 && file_has(DB_STORE_PREFS, "focus_min=45"));
+    app_stop();
+}
+
+static void test_away(void)
+{
+    lv_obj_t *action;
+    unsigned poked;
+
+    day_reset();
+    app_start();
+    tap_obj(deskbuddy_app_mode_button(app, DB_MODE_GUARD));
+    action = deskbuddy_app_action_button(app);
+    check("GUARD with the camera off offers a sign, and the camera", shows(action, "AWAY") &&
+                                                                         shows(deskbuddy_app_watch_button(app), "GUARD WITH CAMERA"));
+    tap_obj(action);
+    pump(300);
+    check("the sign claims no watching", strcmp(lv_label_get_text(deskbuddy_app_title(app)), "Back soon") == 0 &&
+                                             strcmp(caption(), "AWAY") == 0 && shows(action, "I AM BACK") &&
+                                             !db_state_armed(brain()->state) && strstr(note_text(), "not watching"));
+    check("Pip's eyes are shut", eye_h() < 20);
+    check("it fits", games_screen_fits(app_body, app_body, "away") == 0);
+    poked = brain()->poked;
+    tap_obj(deskbuddy_app_face(app));
+    check("a passer-by's tap changes nothing", brain()->poked == poked && deskbuddy_app_day(app)->away);
+    app_deskbuddy.tick(app);
+    app_stop();
+    app_start();
+    check("reopened: still away", deskbuddy_app_day(app)->away && strcmp(caption(), "AWAY") == 0);
+    deskbuddy_app_day(app)->away_ms -= 80 * 60000;
+    tap_obj(deskbuddy_app_action_button(app));
+    pump(300);
+    check("back: how long it was", strcmp(caption(), "YOU WERE AWAY 1 H 20 MIN") == 0 && !deskbuddy_app_day(app)->away);
+    pump(9000);
+    check("for a moment", strcmp(caption(), "") == 0);
+    check("nothing was logged", !stored(DB_STORE_GUARD) && db_guard_count(brain()->log) == 0);
+    tap_obj(deskbuddy_app_watch_button(app));
+    check("GUARD WITH CAMERA turns the camera on and arms", brain()->prefs.on[DB_PREF_CAMERA] &&
+                                                                deskbuddy_app_provider_starts(app) == 1 &&
+                                                                db_state_armed(brain()->state));
+    app_stop();
+}
+
+/* Every card, in landscape too: the buttons whole and beside Pip. */
+static void test_day_landscape(void)
+{
+    enum db_day_card seen[4];
+    int n = 0;
+
+    day_reset();
+    games_use_display(g_disp, g_content, POS_ROTATION_270, status_h);
+    pump(60);
+    fake_unread = 0;
+    app_start();
+    check("landscape: the day fits", games_screen_fits(app_body, app_body, "landscape day") == 0);
+    fake_unread = 12;
+    pump(1100);
+    seen[n++] = deskbuddy_app_card(app);
+    check("landscape: mail fits", games_screen_fits(app_body, app_body, "landscape mail") == 0);
+    tap_obj(card_btn(1));
+    pump(300);
+    tap_obj(deskbuddy_app_focus_button(app));
+    pump(300);
+    seen[n++] = deskbuddy_app_card(app);
+    check("landscape: focus fits", games_screen_fits(app_body, app_body, "landscape focus") == 0);
+    fake_unread = 14;
+    deskbuddy_app_day(app)->end_ms -= 25 * 60000;
+    pump(1300);
+    seen[n++] = deskbuddy_app_card(app);
+    check("landscape: its end fits", games_screen_fits(app_body, app_body, "landscape focus done") == 0);
+    check("each was the card it should be", seen[0] == DB_CARD_MAIL && seen[1] == DB_CARD_FOCUS && seen[2] == DB_CARD_FOCUS_DONE);
+    app_stop();
+    games_use_display(g_disp, g_content, POS_ROTATION_0, status_h);
+    pump(60);
+    day_reset();
 }
 
 /* ---- the demonstration capture ------------------------------------------------------ *
@@ -1626,10 +1919,18 @@ int main(void)
         return 1;
     }
     setenv("POCKETOS_STATE_DIR", state_dir, 1);
+    {
+        static char run_dir[64];
+
+        snprintf(run_dir, sizeof(run_dir), "%s/run", state_dir);
+        mkdir(run_dir, 0700);
+        setenv("POCKETOS_RUNTIME_DIR", run_dir, 1);
+    }
     unsetenv("DESKBUDDY_SIM");
     unsetenv("DESKBUDDY_MODE");
 
     lv_init();
+    db_store_set_boot_clock(test_ms);
     g_disp = disp = lv_display_create(PANEL_W, PANEL_H);
     lv_display_set_buffers(disp, draw_buf, NULL, sizeof(draw_buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(disp, flush_cb);
@@ -1688,6 +1989,11 @@ static void run_tests(void)
     test_camera_modes();
     test_rotate_snack();
     test_landscape();
+    test_day_rows();
+    test_day_cards();
+    test_focus();
+    test_away();
+    test_day_landscape();
 
     check("no keyboard was asked for", keyboard_requests == 0);
 }

@@ -399,6 +399,8 @@ add_executable(pocketos-shell
     ${REPO_DIR}/apps/deskbuddy/db_perch.c
     ${REPO_DIR}/apps/deskbuddy/db_brain.c
     ${REPO_DIR}/apps/deskbuddy/db_face.c
+    ${REPO_DIR}/apps/deskbuddy/db_card.c
+    ${REPO_DIR}/apps/deskbuddy/db_day.c
     ${REPO_DIR}/apps/deskbuddy/db_gesture.c
     ${REPO_DIR}/apps/deskbuddy/db_guard.c
     ${REPO_DIR}/apps/deskbuddy/db_prefs.c
@@ -1940,6 +1942,8 @@ if(POCKETOS_DISPLAY STREQUAL "sdl")
         ${REPO_DIR}/apps/deskbuddy/db_perch.c
         ${REPO_DIR}/apps/deskbuddy/db_brain.c
         ${REPO_DIR}/apps/deskbuddy/db_face.c
+        ${REPO_DIR}/apps/deskbuddy/db_card.c
+        ${REPO_DIR}/apps/deskbuddy/db_day.c
         ${REPO_DIR}/apps/deskbuddy/db_gesture.c
         ${REPO_DIR}/apps/deskbuddy/db_guard.c
         ${REPO_DIR}/apps/deskbuddy/db_prefs.c
