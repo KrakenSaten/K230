@@ -876,8 +876,6 @@ static int heard_together(const struct nbr *a, const struct nbr *b)
 static void nbr_judge(struct ppc_port *pt, struct nbr *x, uint64_t now, uint32_t seq)
 {
     unsigned xi = (unsigned)(x - pt->nbrs);
-    unsigned nl = 0;
-    unsigned nc = 0;
     unsigned i;
     unsigned j;
 
@@ -901,13 +899,9 @@ static void nbr_judge(struct ppc_port *pt, struct nbr *x, uint64_t now, uint32_t
                   0, 0, now, seq, y->seq);
         }
     }
-    /* LLDP's port VLAN against CDP's native VLAN, for one device. */
-    for (i = 0; i < PPC_PORT_NBRS; i++) {
-        if (pt->nbrs[i].used && !nbr_gone(&pt->nbrs[i])) {
-            nl += pt->nbrs[i].proto == PPC_L2C_LLDP;
-            nc += pt->nbrs[i].proto == PPC_L2C_CDP;
-        }
-    }
+    /* LLDP's port VLAN against CDP's native VLAN, for one device. That each
+     * protocol has one speaker does not make the two one: a small switch
+     * passes on the CDP of the switch behind it. */
     for (i = 0; i < PPC_PORT_NBRS; i++) {
         const struct nbr *l = &pt->nbrs[i];
 
@@ -918,7 +912,7 @@ static void nbr_judge(struct ppc_port *pt, struct nbr *x, uint64_t now, uint32_t
             const struct nbr *c = &pt->nbrs[j];
 
             if (!c->used || c->proto != PPC_L2C_CDP || nbr_gone(c) || !c->u.c.native_vlan ||
-                c->u.c.native_vlan == l->u.l.pvid || (l != x && c != x) || !(same_device(l, c) || (nl == 1 && nc == 1))) {
+                c->u.c.native_vlan == l->u.l.pvid || (l != x && c != x) || !same_device(l, c)) {
                 continue;
             }
             event(pt, PPC_PK_VLAN_MISMATCH, nbr_label(l), nbr_label(c), l->mac, c->mac, l->u.l.pvid,

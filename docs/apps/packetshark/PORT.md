@@ -142,7 +142,7 @@ seen, count; worded "what was seen / what it may mean"):
 | Neighbour changed | the LLDP or CDP neighbour's chassis or port changes during the capture | note: re-patched, failover, or a desk switch |
 | More than one switch advertises | two neighbours with the bridge capability | note: an unmanaged switch or hub may sit between this jack and the switch (inferred) |
 | Neighbour left | LLDP with TTL 0, or a neighbour silent longer than its TTL | note |
-| VLAN advertisements disagree | LLDP PVID and CDP native VLAN differ | warning |
+| VLAN advertisements disagree | one device's LLDP PVID and CDP native VLAN differ (one MAC, name or management address) | warning |
 | Tagged frames seen | frames with a VLAN tag arrive | note: a trunk or a voice VLAN (inferred) |
 | 802.1X asked | the switch sends EAP-Request/Identity to this port | note: the port may admit traffic only after authentication; this device does not answer it |
 | 802.1X failure seen | an EAP-Failure | note |

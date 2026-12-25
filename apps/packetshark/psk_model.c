@@ -1364,6 +1364,29 @@ static int retrans_high(const struct ppc_diag *d)
     return n >= 3 && d->tcp_segments > 0 && (uint64_t)n * 100u >= d->tcp_segments;
 }
 
+/* Queries nothing can be said of any more: let go while frames passed
+ * unseen, or, with no answer seen at all, still waiting at the stop. */
+static uint32_t dns_unjudged(const struct psk_model *m)
+{
+    const struct ppc_diag *d = &m->d;
+    int waiting = d->dns_answered + d->dns_late == 0 && m->state != PPC_STATE_CAPTURING;
+
+    return d->dns_unjudged + (waiting ? d->dns_waiting : 0u);
+}
+
+/* The same of SYNs, when no connection was seen to open: neither answered,
+ * refused nor called unanswered, and frames passed unseen or it stopped. */
+static uint32_t tcp_unjudged(const struct psk_model *m)
+{
+    const struct ppc_diag *d = &m->d;
+    uint64_t known = (uint64_t)d->tcp_refused + d->tcp_aborted + m->c.sig[4];
+
+    if (d->tcp_connected || d->tcp_attempts <= known || (m->state == PPC_STATE_CAPTURING && !d->blinded)) {
+        return 0;
+    }
+    return (uint32_t)(d->tcp_attempts - known);
+}
+
 static unsigned dns_sev(const struct psk_model *m)
 {
     const struct ppc_diag *d = &m->d;
@@ -1371,10 +1394,10 @@ static unsigned dns_sev(const struct psk_model *m)
     if (d->dns_servfail || d->dns_refused || d->dns_other || d->dns_noreply || d->dns_rtt_max_us >= 1000000u) {
         return PSK_SEV_WARN;
     }
-    if (d->dns_nxdomain || d->dns_orphan || d->dns_late || d->dns_retries) {
+    if (d->dns_nxdomain || d->dns_orphan || d->dns_late || d->dns_retries || dns_unjudged(m)) {
         return PSK_SEV_NOTE;
     }
-    return PSK_SEV_OK;
+    return d->dns_answered ? PSK_SEV_OK : PSK_SEV_NONE; /* asked and not answered yet is not health */
 }
 
 static unsigned tcp_sev(const struct psk_model *m)
@@ -1384,10 +1407,10 @@ static unsigned tcp_sev(const struct psk_model *m)
     if (m->c.sig[4] || d->tcp_aborted || retrans_high(d)) {
         return PSK_SEV_WARN;
     }
-    if (d->tcp_refused || d->tcp_rst_unseen || tcp_retrans(d) || d->tcp_syn_again || d->tcp_oneway) {
+    if (d->tcp_refused || d->tcp_rst_unseen || tcp_retrans(d) || d->tcp_syn_again || d->tcp_oneway || tcp_unjudged(m)) {
         return PSK_SEV_NOTE;
     }
-    return PSK_SEV_OK;
+    return d->tcp_attempts && !d->tcp_connected ? PSK_SEV_NONE : PSK_SEV_OK;
 }
 
 /* One more part of a summary line, after a middle dot when it is not the
@@ -1445,6 +1468,13 @@ unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, s
         if (dns_failed(d)) {
             o = append(buf, buflen, o, "%s FAILED", psk_fmt_count(dns_failed(d), n, sizeof(n)));
         }
+        if (dns_unjudged(m)) {
+            o = append(buf, buflen, o, "%s NOT JUDGED", psk_fmt_count(dns_unjudged(m), n, sizeof(n)));
+        }
+        if (dns_sev(m) == PSK_SEV_NONE) {
+            snprintf(buf, buflen, "NO ANSWER SEEN YET");
+            return PSK_SEV_NONE;
+        }
         o = append(buf, buflen, o, "%s ANSWERED", psk_fmt_count(timed, n, sizeof(n)));
         if (timed) {
             append(buf, buflen, o, "AVG %s", psk_fmt_ms(d->dns_rtt_sum_us / timed, t, sizeof(t)));
@@ -1468,6 +1498,13 @@ unsigned psk_diag_summary(const struct psk_model *m, unsigned kind, char *buf, s
     }
     if (retrans_high(d)) { /* a few are normal: the sheet counts them */
         o = append(buf, buflen, o, "%s RETRANS", psk_fmt_count(tcp_retrans(d), n, sizeof(n)));
+    }
+    if (tcp_unjudged(m)) {
+        o = append(buf, buflen, o, "%s NOT JUDGED", psk_fmt_count(tcp_unjudged(m), n, sizeof(n)));
+    }
+    if (tcp_sev(m) == PSK_SEV_NONE) {
+        snprintf(buf, buflen, "NO CONNECTION OPENED YET");
+        return PSK_SEV_NONE;
     }
     o = append(buf, buflen, o, "%s CONNECTED", psk_fmt_count(d->tcp_connected, n, sizeof(n)));
     if (d->tcp_timed) {
@@ -1525,6 +1562,7 @@ static unsigned dns_lines(const struct psk_model *m, struct psk_diag_line *out, 
                 l->seq = d->dns_rtt_max_seq;
             }
         } else {
+            l->sev = PSK_SEV_NONE;
             snprintf(l->why, sizeof(l->why), "No answer has been matched to its query yet.");
         }
     }
@@ -1603,6 +1641,7 @@ static unsigned tcp_lines(const struct psk_model *m, struct psk_diag_line *out, 
     } else if (l) {
         snprintf(l->text, sizeof(l->text), "%s OF %s CONNECTIONS OPENED", psk_fmt_count(d->tcp_connected, a, sizeof(a)),
                  psk_fmt_count(d->tcp_attempts, b, sizeof(b)));
+        l->sev = d->tcp_connected ? PSK_SEV_OK : PSK_SEV_NONE;
         if (d->tcp_timed) {
             snprintf(l->why, sizeof(l->why),
                      "Handshakes took %s on average and %s at most, from the first SYN to the segment that completed "

@@ -342,6 +342,12 @@ static void test_words(void)
     t.dhcp_unseen = 5;
     totals(&t);
     check("requests that could not be judged leave DHCP OK", psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_OK);
+    t.dhcp_unjudged = 2;
+    totals(&t);
+    check("requests let go when frames were lost are a note that says so",
+          psk_diag_summary(&M, PSK_DIAG_DHCP, b, sizeof(b)) == PSK_SEV_NOTE &&
+              strncmp(b, "2 NOT JUDGED \xc2\xb7 3 OF 3", 22) == 0);
+    t.dhcp_unjudged = 0;
 
     t.dhcp_servers = 2;
     t.dhcp_no_offer = 1;
