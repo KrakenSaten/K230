@@ -10927,7 +10927,7 @@ static void ref_journey(void)
     /* CAPTURES has it, and deletes it */
     psk_cap_show(a, true);
     pump(150);
-    CHECK("compare: CAPTURES lists it", a->ftot.references == 1 && containing_in(app_body, "REFERENCE") != NULL);
+    CHECK("compare: CAPTURES lists it", a->ftot.references == 1 && containing_in(app_body, "REFERENCE \xc2\xb7 FRONT OFFICE") != NULL);
     for (i = 0; i < a->nfiles && a->files[i].kind != PSK_FILE_REFERENCE; i++) {
     }
     psk_ssheet_show(a, &a->files[i < a->nfiles ? i : 0]);

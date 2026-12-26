@@ -1146,6 +1146,17 @@ unsigned psk_net_device_lines(const struct psk_model *m, const char *mac, struct
         psk_net_host_lines(m, hi, l1, sizeof(l1), l->why, sizeof(l->why));
         snprintf(l->text, sizeof(l->text), "%s", l1);
     }
+    if ((h->ll6[0] || h->ip6[0]) && (l = add_line(out, &n, max, PSK_SEV_NOTE)) != NULL) {
+        const char *one = h->ip6[0] ? h->ip6 : h->ll6;
+
+        snprintf(l->text, sizeof(l->text), "IPV6 %s", one);
+        snprintf(l->why, sizeof(l->why), "%s%s%sBy neighbour discovery. It may have more, and change them by itself. Every packet "
+                                         "to or from this one, in PACKETS.",
+                 h->ip6[0] && h->ll6[0] ? "On the link " : "", h->ip6[0] ? h->ll6 : "", h->ip6[0] && h->ll6[0] ? ". " : "");
+        l->go = PSK_GO_HOST;
+        l->classes = PPC_CLASSES_ALL;
+        snprintf(l->host, sizeof(l->host), "%s", one);
+    }
     for (i = 0; i < m->net.nevents; i++) {
         const struct ppc_evt_net_event *e = &m->net.evt[i];
 

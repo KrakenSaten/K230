@@ -4,7 +4,8 @@ PacketShark can keep a capture as a place's **reference** and show later what di
 (ADR-016 [amendment 14](../../decisions/decisions\ADR-016-amendment-14-reference.md)). It shows what was observed, never why, and never that
 something is a fault.
 
-Status: tested on the build host. **Not tested on a unit.**
+Status: tested on the build host, and on Unit A on 2026-12-26: two captures of 5 min on eth0, kept, compared, saved,
+reopened and compared on the screen ([results](../../hardware/PACKETSHARK_ACCEPTANCE.md)).
 
 ## Use
 
@@ -41,5 +42,8 @@ On the host, 4 x 1000 simulated pairs of captures of the same network were calle
 and how long, losses, filter, link; DNS counts and a histogram of answer times; DHCP servers and gateway; at most
 128 devices with MAC, IPv4 address and role. No DNS name, host name, packet, port, SSID or flow. It is a list of
 devices at a named place, and stays when the capture is deleted.
+
+A capture saved before protocol 19 does not say which gateway the device had: opened again, its gateway row is
+`CAN'T TELL` unless a DHCP answer named the router.
 
 Only the confined helper reads or writes one. The shell sees its name, size and date.

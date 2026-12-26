@@ -88,8 +88,8 @@ check "MIRROR: refused on Wi-Fi before the interface is opened" \
        grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
 hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
 check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
-check "protocol 18 (DNS over TCP): two figures more on the diag line (17 brought REFERENCE)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 18 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 19 (IPv6 ND): a device's addresses, four PORT events (18 brought DNS over TCP)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 19 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # REFERENCE (ADR-016 amendment 14, rules 99-103): the core is pure and links
 # into the helper alone; the shell asks by a place's name and opens no file.

@@ -125,6 +125,7 @@ struct ppc_report_in {
     /* the capture */
     int air;
     const char *iface;           /* written only when it is a plain name */
+    const uint8_t *gateway;      /* this device's own IPv4 gateway on it, for COMPARE; NULL not known */
     uint32_t speed;              /* Mbit/s, 0 unknown */
     unsigned keep;               /* enum ppc_keep */
     unsigned cfilter;            /* enum ppc_cfilter */

@@ -916,7 +916,14 @@ const char *psk_xo_file_what(const struct psk_file *f, char *buf, size_t buflen)
         snprintf(buf, buflen, "CAPTURE" DOT "%s" DOT "%s" DOT "%s", psk_xo_format_word(f->format),
                  psk_fmt_bytes(f->bytes, b, sizeof(b)), f->record ? "WITH ITS RECORD" : "NO RECORD BESIDE IT");
     } else if (f->kind == PSK_FILE_REFERENCE) {
-        snprintf(buf, buflen, "REFERENCE" DOT "%s", psk_fmt_bytes(f->bytes, b, sizeof(b)));
+        char place[PPC_REF_PLACE] = "";
+        char *c;
+
+        (void)ppc_ref_place_of(f->name, place, sizeof(place));
+        for (c = place; *c; c++) {
+            *c = *c == '_' ? ' ' : *c; /* as COMPARE writes it */
+        }
+        snprintf(buf, buflen, "REFERENCE" DOT "%s" DOT "%s", place, psk_fmt_bytes(f->bytes, b, sizeof(b)));
     } else {
         snprintf(buf, buflen, "EXPORT" DOT "%s" DOT "%s" DOT "%s", ppc_export_scope_word(f->scope),
                  psk_xo_format_word(f->format), psk_fmt_bytes(f->bytes, b, sizeof(b)));

@@ -980,6 +980,10 @@ static void ev_key(const struct ev_in *e, char *key, size_t n)
             break;
         case PPC_PK_ND_DUPLICATE:
         case PPC_PK_ND_DAD:
+        case PPC_PK_ND_DEFENDED:
+        case PPC_PK_ND_NO_REPLY:
+        case PPC_PK_RS_NO_RA:
+        case PPC_PK_ND_REDIRECT:
         case PPC_PK_STP_TC:
             break;
         case PPC_PK_VLAN_MISMATCH:

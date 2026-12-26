@@ -306,6 +306,10 @@ static void row_text(const struct psk_model *m, const struct ppc_ref_cmp *c, str
         }
         break;
     }
+    if (c->row == PPC_RFR_GATEWAY && c->reason == PPC_RFW_NOT_SEEN) {
+        add(l->why, n, "It is not known in one of the captures."); /* one saved by an older version, or without a route */
+        return;
+    }
     add(l->why, n, "%s", l->why[0] ? why_not(c->reason) : why_not(c->reason) + (c->reason ? 1 : 0));
 }
 

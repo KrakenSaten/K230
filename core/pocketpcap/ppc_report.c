@@ -453,6 +453,12 @@ static void sec_capture(struct jw *w, const struct ppc_report_in *in)
     k_str(w, "medium", in->air ? "air" : "ethernet");
     k_str(w, "source", in->replay ? "replay" : "interface");
     k_str(w, "interface", plain_iface(in->iface) ? in->iface : NULL);
+    if (in->gateway && !in->air) {
+        char gw[16];
+
+        snprintf(gw, sizeof(gw), "%u.%u.%u.%u", in->gateway[0], in->gateway[1], in->gateway[2], in->gateway[3]);
+        k_str(w, "gateway_ipv4", gw);
+    }
     key(w, "link_mbit");
     if (in->speed) {
         v_u64(w, in->speed);
@@ -1525,7 +1531,8 @@ static const char *const port_kind_id[PPC_PK_COUNT] = {
     "dhcpv6_second_server", "ipv6_address_claimed_twice", "ipv6_dad_for_claimed_address",
     "stp_root_changed", "stp_topology_change", "stp_more_than_one_bridge", "neighbour_changed",
     "more_than_one_switch", "neighbour_left", "vlan_advertisements_disagree", "tagged_frames_seen",
-    "dot1x_asked", "dot1x_failure",
+    "dot1x_asked", "dot1x_failure", "ipv6_probed_address_in_use", "ipv6_neighbour_not_heard", "ipv6_router_not_heard",
+    "ipv6_redirect",
 };
 
 static void cap_words(struct jw *w, const char *k, uint16_t caps)

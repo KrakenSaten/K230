@@ -4019,6 +4019,8 @@ static const char *ref_of(struct helper *h)
         r->losses_known = rr->losses_known;
         r->seen = rr->frames_seen;
         r->lost = rr->kernel_dropped + rr->interface_dropped + rr->counted_only;
+        memcpy(r->gw_ip, rr->gw, 4);
+        r->have_gw = rr->have_gw;
     } else {
         r->at_s = h->start_wall_s;
         r->dur_s = (uint32_t)(h->frozen_ms / 1000u);
@@ -5243,6 +5245,7 @@ static void rec_input(struct helper *h, struct ppc_report_in *in, ppc_report_loc
     in->version = pocketlog_version();
     in->build = POCKETOS_BUILD_ID;
     in->air = h->air;
+    in->gateway = h->have_gw ? h->gw_ip : NULL;
     in->iface = h->iface; /* what the person chose; AIR's monitor interface is the tuner's own */
     in->speed = h->speed;
     in->keep = h->keep;
@@ -6217,6 +6220,16 @@ static void cmd_services(struct helper *h, const struct ppc_cmd *c)
 
 #undef FLOW_ADD
 
+static void ip6_or_none(const uint8_t *a, char *out, size_t size)
+{
+    static const uint8_t zero[16];
+
+    out[0] = '\0';
+    if (memcmp(a, zero, 16) != 0) {
+        ppc_format_addr(out, size, a, 16);
+    }
+}
+
 static void cmd_net(struct helper *h, const struct ppc_cmd *c)
 {
     static char buf[8 * 1024];
@@ -6255,6 +6268,8 @@ static void cmd_net(struct helper *h, const struct ppc_cmd *c)
         e.flags = hosts[i]->flags;
         e.pkts = hosts[i]->pkts;
         e.bytes = hosts[i]->bytes;
+        ip6_or_none(hosts[i]->ll6, e.ll6, sizeof(e.ll6));
+        ip6_or_none(hosts[i]->ip6, e.ip6, sizeof(e.ip6));
         snprintf(e.name, sizeof(e.name), "%s", hosts[i]->name);
         NET_ADD(ppc_evt_format_net_host(line, sizeof(line), &e));
     }

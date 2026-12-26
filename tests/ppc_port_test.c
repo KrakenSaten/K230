@@ -631,6 +631,166 @@ static void test_claims(void)
     check("an NA with hop limit 64 is bad, claims nothing", T().bad == 1 && events(PPC_PK_ND_DUPLICATE, NULL) == 2);
 }
 
+/* A redirect as a router at link-local fe80::<id> sends one. */
+static void redirect(unsigned id, const uint8_t *src, const uint8_t *hop, const uint8_t *dst, unsigned hops, unsigned cut)
+{
+    uint32_t ip = pf_icmp6_begin(&F, PF_ALLNODES_MAC, id, src, PF_ALLNODES, hops, 0);
+    unsigned i;
+
+    fb_u8(&F, 137);
+    for (i = 0; i < 7u; i++) {
+        fb_u8(&F, 0);
+    }
+    for (i = 0; i < 16u; i++) {
+        fb_u8(&F, hop[i]);
+    }
+    for (i = 0; i < 16u - cut; i++) {
+        fb_u8(&F, dst[i]);
+    }
+    pf_icmp6_end(&F, ip);
+}
+
+static void solicit(unsigned id, const uint8_t *src)
+{
+    uint32_t ip = pf_icmp6_begin(&F, PF_ALLNODES_MAC, id, src, PF_ALLNODES, 255, 0);
+    unsigned i;
+
+    fb_u8(&F, 133);
+    for (i = 0; i < 7u; i++) {
+        fb_u8(&F, 0);
+    }
+    pf_icmp6_end(&F, ip);
+}
+
+/* What this device asks and nobody answers, a probe that is answered, and
+ * redirects (phase 6). */
+static void test_nd(void)
+{
+    struct ppc_evt_port_event e;
+    uint8_t me[16];
+    uint8_t x[16];
+    uint8_t y[16];
+    uint8_t ll[16];
+    uint8_t ll2[16];
+    unsigned i;
+
+    printf("-- neighbour discovery --\n");
+    pf_gua6(me, 0, 1);
+    pf_gua6(x, 0, 0x50);
+    pf_gua6(y, 0, 0x51);
+    memset(ll, 0, 16), ll[0] = 0xfe, ll[1] = 0x80, ll[15] = 9;
+    memcpy(ll2, ll, 16), ll2[15] = 10;
+
+    fresh();
+    for (i = 0; i < 3; i++) {
+        pf_nsna_frame(&F, 135, 1, me, x, 1, 0, 255);
+        feed_as(i * S, 1, 0);
+    }
+    ppc_port_tick(P, 3 * S);
+    check("three solicitations, a second after the last: not judged yet", count_of(PPC_PK_ND_NO_REPLY) == 0);
+    ppc_port_tick(P, 4 * S);
+    check("two seconds after: no reply, a note, with the first of them",
+          events(PPC_PK_ND_NO_REPLY, &e) == 1 && e.sev == PPC_NS_NOTE && strcmp(e.a, "2001:db8::50") == 0 && e.seq == 1 && e.v1 == 0);
+    ppc_port_tick(P, 6 * S);
+    check("said once", count_of(PPC_PK_ND_NO_REPLY) == 1);
+    for (i = 0; i < 3; i++) {
+        pf_nsna_frame(&F, 135, 1, me, y, 1, 0, 255);
+        feed_as((20 + i) * S, 1, 0);
+    }
+    pf_nsna_frame(&F, 136, 0x51, y, y, 0, PPC_NA_S, 255);
+    feed(23 * S);
+    ppc_port_tick(P, 30 * S);
+    check("answered, without its MAC in it: nothing", events(PPC_PK_ND_NO_REPLY, NULL) == 1);
+    for (i = 0; i < 4; i++) {
+        pf_nsna_frame(&F, 135, 0x60, x, y, 0x60, 0, 255);
+        feed((40 + i) * S);
+    }
+    ppc_port_tick(P, 50 * S);
+    check("another device's questions are not judged: their answers do not pass here", events(PPC_PK_ND_NO_REPLY, NULL) == 1);
+    for (i = 0; i < 2; i++) {
+        pf_nsna_frame(&F, 135, 1, me, y, 1, 0, 255);
+        feed_as((60 + i) * S, 1, 0);
+    }
+    ppc_port_tick(P, 70 * S);
+    check("asked twice: not enough to say", events(PPC_PK_ND_NO_REPLY, NULL) == 1);
+    for (i = 0; i < 3; i++) {
+        pf_nsna_frame(&F, 135, 1, me, y, 1, 0, 255);
+        feed_as((80 + i) * S, 1, 0);
+    }
+    ppc_port_blind(P);
+    ppc_port_tick(P, 90 * S);
+    check("frames passed unseen: let go", events(PPC_PK_ND_NO_REPLY, NULL) == 1);
+
+    fresh();
+    ra(1, 0, 1800, 0, 1800, 1500, 0);
+    for (i = 0; i < 9; i++) { /* it goes on asking */
+        pf_nsna_frame(&F, 135, 1, me, x, 1, 0, 255);
+        feed_as((1 + i) * S, 1, 0);
+        ppc_port_tick(P, (1 + i) * S);
+    }
+    check("asked without a pause: said while it asks", count_of(PPC_PK_ND_NO_REPLY) == 1);
+
+    fresh();
+    pf_nsna_frame(&F, 135, 0x71, PF_UNSPEC, x, 0, 0, 255);
+    feed(0);
+    pf_nsna_frame(&F, 136, 0x72, x, x, 0x72, PPC_NA_O, 255);
+    feed(1 * S);
+    check("a probe answered: the address is in use, a note with both MACs and both packets",
+          events(PPC_PK_ND_DEFENDED, &e) == 1 && e.sev == PPC_NS_NOTE && strcmp(e.a, "2001:db8::50") == 0 &&
+              strcmp(e.mac, "00:00:5e:00:53:72") == 0 && strcmp(e.mac2, "00:00:5e:00:53:71") == 0 && e.seq == 2 && e.seq2 == 1);
+    pf_nsna_frame(&F, 135, 0x71, PF_UNSPEC, y, 0, 0, 255);
+    feed(10 * S);
+    pf_nsna_frame(&F, 136, 0x71, y, y, 0x71, PPC_NA_O, 255);
+    feed(11 * S);
+    check("the prober's own claim after its probe: ordinary", events(PPC_PK_ND_DEFENDED, NULL) == 1);
+    pf_nsna_frame(&F, 135, 0x73, PF_UNSPEC, me, 0, 0, 255);
+    feed(20 * S);
+    pf_nsna_frame(&F, 136, 0x74, me, me, 0x74, PPC_NA_O, 255);
+    feed(20 * S + PPC_PORT_DAD_NS + 1);
+    check("a claim long after a probe does not answer it", events(PPC_PK_ND_DEFENDED, NULL) == 1);
+
+    fresh();
+    solicit(1, me);
+    feed(0);
+    ppc_port_tick(P, 30 * S);
+    check("another device asks for a router: not judged", T().rs == 1 && count_of(PPC_PK_RS_NO_RA) == 0);
+    feed_as(40 * S, 1, 0);
+    feed_as(44 * S, 1, 0);
+    ppc_port_tick(P, 49 * S);
+    check("this device asks: not judged before ten seconds", count_of(PPC_PK_RS_NO_RA) == 0);
+    ppc_port_tick(P, 50 * S);
+    ppc_port_tick(P, 90 * S);
+    check("then no router answered: a note, once", events(PPC_PK_RS_NO_RA, &e) == 1 && e.sev == PPC_NS_NOTE && e.count == 1 && e.seq == 2);
+    fresh();
+    solicit(1, me);
+    feed_as(0, 1, 0);
+    ra(1, 0, 1800, 0, 1800, 1500, 3 * S);
+    ppc_port_tick(P, 60 * S);
+    check("a router answered: nothing", count_of(PPC_PK_RS_NO_RA) == 0);
+
+    fresh();
+    redirect(9, ll, ll2, x, 255, 0);
+    feed(0);
+    check("a redirect: a note with the destination, the hop and the router's MAC",
+          events(PPC_PK_ND_REDIRECT, &e) == 1 && e.sev == PPC_NS_NOTE && strcmp(e.a, "2001:db8::50") == 0 &&
+              strcmp(e.b, "fe80::a") == 0 && strcmp(e.mac, "00:00:5e:00:53:09") == 0 && T().bad == 0);
+    redirect(9, ll, x, x, 255, 0);
+    feed(1 * S);
+    check("one that says the destination is on the link", events(PPC_PK_ND_REDIRECT, NULL) == 2);
+    redirect(9, ll, ll2, x, 64, 0);
+    feed(2 * S);
+    redirect(9, me, ll2, x, 255, 0);
+    feed(3 * S);
+    redirect(9, ll, me, x, 255, 0);
+    feed(4 * S);
+    redirect(9, ll, ll2, PF_ALLNODES, 255, 0);
+    feed(5 * S);
+    redirect(9, ll, ll2, x, 255, 1);
+    feed(6 * S);
+    check("from off the link, from no router's address, to a hop that can't be, about a group, and cut: bad, no event",
+          T().bad == 5 && events(PPC_PK_ND_REDIRECT, NULL) == 2);
+}
+
 static void test_dhcp6(void)
 {
     struct ppc_evt_port_event e;
@@ -1005,6 +1165,7 @@ int main(void)
     test_dot1x();
     test_routers();
     test_claims();
+    test_nd();
     test_dhcp6();
     test_bounds();
     test_api();

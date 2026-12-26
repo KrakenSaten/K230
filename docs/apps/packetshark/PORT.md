@@ -135,6 +135,10 @@ seen, count; worded "what was seen / what it may mean"):
 | Second DHCPv6 server | a second server DUID answers | warning, as DHCPv4's |
 | IPv6 address claimed twice | two MACs claim one IPv6 address in NA/NS link-layer options within a minute | warning, "potential duplicate" (DAD is mostly invisible here: its probes go to solicited-node groups this capture does not join) |
 | DAD probe for a claimed address | an NS from `::` for an address another MAC claimed | warning |
+| Probed IPv6 address is in use (phase 6) | a claim from another MAC within 3 s after a DAD probe for the address | note: the probe did what it is for |
+| Nothing heard from an IPv6 address (phase 6) | this device's own neighbour solicitations: three or more, and 2 s after the last or 5 s after the first; never another device's, whose answers do not pass here | note |
+| No IPv6 router heard (phase 6) | this device's own router solicitation, and no RA for 10 s; once, until a router is heard | note: ordinary without IPv6 |
+| A router names a better first hop (phase 6) | an ICMPv6 Redirect that passes RFC 4861 8.1 (hop limit 255, a link-local source, a hop that can be) | note: routine with two routers on a segment |
 | Spanning tree root changed | the root bridge id in BPDUs changes | warning |
 | Topology change | a BPDU with the TC flag (counted; one event, its count rising) | note |
 | BPDUs from more than one bridge | two bridge ids send BPDUs here | note: a loop guard, a second switch or a hub may be in between (inferred) |

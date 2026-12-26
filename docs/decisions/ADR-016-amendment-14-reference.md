@@ -1,7 +1,7 @@
 # ADR-016 amendment 14: a reference capture for each location
 
 Status: **Accepted** by the product owner on 2026-12-26, the device list included. It adds **one new kind of
-file** (a reference). The session record is unchanged.
+file** (a reference).
 
 ## Why
 
@@ -69,7 +69,7 @@ NETWORK does today.
 
 ## Files and versions
 
-- The record does not change. A reference is made from the analysis of the open capture, and a saved
+- The record gains only `gateway_ipv4` (below). A reference is made from the analysis of the open capture, and a saved
   capture is analysed anew when it is opened: older ones can be references with every row.
 - Protocol 17: `ref.look`, `ref.save`, `ref.compare` and their answers.
 - The privileges and the system call filter are unchanged.
@@ -111,6 +111,7 @@ Found while building on 2026-12-26. None widens what is kept or who may read it.
 | `reference-<time>.json` | `reference-<LOCATION>.json` | The shell can list and delete them without reading a file. The name is capitals, digits, `-`, `.`, `_` and Latin letters |
 | The gateway from DHCP | This device's own default route first, then DHCP | A capture without a DHCP exchange would have none. `/proc/net/route` is read before the privileges are dropped |
 | A DHCP server that is missing `DIFFERS` | Only when a device asked all servers (a DISCOVER) | A renewal asks one server |
+| The session record is unchanged | It says `gateway_ipv4` | Found on Unit A: a reopened capture did not know its gateway, so `SAME GATEWAY` was lost. The address is in the capture's ARP and DHCP already |
 | Five rows | Six | DNS answered and DNS failed are two shares |
 
 ## Decision record

@@ -1006,12 +1006,13 @@ int ppc_evt_format_net_host(char *buf, size_t n, const struct ppc_evt_net_host *
 {
     char name[PPC_NET_NAME];
 
-    if (!h->mac[0] || !addr_ok(h->mac, PPC_MAC_TEXT, 1) || !addr_ok(h->ip, PPC_IP_TEXT, 0)) {
+    if (!h->mac[0] || !addr_ok(h->mac, PPC_MAC_TEXT, 1) || !addr_ok(h->ip, PPC_IP_TEXT, 0) ||
+        !addr_ok(h->ll6, PPC_ADDR_TEXT, 1) || !addr_ok(h->ip6, PPC_ADDR_TEXT, 1)) {
         return -1;
     }
     field_text(name, sizeof(name), h->name);
-    return fmt(buf, n, "net.host\t%s\t%s\t%u\t%u\t%llu\t%s\n", h->mac, dash(h->ip), (unsigned)(h->flags & PPC_NH_ALL),
-               (unsigned)h->pkts, (unsigned long long)h->bytes, name);
+    return fmt(buf, n, "net.host\t%s\t%s\t%u\t%u\t%llu\t%s\t%s\t%s\n", h->mac, dash(h->ip), (unsigned)(h->flags & PPC_NH_ALL),
+               (unsigned)h->pkts, (unsigned long long)h->bytes, name, dash(h->ll6), dash(h->ip6));
 }
 
 int ppc_evt_format_net_srv(char *buf, size_t n, const struct ppc_evt_net_srv *s)
@@ -2989,18 +2990,22 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         struct ppc_evt_net_host *h = &e->u.net_host;
         uint32_t flags;
 
-        if (n != 7) {
+        if (n != 9) {
             return e->kind;
         }
         none_dash(f[2]);
         none_dash(f[6]);
-        if (!f[1][0] || !addr_ok(f[1], PPC_MAC_TEXT, 1) || !addr_ok(f[2], PPC_IP_TEXT, 0) || u32(f[3], &flags) != 0 ||
+        none_dash(f[7]);
+        none_dash(f[8]);
+        if (!addr_ok(f[7], PPC_ADDR_TEXT, 1) || !addr_ok(f[8], PPC_ADDR_TEXT, 1) || !f[1][0] || !addr_ok(f[1], PPC_MAC_TEXT, 1) || !addr_ok(f[2], PPC_IP_TEXT, 0) || u32(f[3], &flags) != 0 ||
             flags > PPC_NH_ALL || u32(f[4], &h->pkts) != 0 || u64(f[5], &h->bytes) != 0 ||
             copy(h->name, sizeof(h->name), f[6]) != 0) {
             return e->kind;
         }
         copy(h->mac, sizeof(h->mac), f[1]);
         copy(h->ip, sizeof(h->ip), f[2]);
+        copy(h->ll6, sizeof(h->ll6), f[7]);
+        copy(h->ip6, sizeof(h->ip6), f[8]);
         h->flags = (uint8_t)flags;
         ppc_sanitize(h->name);
         e->kind = PPC_EVT_NET_HOST;

@@ -6,6 +6,8 @@
  */
 #include "ppc_net.h"
 
+#include "ppc_nd6.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -941,6 +943,29 @@ static void dhcp(struct ppc_net *nt, const struct ppc_record *r, const uint8_t *
     }
 }
 
+/* ---- IPv6 neighbour discovery ------------------------------------------------------------ */
+
+/* An IPv6 address of the device that sent the frame, where the message ties
+ * one to its MAC: a solicitation's or an advertisement's own link-layer
+ * option, equal to the frame's source (a proxy's is not its own). What the
+ * messages say of the network is PORT's (ppc_port.h). */
+static void nd(const struct ppc_record *r, const uint8_t *d, uint32_t n, uint32_t pay_off, struct ppc_net_host *from)
+{
+    unsigned type = (r->a >> 8) & 0xffu;
+    struct ppc_nsna x;
+    const uint8_t *ip;
+
+    if (!from || (type != 135 && type != 136) || pay_off >= n || pay_off < ETH_HDR + 40u ||
+        ppc_nsna_parse(d + pay_off, n - pay_off, &x) != 0 || !x.has_ll || memcmp(x.ll, d + 6, 6) != 0) {
+        return;
+    }
+    ip = type == 135 ? r->src : x.target;
+    if (ip[0] == 0xff || (ip[0] | ip[1]) == 0) {
+        return; /* a group, or none */
+    }
+    memcpy(ip[0] == 0xfe && (ip[1] & 0xc0u) == 0x80u ? from->ll6 : from->ip6, ip, 16);
+}
+
 /* ---- the frame -------------------------------------------------------------------------- */
 
 void ppc_net_frame(struct ppc_net *nt, const struct ppc_record *r, const uint8_t *d, uint32_t n, uint32_t pay_off,
@@ -969,6 +994,8 @@ void ppc_net_frame(struct ppc_net *nt, const struct ppc_record *r, const uint8_t
         arp(nt, r, d, from, seq);
     } else if (r->info == PPC_INFO_DHCP && r->l3 == PPC_L3_IPV4 && r->l4 == 17) {
         dhcp(nt, r, d, n, pay_off, from, seq);
+    } else if (r->info == PPC_INFO_ICMP6 && r->l3 == PPC_L3_IPV6 && r->l4 == 58) {
+        nd(r, d, n, pay_off, from);
     }
 }
 

@@ -6,6 +6,7 @@
  *              address ARP or DHCP tied to the MAC, a DHCP host name, and
  *              what it was seen to be (this device, a DHCP server, the
  *              router a DHCP server named)
+ *              and its IPv6 addresses, as neighbour discovery ties them
  *   ARP        the IPv4-to-MAC pairs ARP senders claimed; requests, replies,
  *              gratuitous ARP and probes counted; an address that changes
  *              MAC, that two MACs claim in turn, or that is defended against
@@ -77,6 +78,8 @@ struct ppc_net_host {
     uint8_t used;
     uint8_t flags;       /* PPC_NH_* */
     uint8_t ip[4];       /* valid with PPC_NH_IP */
+    uint8_t ll6[16];     /* IPv6, as neighbour discovery ties them to the MAC: its link-local address, */
+    uint8_t ip6[16];     /* and the other one it used last; zero: none */
     uint32_t pkts;       /* frames it sent */
     uint64_t bytes;
     uint64_t first_ns;

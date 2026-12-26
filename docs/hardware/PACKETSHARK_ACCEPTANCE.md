@@ -493,10 +493,37 @@ Found: the RECORDER sheet and the NO LIMIT question said that leaving PacketShar
 *Keep running when I leave* on. Corrected with these results.
 
 Found by H-BG-2:
-- **Back did not close the mark's sheet**, and reached the app under it. Corrected with these results; tested on the
-  host, not yet on a unit. Esc on a keyboard still does not close it.
+- **Back did not close the mark's sheet**, and reached the app under it. Corrected with these results; run on a unit later the same day,
+  below. Esc on a keyboard still does not close it.
 - **The mark takes taps meant for tabs under it in landscape.** Its target reaches 48 px down, so the upper part of MAP
   in RIFT and of Watch in Clock opens the sheet; from 54 px down the tab gets the tap. At Large text it also covers
   words: the end of Calendar, Calculator, Settings, Relay Nine, RetroAmp, DeskBuddy and Terminal in portrait, the
   names of the card tables, and PROBLEMS in Zabbix in landscape. The owner decided the same day: a lower target,
-  now to 40 px, and the words stay covered. Not yet run on a unit.
+  now to 40 px, and the words stay covered. Run later the same day, below.
+
+### Unit A, 2026-12-26, later: PR 257's corrections, COMPARE and DNS over TCP
+
+Build `62b8c424` beside the installed Doors, over the console; touches injected, portrait. Traffic was made on the unit
+itself with plain sockets. Every reading is VERIFIED on Unit A.
+
+| Check | Result |
+| --- | --- |
+| Back closes the mark's sheet | PASS, 4 of 4, over Calculator |
+| The mark's target | PASS: 4, 20, 34 and 38 px open it; 43, 48 and 56 reach the app |
+| Stop from the mark in portrait | PASS |
+| DNS over TCP, eth0 HEADERS and wlan0 FULL | PASS: 8 of 8 messages, one NXDOMAIN, one length in a segment of its own; slowest 9.4 and 12.2 ms against 9.9 and 12.7 measured by the asking program; the connection opened before START counted as not followed; the name in the inspector |
+| COMPARE, a capture of 315 s against itself | PASS: `SAME` in all six rows; 57 answers, as the asking program counted |
+| COMPARE, a second capture of 315 s | PASS: `SAME GATEWAY`; DNS and gateway `SAME`; DHCP `CAN'T TELL` (none seen); two devices not seen now, named. Files 0600, the capture identity's |
+| COMPARE on the screen: open, compare, keep with the touch keyboard | PASS |
+
+Found: a **reopened** capture did not know the gateway, so `SAME GATEWAY` was missing and the row said `CAN'T TELL`; CAPTURES
+did not name a reference's place; the name field's focus ring was cut. Corrected, and the first run again with build `6aefa55a`, the helper alone:
+
+| Check | Result |
+| --- | --- |
+| A capture of 315 s, saved and opened again | PASS: the record says the gateway, `SAME GATEWAY`, the same six words as before it was saved |
+| IPv6 ND: an address on the link that nobody has, asked for by the unit | PASS: 3 solicitations, *nothing heard from an IPv6 address* once, with the address |
+| IPv6 ND: 31 router advertisements from one router | PASS: no event |
+
+Not done: two captures on different days, another DNS server, landscape, a finger; a probed address in use, a redirect and
+*no router heard*; the place's name in CAPTURES and the focus ring on the panel.
