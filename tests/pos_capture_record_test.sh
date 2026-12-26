@@ -451,22 +451,22 @@ check "M3: a part file left under the name SAVE would take does not refuse SAVE:
 rm -rf "$SV"
 
 # ---- R3: what a helper killed mid-save leaves, a later START removes once abandoned ------------
-# The kill has to land while the save runs. On a fast host the save can end
-# between its first progress line and the kill (audit follow-up, CI on
-# 0146b710): that attempt shows nothing about a cut save, so it is made again
-# from nothing, at most three times; what is checked below is unchanged.
-for attempt in 1 2 3; do
-    rm -rf "$SV" "$T/cmd"
-    mkfifo "$T/cmd"
-    POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/k1" 2>&1 &
+# The kill has to land while the save runs, which on a fast host is some tens
+# of milliseconds (CI, 2026-12-26: three times out of three it had ended
+# before a look every 50 ms). So the helper's lines are read as they come, and
+# the first that says the save is under way is answered with the kill. An
+# attempt whose save ended all the same shows nothing and is made again.
+for attempt in 1 2 3 4 5; do
+    rm -rf "$SV" "$T/cmd" "$T/lines"
+    mkfifo "$T/cmd" "$T/lines"
+    POCKETOS_CAPTURES_DIR="$SV" "$HELPER" session --source synth:25000:1 < "$T/cmd" > "$T/lines" 2>&1 &
     hp=$!
     exec 7> "$T/cmd"
-    printf 'start synth0 full 0 all 0\n' >&7; sleep 2
-    printf 'stop\nsave\n' >&7
-    for _ in $(seq 1 40); do
-        grep -qP '^saved\trun\t[1-9]' "$T/k1" && break
-        sleep 0.05
-    done
+    { printf 'start synth0 full 0 all 0\n'; sleep 2; printf 'stop\nsave\n'; } >&7 &
+    while IFS= read -r line; do
+        printf '%s\n' "$line"
+        case $line in saved$'\t'run$'\t'[1-9]*) kill -9 "$hp"; cat; break ;; esac
+    done < "$T/lines" > "$T/k1"
     kill -9 "$hp" 2> /dev/null
     wait "$hp" 2> /dev/null
     exec 7>&-
