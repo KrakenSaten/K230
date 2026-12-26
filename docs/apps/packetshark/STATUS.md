@@ -265,7 +265,8 @@ followed whole. INSPECT shows a layer *DNS OVER TCP* when a segment begins with 
 
 PORT had the routers, their prefixes and disagreements, DHCPv6 and addresses claimed twice since protocol 11. Added: four
 events ([PORT.md](PORT.md)): a probed address that is in use, an address and a router this device asked for and did not
-hear, and redirects. A device's sheet in NETWORK shows its IPv6 addresses. **Tested on the host, not on a unit.**
+hear, and redirects. A device's sheet in NETWORK shows its IPv6 addresses. On Unit A 2026-12-26: a neighbour not heard was told once and an ordinary router raised nothing;
+the other three events are tested on the host only.
 
 - **Nothing new is kept or exported but the events**, which are in the record and in exports as PORT's others are. A
   device's IPv6 addresses are on the screen only: not in the record, an export's table or a reference.
