@@ -232,6 +232,18 @@ enum ppc_rr ppc_reread_parse(const char *buf, size_t len, const char *pcap, stru
     }
     out->keep = strcmp(s, "full") == 0 ? PPC_KEEP_FULL : PPC_KEEP_HEADERS;
     plain_name(str(cap, "interface"), out->iface, sizeof(out->iface));
+    s = str(cap, "gateway_ipv4");
+    if (s && strlen(s) < 16u) {
+        unsigned g[4];
+        char again[16];
+
+        /* one spelling: read and written again, it is the same */
+        if (sscanf(s, "%3u.%3u.%3u.%3u", &g[0], &g[1], &g[2], &g[3]) == 4 && g[0] < 224u && g[0] && g[1] < 256u && g[2] < 256u &&
+            g[3] < 256u && snprintf(again, sizeof(again), "%u.%u.%u.%u", g[0], g[1], g[2], g[3]) > 0 && strcmp(again, s) == 0) {
+            out->gw[0] = (uint8_t)g[0], out->gw[1] = (uint8_t)g[1], out->gw[2] = (uint8_t)g[2], out->gw[3] = (uint8_t)g[3];
+            out->have_gw = 1;
+        }
+    }
     utc_form(str(cap, "started_utc"), out->started_utc, sizeof(out->started_utc));
     utc_form(str(cap, "stopped_utc"), out->stopped_utc, sizeof(out->stopped_utc));
     out->start_wall_s = ppc_utc_seconds(out->started_utc);

@@ -174,6 +174,25 @@ try:
     name = [f for f in os.listdir(CAPS) if f.startswith("capture-") and f.endswith((".pcapng", ".pcap"))]
     h.end()
     check("the capture is saved", saved is not None and len(name) == 1)
+    # the gateway this device had, as a record of an interface says it: a
+    # reopened capture knows it, and one spelled another way is not taken
+    jname = CAPS + "/" + [f for f in os.listdir(CAPS) if f.startswith("capture-") and f.endswith(".json")][0]
+    record = open(jname).read()
+    check("a generated capture's record names no gateway", "gateway_ipv4" not in record)
+    for text, known in (("192.0.2.1", True), ("192.0.2.01", False), ("999.0.2.1", False), ("224.0.0.1", False)):
+        with open(jname, "w") as f:
+            f.write(record.replace('"interface":', '"gateway_ipv4":"%s","interface":' % text, 1))
+        h = Helper(source=None)
+        h.say("reopen", name[0])
+        h.wait("reopened", 30)
+        time.sleep(0.3)
+        h.say("ref.save", "GW")
+        h.wait("ref.saved")
+        h.end()
+        got = json.load(open(path("GW")))["network"]["gateway"]["ipv4"]
+        check("a record's gateway %s: %s" % (text, "taken" if known else "not taken"), got == text if known else got != text)
+        os.unlink(path("GW"))
+    open(jname, "w").write(record)
     h = Helper(source=None)
     h.say("reopen", name[0])
     check("and reopened", h.wait("reopened", 30) is not None)

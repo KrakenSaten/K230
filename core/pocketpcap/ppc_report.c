@@ -453,6 +453,12 @@ static void sec_capture(struct jw *w, const struct ppc_report_in *in)
     k_str(w, "medium", in->air ? "air" : "ethernet");
     k_str(w, "source", in->replay ? "replay" : "interface");
     k_str(w, "interface", plain_iface(in->iface) ? in->iface : NULL);
+    if (in->gateway && !in->air) {
+        char gw[16];
+
+        snprintf(gw, sizeof(gw), "%u.%u.%u.%u", in->gateway[0], in->gateway[1], in->gateway[2], in->gateway[3]);
+        k_str(w, "gateway_ipv4", gw);
+    }
     key(w, "link_mbit");
     if (in->speed) {
         v_u64(w, in->speed);
