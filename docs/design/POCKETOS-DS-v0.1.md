@@ -6524,7 +6524,9 @@ owner to accept on a unit (H-BG-2).
   layer: a 12 px shape and one caption (`CAPTURE`, `CAPTURE FULL`, `RECORDING`,
   `CAPTURE HELD`, `CAPTURE STOPPED`). Running is a disc, held a ring, stopped a
   square; `status_error`, `status_warn` for FULL and HOLD, `text_secondary` when
-  stopped. Its target is 56 px tall. A notice goes under it.
+  stopped. Its target is the mark and 4 px around it: from the panel's edge to 40 px
+  down, since an app's tabs begin there (owner, 2026-12-26).
+  A notice goes under it.
 - **Its sheet**: the power menu's panel and buttons (§17.5). Open, Stop, Close;
   once stopped Open, Discard (a second tap), Close; under the lock Stop and Close.
 - **Setup and LIVE**: the row *Keep running when I leave*, ON or OFF.

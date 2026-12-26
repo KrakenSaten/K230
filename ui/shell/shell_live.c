@@ -19,7 +19,9 @@
 
 #define MARK_TOP 4
 #define MARK_H 32
-#define MARK_REACH 12 /* around the mark: 56 px of target */
+#define MARK_REACH 4 /* up to the panel's edge, past which nothing lies, and no further down:
+                      * in landscape an app's tabs begin there, and a reach of 12
+                      * took their upper half (H-BG-2, 2026-12-26) */
 #define MARK_DOT 12
 #define SHEET_BTN_H 56
 #define SHEET_GAP 8
@@ -469,6 +471,11 @@ bool shell_live_line(char *buf, size_t n)
 const char *shell_live_label(void)
 {
     return lw.on ? lw.label : "";
+}
+
+void shell_live_sheet_close(void)
+{
+    sheet_close();
 }
 
 bool shell_live_sheet_visible(void)

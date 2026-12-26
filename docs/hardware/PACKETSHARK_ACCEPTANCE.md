@@ -455,3 +455,48 @@ others started by themselves.
 No cut can be aimed at a moment, and none here fell in the middle of a write
 that the journal had to be cut back for. That case is shown on the host only
 (RECORDER.md §8).
+
+## Results: Unit A, 2026-12-26, B5 and B6
+
+Master `da68f422`: `doors-shell`, `pos-capture` and `doors` built against the 0.7.0 sysroot and run
+from a folder of their own under the unit's supervisor, beside the installed Doors, which was put back
+and checked by hash. Taps were injected into the touch panel's device, not made by a finger. The computer was
+Windows 11 on Wi-Fi, SSH by a key made for the run and removed after it, `cmd.exe`, tshark 4.6.10.
+
+| Check | Result |
+| --- | --- |
+| **H-BG-1** | **PASS.** `kill -9` of the shell during a capture 14 of 14, during a recording 10 of 10: after 2 s no `pos-capture`, no group left on eth0, not promiscuous; the shell back, nothing captured, no mark. The ten recordings open with their packets. (Four more captures left nothing either, but the supervisor's growing pause kept the shell away for longer than the script waited; one round was spoiled by a helper started by hand.) |
+| **H-BG-2** | **Open for the owner: finger, panel, an external display.** With injected taps and screenshots: the mark is over Home, 22 apps and the lock, portrait and landscape, 24 of 24 each, and over Controls, which has its row. The first tap opens the sheet; under the lock it offers Stop and Close only, and Stop stops. Not opened: Camera, Vision, WAVE and Recorder (camera, microphone), Files, Photo and Browser (the owner's own content; Browser and Vision were seen earlier in the day). **Two faults, below** |
+| **H-LIVE-1** | **PASS from Windows** over Wi-Fi SSH, HEADERS and FULL, IPv4 and IPv6 addresses. Unit, command and tshark count the same packets in every run; nothing malformed. The stream's own connection: 0 packets (IPv4, eight runs, by its port). Other SSH sessions are in it. **Not done:** from Linux; the own port under IPv6 was not looked up; five minutes at a time (at most 77 s) |
+| **H-LIVE-2** | **PASS** 3 of 3 each: Wireshark's reader ended, SSH ended, `kill -9` of `doors-shell`, the unit locked while the sheet was up. No helper after leaving, no pipe left. **Not done:** cables pulled |
+| **H-LIVE-4** | not run |
+
+**H-LIVE-3**, UDP of 1,442-byte frames to eth0 for 10 s, SSH over the same cable:
+
+| | Mbit/s | Packets seen | Sent | Not sent | Kernel drops | The shell answers in |
+| --- | --- | --- | --- | --- | --- | --- |
+| HEADERS | 20 | 17,479 | 17,479 | 0 | 0 | 23 ms |
+| HEADERS | 50 | 43,495 | 43,495 | 0 | 0 | 15 ms |
+| HEADERS | 90 | 78,149 | 78,149 | 0 | 0 | 37 ms |
+| FULL | 10 | 8,835 | 8,835 | 0 | 0 | 27 ms |
+| FULL | 25 | 21,823 | 21,823 | 0 | 0 | 22 ms |
+| FULL | 50 | 43,483 | 30,625 | 12,858 | 0 | 31 ms |
+
+About 36 Mbit/s of FULL got through; the computer's Wi-Fi was part of the way, so this is not the
+unit's own limit. Large frames only: small ones at a high rate were not tried. Processor figures were read
+but are left out, since this kernel under-reports them.
+
+Unit A has eth0 and wlan0 on one network and answers for either address on both, so a capture of one may
+hold traffic meant for the other: read which with `ip route get` first.
+
+Found: the RECORDER sheet and the NO LIMIT question said that leaving PacketShark ends the capture, also with
+*Keep running when I leave* on. Corrected with these results.
+
+Found by H-BG-2:
+- **Back did not close the mark's sheet**, and reached the app under it. Corrected with these results; tested on the
+  host, not yet on a unit. Esc on a keyboard still does not close it.
+- **The mark takes taps meant for tabs under it in landscape.** Its target reaches 48 px down, so the upper part of MAP
+  in RIFT and of Watch in Clock opens the sheet; from 54 px down the tab gets the tap. At Large text it also covers
+  words: the end of Calendar, Calculator, Settings, Relay Nine, RetroAmp, DeskBuddy and Terminal in portrait, the
+  names of the card tables, and PROBLEMS in Zabbix in landscape. The owner decided the same day: a lower target,
+  now to 40 px, and the words stay covered. Not yet run on a unit.

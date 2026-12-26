@@ -213,6 +213,28 @@ if part in ('', 'life'):
     time.sleep(0.4)
     s.shot('bg-controls')
     s.call('shell.home')
+    time.sleep(0.4)
+    s.call('shell.open', {'id': 'settings'})
+    time.sleep(0.8)
+    was = s.info()['current']
+    opened = s.tap('CAPTURE') and wait(lambda: s.live()['sheet'])
+    s.call('shell.action', {'action': 'back'})
+    check('Back closes the sheet and nothing under it', opened and wait(lambda: not s.live()['sheet']) and
+          s.info()['current'] == was and helpers() == one)
+    w = 1232 if s.info()['display']['orientation'] == 'landscape' else 568
+    hits = {}
+    for y in (2, 34, 44, 50):  # its target ends 40 px down: below it is the app's
+        s.call('shell.tap', {'x': w // 2, 'y': y})
+        time.sleep(0.6)
+        hits[y] = s.live()['sheet']
+        if hits[y]:
+            s.call('shell.action', {'action': 'back'})
+            time.sleep(0.4)
+    check('a tap at the edge is the mark\'s, one below it the app\'s (%s)' % hits, hits == {2: True, 34: True, 44: False, 50: False})
+    if s.info()['current'] != was:
+        s.call('shell.open', {'id': was})
+    s.call('shell.home')
+    time.sleep(0.4)
 
     # ---- the dark screen ----
     posted = s.info()['notice']['posted']

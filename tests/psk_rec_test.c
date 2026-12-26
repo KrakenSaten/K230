@@ -312,7 +312,8 @@ static void test_setup(void)
     check("with FULL chosen: what turning it on does to it", n == 3 && warn[2] && has(lines[2], "! STORED BYTES IS FULL NOW"));
     n = psk_rec_where(lines, 4);
     check("where it goes, and who can read it", n == 2 && has(lines[0], "NOTHING IS SENT") && has(lines[1], "OVER SSH"));
-    check("what ends it", psk_rec_runs(lines, 4) == 1 && has(lines[0], "LEAVING IT, OR A LINK THAT GOES, ENDS"));
+    check("what ends it", psk_rec_runs(lines, 4) == 1 && has(lines[0], "A LINK THAT GOES ENDS THE RECORDING") &&
+                               has(lines[0], "UNLESS KEEP RUNNING WHEN I LEAVE IS ON"));
     /* rule 58: how long, how much, when full, where, what: on setup itself */
     r.roll = PPC_REC_ROLL;
     psk_rec_privacy(&r, a, sizeof(a));
