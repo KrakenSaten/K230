@@ -10889,7 +10889,7 @@ static void recorder_setup(void)
     CHECK("rule 58, before START: how long, how much, when full, what, where, and what ends it",
           x_says("recuntil", "ENDS AT") && x_says("recroom", "ALWAYS LEFT FREE") && x_says("recfullsub", "OLDEST PACKETS ARE REMOVED") &&
               x_says("recfullsub", "FOR UP TO HALF THE STORAGE") && x_says("recholds0", "NO PAYLOAD") &&
-              x_says("recwhere0", "A FOLDER OF ITS OWN IN CAPTURES") && x_says("recruns", "LEAVING IT") && x_is("reclasts0", "ALL 8 H FIT") &&
+              x_says("recwhere0", "A FOLDER OF ITS OWN IN CAPTURES") && x_says("recruns", "UNLESS KEEP RUNNING WHEN I LEAVE IS ON") && x_is("reclasts0", "ALL 8 H FIT") &&
               x_is("reclasts1", "THE NEWEST 2 H 6 MIN") && x_says("reclastsnote", "AN ESTIMATE"));
     CHECK("what recordings already take: none yet", x_says("rectaken", "NO RECORDING ON THE CARD YET"));
     shot("recorder-setup-sheet");

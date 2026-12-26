@@ -215,8 +215,8 @@ void psk_sheet_show(struct psk_app *a, enum psk_sheet kind)
     case PSK_SHEET_NOLIMIT:
         title = "Capture without a time limit?";
         snprintf(text, sizeof(text),
-                 "The capture runs until you stop it or leave PacketShark, and the screen stays on "
-                 "meanwhile. This applies to the next capture only.");
+                 "The capture runs until you stop it. Leaving PacketShark ends it too, unless Keep running when I "
+                 "leave is on. This applies to the next capture only.");
         safe = "CANCEL";
         go = "NO LIMIT";
         break;

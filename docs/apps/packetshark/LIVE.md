@@ -5,7 +5,8 @@ PacketShark can send a capture to Wireshark on a computer while it runs (ADR-016
 computer, over the SSH access that is already there, and **answered with a tap on the unit
 every time**. There is no new port, service or key.
 
-Status: tested on the build host. **Not run on a unit**, and not yet read by Wireshark itself.
+Status: tested on the build host, and on Unit A from Windows with tshark 4.6.10 (2026-12-26). HEADERS kept up with
+90 Mbit/s of large frames, FULL with 25 and not with 50, over a computer's Wi-Fi. Not tried: Wireshark's own window, and Linux.
 
 ## What you need
 

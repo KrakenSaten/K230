@@ -176,8 +176,8 @@ The rule is not narrowed.
 ## 8. A capture behind another screen (ADR-016 amendment 11)
 
 KEEP RUNNING WHEN I LEAVE, on setup and on LIVE, off for every START. Tested on
-the host; **not run on a unit**, and not to be in a release before H-BG-1 and
-H-BG-2 have passed ([PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §4, B5).
+the host; H-BG-1 passed on Unit A 2026-12-26, **H-BG-2 is open**. Not to be in a release before
+both have passed ([PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK_ACCEPTANCE.md) §4, B5).
 
 | Part | Where |
 | --- | --- |
@@ -230,11 +230,12 @@ Limits:
 ## 10. A capture live in Wireshark (ADR-016 amendment 13)
 
 `ssh root@UNIT doors capture live | wireshark -k -i -`, with a tap on the unit: [LIVE.md](LIVE.md).
-Protocol 16. Tested on the host, **not run on a unit** and not read by Wireshark yet; not to be in a
-release before H-LIVE-1 and H-LIVE-2 have passed.
+Protocol 16. Tested on the host. On Unit A 2026-12-26, from Windows: H-LIVE-1 and H-LIVE-2 passed but for Linux
+and pulled cables, and HEADERS kept up with 90 Mbit/s of large frames
+([results](../../hardware/PACKETSHARK_ACCEPTANCE.md)).
 
 Changed with it: the capture filter `NOT MY SSH` now goes by the interface's own link-layer
 address, so it leaves out SSH over IPv6 too. Before, it left IPv6 in when the unit had an IPv4 address.
 
-Limits: SSH encrypts on the unit's one core, and what it keeps up with is not measured; the stream carries no
+Limits: FULL kept up with 25 Mbit/s and not with 50 over a computer's Wi-Fi; the stream carries no
 findings and no marks; a record of such a capture says `live_connection` among what was filtered out.

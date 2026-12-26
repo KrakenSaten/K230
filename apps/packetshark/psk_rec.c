@@ -410,7 +410,7 @@ unsigned psk_rec_runs(char lines[][PSK_REC_LINE], unsigned max)
         return 0;
     }
     snprintf(lines[0], PSK_REC_LINE,
-             "LEAVE PACKETSHARK OPEN, THE SCREEN STAYS ON" DOT "LEAVING IT, OR A LINK THAT GOES, ENDS THE RECORDING");
+             "A LINK THAT GOES ENDS THE RECORDING" DOT "SO DOES LEAVING PACKETSHARK, UNLESS KEEP RUNNING WHEN I LEAVE IS ON");
     return 1;
 }
 
