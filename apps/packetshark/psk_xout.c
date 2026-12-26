@@ -769,7 +769,7 @@ const char *psk_xo_files_head(const struct psk_files_totals *t, char *buf, size_
     char s[32];
     size_t o = 0;
 
-    if (!t || t->captures + t->exports + t->recordings == 0) {
+    if (!t || t->captures + t->exports + t->recordings + t->references == 0) {
         snprintf(buf, buflen, "NOTHING SAVED OR EXPORTED YET");
         return buf;
     }
@@ -782,6 +782,9 @@ const char *psk_xo_files_head(const struct psk_files_totals *t, char *buf, size_
     }
     if (t->exports) {
         o = put(buf, buflen, o, "%s%s", o ? DOT : "", count_of(t->exports, "EXPORT", "EXPORTS", b, sizeof(b)));
+    }
+    if (t->references) {
+        o = put(buf, buflen, o, "%s%s", o ? DOT : "", count_of(t->references, "REFERENCE", "REFERENCES", b, sizeof(b)));
     }
     put(buf, buflen, o, DOT "%s", psk_fmt_bytes(t->bytes, s, sizeof(s)));
     return buf;
@@ -803,10 +806,10 @@ const char *psk_xo_files_count(const struct psk_files_totals *t, char *buf, size
 {
     char b[32];
 
-    if (!t || t->captures + t->exports + t->recordings == 0) {
+    if (!t || t->captures + t->exports + t->recordings + t->references == 0) {
         snprintf(buf, buflen, "NONE");
     } else {
-        snprintf(buf, buflen, "%u" DOT "%s", (unsigned)(t->captures + t->exports + t->recordings),
+        snprintf(buf, buflen, "%u" DOT "%s", (unsigned)(t->captures + t->exports + t->recordings + t->references),
                  psk_fmt_bytes(t->bytes, b, sizeof(b)));
     }
     return buf;
@@ -814,14 +817,14 @@ const char *psk_xo_files_count(const struct psk_files_totals *t, char *buf, size
 
 const char *psk_xo_show_word(unsigned show)
 {
-    static const char *const words[PSK_FILES_SHOWS] = { "ALL", "CAPTURES", "EXPORTS", "RECORDINGS" };
+    static const char *const words[PSK_FILES_SHOWS] = { "ALL", "CAPTURES", "EXPORTS", "RECORDINGS", "REFERENCES" };
 
     return show < PSK_FILES_SHOWS ? words[show] : "";
 }
 
 bool psk_xo_show_offered(const struct psk_files_totals *t)
 {
-    return t && (t->captures > 0) + (t->exports > 0) + (t->recordings > 0) > 1;
+    return t && (t->captures > 0) + (t->exports > 0) + (t->recordings > 0) + (t->references > 0) > 1;
 }
 
 bool psk_xo_show_has(unsigned show, const struct psk_files_totals *t)
@@ -833,6 +836,8 @@ bool psk_xo_show_has(unsigned show, const struct psk_files_totals *t)
         return t && t->exports > 0;
     case PSK_FILES_RECORDINGS:
         return t && t->recordings > 0;
+    case PSK_FILES_REFERENCES:
+        return t && t->references > 0;
     default:
         return true;
     }
@@ -866,7 +871,8 @@ const char *psk_xo_files_more(unsigned show, const struct psk_files_totals *t, i
                      : show == PSK_FILES_CAPTURES   ? t->captures
                      : show == PSK_FILES_EXPORTS    ? t->exports
                      : show == PSK_FILES_RECORDINGS ? t->recordings
-                                                    : t->captures + t->exports + t->recordings;
+                     : show == PSK_FILES_REFERENCES ? t->references
+                                                    : t->captures + t->exports + t->recordings + t->references;
 
     if (listed < 0 || (uint32_t)listed >= total) {
         snprintf(buf, buflen, "%s", "");
@@ -909,6 +915,8 @@ const char *psk_xo_file_what(const struct psk_file *f, char *buf, size_t buflen)
     if (f->kind == PSK_FILE_CAPTURE) {
         snprintf(buf, buflen, "CAPTURE" DOT "%s" DOT "%s" DOT "%s", psk_xo_format_word(f->format),
                  psk_fmt_bytes(f->bytes, b, sizeof(b)), f->record ? "WITH ITS RECORD" : "NO RECORD BESIDE IT");
+    } else if (f->kind == PSK_FILE_REFERENCE) {
+        snprintf(buf, buflen, "REFERENCE" DOT "%s", psk_fmt_bytes(f->bytes, b, sizeof(b)));
     } else {
         snprintf(buf, buflen, "EXPORT" DOT "%s" DOT "%s" DOT "%s", ppc_export_scope_word(f->scope),
                  psk_xo_format_word(f->format), psk_fmt_bytes(f->bytes, b, sizeof(b)));
@@ -918,13 +926,16 @@ const char *psk_xo_file_what(const struct psk_file *f, char *buf, size_t buflen)
 
 const char *psk_xo_file_title(const struct psk_file *f)
 {
-    return f && f->kind == PSK_FILE_EXPORT ? "Export" : "Capture";
+    return f && f->kind == PSK_FILE_EXPORT ? "Export" : f && f->kind == PSK_FILE_REFERENCE ? "Reference" : "Capture";
 }
 
 const char *psk_xo_file_opens(const struct psk_file *f)
 {
     if (f && f->kind == PSK_FILE_CAPTURE) {
         return "OPEN SHOWS IT HERE AGAIN, READ-ONLY" DOT "WIRESHARK OR TCPDUMP OPEN IT ON A COMPUTER";
+    }
+    if (f && f->kind == PSK_FILE_REFERENCE) {
+        return "A STOPPED CAPTURE IS HELD AGAINST IT WITH COMPARE" DOT "IT HOLDS ADDRESSES, NO PACKETS";
     }
     switch (f ? f->format : PPC_XF_PCAPNG) {
     case PPC_XF_CSV:
@@ -955,7 +966,12 @@ const char *psk_xo_file_open_note(unsigned state)
 
 const char *psk_xo_delete_text(const struct psk_file *f, char *buf, size_t buflen)
 {
-    if (f && f->kind == PSK_FILE_EXPORT) {
+    if (f && f->kind == PSK_FILE_REFERENCE) {
+        snprintf(buf, buflen,
+                 "%s is removed from this device: captures from that place have nothing to be held against until another is "
+                 "kept. This cannot be undone.",
+                 f->name);
+    } else if (f && f->kind == PSK_FILE_EXPORT) {
         snprintf(buf, buflen,
                  "%s is removed from this device. It is an export: the capture it was made from stays. This cannot "
                  "be undone.",
@@ -971,7 +987,9 @@ const char *psk_xo_delete_text(const struct psk_file *f, char *buf, size_t bufle
 
 const char *psk_xo_delete_title(const struct psk_file *f)
 {
-    return f && f->kind == PSK_FILE_EXPORT ? "Delete this export?" : "Delete this capture?";
+    return f && f->kind == PSK_FILE_EXPORT ? "Delete this export?"
+           : f && f->kind == PSK_FILE_REFERENCE ? "Delete this reference?"
+                                                : "Delete this capture?";
 }
 
 const char *psk_xo_save_sub(unsigned format)

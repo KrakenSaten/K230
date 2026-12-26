@@ -155,6 +155,8 @@ int psk_session_evid(struct psk_session *s, struct psk_model *m, uint32_t id);
 int psk_session_intel(struct psk_session *s, struct psk_model *m, uint32_t id, unsigned pair);
 /* Write the stopped capture to a file in the captures folder (M8). */
 int psk_session_save(struct psk_session *s);
+/* COMPARE (protocol 17): "look", "save" or "compare", and the place. */
+int psk_session_ref(struct psk_session *s, const char *what, const char *place);
 /* The same in a format (protocol 13, `save pcapng` or `save pcap`;
  * enum ppc_export_format): pcapng, SAVE's default, or classic pcap. */
 int psk_session_save_format(struct psk_session *s, unsigned format);

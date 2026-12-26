@@ -282,4 +282,19 @@ uint32_t ppc_in_binom_ge_e6(uint32_t k, uint32_t n, double p);
 uint32_t ppc_in_poisson_ge_e6(uint32_t c, double mu);
 uint32_t ppc_in_poisson_le_e6(uint32_t c, double mu);
 
+/* ---- the same tests on two captures (ppc_ref.h, ADR-016 amendment 14) ------------- *
+ *
+ * Only the fields the answer needs are filled: verdict, reason, p_e6, n, k
+ * and stat. */
+
+/* Answer times, as counts by ppc_rtt_bin(), and the questions of each that
+ * were never answered, counted as slower than any answer. stat: the medians. */
+void ppc_in_time_bins(const uint32_t then[PPC_RTT_BINS], uint32_t unseen0, const uint32_t now[PPC_RTT_BINS], uint32_t unseen1,
+                      struct ppc_in_cmp *c);
+/* A share, k of n: dir -1 when lower is the harm (answered), 1 when higher
+ * is (failed). f: each side's loss bound [lo, hi]; known: both are; unseen:
+ * what each could not judge. */
+void ppc_in_share(uint32_t k0, uint32_t n0, uint32_t k1, uint32_t n1, int dir, const double f[2][2], int known,
+                  const uint32_t unseen[2], struct ppc_in_cmp *c);
+
 #endif

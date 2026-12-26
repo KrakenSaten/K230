@@ -596,8 +596,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 16 (LIVE TO WIRESHARK adds live and the reason receiver; MIRROR brought 15)",
-          PPC_PROTO_VERSION == 16);
+    check("protocol 17 (REFERENCE adds ref.*; LIVE TO WIRESHARK brought 16)",
+          PPC_PROTO_VERSION == 17);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);

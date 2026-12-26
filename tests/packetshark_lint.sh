@@ -88,8 +88,18 @@ check "MIRROR: refused on Wi-Fi before the interface is opened" \
        grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
 hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
 check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
-check "protocol 16 (LIVE TO WIRESHARK): live, the live line and the reason receiver (15 brought MIRROR)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 16 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 17 (REFERENCE): ref.look, ref.save, ref.compare and their answers (16 brought LIVE TO WIRESHARK)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 17 ' $C/ppc_proto.h && echo 1 || echo 0)"
+
+# REFERENCE (ADR-016 amendment 14, rules 99-103): the core is pure and links
+# into the helper alone; the shell asks by a place's name and opens no file.
+hits=$(code $C/ppc_ref.c | grep -nE '\b(malloc|calloc|realloc|fopen|open|openat|read|write|unlink|rename|socket|time|clock_gettime|localtime|getenv)\(|goto')
+check "REFERENCE: its core opens, allocates and asks the clock nothing" "$([ -f $C/ppc_ref.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
+check "REFERENCE: its reader and its comparison stay out of the shell" \
+    "$(! grep -q 'ppc_ref\.c' ui/shell/CMakeLists.txt && ! grep -rqE 'ppc_ref\.h|cJSON' $A/psk_ref.c $A/ui/psk_refview.c && echo 1 || echo 0)"
+check "REFERENCE: generated or replayed packets are kept as one by the test build alone" \
+    "$(sed -n -E '/^static const char \*ref_put\(/,/^}/p' $H | sed -n '/^#if !POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' |
+       grep -q 'h->reopen ? h->reopen_rr.live != 1 : !h->src.live' && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -131,7 +141,7 @@ check "R5: the shell asks for a name only, the helper opens saved files only thr
     "$(code $A/psk_session.c | grep -q 'ppc_cmd_format_reopen(line, sizeof(line), name)' &&
        sed -n -E '/^static int open_saved\(/,/^}/p' $H | grep -q 'openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY | O_NONBLOCK)' &&
        sed -n -E '/^static int open_saved\(/,/^}/p' $H | grep -q 'sb.st_nlink != 1' &&
-       [ "$(code $H | grep -cE '\bopen_saved\(h->cap_dirfd, ')" = "2" ] && echo 1 || echo 0)"
+       [ "$(code $H | grep -cE '\bopen_saved\(h->cap_dirfd, ')" = "3" ] && echo 1 || echo 0)"
 check "R5: the record is read back in the helper alone, never in the shell" \
     "$(! grep -rq 'ppc_reread' $A ui/shell/CMakeLists.txt && grep -q 'ppc_reread_parse(rec_buf' $H && echo 1 || echo 0)"
 hits=$(code $A/psk_app.c | grep -nE 'case (LV_KEY_ENTER|. .|.s.):' -A3 | grep -E 'PSK_ACT_START|psk_sheet_answer|psk_saves_delete')
@@ -184,12 +194,15 @@ check "the helper creates files in two places: its lock, and SAVE's files, new a
 # made by nothing but SAVE's last step. EVIDENCE OUT (ADR-016 amendment 9,
 # proposed, rule 53): an export is the one other file, made through the same
 # place under its own part name, by the export command alone.
-hits=$(code $H | grep -nE '\bsave_create\(h, ' | grep -vE 'save_create\(h, h->(save_part|rec_part|xp_part)\)')
-check "SAVE creates the capture and its record, an export its file, and nothing else (R1.0, amendment 9)" \
+# Amendment 14: a place's reference, made by ref.save alone, is the last one.
+hits=$(code $H | grep -nE '\bsave_create\(h, ' | grep -vE 'save_create\(h, (h->(save_part|rec_part|xp_part)|part)\)')
+check "SAVE creates the capture and its record, an export its file, ref.save a reference, and nothing else (amendments 9, 14)" \
     "$([ -z "$hits" ] && [ "$(code $H | grep -cE 'save_create\(h, h->save_part\)')" = "1" ] &&
        [ "$(code $H | grep -cE 'save_create\(h, h->xp_part\)')" = "1" ] &&
        sed -n -E '/^static void cmd_export\(/,/^}/p' $H | grep -q 'h->xp_fd = save_create(h, h->xp_part);' &&
        code $H | grep -q 'openat(h->cap_dirfd, part, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600)' &&
+       [ "$(code $H | grep -cE 'save_create\(h, part\)')" = "1" ] &&
+       sed -n -E '/^static const char \*ref_put\(/,/^}/p' $H | grep -q 'fd = save_create(h, part);' &&
        [ "$(code $H | grep -cE '\brec_write\(h, ')" = "1" ] &&
        sed -n -E '/^static void save_step\(/,/^}/p' $H | grep -q 'rec_write(h, &rec_code)' && echo 1 || echo 0)"
 hits=$(code $H | grep -nE 'ppc_report_write\(' | grep -vE 'ppc_report_write\(&in, rec_buf, sizeof\(rec_buf\)\)')

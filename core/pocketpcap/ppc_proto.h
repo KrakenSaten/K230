@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 16 /* LIVE TO WIRESHARK: the live command, the live line, reason receiver (15 brought MIRROR) */
+#define PPC_PROTO_VERSION 17 /* REFERENCE: ref.look, ref.save, ref.compare and their answers (16 brought LIVE TO WIRESHARK) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -398,6 +398,9 @@ enum ppc_cmd_kind {
     PPC_CMD_EVID, /* N1.0 */
     PPC_CMD_INTEL, /* N1.2 */
     PPC_CMD_AIR,   /* protocol 8 */
+    PPC_CMD_REF_LOOK, /* protocol 17 */
+    PPC_CMD_REF_SAVE,
+    PPC_CMD_REF_COMPARE,
     PPC_CMD_LIVE,   /* protocol 16: the start that follows is sent live */
     PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
     PPC_CMD_PORT,   /* protocol 11 (PORT): the port's lists, u.req */
@@ -988,8 +991,82 @@ struct ppc_evt_hist_flow {
     uint32_t minutes;
 };
 
+/* ---- REFERENCE (protocol 17; ADR-016 amendment 14, ppc_ref.h) ------------------ *
+ *
+ *   ref.look <place>     -> ref.item: whether it can be read, from when, how
+ *                           long, and the same gateway as this capture's
+ *   ref.save <place>     -> ref.saved: a stopped or reopened capture kept as
+ *                           that place's, in place of one that was there
+ *   ref.compare <place>  -> ref.begin, a ref.row for each row, a ref.name for
+ *                           each server, gateway and device named, ref.end
+ *
+ * A place is what a person calls it, as a part of the file's name:
+ * letters, digits, '-', '.' and '_' (a space on the screen), and the letters
+ * of Latin-1 in UTF-8. */
+#define PPC_MAC_TEXT 18
+#define PPC_REF_PLACE 33u /* 32 bytes */
+#define PPC_REF_NAME (PPC_REF_PLACE + 16u)
+#define PPC_REF_NAMED 8u  /* devices named, new and not seen each */
+#define PPC_REF_FILES 16u /* places, at most */
+
+enum ppc_ref_row { PPC_RFR_DNS_TIME = 0, PPC_RFR_DNS_ANSWERED, PPC_RFR_DNS_FAILED, PPC_RFR_DHCP, PPC_RFR_GATEWAY, PPC_RFR_DEVICES, PPC_RFR_COUNT };
+enum ppc_ref_verdict { PPC_RFV_SAME = 0, PPC_RFV_DIFFERS, PPC_RFV_CANT_TELL, PPC_RFV_COUNT };
+enum ppc_ref_why {
+    PPC_RFW_NONE = 0,
+    PPC_RFW_FEW,          /* too little in one of them for the test */
+    PPC_RFW_LINK,         /* one was wired, the other Wi-Fi */
+    PPC_RFW_FILTER,       /* another capture filter */
+    PPC_RFW_NOT_ANALYSED, /* the protocol was kept out, or not analysed */
+    PPC_RFW_LOSS,         /* frames lost, or losses not known, could explain it */
+    PPC_RFW_UNSEEN,       /* the answers never seen could explain it */
+    PPC_RFW_SMALL,        /* SAME: a difference, below what matters */
+    PPC_RFW_NOT_SEEN,     /* no DHCP exchange, or no gateway learned, in one of them */
+    PPC_RFW_NOT_ASKED,    /* nobody asked every DHCP server this time */
+    PPC_RFW_NO_MAC,       /* the gateway's address is the same, its MAC not seen in both */
+    PPC_RFW_SHORT,        /* this capture is less than half as long: what is missing may not have spoken */
+    PPC_RFW_COUNT
+};
+
+struct ppc_ref_cmp {
+    uint8_t row;       /* enum ppc_ref_row */
+    uint8_t verdict;   /* enum ppc_ref_verdict */
+    uint8_t reason;    /* enum ppc_ref_why */
+    uint8_t partly;    /* devices: the reference does not keep all it saw */
+    uint32_t n[2];     /* then, now: answers timed, questions, answers, servers, -, devices */
+    uint32_t v[2];     /* then, now: median us, answered, failed. DHCP and devices: new, and not seen now */
+    uint32_t random[2];/* devices: with an address that may change by itself */
+};
+
+struct ppc_ref_named {
+    uint8_t row;       /* DHCP, GATEWAY or DEVICES */
+    uint8_t now;       /* 1: this capture's (new), 0: the reference's (not seen now) */
+    char ip[16];
+    char mac[PPC_MAC_TEXT];
+};
+
+struct ppc_evt_ref {
+    char place[PPC_REF_PLACE];
+    char code[16];     /* ref.item, ref.saved: "ok", or why not */
+    uint8_t same;      /* ref.item: the same gateway */
+    uint64_t at_s;
+    uint32_t dur_s;    /* the reference's */
+    uint32_t now_s;    /* ref.begin: this capture's */
+};
+
+int ppc_ref_place_ok(const char *place);
+/* "reference-<place>.json", and back. 0, or -1. */
+int ppc_ref_name_of(const char *place, char *out, size_t n);
+int ppc_ref_place_of(const char *name, char *out, size_t n);
+
+/* An answer time's bin: eight an octave from 64 us, the last from 15.7 s;
+ * and the middle of one. */
+#define PPC_RTT_BINS 144u
+unsigned ppc_rtt_bin(uint32_t us);
+uint32_t ppc_rtt_bin_us(unsigned bin);
+
 struct ppc_cmd {
     enum ppc_cmd_kind kind;
+    char place[PPC_REF_PLACE]; /* ref.* */
     /* live: the pipe's name, and the connection it is read over ("" when none is known) */
     char token[PPC_LIVE_TOKEN];
     char live_client[PPC_ADDR_TEXT];
@@ -1099,6 +1176,12 @@ enum ppc_evt_kind {
     PPC_EVT_ERROR,
     PPC_EVT_NOTE,
     PPC_EVT_LIVE,
+    PPC_EVT_REF_ITEM, /* protocol 17 */
+    PPC_EVT_REF_SAVED,
+    PPC_EVT_REF_BEGIN,
+    PPC_EVT_REF_ROW,
+    PPC_EVT_REF_NAME,
+    PPC_EVT_REF_END,
     PPC_EVT_BYE,
     PPC_EVT_PKT_BEGIN,
     PPC_EVT_PKT_ENDS,
@@ -1357,7 +1440,6 @@ struct ppc_net_totals {
 
 #define PPC_NET_NAME 20      /* a DHCP host name, cut to fit */
 #define PPC_IP_TEXT 16
-#define PPC_MAC_TEXT 18
 #define PPC_NET_WIRE_HOSTS 8u
 #define PPC_NET_WIRE_SERVERS 4u
 #define PPC_NET_WIRE_LEASES 6u
@@ -1995,6 +2077,9 @@ struct ppc_evt {
             uint64_t unsent;
             uint64_t bytes;
         } live;
+        struct ppc_evt_ref ref;
+        struct ppc_ref_cmp ref_row;
+        struct ppc_ref_named ref_name;
         struct ppc_evt_pkt pkt;
         struct {
             struct ppc_evt_end src;
@@ -2282,6 +2367,14 @@ const char *ppc_export_table_word(unsigned table);
 int ppc_cmd_format_live(char *buf, size_t n, const char *token, const char *client, uint16_t cport, const char *server,
                         uint16_t sport);
 int ppc_live_token_ok(const char *s);
+/* what: "look", "save" or "compare" */
+int ppc_cmd_format_ref(char *buf, size_t n, const char *what, const char *place);
+int ppc_evt_format_ref_item(char *buf, size_t n, const struct ppc_evt_ref *r);
+int ppc_evt_format_ref_saved(char *buf, size_t n, const char *place, const char *code);
+int ppc_evt_format_ref_begin(char *buf, size_t n, const struct ppc_evt_ref *r);
+int ppc_evt_format_ref_row(char *buf, size_t n, const struct ppc_ref_cmp *c);
+int ppc_evt_format_ref_name(char *buf, size_t n, const struct ppc_ref_named *m);
+int ppc_evt_format_ref_end(char *buf, size_t n);
 int ppc_evt_format_live(char *buf, size_t n, unsigned state, uint64_t sent, uint64_t unsent, uint64_t bytes);
 int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,
                              uint32_t budget_mib, unsigned roll);

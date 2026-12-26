@@ -620,6 +620,8 @@ static unsigned dns_track(struct ppc_signals *sg, const struct ppc_record *r, ui
     }
     us = r->rel_ns >= q->last_ns ? us_of(r->rel_ns - q->last_ns) : 0;
     timed(&st->dns_rtt_sum_us, &st->dns_rtt_max_us, &st->dns_rtt_max_seq, us, seq);
+    sg->rtt_bins[ppc_rtt_bin(us)]++;
+    sg->dns_said_no += (r->a & 0xfu) != 0 && (r->a & 0xfu) != 3u;
     sg->dns_last_us = us ? us : 1u; /* an answer in the same microsecond still had its query */
     if (q->state == DNS_CALLED) {
         diag = PPC_DIAG_DNS_LATE;

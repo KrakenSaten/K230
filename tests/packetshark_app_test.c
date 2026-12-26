@@ -10803,6 +10803,154 @@ static bool r_copy(const char *from, const char *to)
     return system(cmd) == 0;
 }
 
+/* COMPARE (ADR-016 amendment 14, protocol 17): a stopped capture kept as a
+ * place's reference, held against it, found in CAPTURES and deleted there.
+ * The helper's test build, told to keep a short one. Alone with
+ * PACKETSHARK_ONLY=ref. */
+static bool ref_until(int state, int ms)
+{
+    int64_t end = mono_ms() + ms;
+
+    while (mono_ms() < end && app()->model->ref.state != state) {
+        pump(20);
+    }
+    pump(100);
+    return app()->model->ref.state == state;
+}
+
+static void ref_journey(void)
+{
+    struct psk_app *a;
+    char cmd[800];
+    int i;
+    int rows = 0;
+
+    if (!getenv("PACKETSHARK_HOOKS")) {
+        CHECK("COMPARE needs the helper's test build: make tests/pos-capture-testhooks, and PACKETSHARK_HOOKS", false);
+        return;
+    }
+    setenv("POCKETOS_CAPTURE_HELPER", getenv("PACKETSHARK_HOOKS"), 1);
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:1500:7", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    tap("START CAPTURE");
+    pump(3500);
+    CHECK("compare: not offered while it captures", !psk_ref_offered_now(a) && !part_shown("sumcompare"));
+    tap("STOP");
+    pump(700);
+    CHECK("compare: offered on a stopped capture, a finger's", part_shown("sumcompare") &&
+                                                                   target_ok(in_view(part("sumcompare")), POCKETUI_TOUCH_MIN, "COMPARE"));
+    tap_obj(in_view(part("sumcompare")));
+    pump(150);
+    CHECK("compare: no place yet: said, with what one keeps", psk_refsheet_shown(a) && a->rf.n == 0 && x_says("refnote", "No place has a reference yet") &&
+                                                                  containing_in(app_body, "UP TO 128 DEVICES"));
+    shot("ref-none");
+    tap_obj(in_view(part("refkeep")));
+    pump(60);
+    CHECK("compare: no name, nothing kept", part_shown("refkept") && x_says("refkept", "A name is letters") && a->rf.nfile == 0);
+    lv_textarea_set_text(part("reffield"), "front office");
+    pump(60);
+    CHECK("compare: typing takes the words away", !part_shown("refkept"));
+    tap_obj(in_view(part("refkeep")));
+    pump(500);
+    CHECK("compare: under five minutes is not kept, and says so", x_says("refkept", "five minutes") && a->rf.nfile == 0);
+    tap_obj(in_view(part("refclose")));
+    pump(60);
+    CHECK("compare: CLOSE leads back to the summary", !psk_refsheet_shown(a) && summary_on());
+    app_stop();
+
+    setenv("POS_CAPTURE_TEST_REF_SHORT", "1", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    tap("START CAPTURE");
+    pump(4500);
+    tap("STOP");
+    pump(700);
+    tap_obj(in_view(part("sumcompare")));
+    pump(100);
+    lv_textarea_set_text(part("reffield"), "front office");
+    tap_obj(in_view(part("refkeep")));
+    pump(600);
+    CHECK("compare: kept, and on the list", x_says("refkept", "ON THE LIST ABOVE") && a->rf.n == 1 && a->rf.line[0].go &&
+                                                strcmp(label_of("reftext0"), "FRONT OFFICE") == 0 && !lv_textarea_get_text(part("reffield"))[0] &&
+                                                target_ok(in_view(part("refrow0")), POCKETUI_TOUCH_MIN, "a place"));
+    shot("ref-places");
+    CHECK("compare: the places: nothing cut or wrapped, Small to Large", r_sizes("ref-places", a->rf.sheet, a->rf.sheet, true) == 0);
+    lv_textarea_set_text(part("reffield"), "Front Office");
+    tap_obj(in_view(part("refkeep")));
+    pump(100);
+    CHECK("compare: a place that has one is asked about", !a->rf.keeping && x_says("refkept", "has a reference already") &&
+                                                              containing_in(a->rf.sheet, "REPLACE") != NULL);
+    tap_obj(in_view(part("refkeep")));
+    pump(500);
+    CHECK("compare: and replaced by a second tap", x_says("refkept", "ON THE LIST ABOVE") && a->rf.n == 1);
+    tap_obj(in_view(part("refrow0")));
+    CHECK("compare: compared", ref_until(PSK_REF_DONE, 3000));
+    for (i = 0; i < 6; i++) {
+        char name[16];
+
+        snprintf(name, sizeof(name), "reftag%d", i);
+        rows += strcmp(label_of(name), "SAME") == 0 || strcmp(label_of(name), "CAN'T TELL") == 0;
+    }
+    CHECK("compare: six rows, and none differs from itself", a->rf.n == 6 && rows == 6 && strcmp(label_of("reftitle"), "FRONT OFFICE") == 0);
+    shot("ref-same");
+    /* every row at its longest, as the helper could send it */
+    for (i = 0; i < PPC_RFR_COUNT; i++) {
+        a->model->ref.row[i].verdict = i == 2 || i == 4 ? PPC_RFV_CANT_TELL : PPC_RFV_DIFFERS;
+        a->model->ref.row[i].reason = i == 2 ? PPC_RFW_LOSS : i == 4 ? PPC_RFW_NO_MAC : i == 5 ? PPC_RFW_SHORT : PPC_RFW_NONE;
+        a->model->ref.row[i].v[0] = a->model->ref.row[i].v[1] = 123;
+        a->model->ref.row[i].n[0] = a->model->ref.row[i].n[1] = 123456;
+    }
+    a->model->ref.row[0].v[0] = 12000, a->model->ref.row[0].v[1] = 94000;
+    a->model->ref.row[5].partly = 1;
+    a->model->ref.nnamed = 0;
+    for (i = 0; i < 12; i++) {
+        struct ppc_ref_named *n = &a->model->ref.name[a->model->ref.nnamed++];
+
+        memset(n, 0, sizeof(*n));
+        n->row = i < 2 ? PPC_RFR_DHCP : PPC_RFR_DEVICES;
+        n->now = i % 2 == 0;
+        snprintf(n->ip, sizeof(n->ip), "192.168.100.%d", 100 + i);
+        snprintf(n->mac, sizeof(n->mac), "00:00:5e:00:53:%02x", i);
+    }
+    psk_refsheet_paint(a);
+    pump(60);
+    lv_obj_scroll_to_y(a->rf.sheet, 0, LV_ANIM_OFF);
+    shot("ref-differs");
+    CHECK("compare: the longest result: nothing cut or wrapped, Small to Large", a->rf.n == PSK_REF_LINES &&
+                                                                                    r_sizes("ref-differs", a->rf.sheet, a->rf.sheet, true) == 0);
+    CHECK("compare: Back leads to the places, then to the summary",
+          app_packetshark.back(app_priv) == 1 && psk_refsheet_shown(a) && !a->rf.place[0] && app_packetshark.back(app_priv) == 1 &&
+              !psk_refsheet_shown(a) && summary_on());
+    /* CAPTURES has it, and deletes it */
+    psk_cap_show(a, true);
+    pump(150);
+    CHECK("compare: CAPTURES lists it", a->ftot.references == 1 && containing_in(app_body, "REFERENCE") != NULL);
+    for (i = 0; i < a->nfiles && a->files[i].kind != PSK_FILE_REFERENCE; i++) {
+    }
+    psk_ssheet_show(a, &a->files[i < a->nfiles ? i : 0]);
+    pump(100);
+    CHECK("compare: with no OPEN, what it is for, and DELETE", x_is("sstitle", "Reference") && lv_obj_has_flag(lv_obj_get_parent(a->cap.s_open), LV_OBJ_FLAG_HIDDEN) &&
+                                                                  containing_in(a->cap.sheet, "NO PACKETS") != NULL);
+    shot("ref-file");
+    tap_obj(in_view(a->cap.s_delete));
+    pump(100);
+    CHECK("compare: DELETE asks", a->sheet_kind == PSK_SHEET_DELETE && containing_in(app_body, "Delete this reference?") != NULL);
+    pump(1700);
+    psk_sheet_answer(a, true);
+    pump(150);
+    CHECK("compare: and it is gone", a->ftot.references == 0);
+    unsetenv("POS_CAPTURE_TEST_REF_SHORT");
+    app_stop();
+    snprintf(cmd, sizeof(cmd), "rm -f '%s'/reference-*", captures_dir);
+    if (system(cmd) != 0) {
+        printf("note: could not clear the references\n");
+    }
+    setenv("POCKETOS_CAPTURE_HELPER", getenv("PACKETSHARK_HELPER"), 1);
+}
+
 static void r_clear(void)
 {
     char cmd[800];
@@ -12038,6 +12186,18 @@ int main(void)
                 printf("note: could not remove %s\n", root);
             }
             printf("packetshark_app_test (live): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
+        if (only && strcmp(only, "ref") == 0) {
+            ref_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            ref_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (ref): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
         if (only && strcmp(only, "mirror") == 0) {
