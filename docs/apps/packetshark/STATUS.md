@@ -247,3 +247,17 @@ it: [REFERENCE.md](REFERENCE.md). Protocol 17. **Tested on the host, not on a un
 
 Limits: one capture against one, so an unusual hour shows as a difference; not for AIR, MIRROR or a stretch of
 a recording; the gateway is IPv4 only; a reference keeps 128 devices, and says when there were more.
+
+## 12. DNS over TCP (phase 6, protocol 18)
+
+Messages inside connections to port 53 are paired, timed and counted with those over UDP, in the DNS sheet, WHEN, the
+record and COMPARE. The sheet has a line `n MESSAGES OVER TCP`, which also says how many connections could not be
+followed whole. INSPECT shows a layer *DNS OVER TCP* when a segment begins with a message. **Tested on the host, not on
+a unit.**
+
+- **Nothing new is kept.** HEADERS has kept up to 1,024 bytes of a segment on port 53 since M1.
+- 128 connections at once; the one silent longest gives way. No byte is guessed: a connection is let go rather than
+  searched for the next message.
+- A list row and an export still read as TCP: a segment is not a message.
+- A zone transfer's many answers are counted as one, timed at its first.
+- DNS over TLS, HTTPS or QUIC is encrypted, and is not told from other traffic.

@@ -718,7 +718,7 @@ int ppc_evid_from_dns(const struct ppc_record *r, unsigned diag, uint32_t rtt_us
     int answer = 0;
 
     memset(o, 0, sizeof(*o));
-    if (r->info != PPC_INFO_DNS || r->app != PPC_APP_DNS || r->l4 != 17) {
+    if (r->info != PPC_INFO_DNS || r->app != PPC_APP_DNS || (r->l4 != 17 && r->l4 != 6)) {
         return 0; /* mDNS and LLMNR ask everyone: no answer is how they say no */
     }
     switch (diag) {

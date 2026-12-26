@@ -893,10 +893,11 @@ int ppc_evt_format_stats(char *buf, size_t n, const struct ppc_counters *c)
     X(dns_rtt_max_seq) X(tcp_attempts) X(tcp_connected) X(tcp_timed) X(tcp_hs_max_us) X(tcp_hs_sum_us)               \
     X(tcp_hs_max_seq) X(tcp_refused) X(tcp_aborted) X(tcp_rst_closed) X(tcp_rst_unseen) X(tcp_segments)              \
     X(tcp_retrans) X(tcp_retrans_acked) X(tcp_retrans_unseen) X(tcp_syn_again) X(tcp_ooo) X(tcp_midstream)           \
-    X(tcp_flows) X(tcp_oneway) X(tcp_replaced) X(blinded) X(tcp_ack_unseen) X(copies)
+    X(tcp_flows) X(tcp_oneway) X(tcp_replaced) X(blinded) X(tcp_ack_unseen) X(copies)           \
+    X(dns_tcp) X(dns_tcp_lost)
 #define DIAG_ONE(name) +1
 _Static_assert((0 DIAG_LIST(DIAG_ONE)) == PPC_DIAG_FIELDS, "the diag line names every figure of struct ppc_diag");
-_Static_assert(sizeof(struct ppc_diag) == (PPC_DIAG_FIELDS + 2) * 4, "struct ppc_diag: 36 figures of 32 bits and 2 of 64, no padding");
+_Static_assert(sizeof(struct ppc_diag) == (PPC_DIAG_FIELDS + 2) * 4, "struct ppc_diag: 38 figures of 32 bits and 2 of 64, no padding");
 #undef DIAG_ONE
 
 int ppc_evt_format_diag(char *buf, size_t n, const struct ppc_diag *d)

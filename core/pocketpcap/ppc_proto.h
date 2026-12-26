@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 17 /* REFERENCE: ref.look, ref.save, ref.compare and their answers (16 brought LIVE TO WIRESHARK) */
+#define PPC_PROTO_VERSION 18 /* DNS over TCP: two more figures on the diag line (17 brought REFERENCE) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -308,7 +308,7 @@
 #define PPC_IFACE_MAX 16
 #define PPC_WINDOW_MAX 48
 #define PPC_TEXT_MAX 160
-#define PPC_FIELDS_MAX 40
+#define PPC_FIELDS_MAX 48
 
 enum ppc_state {
     PPC_STATE_IDLE = 0,
@@ -1319,7 +1319,7 @@ struct ppc_counters {
  * totals since START, and what the connection table holds now. The `diag`
  * line carries them in this order, which leaves the struct no padding. */
 struct ppc_diag {
-    /* DNS transactions (UDP port 53) */
+    /* DNS transactions (port 53, UDP and TCP) */
     uint32_t dns_queries;      /* distinct queries */
     uint32_t dns_retries;      /* copies of a query sent again */
     uint32_t dns_answered;     /* answered within PPC_DNS_WAIT_NS */
@@ -1362,8 +1362,12 @@ struct ppc_diag {
     /* MIRROR (protocol 15; ADR-016 amendment 12): 0 in any other capture */
     uint32_t tcp_ack_unseen;   /* times one end acknowledged bytes of the other's that never came by */
     uint32_t copies;           /* packets the mirror gave twice: the second ones, not judged */
+    /* DNS over TCP: messages read inside connections (counted above too), and
+     * the connections that could not be followed whole */
+    uint32_t dns_tcp;
+    uint32_t dns_tcp_lost;
 };
-#define PPC_DIAG_FIELDS 38
+#define PPC_DIAG_FIELDS 40
 
 /* ---- the network intelligence (M12.1, docs/apps/PACKETSHARK.md §4c) ----------- */
 

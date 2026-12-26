@@ -578,11 +578,11 @@ static unsigned dns_track(struct ppc_signals *sg, const struct ppc_record *r, ui
     uint32_t us;
 
     sg->dns_last_us = 0;
-    if (!sg->dns || r->l4 != 17 || (r->l3 != PPC_L3_IPV4 && r->l3 != PPC_L3_IPV6)) {
+    if (!sg->dns || (r->l4 != 17 && r->l4 != 6) || (r->l3 != PPC_L3_IPV4 && r->l3 != PPC_L3_IPV6)) {
         return PPC_DIAG_NONE;
     }
     memset(&k, 0, sizeof(k));
-    k.v6 = r->l3 == PPC_L3_IPV6;
+    k.v6 = (uint8_t)((r->l3 == PPC_L3_IPV6) | (r->l4 == 6) << 1); /* the same ports over TCP are other ends */
     k.id = (uint16_t)(r->a >> 16);
     memcpy(k.cli, answer ? r->dst : r->src, len);
     memcpy(k.srv, answer ? r->src : r->dst, len);
@@ -636,7 +636,42 @@ static unsigned dns_track(struct ppc_signals *sg, const struct ppc_record *r, ui
 
 /* ---- the frame ------------------------------------------------------------------------- */
 
+struct dns_seg {
+    struct ppc_signals *sg;
+    uint32_t seq;
+    uint16_t signal; /* what the segment's messages come to: a failure of any, the first one's diagnosis */
+};
+
+static void dns_message(void *ctx, const struct ppc_record *r, uint32_t a, uint32_t b)
+{
+    struct dns_seg *s = ctx;
+    struct ppc_record m = *r;
+    unsigned diag;
+
+    m.info = PPC_INFO_DNS;
+    m.app = PPC_APP_DNS;
+    m.a = a;
+    m.b = b;
+    if ((a & DNS_QR) && (a & 0xfu) != 0) {
+        s->signal |= PPC_SIG_DNS_FAIL;
+        count_rcode(&s->sg->st, a & 0xfu);
+    }
+    diag = dns_track(s->sg, &m, s->seq);
+    if (!ppc_sig_diag(s->signal)) {
+        s->signal = (uint16_t)(s->signal | diag << PPC_DIAG_SHIFT);
+    }
+    if (s->sg->dns_fn) {
+        s->sg->dns_fn(s->sg->dns_ctx, &m, diag, s->sg->dns_last_us);
+    }
+}
+
 uint16_t ppc_signals_frame(struct ppc_signals *sg, const struct ppc_record *r, uint32_t tcp_len, uint32_t seq)
+{
+    return ppc_signals_segment(sg, r, tcp_len, NULL, 0, seq);
+}
+
+uint16_t ppc_signals_segment(struct ppc_signals *sg, const struct ppc_record *r, uint32_t tcp_len, const uint8_t *pay,
+                             uint32_t have, uint32_t seq)
 {
     if (r->flags & (PPC_F_MALFORMED | PPC_F_NONFIRST)) {
         return 0;
@@ -644,7 +679,16 @@ uint16_t ppc_signals_frame(struct ppc_signals *sg, const struct ppc_record *r, u
     switch (r->info) {
     case PPC_INFO_TCP:
         if ((r->l3 == PPC_L3_IPV4 || r->l3 == PPC_L3_IPV6) && r->l4 == 6) {
-            return tcp_signals(sg, r, tcp_len, seq);
+            uint16_t out = tcp_signals(sg, r, tcp_len, seq);
+
+            if (r->app == PPC_APP_DNS && (pay || tcp_len == 0) && sg->dns) {
+                struct dns_seg s = { sg, seq, 0 };
+
+                ppc_dnstcp_frame(&sg->dt, r, tcp_len, pay, have, dns_message, &s);
+                /* what TCP says of the segment itself comes first */
+                out = (uint16_t)(out | (ppc_sig_diag(out) ? ppc_sig_findings(s.signal) : s.signal));
+            }
+            return out;
         }
         return 0;
     case PPC_INFO_DNS: {
@@ -731,6 +775,7 @@ void ppc_signals_blind(struct ppc_signals *sg)
     if (!sg->flows) {
         return;
     }
+    ppc_dnstcp_blind(&sg->dt);
     sg->st.blinded++;
     for (i = 0; i < sg->cap; i++) {
         struct ppc_sig_flow *f = &sg->flows[i];
@@ -765,6 +810,8 @@ void ppc_signals_diag(const struct ppc_signals *sg, struct ppc_diag *out)
 
     *out = sg->st;
     out->dns_waiting = sg->dns_waiting;
+    out->dns_tcp = sg->dt.messages;
+    out->dns_tcp_lost = sg->dt.not_followed;
     out->tcp_replaced = sg->replaced > 0xffffffffu ? 0xffffffffu : (uint32_t)sg->replaced;
     out->tcp_flows = 0;
     out->tcp_oneway = 0;

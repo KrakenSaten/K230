@@ -112,7 +112,7 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 
 ### 3.8 `ethernet`
 
-- `diagnosis` (M11.1; `null` when its tables could not start): `dns` (queries, retries, answered, late, not answered, waiting at stop, answers without a query, unjudged, the response codes, `answer_time_avg_us`, `answer_time_max_us`, `slowest_answer` reference), `tcp` (attempts, connected, handshakes timed, average and slowest handshake with its reference, refused, resets by kind, segments, retransmissions by kind, SYNs again, out of order, mid-stream, connections and one-way at stop), `times_blind`.
+- `diagnosis` (M11.1; `null` when its tables could not start): `dns` (queries, retries, answered, late, not answered, waiting at stop, answers without a query, unjudged, `messages_over_tcp` and `tcp_connections_not_followed` (protocol 18; absent in older records), the response codes, `answer_time_avg_us`, `answer_time_max_us`, `slowest_answer` reference), `tcp` (attempts, connected, handshakes timed, average and slowest handshake with its reference, refused, resets by kind, segments, retransmissions by kind, SYNs again, out of order, mid-stream, connections and one-way at stop), `times_blind`.
 - `network` (M12.1; `null` when its tables could not start): `totals` (the 33 counts of `struct ppc_net_totals` by name), `devices` (`total`, `listed`, `items`: at most 64 by bytes sent then MAC: `mac`, `ipv4` (only from ARP or a DHCP ACK), `roles` (`this_device`, `router`, `dhcp_server`), `frames`, `bytes`, `first_ms`, `last_ms`; **no host name**), `dhcp_servers` (address, MAC, relayed, offers, ACKs, NAKs, lease, router, DNS, mask, first seen, `evidence`), `leases` (address, client MAC, server, lease, when, `evidence`; no host name).
 
 ### 3.9 `air`

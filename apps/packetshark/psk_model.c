@@ -1655,8 +1655,8 @@ static unsigned dns_lines(const struct psk_model *m, struct psk_diag_line *out, 
         l->sev = PSK_SEV_NONE;
         snprintf(l->text, sizeof(l->text), "NO DNS QUERY SEEN");
         snprintf(l->why, sizeof(l->why),
-                 "No query to a DNS server (UDP port 53) has passed this interface. mDNS and LLMNR are counted in the "
-                 "DNS share but not judged, and DNS over TCP is not read.");
+                 "No query to a DNS server (port 53) has passed this interface. mDNS and LLMNR are counted in the DNS share "
+                 "but not judged. DNS over TLS or HTTPS is encrypted and can't be told from other traffic.");
     } else if (l) {
         snprintf(l->text, sizeof(l->text), "%s OF %s QUERIES ANSWERED", psk_fmt_count(timed, a, sizeof(a)),
                  psk_fmt_count(d->dns_queries, b, sizeof(b)));
@@ -1719,6 +1719,20 @@ static unsigned dns_lines(const struct psk_model *m, struct psk_diag_line *out, 
                  "Their query is not in this capture: sent before START, while held, or on another interface. Not "
                  "timed or judged.");
         list_of(l, 0, PPC_DIAG_DNS_ORPHAN);
+    }
+    if ((d->dns_tcp || d->dns_tcp_lost) && (l = add_line(out, &n, max, PSK_SEV_NOTE)) != NULL) {
+        size_t o;
+
+        snprintf(l->text, sizeof(l->text), "%s %s OVER TCP", psk_fmt_count(d->dns_tcp, a, sizeof(a)),
+                 d->dns_tcp == 1 ? "MESSAGE" : "MESSAGES");
+        snprintf(l->why, sizeof(l->why), "Used for long answers and zone transfers, and by resolvers that prefer it. "
+                                         "Counted and timed with the others.");
+        o = strlen(l->why);
+        if (d->dns_tcp_lost) {
+            snprintf(l->why + o, sizeof(l->why) - o,
+                     " %s %s not followed whole: begun before the capture, with a part not seen, or not DNS.",
+                     psk_fmt_count(d->dns_tcp_lost, b, sizeof(b)), d->dns_tcp_lost == 1 ? "connection was" : "connections were");
+        }
     }
     if (d->dns_waiting && (l = add_line(out, &n, max, PSK_SEV_NOTE)) != NULL) {
         bool live = m->state == PPC_STATE_CAPTURING;
