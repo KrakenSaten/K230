@@ -372,6 +372,7 @@ struct helper {
      * interface, read before the drop */
     uint8_t gw_ip[4];
     int have_gw;
+    int dns_to_self;          /* the frame at hand came to this device (sig_dns) */
     int mirror;               /* a mirror port's traffic, live or read back: its copies are recognised (rule 88) */
     uint64_t start_wall_s;    /* the wall clock at START and at STOP; 0: not set */
     uint64_t stop_wall_s;
@@ -1772,6 +1773,20 @@ static int rcd_begin(struct helper *h, const struct ppc_cmd *c)
     return ppc_rec_begin(h->rcd, &cfg, &sink, h->hist, &s, h->rcd_name, &h->st, os, appl);
 }
 
+/* A DNS message inside a TCP connection: evidence as one over UDP is. */
+static void sig_dns(void *ctx, const struct ppc_record *m, unsigned diag, uint32_t rtt_us)
+{
+    struct helper *h = ctx;
+    struct ppc_ev_obs o;
+
+    if (h->ev_ready && ppc_evid_from_dns(m, diag, rtt_us, h->dns_to_self, h->ev_lead_ms, h->store.last_seq + 1u, &o)) {
+        ppc_evid_note(&h->ev, &o);
+        if (h->in_ready) {
+            ppc_intel_note(&h->intl, &o);
+        }
+    }
+}
+
 static void on_frame(void *ctx, const struct ppc_frame *f)
 {
     struct helper *h = ctx;
@@ -1882,9 +1897,10 @@ static void on_frame(void *ctx, const struct ppc_frame *f)
         r.flags |= PPC_F_COPY;
     }
     if (h->sig_ready && !copy) {
-        r.signal = ppc_signals_frame(&h->sig, &r,
-                                     r.info == PPC_INFO_TCP ? ppc_tcp_payload_len(f->data, f->cap_len, pay) : 0,
-                                     h->store.last_seq + 1u);
+        h->dns_to_self = f->pkttype == PPC_PKT_HOST;
+        r.signal = ppc_signals_segment(&h->sig, &r,
+                                       r.info == PPC_INFO_TCP ? ppc_tcp_payload_len(f->data, f->cap_len, pay) : 0,
+                                       f->data + pay, f->cap_len > pay ? f->cap_len - pay : 0, h->store.last_seq + 1u);
         if (r.signal) {
             count_signals(h, r.signal);
         }
@@ -2490,6 +2506,8 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     ppc_view_set(&h->view, &h->store, h->pend_id, h->pend_sort, &h->pend_f);
     /* Findings need their table; a capture without it still captures. */
     h->sig_ready = ppc_signals_init(&h->sig, PPC_SIG_FLOWS) == 0;
+    h->sig.dns_fn = sig_dns;
+    h->sig.dns_ctx = h;
     /* The same of the network intelligence and its tables. */
     h->net_ready = ppc_net_init(&h->net) == 0;
     /* PORT (protocol 11): one allocation, here, before the privilege drop;
@@ -3238,7 +3256,10 @@ static void add_findings(struct helper *h, struct pkt_text *p, const struct ppc_
     if (r->signal & PPC_SIG_SYN_UNANSWERED) {
         pkt_add(p, line, ppc_evt_format_finding(line, sizeof(line), (uint32_t)tcp, "SYN NOT ANSWERED WITHIN 3 S"));
     }
-    if (r->signal & PPC_SIG_DNS_FAIL) {
+    if ((r->signal & PPC_SIG_DNS_FAIL) && r->info == PPC_INFO_TCP) {
+        /* one of the messages in the segment; its layer shows the code when it can be read alone */
+        pkt_add(p, line, ppc_evt_format_finding(line, sizeof(line), (uint32_t)deepest, "DNS FAILURE \xc2\xb7 IN AN ANSWER OVER TCP"));
+    } else if (r->signal & PPC_SIG_DNS_FAIL) {
         const char *rc = ppc_dns_rcode_text(r->a & 0xfu);
         size_t i;
 
@@ -3489,6 +3510,34 @@ static void dns_details(struct helper *h, struct pkt_text *p, const struct ppc_r
     }
 }
 
+/* A DNS message inside a segment (DNS over TCP). The other end of the
+ * transaction is not named: a record of TCP does not hold the id. */
+static void dns_tcp_details(struct pkt_text *p, const struct ppc_record *r, int layer)
+{
+    switch (ppc_sig_diag(r->signal)) {
+    case PPC_DIAG_DNS_QUERY:
+        detail(p, layer, "A DNS QUERY OVER TCP");
+        break;
+    case PPC_DIAG_DNS_RETRY:
+        detail(p, layer, "THE SAME DNS QUERY AGAIN, OVER TCP");
+        break;
+    case PPC_DIAG_DNS_ANSWER:
+        detail(p, layer, "ANSWERS A DNS QUERY ON THIS CONNECTION");
+        break;
+    case PPC_DIAG_DNS_LATE:
+        detail(p, layer, "ANSWERS A DNS QUERY ON THIS CONNECTION, MORE THAN 5 S AFTER IT");
+        break;
+    case PPC_DIAG_DNS_ORPHAN:
+        detail(p, layer, "A DNS ANSWER WHOSE QUERY IS NOT IN THIS CAPTURE");
+        break;
+    default:
+        return;
+    }
+    if (r->signal & PPC_SIG_DNS_NOREPLY) {
+        detail(p, layer, "NO REPLY SEEN: LOST, OR MISSED BY THIS CAPTURE \xc2\xb7 NOT PROOF OF A DNS FAILURE");
+    }
+}
+
 static void tcp_details(struct helper *h, struct pkt_text *p, const struct ppc_record *r, int layer)
 {
     char text[PPC_FIELD_TEXT];
@@ -3591,6 +3640,7 @@ static void add_details(struct helper *h, struct pkt_text *p, const struct ppc_r
         dns_details(h, p, r, deepest);
     } else if (r->info == PPC_INFO_TCP) {
         tcp_details(h, p, r, p->tcp_layer >= 0 ? p->tcp_layer : deepest);
+        dns_tcp_details(p, r, deepest);
     }
 }
 

@@ -837,6 +837,30 @@ int main(void)
               psk_diag_summary(&M, PSK_DIAG_DNS, t, sizeof(t)) == PSK_SEV_NOTE &&
                   strcmp(t, "3 NOT JUDGED \xc2\xb7 20 ANSWERED \xc2\xb7 AVG 23 MS") == 0);
         {
+            unsigned n = psk_diag_lines(&M, PSK_DIAG_DNS, dl, PSK_DIAG_LINES);
+            unsigned i;
+            int over = 0;
+
+            for (i = 0; i < n; i++) {
+                over += strstr(dl[i].text, "OVER TCP") != NULL;
+            }
+            d.dns_tcp = 1;
+            ppc_evt_format_diag(buf, sizeof(buf), &d);
+            line(buf);
+            n = psk_diag_lines(&M, PSK_DIAG_DNS, dl, PSK_DIAG_LINES);
+            check("DNS over TCP: no line without it, a note with it, and nothing of connections all followed",
+                  over == 0 && strcmp(dl[n - 1].text, "1 MESSAGE OVER TCP") == 0 && dl[n - 1].sev == PSK_SEV_NOTE &&
+                      !strstr(dl[n - 1].why, "not followed"));
+            d.dns_tcp = 0xffffffffu;
+            d.dns_tcp_lost = 0xffffffffu;
+            ppc_evt_format_diag(buf, sizeof(buf), &d);
+            line(buf);
+            n = psk_diag_lines(&M, PSK_DIAG_DNS, dl, PSK_DIAG_LINES);
+            check("the connections not followed are said, whole at the widest",
+                  strstr(dl[n - 1].why, "connections were not followed whole") != NULL && strstr(dl[n - 1].why, "or not DNS.") != NULL);
+            d.dns_tcp = d.dns_tcp_lost = 0;
+        }
+        {
             enum ppc_state was = M.state;
 
             memset(&d, 0, sizeof(d));

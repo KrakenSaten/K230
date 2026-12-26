@@ -88,8 +88,8 @@ check "MIRROR: refused on Wi-Fi before the interface is opened" \
        grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
 hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
 check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
-check "protocol 17 (REFERENCE): ref.look, ref.save, ref.compare and their answers (16 brought LIVE TO WIRESHARK)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 17 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 18 (DNS over TCP): two figures more on the diag line (17 brought REFERENCE)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 18 ' $C/ppc_proto.h && echo 1 || echo 0)"
 
 # REFERENCE (ADR-016 amendment 14, rules 99-103): the core is pure and links
 # into the helper alone; the shell asks by a place's name and opens no file.
@@ -100,6 +100,10 @@ check "REFERENCE: its reader and its comparison stay out of the shell" \
 check "REFERENCE: generated or replayed packets are kept as one by the test build alone" \
     "$(sed -n -E '/^static const char \*ref_put\(/,/^}/p' $H | sed -n '/^#if !POS_CAPTURE_TEST_HOOKS$/,/^#endif$/p' |
        grep -q 'h->reopen ? h->reopen_rr.live != 1 : !h->src.live' && echo 1 || echo 0)"
+
+# DNS over TCP (phase 6): fixed tables, and only lengths and headers are read.
+hits=$(code $C/ppc_dnstcp.c | grep -nE '\b(malloc|calloc|realloc|free|printf|snprintf|sprintf|time|clock_gettime|open|read|write)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto')
+check "DNS over TCP: its table is fixed: no allocation, text, file or clock" "$([ -f $C/ppc_dnstcp.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -378,9 +382,9 @@ check "FLOW: one allocation at START, before the privilege drop, none for AIR" \
        tr '\n' ' ' | grep -q 'h->flow = c->air ? NULL : ppc_flow_new();.*drop_privileges(h, why, sizeof(why))' &&
        [ "$(code $H | grep -c 'ppc_flow_new(')" = "1" ] && echo 1 || echo 0)"
 check "FLOW: fed the frames the store keeps, after the shed check, with their findings set" \
-    "$(fbody on_frame | grep -n 'if (h->shed) {\|r.signal = ppc_signals_frame(\|ppc_flow_frame(h->flow, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);\|ppc_store_add(&h->store, &r, f->data, ppc_store_len' |
+    "$(fbody on_frame | grep -n 'if (h->shed) {\|r.signal = ppc_signals_segment(\|ppc_flow_frame(h->flow, &r, f->data, f->cap_len, pay, h->store.last_seq + 1u);\|ppc_store_add(&h->store, &r, f->data, ppc_store_len' |
        cut -d: -f2- | tr '\n' ' ' |
-       grep -q 'if (h->shed) {.*if (h->shed) {.*r.signal = ppc_signals_frame(.*ppc_flow_frame(h->flow.*ppc_store_add(&h->store, &r, f->data, ppc_store_len' &&
+       grep -q 'if (h->shed) {.*if (h->shed) {.*r.signal = ppc_signals_segment(.*ppc_flow_frame(h->flow.*ppc_store_add(&h->store, &r, f->data, ppc_store_len' &&
        [ "$(code $H | grep -c 'ppc_flow_frame(')" = "1" ] && echo 1 || echo 0)"
 check "FLOW: blind on HOLD, while shedding and when the kernel dropped frames" \
     "$(fbody cmd_hold | grep -q 'ppc_flow_blind(h->flow);' && fbody ingest | grep -A20 'h->shed = 1;' | grep -q 'ppc_flow_blind(h->flow);' &&
@@ -417,8 +421,8 @@ check "the engine's one allocation is made at START, before the privilege drop a
     "$(sed -n -E "/^(static )?[a-z ]+\*?cmd_start\(/,/^}/p" $H | grep -n 'ppc_intel_init(&h->intl)\|drop_privileges(h, why, sizeof(why))' | cut -d: -f2 | tr '\n' ' ' |
        grep -q 'ppc_intel_init(&h->intl).*drop_privileges(h, why, sizeof(why))' &&
        [ "$(code $H | sed -E '/^static int run_bench\(/,/^}/d' | grep -c 'ppc_intel_init(')" = "1" ] && echo 1 || echo 0)"
-check "each of N1.0's six call sites feeds the engine beside the evidence (start, frames, ARP/DHCP, DNS, readings, ticks, MARK, STOP)" \
-    "$(code $H | grep -q 'ppc_intel_frame(&h->intl, t_ms, f->pkttype, h->shed)' && code $H | grep -c 'ppc_intel_note(&h->intl, &o)' | grep -qx 2 &&
+check "each of N1.0's call sites feeds the engine beside the evidence (start, frames, ARP/DHCP, DNS, DNS over TCP, readings, ticks, MARK, STOP)" \
+    "$(code $H | grep -q 'ppc_intel_frame(&h->intl, t_ms, f->pkttype, h->shed)' && code $H | grep -c 'ppc_intel_note(&h->intl, &o)' | grep -qx 3 &&
        code $H | grep -q 'ppc_intel_counters(&h->intl, t, ok,' && code $H | grep -q 'ppc_intel_tick(&h->intl, t,' &&
        code $H | grep -q 'ppc_intel_mark(&h->intl, m->id, m->at_ms)' && code $H | grep -q 'ppc_intel_stop(&h->intl, t)' && echo 1 || echo 0)"
 check "Companion's capture.status is unchanged: it carries no comparison" \

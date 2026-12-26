@@ -815,6 +815,8 @@ static void diag_section(struct jw *w, const struct ppc_report_in *in)
     k_u64(w, "waiting_at_stop", d.dns_waiting);
     k_u64(w, "answers_without_query", d.dns_orphan);
     k_u64(w, "unjudged", d.dns_unjudged);
+    k_u64(w, "messages_over_tcp", d.dns_tcp);
+    k_u64(w, "tcp_connections_not_followed", d.dns_tcp_lost);
     k_u64(w, "nxdomain", d.dns_nxdomain);
     k_u64(w, "servfail", d.dns_servfail);
     k_u64(w, "refused", d.dns_refused);

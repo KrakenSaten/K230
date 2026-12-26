@@ -14,6 +14,7 @@
 #include "ppc_air.h"
 
 #include "ppc_decode.h"
+#include "ppc_dnstcp.h"
 #include "ppc_format.h"
 #include "ppc_l2ctl.h"
 #include "ppc_nd6.h"
@@ -844,6 +845,26 @@ static void tcp_layer(struct walk *w, uint32_t off, uint32_t end, uint32_t ip_en
         tcp_options(w, off + 20, doff - 20);
     }
     payload_field(w, off + doff, ip_end);
+    if (w->r->app == PPC_APP_DNS && ppc_sig_diag(w->r->signal) >= PPC_DIAG_DNS_QUERY &&
+        ppc_sig_diag(w->r->signal) <= PPC_DIAG_DNS_ORPHAN) {
+        /* DNS over TCP: its message, when the segment begins with one */
+        uint32_t pay = off + doff;
+        uint32_t len = ip_end > pay ? ip_end - pay : 0;
+        int from_server = rd16(w->b + off) == 53;
+        int at = pay < end ? ppc_dnstcp_at(w->b + pay, end - pay, len, from_server) : -1;
+
+        if (at >= 0) {
+            struct ppc_record m = *w->r;
+            struct ppc_row_text t;
+            uint32_t mend = at ? pay + 2u + rd16(w->b + pay) : end;
+
+            m.info = PPC_INFO_DNS;
+            m.a = rd32(w->b + pay + at);
+            m.b = rd32(w->b + pay + at + 4);
+            ppc_format_row(&m, w->b, w->n, &t);
+            dns_layer(w, pay + (uint32_t)at, mend < end ? mend : end, "DNS OVER TCP", t.info);
+        }
+    }
 }
 
 static void udp_layer(struct walk *w, uint32_t off, uint32_t end, uint32_t ip_end)

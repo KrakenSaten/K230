@@ -541,7 +541,7 @@ static void test_findings(void)
     feed("stats\t60000\t1504\t1504\t0\t0\t0\t0\t800000\t10\t100\t1\t1504\t1504\t10\t0\t900\t300\t100\t50\t100\t54\t0\t0\t0\t0\t0"
          "\t0\t0\t1\n");
     feed("diag\t4\t0\t3\t0\t1\t0\t0\t0\t0\t0\t0\t0\t60000\t30000\t88\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"
-         "\t0\t0\t0\t0\n");
+         "\t0\t0\t0\t0\t0\t0\n");
     n = psk_findings(&M, f, 16);
     check("the events and the DNS diagnosis's warning are one list, warnings first, notes last",
           n == 3 && f[0].sev == PSK_SEV_WARN && f[0].kind == PSK_DIAG_FINDING && f[1].sev == PSK_SEV_WARN &&
@@ -609,7 +609,7 @@ static void overview_setup(void)
     feed("stats\t60000\t1504\t1504\t0\t0\t0\t0\t800000\t10\t100\t1\t1504\t1504\t10\t0\t900\t300\t100\t50\t100\t54\t0\t0\t0\t0\t0"
          "\t0\t0\t1\n");
     feed("diag\t4\t0\t3\t0\t1\t0\t0\t0\t0\t0\t0\t0\t60000\t30000\t88\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0\t0"
-         "\t0\t0\t0\t0\n");
+         "\t0\t0\t0\t0\t0\t0\n");
     memset(M.c.sig, 0, sizeof(M.c.sig));
     M.c.sig[1] = 7; /* resets */
     M.c.first_seq = 1;

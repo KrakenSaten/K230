@@ -705,7 +705,7 @@ static int one(const uint8_t *data, size_t size)
             abort();
         }
         r.rel_ns = (uint64_t)seq * 1000000u;
-        r.signal = ppc_signals_frame(&sg, &r, tcp_len, ++seq);
+        r.signal = ppc_signals_segment(&sg, &r, tcp_len, data + pay, f.cap_len - pay, ++seq);
         if ((ppc_sig_findings(r.signal) & ~PPC_SIG_ALL) != 0 || ppc_sig_diag(r.signal) >= PPC_DIAG_COUNT ||
             sg.waiting > sg.cap || sg.dns_live > sg.dns_cap || sg.dns_waiting > sg.dns_live) {
             fprintf(stderr, "ppc_fuzz: findings out of range\n");
@@ -723,6 +723,9 @@ static int one(const uint8_t *data, size_t size)
         }
         if (size & 4u) {
             r.signal = PPC_SIG_ALL;
+            if (r.info == PPC_INFO_TCP) {
+                r.signal |= PPC_DIAG_DNS_QUERY << PPC_DIAG_SHIFT; /* the inspector looks for the message */
+            }
         }
     }
     {

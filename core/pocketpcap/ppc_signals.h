@@ -14,7 +14,7 @@
  *   unreachable       ICMP destination unreachable, ICMPv6 type 1
  *   unanswered SYN    a SYN the other end had sent nothing back to after
  *                     PPC_SIG_SYN_WAIT_NS
- *   unanswered DNS    a DNS query (port 53) with no response seen after
+ *   unanswered DNS    a DNS query (port 53, UDP or TCP) with no response seen after
  *                     PPC_DNS_WAIT_NS of capture that saw every frame
  *
  * and one diagnosis code in its high byte (enum ppc_diag_code): what the two
@@ -49,6 +49,7 @@
 #ifndef PPC_SIGNALS_H
 #define PPC_SIGNALS_H
 
+#include "ppc_dnstcp.h"
 #include "ppc_proto.h"
 #include "ppc_record.h"
 
@@ -147,6 +148,10 @@ struct ppc_dns_q {
     uint64_t last_ns;  /* when the latest copy went */
 };
 
+/* Told each DNS message read inside a TCP connection: a record as a UDP one
+ * would be, but for l4; its diagnosis; and dns_last_us as it was then. */
+typedef void (*ppc_sig_dns_fn)(void *ctx, const struct ppc_record *msg, unsigned diag, uint32_t rtt_us);
+
 struct ppc_signals {
     struct ppc_sig_flow *flows;
     uint32_t cap;      /* a power of two */
@@ -159,6 +164,9 @@ struct ppc_signals {
     struct ppc_diag st;    /* the running totals (M11.1); the scan fills the rest */
     uint32_t dns_said_no;  /* of dns_answered and dns_late: a code other than NOERROR and NXDOMAIN */
     uint32_t rtt_bins[PPC_RTT_BINS]; /* the answer times of dns_answered and dns_late, for a reference (ppc_ref.h) */
+    struct ppc_dnstcp dt;  /* DNS inside TCP connections */
+    ppc_sig_dns_fn dns_fn;
+    void *dns_ctx;
     uint8_t mirror;        /* MIRROR: count acknowledgements of bytes never seen (set by the caller after init) */
     uint32_t dns_last_us;  /* the response time of the DNS message judged last; 0: not an answer to a query seen (N1.0) */
 };
@@ -178,6 +186,10 @@ uint32_t ppc_tcp_payload_len(const uint8_t *d, uint32_t n, uint32_t pay_off);
  * tcp_len is ppc_tcp_payload_len() for a TCP segment; seq is the number
  * the store will give the packet (so it can be named later). */
 uint16_t ppc_signals_frame(struct ppc_signals *sg, const struct ppc_record *r, uint32_t tcp_len, uint32_t seq);
+/* The same with the segment's payload, `have` bytes of it captured: without
+ * it, DNS over TCP is not read. */
+uint16_t ppc_signals_segment(struct ppc_signals *sg, const struct ppc_record *r, uint32_t tcp_len, const uint8_t *pay,
+                             uint32_t have, uint32_t seq);
 
 /* A late finding: `bit` (PPC_SIG_SYN_UNANSWERED or PPC_SIG_DNS_NOREPLY)
  * belongs on packet `seq`. */
