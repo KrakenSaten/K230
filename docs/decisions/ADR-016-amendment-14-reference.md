@@ -1,6 +1,6 @@
 # ADR-016 amendment 14: a reference capture for each location
 
-Status: **Proposed** 2026-12-25. Nothing in it is implemented. It adds **one new kind of
+Status: **Accepted** by the product owner on 2026-12-26, the device list included. It adds **one new kind of
 file** (a reference) and one histogram to the session record.
 
 ## Why
@@ -94,14 +94,15 @@ three PacketShark targets; the app in both shapes.
 
 **On the unit:** two captures at one place on different days, one of them with another DNS server.
 
-## For the owner
+## What the owner decided
 
-1. May a reference keep up to 128 devices (MAC, IPv4, roles) with a location's name? **Recommended: yes.**
+1. A reference may keep up to 128 devices (MAC, IPv4, roles) with a location's name: **yes**.
    Without them there is no row for new or missing devices.
-2. Is the design approved for building?
+2. The design is approved for building: **yes**.
 
 ## Decision record
 
 | Date | Decision | By |
 | --- | --- | --- |
 | 2026-12-25 | Proposed | AI engineering partner |
+| 2026-12-26 | **Accepted**: at most 128 devices (MAC, IPv4, roles) with a location's name, and to be built | Product owner |
