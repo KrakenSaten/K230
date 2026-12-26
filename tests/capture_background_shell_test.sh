@@ -213,6 +213,16 @@ if part in ('', 'life'):
     time.sleep(0.4)
     s.shot('bg-controls')
     s.call('shell.home')
+    time.sleep(0.4)
+    s.call('shell.open', {'id': 'settings'})
+    time.sleep(0.8)
+    was = s.info()['current']
+    opened = s.tap('CAPTURE') and wait(lambda: s.live()['sheet'])
+    s.call('shell.action', {'action': 'back'})
+    check('Back closes the sheet and nothing under it', opened and wait(lambda: not s.live()['sheet']) and
+          s.info()['current'] == was and helpers() == one)
+    s.call('shell.home')
+    time.sleep(0.4)
 
     # ---- the dark screen ----
     posted = s.info()['notice']['posted']

@@ -466,7 +466,7 @@ Windows 11 on Wi-Fi, SSH by a key made for the run and removed after it, `cmd.ex
 | Check | Result |
 | --- | --- |
 | **H-BG-1** | **PASS.** `kill -9` of the shell during a capture 14 of 14, during a recording 10 of 10: after 2 s no `pos-capture`, no group left on eth0, not promiscuous; the shell back, nothing captured, no mark. The ten recordings open with their packets. (Four more captures left nothing either, but the supervisor's growing pause kept the shell away for longer than the script waited; one round was spoiled by a helper started by hand.) |
-| **H-BG-2** | **Open: the owner's eyes and finger.** Screenshots only: the mark is over Home, Browser, Settings, Vision and Terminal. At Large text it covers the end of the title in Settings and Terminal and the middle of Browser's address bar |
+| **H-BG-2** | **Open for the owner: finger, panel, an external display.** With injected taps and screenshots: the mark is over Home, 22 apps and the lock, portrait and landscape, 24 of 24 each, and over Controls, which has its row. The first tap opens the sheet; under the lock it offers Stop and Close only, and Stop stops. Not opened: Camera, Vision, WAVE and Recorder (camera, microphone), Files, Photo and Browser (the owner's own content; Browser and Vision were seen earlier in the day). **Two faults, below** |
 | **H-LIVE-1** | **PASS from Windows** over Wi-Fi SSH, HEADERS and FULL, IPv4 and IPv6 addresses. Unit, command and tshark count the same packets in every run; nothing malformed. The stream's own connection: 0 packets (IPv4, eight runs, by its port). Other SSH sessions are in it. **Not done:** from Linux; the own port under IPv6 was not looked up; five minutes at a time (at most 77 s) |
 | **H-LIVE-2** | **PASS** 3 of 3 each: Wireshark's reader ended, SSH ended, `kill -9` of `doors-shell`, the unit locked while the sheet was up. No helper after leaving, no pipe left. **Not done:** cables pulled |
 | **H-LIVE-4** | not run |
@@ -491,3 +491,11 @@ hold traffic meant for the other: read which with `ip route get` first.
 
 Found: the RECORDER sheet and the NO LIMIT question said that leaving PacketShark ends the capture, also with
 *Keep running when I leave* on. Corrected with these results.
+
+Found by H-BG-2:
+- **Back did not close the mark's sheet**, and reached the app under it. Corrected with these results; tested on the
+  host, not yet on a unit. Esc on a keyboard still does not close it.
+- **The mark takes taps meant for tabs under it in landscape.** Its target reaches 48 px down, so the upper part of MAP
+  in RIFT and of Watch in Clock opens the sheet; from 54 px down the tab gets the tap. At Large text it also covers
+  words: the end of Calendar, Calculator, Settings, Relay Nine, RetroAmp, DeskBuddy and Terminal in portrait, the
+  names of the card tables, and PROBLEMS in Zabbix in landscape. For the owner to decide.

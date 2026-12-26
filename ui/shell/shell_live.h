@@ -58,5 +58,7 @@ bool shell_live_asks_turn(const char *app_id, const char *app_name);
 const char *shell_live_label(void);
 bool shell_live_mark_visible(void);
 bool shell_live_sheet_visible(void);
+/* Back and Home close it before they do anything else. */
+void shell_live_sheet_close(void);
 
 #endif

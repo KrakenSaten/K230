@@ -471,6 +471,11 @@ const char *shell_live_label(void)
     return lw.on ? lw.label : "";
 }
 
+void shell_live_sheet_close(void)
+{
+    sheet_close();
+}
+
 bool shell_live_sheet_visible(void)
 {
     return lw.kind != SHEET_NONE;

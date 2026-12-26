@@ -3150,8 +3150,22 @@ static enum hw_result hw_dispatch(enum hw_action a, const char *source, int *val
 {
     char text[48];
     int v = -1;
-    enum hw_result r = hw_action_run(&hw_host, a, &v);
+    enum hw_result r;
     const char *what = NULL;
+
+    if ((a == HW_ACTION_BACK || a == HW_ACTION_HOME) && shell_live_sheet_visible()) {
+        /* The sheet of a capture behind this screen is on top of everything,
+         * the lock too: Back closes it, and never reaches what is under it. */
+        shell_live_sheet_close();
+        if (a == HW_ACTION_BACK) {
+            LOG_INFO("action back from %s: closed the sheet", source);
+            if (value) {
+                *value = -1;
+            }
+            return HW_RESULT_DONE;
+        }
+    }
+    r = hw_action_run(&hw_host, a, &v);
 
     LOG_INFO("action %s from %s: %s", hw_action_name(a), source, hw_result_name(r));
     switch (a) {
