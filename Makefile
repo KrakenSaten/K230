@@ -2784,6 +2784,8 @@ packetshark-san-test:
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_expr_test tests/ppc_expr_test.c $(PPC_SAN_SRCS)
 	cd $(PSK_SAN_DIR) && ./tests/ppc_expr_test && ./tests/ppc_mirror_test 5 && ./tests/ppc_live_test
+	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_ref_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
+	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_live_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_mirror_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
