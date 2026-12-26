@@ -78,6 +78,7 @@
 #include "pocketpcap/ppc_live.h"
 #include "pocketpcap/ppc_mirror.h"
 #include "pocketpcap/ppc_net.h"
+#include "pocketpcap/ppc_ref.h"
 #include "pocketpcap/ppc_hist.h"
 #include "pocketpcap/ppc_hist_answer.h"
 #include "pocketpcap/ppc_rec.h"
@@ -367,6 +368,10 @@ struct helper {
     uint8_t live_state;       /* enum ppc_live_state */
     uint64_t live_said_ms;
     uint64_t live_end_ms;     /* when the capture stopped: what waits has PPC_LIVE_DRAIN_MS from here */
+    /* REFERENCE (ADR-016 amendment 14): this device's own gateway on the
+     * interface, read before the drop */
+    uint8_t gw_ip[4];
+    int have_gw;
     int mirror;               /* a mirror port's traffic, live or read back: its copies are recognised (rule 88) */
     uint64_t start_wall_s;    /* the wall clock at START and at STOP; 0: not set */
     uint64_t stop_wall_s;
@@ -2249,6 +2254,7 @@ static void ingest(struct helper *h)
 static int part_name_ok(const char *name)
 {
     char inner[PPC_EXPORT_NAME > PPC_SAVE_NAME ? PPC_EXPORT_NAME : PPC_SAVE_NAME];
+    char place[PPC_REF_PLACE];
     size_t len = strlen(name);
 
     if (len < 7 || name[0] != '.' || strcmp(name + len - 5, ".part") != 0 || len - 6 >= sizeof(inner)) {
@@ -2256,8 +2262,8 @@ static int part_name_ok(const char *name)
     }
     memcpy(inner, name + 1, len - 6);
     inner[len - 6] = '\0';
-    /* a capture's, its record's, or an export's (EVIDENCE OUT) */
-    return ppc_save_name_ok(inner) || ppc_record_name_ok(inner) || ppc_export_name_ok(inner);
+    /* a capture's, its record's, an export's (EVIDENCE OUT), or a reference's */
+    return ppc_ref_place_of(inner, place, sizeof(place)) == 0 || ppc_save_name_ok(inner) || ppc_record_name_ok(inner) || ppc_export_name_ok(inner);
 }
 
 static int part_abandoned(const struct stat *sb, time_t now)
@@ -2379,6 +2385,33 @@ static void start_undo(struct helper *h)
 
 static int live_begin(struct helper *h);
 
+/* REFERENCE: the default route's gateway on this interface, from
+ * /proc/net/route (a read). 1, or 0 when there is none. */
+static int own_gateway(const char *iface, uint8_t ip[4])
+{
+    char line[256];
+    char name[32];
+    unsigned long dest;
+    unsigned long gw;
+    unsigned flags;
+    FILE *f = fopen("/proc/net/route", "re");
+    int have = 0;
+
+    while (f && !have && fgets(line, sizeof(line), f)) {
+        if (sscanf(line, "%31s %lx %lx %x", name, &dest, &gw, &flags) == 4 && strcmp(name, iface) == 0 && dest == 0 && gw != 0 &&
+            (flags & 2u)) {
+            uint32_t v = (uint32_t)gw; /* as the kernel holds it: network order in memory */
+
+            memcpy(ip, &v, 4);
+            have = 1;
+        }
+    }
+    if (f) {
+        fclose(f);
+    }
+    return have;
+}
+
 static void cmd_start(struct helper *h, const struct ppc_cmd *c)
 {
     struct ppc_open_opts o;
@@ -2386,6 +2419,8 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     const char *spec;
     char dirbuf[POCKETOS_PATH_MAX];
     char why[96];
+    uint8_t gateway[4] = { 0 };
+    int have_gateway;
 
     if (h->used) {
         say_error(h, "state", "this helper has captured once; a new capture is a new helper");
@@ -2695,6 +2730,7 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     if (h->cap_dirfd >= 0) {
         parts_sweep(h->cap_dirfd);
     }
+    have_gateway = own_gateway(c->iface, gateway);
     /* Least privilege before the first frame is read; fail closed. A
      * failed reduction may have left this process partly privileged, so it
      * says why and ends: the next START is a new helper. */
@@ -2720,6 +2756,8 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     snprintf(h->iface, sizeof(h->iface), "%s", c->iface);
     h->speed = h->src.live && !h->air ? link_speed(c->iface) : 0;
     h->wireless = h->src.live && !h->air ? iface_wireless(c->iface) : 0;
+    memcpy(h->gw_ip, gateway, 4);
+    h->have_gw = h->src.live && !h->air && have_gateway;
     h->keep = (enum ppc_keep)c->keep;
     if (h->air_ready) {
         /* HEADERS minimises management bodies in the copy (rule 25) */
@@ -3889,6 +3927,219 @@ static int open_saved(int dirfd, const char *name, uint64_t max, uint64_t *size,
     }
     *size = (uint64_t)sb.st_size;
     return fd;
+}
+
+/* ---- REFERENCE (ADR-016 amendment 14; REFERENCE.md) ------------------------------------------------- *
+ *
+ * A stopped or reopened capture is kept as a named place's reference, and
+ * held against one. The files are named and listed by the app; only this
+ * confined helper reads or writes one, through the captures folder's
+ * descriptor. */
+static struct ppc_ref ref_now;
+static struct ppc_ref ref_then;
+static char ref_text[PPC_REF_MAX + 1];
+
+/* This capture as a reference holds one. NULL, or the code why it is none:
+ * "state", "kind" (AIR, a mirror port, a recording's stretch, or how it was
+ * made is not known). */
+static const char *ref_of(struct helper *h)
+{
+    const struct ppc_reread *rr = &h->reopen_rr;
+    struct ppc_ref *r = &ref_now;
+
+    memset(r, 0, sizeof(*r));
+    if (h->state != PPC_STATE_STOPPED || !h->store_ready || h->save_fd >= 0 || h->xp_active) {
+        return "state";
+    }
+    if (h->air || h->mirror || h->hread) {
+        return "kind";
+    }
+    if (h->reopen) {
+        const struct ppc_record *first = ppc_store_get(&h->store, h->store.first_seq);
+        const struct ppc_record *last = ppc_store_get(&h->store, h->store.last_seq);
+
+        if (rr->status != PPC_RR_OK || rr->cfilter == PPC_RR_UNKNOWN || !first || !last) {
+            return "kind";
+        }
+        /* what the file holds is what was analysed again */
+        r->at_s = rr->start_wall_s;
+        r->dur_s = last->rel_ns > first->rel_ns ? (uint32_t)((last->rel_ns - first->rel_ns) / 1000000000u) : 0;
+        r->cfilter = rr->cfilter;
+        r->wireless = strncmp(rr->iface, "wl", 2) == 0;
+        r->losses_known = rr->losses_known;
+        r->seen = rr->frames_seen;
+        r->lost = rr->kernel_dropped + rr->interface_dropped + rr->counted_only;
+    } else {
+        r->at_s = h->start_wall_s;
+        r->dur_s = (uint32_t)(h->frozen_ms / 1000u);
+        r->cfilter = (uint8_t)h->cfilter;
+        r->wireless = h->wireless != 0;
+        r->losses_known = h->ev_ready ? !h->ev.failing : 1;
+        r->seen = h->st.seen;
+        r->lost = h->st.kdrop + h->st.ifdrop + h->st.shed;
+        memcpy(r->gw_ip, h->gw_ip, 4);
+        r->have_gw = h->have_gw != 0;
+    }
+    ppc_ref_make(r, h->sig_ready ? &h->sig : NULL, h->net_ready ? &h->net : NULL);
+    return NULL;
+}
+
+/* A place's file, whole and checked, in ref_then. NULL, or why not. */
+static const char *ref_load(struct helper *h, const char *place)
+{
+    char name[PPC_REF_NAME];
+    const char *code = "nofile";
+    uint64_t size = 0;
+    size_t off = 0;
+    int fd;
+
+    memset(&ref_then, 0, sizeof(ref_then));
+    if (h->cap_dirfd < 0 || ppc_ref_name_of(place, name, sizeof(name)) != 0) {
+        return "nofile";
+    }
+    fd = open_saved(h->cap_dirfd, name, PPC_REF_MAX, &size, &code);
+    if (fd < 0) {
+        return code;
+    }
+    while (off < size) {
+        ssize_t n = read(fd, ref_text + off, (size_t)size - off);
+
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        off += (size_t)n;
+    }
+    close(fd);
+    return off == size && ppc_ref_read(ref_text, off, place, &ref_then) == 0 ? NULL : "badfile";
+}
+
+static void cmd_ref_look(struct helper *h, const char *place)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_evt_ref r;
+    const char *code = ref_load(h, place);
+
+    memset(&r, 0, sizeof(r));
+    snprintf(r.place, sizeof(r.place), "%s", place);
+    snprintf(r.code, sizeof(r.code), "%s", code ? code : "ok");
+    r.at_s = ref_then.at_s;
+    r.dur_s = ref_then.dur_s;
+    r.same = !code && !ref_of(h) && ppc_ref_same_gateway(&ref_then, &ref_now);
+    out_line(h, line, ppc_evt_format_ref_item(line, sizeof(line), &r), 0);
+}
+
+/* Written whole under another name and then given its own, in place of one
+ * that was there: the app has asked. */
+static const char *ref_put(struct helper *h, const char *place)
+{
+    char name[PPC_REF_NAME];
+    char part[PPC_REF_NAME + 8];
+    const char *code = ref_of(h);
+    int len;
+    int off = 0;
+    int fd;
+
+    if (code) {
+        return code;
+    }
+#if !POS_CAPTURE_TEST_HOOKS
+    /* A place's reference is of the place: an interface's, not a generated
+     * source's or a replayed file's (rule 99). */
+    if (h->reopen ? h->reopen_rr.live != 1 : !h->src.live) {
+        return "kind";
+    }
+#endif
+    code = ppc_ref_keepable(&ref_now);
+#if POS_CAPTURE_TEST_HOOKS
+    if (code && strcmp(code, "short") == 0 && getenv("POS_CAPTURE_TEST_REF_SHORT")) {
+        code = NULL;
+    }
+#endif
+    if (code) {
+        return code;
+    }
+    len = ppc_ref_write(&ref_now, place, ref_text, sizeof(ref_text));
+    if (len < 0 || h->cap_dirfd < 0 || ppc_ref_name_of(place, name, sizeof(name)) != 0) {
+        return h->cap_dirfd < 0 ? "nodir" : "io";
+    }
+    snprintf(part, sizeof(part), ".%s.part", name);
+    (void)unlinkat(h->cap_dirfd, part, 0); /* what a helper that was killed left */
+    fd = save_create(h, part);
+    if (fd < 0) {
+        return errno == ENOSPC ? "nospace" : "io";
+    }
+    while (off < len) {
+        ssize_t n = write(fd, ref_text + off, (size_t)(len - off));
+
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            code = errno == ENOSPC ? "nospace" : "io";
+            break;
+        }
+        off += (int)n;
+    }
+    if (!code && save_sync(fd, "record") != 0) {
+        code = "io";
+    }
+    close(fd);
+    if (!code && renameat(h->cap_dirfd, part, h->cap_dirfd, name) != 0) {
+        code = "io";
+    }
+    if (code) {
+        (void)unlinkat(h->cap_dirfd, part, 0);
+        return code;
+    }
+    (void)save_sync(h->cap_dirfd, "folder");
+    return NULL;
+}
+
+static void cmd_ref_save(struct helper *h, const char *place)
+{
+    char line[PPC_LINE_MAX];
+    const char *code = ref_put(h, place);
+
+    LOG_INFO("capture: a reference %s%s", code ? "was not kept: " : "was kept", code ? code : "");
+    out_line(h, line, ppc_evt_format_ref_saved(line, sizeof(line), place, code ? code : "ok"), 0);
+}
+
+static void ref_named(void *ctx, const struct ppc_ref_named *n)
+{
+    char line[PPC_LINE_MAX];
+
+    out_line(ctx, line, ppc_evt_format_ref_name(line, sizeof(line), n), 0);
+}
+
+static void cmd_ref_compare(struct helper *h, const char *place)
+{
+    char line[PPC_LINE_MAX];
+    struct ppc_ref_cmp c[PPC_RFR_COUNT];
+    struct ppc_evt_ref r;
+    const char *code = ref_of(h);
+    unsigned i;
+
+    code = code ? code : ref_load(h, place);
+    memset(&r, 0, sizeof(r));
+    snprintf(r.place, sizeof(r.place), "%s", place);
+    if (code) {
+        snprintf(r.code, sizeof(r.code), "%s", code);
+        out_line(h, line, ppc_evt_format_ref_item(line, sizeof(line), &r), 0);
+        return;
+    }
+    r.at_s = ref_then.at_s;
+    r.dur_s = ref_then.dur_s;
+    r.now_s = ref_now.dur_s;
+    ppc_ref_compare(&ref_then, &ref_now, c);
+    out_line(h, line, ppc_evt_format_ref_begin(line, sizeof(line), &r), 0);
+    for (i = 0; i < PPC_RFR_COUNT; i++) {
+        out_line(h, line, ppc_evt_format_ref_row(line, sizeof(line), &c[i]), 0);
+    }
+    ppc_ref_names(&ref_then, &ref_now, ref_named, h);
+    out_line(h, line, ppc_evt_format_ref_end(line, sizeof(line)), 0);
 }
 
 static void cmd_start(struct helper *h, const struct ppc_cmd *c);
@@ -6545,6 +6796,15 @@ static int command(struct helper *h, const char *line)
         return 0;
     case PPC_CMD_SAVE:
         cmd_save(h, &c);
+        return 0;
+    case PPC_CMD_REF_LOOK:
+        cmd_ref_look(h, c.place);
+        return 0;
+    case PPC_CMD_REF_SAVE:
+        cmd_ref_save(h, c.place);
+        return 0;
+    case PPC_CMD_REF_COMPARE:
+        cmd_ref_compare(h, c.place);
         return 0;
     case PPC_CMD_REOPEN:
         cmd_reopen(h, &c);

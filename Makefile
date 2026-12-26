@@ -2439,6 +2439,9 @@ PPC_INTEL_OBJS := $(PPC_DIR)/ppc_intel.o
 # saved capture. It reads the intelligence engine's comparisons, so it links
 # with it, and never into the shell.
 PPC_REPORT_OBJS := $(PPC_DIR)/ppc_report.o $(PPC_DIR)/ppc_reread.o
+# REFERENCE (ADR-016 amendment 14): it reads its files with cJSON and weighs
+# them with the engine, so it links with both, and never into the shell.
+PPC_REPORT_OBJS += $(PPC_DIR)/ppc_ref.o
 # R5: a reopened capture's record is read back by the helper alone, with
 # cJSON (already the shell's): never by the shell.
 PPC_REREAD_LIBS := -lcjson
@@ -2456,7 +2459,7 @@ PACKETSHARK_TESTS := tests/ppc_decode_test tests/ppc_pcapfile_test tests/ppc_sto
                      tests/ppc_l2ctl_test tests/ppc_nd6_test tests/ppc_port_test tests/ppc_flow_test \
                      tests/ppc_air_test tests/ppc_evid_test tests/ppc_evid_mkfixtures tests/pos-capture-testhooks \
                      tests/psk_model_test tests/psk_net_test tests/psk_air_test tests/psk_ev_test tests/psk_in_test tests/psk_session_test \
-                     tests/psk_remote_test tests/ppc_intel_test tests/ppc_report_test tests/ppc_reread_test tests/psk_summary_test \
+                     tests/psk_remote_test tests/ppc_intel_test tests/ppc_report_test tests/ppc_reread_test tests/ppc_ref_test tests/psk_summary_test \
                      tests/psk_port_test tests/psk_flow_test tests/capture_priv_test tests/capture_tune_test
 PACKETSHARK_TESTS += tests/ppc_pcapng_test tests/ppc_mirror_test tests/ppc_live_test
 
@@ -2523,6 +2526,9 @@ tests/ppc_report_test: tests/ppc_report_test.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OB
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
 
 tests/ppc_reread_test: tests/ppc_reread_test.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
+
+tests/ppc_ref_test: tests/ppc_ref_test.o $(PPC_REPORT_OBJS) $(PPC_INTEL_OBJS) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) $(PPC_REREAD_LIBS) -lm
 
 # A pos-capture that can be told to run without an analyser, as a capture
@@ -2618,7 +2624,7 @@ PACKETSHARK_TEST_RUN = ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
     ./tests/ppc_view_test && ./tests/ppc_dissect_test && ./tests/ppc_signals_test && ./tests/ppc_net_test && \
     ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && ./tests/ppc_port_test && ./tests/ppc_flow_test && \
     ./tests/ppc_air_test && ./tests/ppc_evid_test && ./tests/ppc_intel_test && ./tests/ppc_report_test && \
-    ./tests/ppc_reread_test && \
+    ./tests/ppc_reread_test && ./tests/ppc_ref_test && \
     mkdir -p out/packetshark-fixtures && ./tests/ppc_mkfixtures out/packetshark-fixtures && \
     ./tests/ppc_fuzz -seconds $(PACKETSHARK_FUZZ_S) tests/data/packetshark out/packetshark-fixtures && \
     ./tests/psk_model_test && ./tests/psk_net_test && ./tests/psk_air_test && ./tests/psk_ev_test tests/data/packetshark && \
@@ -2648,7 +2654,14 @@ tests/psk_xout_test: tests/psk_xout_test.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_
                      $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 PACKETSHARK_TESTS += tests/psk_xout_test
-PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test
+# COMPARE's words (ADR-016 amendment 14), the same way.
+PSK_OBJS += $(PSK_DIR)/psk_ref.o
+tests/psk_ref_test: tests/psk_ref_test.o $(PSK_DIR)/psk_ref.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_saves.o \
+                    $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
+PACKETSHARK_TESTS += tests/psk_ref_test
+PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test && ./tests/psk_ref_test
+PACKETSHARK_TEST_RUN += && python3 tests/pos_capture_ref_test.py tools/capture/pos-capture tests/pos-capture-testhooks
 # RECORDER's words (protocol 14; docs/apps/packetshark/RECORDER.md §6): the
 # setup, the running recording, the timeline, and recordings in a captures
 # folder the test fills; built model states, no helper, no screen. It is held
@@ -2717,6 +2730,8 @@ packetshark-san-test:
 	    $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) -lcjson -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_reread_test tests/ppc_reread_test.c $(PPC_DIR)/ppc_report.c \
 	    $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) -lcjson -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_ref_test tests/ppc_ref_test.c $(PPC_DIR)/ppc_ref.c \
+	    $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) -lcjson -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_model_test tests/psk_model_test.c \
 	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_net_test tests/psk_net_test.c \
@@ -2738,10 +2753,10 @@ packetshark-san-test:
 	    $(PSK_DIR)/psk_session.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_saves.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tools/capture/pos-capture tools/capture/pos_capture.c \
-	    tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_ref.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -DPPC_MIRROR=1 -o $(PSK_SAN_DIR)/tests/pos-capture-testhooks \
-	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
+	    tools/capture/pos_capture.c tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_ref.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
 	    core/pocketpaths.c core/pocketlog/pocketlog.c -lcjson -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_decode_test && ./tests/ppc_pcapfile_test && \
 	    ./tests/ppc_pcapng_test && \
@@ -2749,7 +2764,7 @@ packetshark-san-test:
 	    ./tests/ppc_stats_test && ./tests/ppc_proto_test && ./tests/ppc_view_test && ./tests/ppc_dissect_test && \
 	    ./tests/ppc_signals_test && ./tests/ppc_net_test && ./tests/ppc_l2ctl_test && ./tests/ppc_nd6_test && \
 	    ./tests/ppc_port_test && ./tests/ppc_flow_test && ./tests/ppc_air_test && ./tests/ppc_evid_test && \
-	    ./tests/ppc_intel_test && ./tests/ppc_report_test && ./tests/ppc_reread_test && \
+	    ./tests/ppc_intel_test && ./tests/ppc_report_test && ./tests/ppc_reread_test && ./tests/ppc_ref_test && \
 	    ./tests/psk_model_test && \
 	    ./tests/psk_net_test && ./tests/psk_ev_test tests/data/packetshark && ./tests/psk_remote_test && \
 	    ./tests/psk_summary_test && ./tests/psk_port_test && ./tests/psk_flow_test && \
@@ -2803,19 +2818,21 @@ packetshark-san-test:
 	    $(PSK_DIR)/psk_in.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_xout_test tests/psk_xout_test.c $(PSK_DIR)/psk_xout.c \
 	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_ref_test tests/psk_ref_test.c $(PSK_DIR)/psk_ref.c $(PSK_DIR)/psk_xout.c \
+	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/capture_priv_test tests/capture_priv_test.c \
 	    tools/capture/capture_priv.c core/pocketpaths.c
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -Itools/capture -o $(PSK_SAN_DIR)/tests/capture_tune_test tests/capture_tune_test.c \
 	    tools/capture/capture_tune.c $(PPC_SAN_SRCS) core/pocketpaths.c core/pocketlog/pocketlog.c -lm
-	cd $(PSK_SAN_DIR) && ./tests/psk_air_test && ./tests/psk_in_test && ./tests/psk_xout_test && \
+	cd $(PSK_SAN_DIR) && ./tests/psk_air_test && ./tests/psk_in_test && ./tests/psk_xout_test && ./tests/psk_ref_test && \
 	    ./tests/capture_priv_test && ./tests/capture_tune_test
 
 # FLOW's wire alone (protocol 12, docs/apps/packetshark/FLOW.md): its lines, the
 # helper's answers on the synthetic source and its MIRROR fixture, the record's
 # flows object.
 packetshark-flow-wire-test: tools/capture/pos-capture tests/pos-capture-testhooks tests/ppc_proto_test tests/ppc_report_test \
-                            tests/ppc_reread_test
-	./tests/ppc_proto_test && ./tests/ppc_report_test && ./tests/ppc_reread_test && \
+                            tests/ppc_reread_test tests/ppc_ref_test
+	./tests/ppc_proto_test && ./tests/ppc_report_test && ./tests/ppc_reread_test && ./tests/ppc_ref_test && \
 	    bash tests/pos_capture_flow_test.sh tools/capture/pos-capture tests/pos-capture-testhooks && \
 	    bash tests/packetshark_lint.sh
 

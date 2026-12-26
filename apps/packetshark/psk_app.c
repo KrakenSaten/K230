@@ -1331,6 +1331,11 @@ unsigned psk_file_open_state(const struct psk_app *a, const struct psk_file *f)
     return PSK_XO_OPEN_CAN;
 }
 
+bool psk_ref_offered_now(const struct psk_app *a)
+{
+    return psk_ref_offered(a->model, psk_export_offered(a), a->tl.src == PSK_TL_WINDOW);
+}
+
 bool psk_export_offered(const struct psk_app *a)
 {
     return psk_xo_available(a->model, psk_capture_present(a), psk_reopened(a));
@@ -2036,6 +2041,13 @@ static void react(struct psk_app *a, uint64_t changed)
     if ((changed & (PSK_CHANGED_PORT | PSK_CHANGED_PORTLIST | PSK_CHANGED_STATE)) && psk_dsheet_shown(a) &&
         a->ds_kind == PSK_DIAG_PORT) {
         psk_dsheet_paint(a);
+    }
+    if ((changed & PSK_CHANGED_REF)) {
+        psk_ref_saved(a);
+        psk_refsheet_paint(a);
+    }
+    if ((changed & (PSK_CHANGED_STATE | PSK_CHANGED_EXITED)) && psk_refsheet_shown(a) && !psk_ref_offered_now(a)) {
+        psk_refsheet_show(a, false); /* the capture it was about is gone */
     }
     if ((changed & (PSK_CHANGED_AIR | PSK_CHANGED_AIRLIST | PSK_CHANGED_MEDIUM)) && psk_net_shown(a)) {
         psk_net_paint(a);
@@ -3188,6 +3200,7 @@ bool psk_key(struct psk_app *a, uint32_t key)
     bool capture = psk_capture_present(a);
     bool running = capture && (m->state == PPC_STATE_CAPTURING || m->state == PPC_STATE_HOLD);
     bool sheet = a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
+                 psk_refsheet_shown(a) ||
                  psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
 
     if (key == LV_KEY_ESC) {
@@ -3470,6 +3483,8 @@ static void *psk_create(lv_obj_t *root)
     psk_settle(a);
     psk_ssheet_build(a);
     psk_settle(a);
+    psk_refsheet_build(a);
+    psk_settle(a);
     psk_dsheet_build(a);
     psk_settle(a);
     psk_fw_build(a);
@@ -3587,6 +3602,7 @@ static void psk_destroy(void *priv)
     /* EVIDENCE OUT's screens: CAPTURES, a file's sheet, the EXPORT sheet,
      * the filter sheet */
     psk_cap_destroy(a);
+    psk_refsheet_destroy(a);
     psk_xsheet_destroy(a);
     psk_recsheet_destroy(a); /* RECORDER: its sheet and the timeline */
     psk_tlp_destroy(a);
@@ -3628,6 +3644,10 @@ static int psk_back(void *priv)
     }
     if (psk_recsheet_shown(a)) {
         psk_recsheet_show(a, false); /* RECORDER: setup, nothing changed */
+        return 1;
+    }
+    if (psk_refsheet_shown(a)) {
+        psk_refsheet_back(a); /* COMPARE: the places, then the summary */
         return 1;
     }
     if (psk_ssheet_shown(a)) {
@@ -3833,6 +3853,14 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
             { "capsaid", offsetof(struct psk_app, cap.said) },
             { "capshows", offsetof(struct psk_app, cap.shows) },    { "capnote", offsetof(struct psk_app, cap.note) },
             { "capnone", offsetof(struct psk_app, cap.none) },      { "capmore", offsetof(struct psk_app, cap.more) },
+            { "sumcompare", offsetof(struct psk_app, sum_compare) },
+            { "refsheet", offsetof(struct psk_app, rf.sheet) },
+            { "reftitle", offsetof(struct psk_app, rf.title) },
+            { "refnote", offsetof(struct psk_app, rf.note) },
+            { "reffield", offsetof(struct psk_app, rf.field) },
+            { "refkeep", offsetof(struct psk_app, rf.keep) },
+            { "refkept", offsetof(struct psk_app, rf.kept_note) },
+            { "refclose", offsetof(struct psk_app, rf.close) },
             { "ssheet", offsetof(struct psk_app, cap.sheet) },      { "sstitle", offsetof(struct psk_app, cap.s_title) },
             { "ssname", offsetof(struct psk_app, cap.s_name) },     { "sswhen", offsetof(struct psk_app, cap.s_when) },
             { "sswhat", offsetof(struct psk_app, cap.s_what) },     { "ssopens", offsetof(struct psk_app, cap.s_opens) },
@@ -3860,6 +3888,10 @@ lv_obj_t *psk_app_part(void *priv, const char *name)
             size_t off;
             int count;
         } many[] = {
+            { "refrow", offsetof(struct psk_app, rf.row), PSK_REF_LINES },
+            { "reftag", offsetof(struct psk_app, rf.tag), PSK_REF_LINES },
+            { "reftext", offsetof(struct psk_app, rf.text), PSK_REF_LINES },
+            { "refwhy", offsetof(struct psk_app, rf.why), PSK_REF_LINES },
             { "capshow", offsetof(struct psk_app, cap.show), PSK_FILES_SHOWS },
             { "capwhen", offsetof(struct psk_app, cap.row_when), PSK_CAP_ROWS },
             { "capwhat", offsetof(struct psk_app, cap.row_what), PSK_CAP_ROWS },
@@ -4326,6 +4358,7 @@ static int psk_ipc_read(const struct psk_app *a, cJSON **result, const char **me
 static bool sheet_up(const struct psk_app *a)
 {
     return a->sheet_kind != PSK_SHEET_NONE || psk_fsheet_shown(a) || psk_ssheet_shown(a) || psk_dsheet_shown(a) ||
+                 psk_refsheet_shown(a) ||
            psk_fw_shown(a) || psk_xsheet_shown(a) || psk_recsheet_shown(a) || psk_fm_shown(a);
 }
 

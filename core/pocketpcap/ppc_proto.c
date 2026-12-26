@@ -427,6 +427,16 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
             return c->kind;
         }
         c->kind = PPC_CMD_SAVE;
+    } else if (strncmp(f[0], "ref.", 4) == 0) {
+        /* protocol 17 */
+        if (n != 2 || !ppc_ref_place_ok(f[1])) {
+            return c->kind;
+        }
+        snprintf(c->place, sizeof(c->place), "%s", f[1]);
+        c->kind = strcmp(f[0], "ref.look") == 0      ? PPC_CMD_REF_LOOK
+                  : strcmp(f[0], "ref.save") == 0    ? PPC_CMD_REF_SAVE
+                  : strcmp(f[0], "ref.compare") == 0 ? PPC_CMD_REF_COMPARE
+                                                     : PPC_CMD_BAD;
     } else if (strcmp(f[0], "live") == 0) {
         /* protocol 16: what an address is, ppc_live_exclude() decides */
         uint32_t cp = 0;
@@ -1343,6 +1353,182 @@ int ppc_evt_format_note(char *buf, size_t n, const char *key, const char *value)
     field_text(k, sizeof(k), key);
     field_text(v, sizeof(v), value);
     return fmt(buf, n, "note\t%s\t%s\n", k, v);
+}
+
+/* ---- REFERENCE (protocol 17) ------------------------------------------------------ */
+
+int ppc_ref_place_ok(const char *place)
+{
+    size_t n = place ? strlen(place) : 0;
+    size_t i;
+
+    if (n == 0 || n >= PPC_REF_PLACE || place[0] == '.' || place[0] == '-' || place[0] == '_' || place[n - 1] == '_') {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)place[i];
+
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '-' || c == '.' || c == '_') {
+            continue;
+        }
+        /* U+00C0 to U+00FF but the two signs among them */
+        if (c == 0xc3 && (unsigned char)place[i + 1] >= 0x80 && (unsigned char)place[i + 1] <= 0xbf &&
+            (unsigned char)place[i + 1] != 0x97 && (unsigned char)place[i + 1] != 0xb7) {
+            i++;
+            continue;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+int ppc_ref_name_of(const char *place, char *out, size_t n)
+{
+    int k = ppc_ref_place_ok(place) ? snprintf(out, n, "reference-%s.json", place) : -1;
+
+    return k > 0 && (size_t)k < n ? 0 : -1;
+}
+
+int ppc_ref_place_of(const char *name, char *out, size_t n)
+{
+    size_t len = name ? strlen(name) : 0;
+
+    if (len < 16 || strncmp(name, "reference-", 10) != 0 || strcmp(name + len - 5, ".json") != 0 || len - 15 >= n) {
+        return -1;
+    }
+    memcpy(out, name + 10, len - 15);
+    out[len - 15] = '\0';
+    return ppc_ref_place_ok(out) ? 0 : -1;
+}
+
+unsigned ppc_rtt_bin(uint32_t us)
+{
+    unsigned o = 0;
+
+    if (us < 64u) {
+        return 0;
+    }
+    while (o < 17u && us >> (o + 7u)) {
+        o++;
+    }
+    if (us >> (o + 7u)) {
+        return PPC_RTT_BINS - 1u;
+    }
+    return o * 8u + ((us >> (o + 3u)) & 7u);
+}
+
+uint32_t ppc_rtt_bin_us(unsigned bin)
+{
+    unsigned o = (bin < PPC_RTT_BINS ? bin : PPC_RTT_BINS - 1u) / 8u;
+
+    return ((8u + bin % 8u) << (o + 3u)) + (1u << (o + 2u));
+}
+
+int ppc_cmd_format_ref(char *buf, size_t n, const char *what, const char *place)
+{
+    return ppc_ref_place_ok(place) ? fmt(buf, n, "ref.%s\t%s", what, place) : -1;
+}
+
+int ppc_evt_format_ref_item(char *buf, size_t n, const struct ppc_evt_ref *r)
+{
+    return fmt(buf, n, "ref.item\t%s\t%s\t%llu\t%u\t%u\n", r->place, r->code, (unsigned long long)r->at_s, (unsigned)r->dur_s,
+               (unsigned)r->same);
+}
+
+int ppc_evt_format_ref_saved(char *buf, size_t n, const char *place, const char *code)
+{
+    return fmt(buf, n, "ref.saved\t%s\t%s\n", place, code);
+}
+
+int ppc_evt_format_ref_begin(char *buf, size_t n, const struct ppc_evt_ref *r)
+{
+    return fmt(buf, n, "ref.begin\t%s\t%llu\t%u\t%u\n", r->place, (unsigned long long)r->at_s, (unsigned)r->dur_s,
+               (unsigned)r->now_s);
+}
+
+int ppc_evt_format_ref_row(char *buf, size_t n, const struct ppc_ref_cmp *c)
+{
+    return fmt(buf, n, "ref.row\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n", (unsigned)c->row, (unsigned)c->verdict,
+               (unsigned)c->reason, (unsigned)c->partly, (unsigned)c->n[0], (unsigned)c->n[1], (unsigned)c->v[0], (unsigned)c->v[1],
+               (unsigned)c->random[0], (unsigned)c->random[1]);
+}
+
+int ppc_evt_format_ref_name(char *buf, size_t n, const struct ppc_ref_named *m)
+{
+    return fmt(buf, n, "ref.name\t%u\t%u\t%s\t%s\n", (unsigned)m->row, (unsigned)m->now, m->ip[0] ? m->ip : "-",
+               m->mac[0] ? m->mac : "-");
+}
+
+int ppc_evt_format_ref_end(char *buf, size_t n)
+{
+    return fmt(buf, n, "ref.end\n");
+}
+
+/* Every ref.* line. */
+static enum ppc_evt_kind ref_parse(char **f, unsigned n, struct ppc_evt *e)
+{
+    struct ppc_evt_ref *r = &e->u.ref;
+    uint32_t v[10];
+    unsigned i;
+
+    if (strcmp(f[0], "ref.end") == 0) {
+        return n == 1 ? PPC_EVT_REF_END : PPC_EVT_BAD;
+    }
+    if (strcmp(f[0], "ref.row") == 0) {
+        struct ppc_ref_cmp *c = &e->u.ref_row;
+
+        if (n != 11) {
+            return PPC_EVT_BAD;
+        }
+        for (i = 0; i < 10; i++) {
+            if (u32(f[i + 1], &v[i]) != 0) {
+                return PPC_EVT_BAD;
+            }
+        }
+        if (v[0] >= PPC_RFR_COUNT || v[1] >= PPC_RFV_COUNT || v[2] >= PPC_RFW_COUNT || v[3] > 1) {
+            return PPC_EVT_BAD;
+        }
+        c->row = (uint8_t)v[0];
+        c->verdict = (uint8_t)v[1];
+        c->reason = (uint8_t)v[2];
+        c->partly = (uint8_t)v[3];
+        memcpy(c->n, &v[4], sizeof(c->n));
+        memcpy(c->v, &v[6], sizeof(c->v));
+        memcpy(c->random, &v[8], sizeof(c->random));
+        return PPC_EVT_REF_ROW;
+    }
+    if (strcmp(f[0], "ref.name") == 0) {
+        struct ppc_ref_named *m = &e->u.ref_name;
+
+        if (n != 5 || u32(f[1], &v[0]) != 0 || v[0] >= PPC_RFR_COUNT || u32(f[2], &v[1]) != 0 || v[1] > 1 ||
+            (strcmp(f[3], "-") != 0 && copy(m->ip, sizeof(m->ip), f[3]) != 0) ||
+            (strcmp(f[4], "-") != 0 && copy(m->mac, sizeof(m->mac), f[4]) != 0)) {
+            return PPC_EVT_BAD;
+        }
+        m->row = (uint8_t)v[0];
+        m->now = (uint8_t)v[1];
+        return PPC_EVT_REF_NAME;
+    }
+    if (n < 3 || !ppc_ref_place_ok(f[1])) {
+        return PPC_EVT_BAD;
+    }
+    snprintf(r->place, sizeof(r->place), "%s", f[1]);
+    if (strcmp(f[0], "ref.saved") == 0) {
+        return n == 3 && copy(r->code, sizeof(r->code), f[2]) == 0 ? PPC_EVT_REF_SAVED : PPC_EVT_BAD;
+    }
+    if (strcmp(f[0], "ref.item") == 0) {
+        if (n != 6 || copy(r->code, sizeof(r->code), f[2]) != 0 || u64(f[3], &r->at_s) != 0 || u32(f[4], &r->dur_s) != 0 ||
+            u32(f[5], &v[0]) != 0 || v[0] > 1) {
+            return PPC_EVT_BAD;
+        }
+        r->same = (uint8_t)v[0];
+        return PPC_EVT_REF_ITEM;
+    }
+    if (strcmp(f[0], "ref.begin") == 0) {
+        return n == 5 && u64(f[2], &r->at_s) == 0 && u32(f[3], &r->dur_s) == 0 && u32(f[4], &r->now_s) == 0 ? PPC_EVT_REF_BEGIN
+                                                                                                          : PPC_EVT_BAD;
+    }
+    return PPC_EVT_BAD;
 }
 
 int ppc_live_token_ok(const char *s)
@@ -2560,6 +2746,8 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         }
         snprintf(e->u.note.value, sizeof(e->u.note.value), "%s", f[2]);
         e->kind = PPC_EVT_NOTE;
+    } else if (strncmp(f[0], "ref.", 4) == 0) {
+        e->kind = ref_parse(f, (unsigned)n, e);
     } else if (strcmp(f[0], "live") == 0) {
         uint32_t st;
 

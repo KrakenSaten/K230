@@ -1721,3 +1721,149 @@ const char *ppc_in_reason_id(unsigned r)
 
     return r < PPC_INR_COUNT ? id[r] : "?";
 }
+
+/* ---- the same tests on two captures ------------------------------------------------------------ */
+
+void ppc_in_share(uint32_t k0, uint32_t n0, uint32_t k1, uint32_t n1, int dir, const double f[2][2], int known,
+                  const uint32_t unseen[2], struct ppc_in_cmp *c)
+{
+    memset(c, 0, sizeof(*c));
+    c->k[0] = k0;
+    c->n[0] = n0;
+    c->k[1] = k1;
+    c->n[1] = n1;
+    c->vis[0].loss_known = c->vis[1].loss_known = known != 0;
+    decide_share(c, dir, f, unseen);
+}
+
+/* The value at rank k (0 the lowest) of counts by bin, with `slow` more above
+ * them all: its bin's middle, or 0xffffffff among the slow. */
+static uint32_t bin_at(const uint32_t *h, uint64_t k)
+{
+    uint64_t n = 0;
+    unsigned i;
+
+    for (i = 0; i < PPC_RTT_BINS; i++) {
+        n += h[i];
+        if (k < n) {
+            return ppc_rtt_bin_us(i);
+        }
+    }
+    return 0xffffffffu;
+}
+
+static uint32_t bin_median(const uint32_t *h, uint64_t n, uint32_t slow)
+{
+    n += slow;
+    return bin_at(h, (n - 1u) / 2u);
+}
+
+/* mann_whitney() on counts: a bin is one value, those in it are ties. */
+static void mann_whitney_bins(const uint32_t *a, uint32_t slow_a, const uint32_t *b, uint32_t slow_b, uint32_t *gt_e6,
+                              uint32_t *lt_e6)
+{
+    double na = 0.0;
+    double nb = 0.0;
+    double rank_b = 0.0;
+    double ties = 0.0;
+    double pos = 1.0;
+    double n, u, mean, var, z;
+    unsigned i;
+
+    for (i = 0; i <= PPC_RTT_BINS; i++) {
+        double ca = i < PPC_RTT_BINS ? a[i] : slow_a;
+        double cb = i < PPC_RTT_BINS ? b[i] : slow_b;
+        double t = ca + cb;
+
+        rank_b += (pos + (t - 1.0) / 2.0) * cb;
+        ties += t * t * t - t;
+        pos += t;
+        na += ca;
+        nb += cb;
+    }
+    n = na + nb;
+    u = rank_b - nb * (nb + 1.0) / 2.0;
+    mean = na * nb / 2.0;
+    var = n > 1.0 ? na * nb / 12.0 * ((n + 1.0) - ties / (n * (n - 1.0))) : 0.0;
+    if (!(var > 0.0)) {
+        *gt_e6 = *lt_e6 = 1000000u;
+        return;
+    }
+    z = (u - mean - 0.5) / sqrt(var);
+    *gt_e6 = to_e6(0.5 * erfc(z / sqrt(2.0)));
+    z = (u - mean + 0.5) / sqrt(var);
+    *lt_e6 = to_e6(0.5 * erfc(-z / sqrt(2.0)));
+}
+
+/* decide_time() on counts. */
+void ppc_in_time_bins(const uint32_t then[PPC_RTT_BINS], uint32_t unseen0, const uint32_t now[PPC_RTT_BINS], uint32_t unseen1,
+                      struct ppc_in_cmp *c)
+{
+    uint64_t n0 = 0;
+    uint64_t n1 = 0;
+    uint64_t above = 0;
+    uint64_t bound;
+    uint32_t gt, lt, cgt, clt, weak, dummy;
+    uint32_t m0, m1, cm0, cm1;
+    unsigned i;
+
+    memset(c, 0, sizeof(*c));
+    for (i = 0; i < PPC_RTT_BINS; i++) {
+        n0 += then[i];
+        n1 += now[i];
+    }
+    if (n0 == 0 || n1 == 0) {
+        c->verdict = PPC_INV_CANT_TELL;
+        c->reason = PPC_INR_WEAK;
+        c->p_e6 = 1000000u;
+        return;
+    }
+    m0 = bin_median(then, n0, 0);
+    m1 = bin_median(now, n1, 0);
+    cm0 = bin_median(then, n0, unseen0);
+    cm1 = bin_median(now, n1, unseen1);
+    c->n[0] = n0 > 0xffffffffu ? 0xffffffffu : (uint32_t)n0;
+    c->n[1] = n1 > 0xffffffffu ? 0xffffffffu : (uint32_t)n1;
+    c->stat[0] = m0;
+    c->stat[1] = m1;
+    mann_whitney_bins(then, 0, now, 0, &gt, &lt);
+    mann_whitney_bins(then, unseen0, now, 0, &cgt, &dummy);
+    mann_whitney_bins(then, 0, now, unseen1, &dummy, &clt);
+    bound = (uint64_t)m0 * PPC_IN_SLOWER_PCT / 100u;
+    if (bound < (uint64_t)m0 + PPC_IN_SLOWER_US) {
+        bound = (uint64_t)m0 + PPC_IN_SLOWER_US;
+    }
+    for (i = 0; i < PPC_RTT_BINS; i++) {
+        above += ppc_rtt_bin_us(i) > bound ? now[i] : 0u;
+    }
+    above += unseen1;
+    n1 += unseen1;
+    /* Above some thousands the normal form of the binomial's tail is as good,
+     * and does not cost a term an answer. */
+    if (n1 <= 4096u) {
+        weak = ppc_in_binom_le_e6((uint32_t)above, (uint32_t)n1, 0.5);
+    } else {
+        weak = to_e6(0.5 * erfc(-((double)above + 0.5 - (double)n1 / 2.0) / sqrt((double)n1 / 4.0) / sqrt(2.0)));
+    }
+    if (cm0 != 0xffffffffu && slower(cgt, cm0, m1)) {
+        c->verdict = PPC_INV_WORSE;
+        c->p_e6 = cgt;
+    } else if (cm1 != 0xffffffffu && slower(clt, cm1, m0)) {
+        c->verdict = PPC_INV_BETTER;
+        c->p_e6 = clt;
+    } else if (slower(gt, m0, m1) || slower(lt, m1, m0)) {
+        c->verdict = PPC_INV_CANT_TELL;
+        c->reason = PPC_INR_UNSEEN;
+        c->p_e6 = gt < lt ? gt : lt;
+    } else if (cgt < PPC_IN_ALPHA_E6 || clt < PPC_IN_ALPHA_E6) {
+        c->verdict = PPC_INV_SMALL;
+        c->p_e6 = cgt < clt ? cgt : clt;
+    } else if (weak >= PPC_IN_ALPHA_E6) {
+        c->verdict = PPC_INV_CANT_TELL;
+        c->reason = PPC_INR_WEAK;
+        c->p_e6 = weak;
+    } else {
+        c->verdict = PPC_INV_NO_CHANGE;
+        c->p_e6 = gt < lt ? gt : lt;
+    }
+}

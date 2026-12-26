@@ -157,6 +157,8 @@ struct ppc_signals {
     uint32_t dns_live;     /* entries in use */
     uint32_t dns_waiting;  /* entries waiting for an answer */
     struct ppc_diag st;    /* the running totals (M11.1); the scan fills the rest */
+    uint32_t dns_said_no;  /* of dns_answered and dns_late: a code other than NOERROR and NXDOMAIN */
+    uint32_t rtt_bins[PPC_RTT_BINS]; /* the answer times of dns_answered and dns_late, for a reference (ppc_ref.h) */
     uint8_t mirror;        /* MIRROR: count acknowledgements of bytes never seen (set by the caller after init) */
     uint32_t dns_last_us;  /* the response time of the DNS message judged last; 0: not an answer to a query seen (N1.0) */
 };

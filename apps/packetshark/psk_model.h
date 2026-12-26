@@ -89,6 +89,7 @@ enum psk_exit {
 #define PSK_CHANGED_HEVTS 0x800000000ull   /* a page of its events and marks arrived whole */
 #define PSK_CHANGED_HFLOWS 0x1000000000ull /* a stretch's busiest flows arrived whole */
 #define PSK_CHANGED_LIVE 0x2000000000ull   /* the live stream's account, or how it ended */
+#define PSK_CHANGED_REF 0x4000000000ull    /* a reference was looked at, kept, or compared with whole */
 #define PSK_CHANGED_HISTANY (PSK_CHANGED_HIST | PSK_CHANGED_HEVTS | PSK_CHANGED_HFLOWS)
 
 /* An export as the app follows it (EVIDENCE OUT, protocol 13): asked, being
@@ -251,6 +252,21 @@ struct psk_evidence {
 /* SAVE as the app shows it (M8). */
 enum psk_save { PSK_SAVE_NONE = 0, PSK_SAVE_RUNNING, PSK_SAVE_DONE, PSK_SAVE_FAILED };
 
+/* COMPARE (protocol 17, ADR-016 amendment 14): what the helper answered. */
+enum psk_ref_state { PSK_REF_NONE = 0, PSK_REF_ASKED, PSK_REF_COMING, PSK_REF_DONE, PSK_REF_REFUSED };
+#define PSK_REF_NAMES (2u + 4u * PPC_REF_NAMED)
+struct psk_ref {
+    uint8_t state;             /* of the comparison: enum psk_ref_state */
+    uint8_t rows;              /* which came, a bit each */
+    uint8_t nitem;
+    uint8_t nnamed;
+    struct ppc_evt_ref at;     /* what it is with; its code when refused */
+    struct ppc_ref_cmp row[PPC_RFR_COUNT];
+    struct ppc_ref_named name[PSK_REF_NAMES];
+    struct ppc_evt_ref item[PPC_REF_FILES]; /* the places looked at */
+    char saved_code[16];
+};
+
 struct psk_model {
     /* the helper */
     bool running;
@@ -384,6 +400,7 @@ struct psk_model {
     uint8_t live;
     uint64_t live_sent;
     uint64_t live_unsent;
+    struct psk_ref ref;       /* COMPARE (protocol 17) */
     struct ppc_air_plan plan; /* n 0: a replayed file */
     bool have_air;
     struct ppc_air_totals at;

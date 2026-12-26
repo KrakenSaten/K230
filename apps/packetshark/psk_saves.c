@@ -158,6 +158,7 @@ static int ext_format(const char *name)
 int psk_file_of(const char *name, struct psk_file *out)
 {
     struct psk_file f;
+    char place[PPC_REF_PLACE];
     int fmt = ext_format(name);
 
     memset(&f, 0, sizeof(f));
@@ -166,6 +167,11 @@ int psk_file_of(const char *name, struct psk_file *out)
         f.kind = PSK_FILE_RECORDING;
         f.scope = PPC_XS_ALL;
         fmt = PPC_XF_PCAPNG;
+    } else if (name && ppc_ref_place_of(name, place, sizeof(place)) == 0) {
+        /* a place's reference (ADR-016 amendment 14): the helper's own JSON */
+        f.kind = PSK_FILE_REFERENCE;
+        f.scope = PPC_XS_ALL;
+        fmt = PPC_XF_REPORT;
     } else if (fmt < 0) {
         return -1;
     } else if (ppc_save_name_ok(name)) {
@@ -430,7 +436,8 @@ static bool shows(unsigned show, unsigned kind)
 {
     return show == PSK_FILES_ALL || (show == PSK_FILES_CAPTURES && kind == PSK_FILE_CAPTURE) ||
            (show == PSK_FILES_EXPORTS && kind == PSK_FILE_EXPORT) ||
-           (show == PSK_FILES_RECORDINGS && kind == PSK_FILE_RECORDING);
+           (show == PSK_FILES_RECORDINGS && kind == PSK_FILE_RECORDING) ||
+           (show == PSK_FILES_REFERENCES && kind == PSK_FILE_REFERENCE);
 }
 
 #define PSK_DATED_FROM 1735689600 /* 2025-01-01T00:00:00Z: a clock that reads less was not set (docs/api/system.md) */
@@ -500,6 +507,8 @@ int psk_files_list(struct psk_file *out, int max, unsigned show, struct psk_file
             }
             if (f.kind == PSK_FILE_CAPTURE) {
                 tot.captures++;
+            } else if (f.kind == PSK_FILE_REFERENCE) {
+                tot.references++;
             } else {
                 tot.exports++;
             }
@@ -556,7 +565,7 @@ int psk_files_delete(const char *name)
     if (!d) {
         return -1;
     }
-    rc = remove_named(d, name); /* an export has no record */
+    rc = remove_named(d, name); /* an export and a reference have no record */
     closedir(d);
     return rc;
 }

@@ -376,6 +376,14 @@ int psk_session_save_format(struct psk_session *s, unsigned format)
     return n < 0 ? -1 : send_raw(s, line, n);
 }
 
+int psk_session_ref(struct psk_session *s, const char *what, const char *place)
+{
+    char line[PPC_REF_PLACE + 32];
+    int n = ppc_cmd_format_ref(line, sizeof(line), what, place);
+
+    return n < 0 ? -1 : send_raw(s, line, n);
+}
+
 /* ---- EVIDENCE OUT (protocol 13) ----------------------------------------------- */
 
 int psk_session_vexpr(struct psk_session *s, struct psk_model *m, uint32_t view_id, unsigned sort, const char *expr)

@@ -785,6 +785,11 @@ static void on_sum_export(lv_event_t *e)
     psk_export_open(lv_event_get_user_data(e), PSK_XO_SUMMARY, NULL);
 }
 
+static void on_sum_compare(lv_event_t *e)
+{
+    psk_refsheet_show(lv_event_get_user_data(e), true);
+}
+
 static void on_sum_files(lv_event_t *e)
 {
     psk_cap_show(lv_event_get_user_data(e), true);
@@ -1667,8 +1672,9 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
      * on, as SAVE is the bar's */
     a->sum_ways = row(p, PSK_GAP);
     lv_obj_set_style_margin_top(a->sum_ways, 6, 0);
-    for (i = 0; i < 2; i++) {
-        lv_obj_t *s = row(a->sum_ways, 8);
+    /* and COMPARE… under them (ADR-016 amendment 14) */
+    for (i = 0; i < 3; i++) {
+        lv_obj_t *s = row(i == 2 ? row(p, 0) : a->sum_ways, 8);
         lv_obj_t *t;
         lv_obj_t *chev;
 
@@ -1683,13 +1689,16 @@ static void build_summary(struct psk_app *a, lv_obj_t *parent)
         lv_obj_set_flex_align(s, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         lv_obj_add_flag(s, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_clear_flag(s, LV_OBJ_FLAG_CLICK_FOCUSABLE);
-        lv_obj_add_event_cb(s, i ? on_sum_files : on_sum_export, LV_EVENT_CLICKED, a);
-        t = pocketui_label(s, i ? psk_xo_word(PSK_XO_W_CAPTURES) : psk_xo_entry_title(), POS_STYLE_BUTTON_LABEL);
+        lv_obj_add_event_cb(s, i == 2 ? on_sum_compare : i ? on_sum_files : on_sum_export, LV_EVENT_CLICKED, a);
+        t = pocketui_label(s, i == 2 ? "COMPARE\xe2\x80\xa6" : i ? psk_xo_word(PSK_XO_W_CAPTURES) : psk_xo_entry_title(),
+                           POS_STYLE_BUTTON_LABEL);
         lv_obj_add_flag(t, LV_OBJ_FLAG_EVENT_BUBBLE);
         chev = pocketui_label(s, LV_SYMBOL_RIGHT, POS_STYLE_SYMBOL);
         pos_style_add(chev, POS_STYLE_ACCENT_TEXT, 0);
         lv_obj_add_flag(chev, LV_OBJ_FLAG_EVENT_BUBBLE);
-        if (i) {
+        if (i == 2) {
+            a->sum_compare = s;
+        } else if (i) {
             a->sum_files = s;
             a->sum_files_text = t;
         } else {
@@ -1815,6 +1824,7 @@ static void paint_summary(struct psk_app *a)
     /* EXPORT… once it can be asked for (not while SAVE writes, nor a file
      * still being read); CAPTURES always */
     psk_set_hidden(a->sum_export, !psk_export_offered(a));
+    psk_set_hidden(lv_obj_get_parent(a->sum_compare), !psk_ref_offered_now(a));
 }
 
 static void build_live(struct psk_app *a, lv_obj_t *p)
@@ -2204,7 +2214,7 @@ void psk_shape(struct psk_app *a)
     {
         /* The sheets over the app: their cards stay where they were. Tall,
          * the frame starts higher by what the top row grew (layout()). */
-        lv_obj_t *sheet[] = { a->sheet, a->fsheet, a->dsheet, a->cap.sheet, a->xs.sheet };
+        lv_obj_t *sheet[] = { a->sheet, a->fsheet, a->dsheet, a->cap.sheet, a->rf.sheet, a->xs.sheet };
 
         for (i = 0; i < (int)(sizeof(sheet) / sizeof(sheet[0])); i++) {
             lv_obj_set_style_pad_top(sheet[i], (w ? PSK_TAB_H : PSK_TOP_H) + 14, 0);
@@ -3480,6 +3490,7 @@ void psk_live_paint(struct psk_app *a, uint64_t changed)
          * LIVE's again. */
         a->cap_view = false;
         psk_ssheet_hide(a);
+        psk_refsheet_show(a, false);
         psk_paint_tabs(a);
     }
     psk_set_hidden(a->setup, v != PSK_VIEW_SETUP);

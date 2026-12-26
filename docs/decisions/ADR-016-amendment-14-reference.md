@@ -1,7 +1,7 @@
 # ADR-016 amendment 14: a reference capture for each location
 
 Status: **Accepted** by the product owner on 2026-12-26, the device list included. It adds **one new kind of
-file** (a reference) and one histogram to the session record.
+file** (a reference). The session record is unchanged.
 
 ## Why
 
@@ -21,9 +21,9 @@ hand and one the person kept from the same place on a good day.
 
 ## How it goes
 
-1. A capture is saved as today. In CAPTURES it gets **USE AS REFERENCE**, and the person types a
-   location, for example `OSLO 2ND FLOOR`.
-2. Later, on a stopped or reopened capture: **COMPARE**, then the location. Those with the same
+1. On a stopped or reopened capture: **COMPARE**, a location typed, for example `OSLO 2ND FLOOR`,
+   and **KEEP AS REFERENCE**. A saved capture is opened first.
+2. Later, on another: **COMPARE**, then the location. Those with the same
    gateway MAC are listed first and marked `SAME GATEWAY`. The person chooses.
 3. One page shows five rows. Each says what the two captures saw, on how much, and `SAME`,
    `DIFFERS` or `CAN'T TELL` with the reason.
@@ -35,7 +35,7 @@ hand and one the person kept from the same place on a good day.
 - **100. What it holds.** The location's name as typed, when and how long, losses, filter, link; the DNS
   counts and histogram; DHCP servers and gateway (address and MAC); at most 128 devices (MAC, IPv4,
   roles). **No DNS name, packet, payload, port, station name or flow.**
-- **101. A file of its own.** `reference-<time>.json` in the captures folder, 0600, at most 64 KiB, so it
+- **101. A file of its own.** `reference-<LOCATION>.json` in the captures folder, 0600, at most 64 KiB, so it
   survives the capture it came from. At most 16. One location has one; a new one replaces it after a
   question. CAPTURES lists and deletes them. It is not in an export.
 - **102. Read as hostile.** Only the confined helper reads one, with bounds on every field, as it does a record.
@@ -69,9 +69,9 @@ NETWORK does today.
 
 ## Files and versions
 
-- The record gains `answer_time_histogram`, optional. Older records open as before, and can be references;
-  their DNS time row is `CAN'T TELL`.
-- Protocol 17: `ref.save`, `ref.compare` and their answer.
+- The record does not change. A reference is made from the analysis of the open capture, and a saved
+  capture is analysed anew when it is opened: older ones can be references with every row.
+- Protocol 17: `ref.look`, `ref.save`, `ref.compare` and their answers.
 - The privileges and the system call filter are unchanged.
 
 ## Privacy
@@ -99,6 +99,19 @@ three PacketShark targets; the app in both shapes.
 1. A reference may keep up to 128 devices (MAC, IPv4, roles) with a location's name: **yes**.
    Without them there is no row for new or missing devices.
 2. The design is approved for building: **yes**.
+
+## Where the build departs from the accepted text
+
+Found while building on 2026-12-26. None widens what is kept or who may read it.
+
+| Accepted | Built | Why |
+| --- | --- | --- |
+| A histogram in the session record | None | Opening a capture analyses its packets again, so the histogram is there already, for older captures too |
+| USE AS REFERENCE in CAPTURES | KEEP AS REFERENCE in COMPARE | Making one needs the capture open; one place for both |
+| `reference-<time>.json` | `reference-<LOCATION>.json` | The shell can list and delete them without reading a file. The name is capitals, digits, `-`, `.`, `_` and Latin letters |
+| The gateway from DHCP | This device's own default route first, then DHCP | A capture without a DHCP exchange would have none. `/proc/net/route` is read before the privileges are dropped |
+| A DHCP server that is missing `DIFFERS` | Only when a device asked all servers (a DISCOVER) | A renewal asks one server |
+| Five rows | Six | DNS answered and DNS failed are two shares |
 
 ## Decision record
 

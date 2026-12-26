@@ -516,9 +516,11 @@ set(PACKETSHARK_APP_SOURCES
     ${REPO_DIR}/apps/packetshark/psk_flow.c
     ${REPO_DIR}/apps/packetshark/psk_remote.c
     ${REPO_DIR}/apps/packetshark/psk_xout.c
+    ${REPO_DIR}/apps/packetshark/psk_ref.c
     ${REPO_DIR}/apps/packetshark/psk_rec.c
     ${REPO_DIR}/apps/packetshark/psk_tl.c
     ${REPO_DIR}/apps/packetshark/ui/psk_captures.c
+    ${REPO_DIR}/apps/packetshark/ui/psk_refview.c
     ${REPO_DIR}/apps/packetshark/ui/psk_xsheet.c
     ${REPO_DIR}/apps/packetshark/ui/psk_recview.c
     ${REPO_DIR}/apps/packetshark/ui/psk_timeline.c

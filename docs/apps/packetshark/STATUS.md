@@ -239,3 +239,11 @@ address, so it leaves out SSH over IPv6 too. Before, it left IPv6 in when the un
 
 Limits: FULL kept up with 25 Mbit/s and not with 50 over a computer's Wi-Fi; the stream carries no
 findings and no marks; a record of such a capture says `live_connection` among what was filtered out.
+
+## 11. Compared with a reference (ADR-016 amendment 14)
+
+A stopped or reopened capture can be kept as a named place's reference, and a later one held against
+it: [REFERENCE.md](REFERENCE.md). Protocol 17. **Tested on the host, not on a unit.**
+
+Limits: one capture against one, so an unusual hour shows as a difference; not for AIR, MIRROR or a stretch of
+a recording; the gateway is IPv4 only; a reference keeps 128 devices, and says when there were more.

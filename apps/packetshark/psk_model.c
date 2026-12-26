@@ -37,6 +37,7 @@ void psk_model_helper_started(struct psk_model *m, int64_t now_ms)
     m->air = false;
     m->mirror = false;
     m->live = PPC_LIVE_NONE;
+    memset(&m->ref, 0, sizeof(m->ref));
     m->live_sent = m->live_unsent = 0;
     memset(&m->plan, 0, sizeof(m->plan));
     m->reopening = false; /* R5: the app says so when this helper reopens a file */
@@ -461,6 +462,38 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             return PSK_CHANGED_LIVE | PSK_CHANGED_STATE;
         }
         return PSK_CHANGED_LIVE;
+    case PPC_EVT_REF_ITEM:
+        /* a place looked at; or, asked to compare, why it could not */
+        if (m->ref.state == PSK_REF_ASKED && strcmp(e->u.ref.code, "ok") != 0) {
+            m->ref.at = e->u.ref;
+            m->ref.state = PSK_REF_REFUSED;
+        } else if (m->ref.nitem < PPC_REF_FILES) {
+            m->ref.item[m->ref.nitem++] = e->u.ref;
+        }
+        return PSK_CHANGED_REF;
+    case PPC_EVT_REF_SAVED:
+        snprintf(m->ref.saved_code, sizeof(m->ref.saved_code), "%s", e->u.ref.code);
+        return PSK_CHANGED_REF;
+    case PPC_EVT_REF_BEGIN:
+        m->ref.at = e->u.ref;
+        m->ref.rows = m->ref.nnamed = 0;
+        m->ref.state = PSK_REF_COMING;
+        return 0;
+    case PPC_EVT_REF_ROW:
+        m->ref.row[e->u.ref_row.row] = e->u.ref_row;
+        m->ref.rows |= (uint8_t)(1u << e->u.ref_row.row);
+        return 0;
+    case PPC_EVT_REF_NAME:
+        if (m->ref.nnamed < PSK_REF_NAMES) {
+            m->ref.name[m->ref.nnamed++] = e->u.ref_name;
+        }
+        return 0;
+    case PPC_EVT_REF_END:
+        if (m->ref.state == PSK_REF_COMING && m->ref.rows == (1u << PPC_RFR_COUNT) - 1u) {
+            m->ref.state = PSK_REF_DONE;
+            return PSK_CHANGED_REF;
+        }
+        return 0;
     case PPC_EVT_NOTE:
         if (strcmp(e->u.note.key, "caps") == 0) {
             snprintf(m->caps, sizeof(m->caps), "%s", e->u.note.value);

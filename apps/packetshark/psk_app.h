@@ -29,6 +29,7 @@
 #include "psk_port.h"
 #include "psk_rec.h"
 #include "psk_remote.h"
+#include "psk_ref.h"
 #include "psk_saves.h"
 #include "psk_session.h"
 #include "psk_summary.h"
@@ -262,6 +263,38 @@ struct psk_xsui {
 /* CAPTURES (EVIDENCE OUT, ui/psk_captures.c): LIVE's face that lists the
  * captures folder, kept on a screen of its own while it does not show; and
  * a file's sheet over it. */
+/* COMPARE's sheet (ui/psk_refview.c). */
+#define PSK_REF_LINES 16
+struct psk_refui {
+    lv_obj_t *park;
+    lv_obj_t *sheet;
+    lv_obj_t *title;
+    lv_obj_t *note;
+    lv_obj_t *row[PSK_REF_LINES];
+    lv_obj_t *tag[PSK_REF_LINES];
+    lv_obj_t *text[PSK_REF_LINES];
+    lv_obj_t *why[PSK_REF_LINES];
+    lv_obj_t *chev[PSK_REF_LINES];
+    lv_obj_t *keep_box;
+    lv_obj_t *field;
+    lv_obj_t *keep;
+    lv_obj_t *kept_note;
+    lv_obj_t *keeps;
+    lv_obj_t *close;
+    bool toned[PSK_REF_LINES];
+    struct psk_ref_line line[PSK_REF_LINES];
+    unsigned n;
+    struct psk_file file[PSK_REF_LINES]; /* the places that have one */
+    uint8_t order[PSK_REF_LINES];        /* the file each line is */
+    int nfile;
+    char place[PPC_REF_PLACE];   /* compared with; "" the places show */
+    char replace[PPC_REF_PLACE]; /* asked about: a second tap replaces it */
+    char code[16];
+    const char *said;            /* what KEEP came to: a code, "" nothing */
+    bool keeping;
+    bool kept;                   /* CAPTURES has a new file */
+};
+
 struct psk_capui {
     lv_obj_t *park;
     lv_obj_t *page;
@@ -1010,6 +1043,8 @@ struct psk_app {
     int nfiles;
     struct psk_files_totals ftot;
     struct psk_capui cap;
+    struct psk_refui rf;
+    lv_obj_t *sum_compare;          /* the summary's way to COMPARE */
     struct psk_file del_file;       /* the file DELETE asks about, "" none */
     char cap_said[PSK_REC_LINE];    /* what a recording's DELETE could not do */
     /* R5: the saved capture this helper reopens, "" when it captures */
@@ -1702,6 +1737,15 @@ void psk_cap_place(struct psk_app *a);
 void psk_cap_destroy(struct psk_app *a);
 void psk_cap_paint(struct psk_app *a);
 bool psk_cap_shown(const struct psk_app *a);
+/* COMPARE (ui/psk_refview.c, protocol 17). */
+bool psk_ref_offered_now(const struct psk_app *a);
+void psk_refsheet_build(struct psk_app *a);
+void psk_refsheet_destroy(struct psk_app *a);
+void psk_refsheet_show(struct psk_app *a, bool on);
+void psk_refsheet_back(struct psk_app *a);
+bool psk_refsheet_shown(const struct psk_app *a);
+void psk_refsheet_paint(struct psk_app *a);
+void psk_ref_saved(struct psk_app *a);
 void psk_ssheet_build(struct psk_app *a);
 void psk_ssheet_show(struct psk_app *a, const struct psk_file *f);
 void psk_ssheet_hide(struct psk_app *a);

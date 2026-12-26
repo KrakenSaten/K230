@@ -62,10 +62,10 @@ const char *psk_saves_age(int64_t mtime, int64_t now, char *buf, size_t buflen);
  * dates are read, no byte of a file. A capture is deleted with its session
  * record; an export alone (it has none). */
 
-enum psk_file_kind { PSK_FILE_CAPTURE = 0, PSK_FILE_EXPORT, PSK_FILE_RECORDING };
+enum psk_file_kind { PSK_FILE_CAPTURE = 0, PSK_FILE_EXPORT, PSK_FILE_RECORDING, PSK_FILE_REFERENCE /* a place's, ppc_ref_place_of() */ };
 
 /* What the workspace shows: everything, or one kind. */
-enum psk_files_show { PSK_FILES_ALL = 0, PSK_FILES_CAPTURES, PSK_FILES_EXPORTS, PSK_FILES_RECORDINGS, PSK_FILES_SHOWS };
+enum psk_files_show { PSK_FILES_ALL = 0, PSK_FILES_CAPTURES, PSK_FILES_EXPORTS, PSK_FILES_RECORDINGS, PSK_FILES_REFERENCES, PSK_FILES_SHOWS };
 
 struct psk_file {
     char name[PPC_EXPORT_NAME];
@@ -85,6 +85,7 @@ struct psk_files_totals {
     uint32_t captures;   /* every capture in the folder, shown or not */
     uint32_t exports;
     uint32_t recordings;
+    uint32_t references;
     uint64_t bytes;      /* all kinds together */
     uint64_t rec_bytes;  /* of them, the recordings' */
     bool free_known;     /* the folder exists and its file system said */

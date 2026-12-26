@@ -6558,6 +6558,20 @@ owner to accept on a unit.
   missing. The mark (§59.19) reads `SENDING`, `SENDING FULL` or `SENDING HELD`.
 - **Receiver gone**: `STOPPED` with `RECEIVER GONE`.
 
+### 59.22 COMPARE [PROPOSED]
+
+Behaviour is ADR-016 amendment 14 (accepted 2026-12-26). How it looks is for the
+owner to accept on a unit.
+
+- **Its way in**: a slab `COMPARE…` under EXPORT… and CAPTURES in the summary.
+- **The places**: a full sheet, a row each, `SAME GATEWAY` over the name in the
+  accent. Under them the field, KEEP AS REFERENCE (REPLACE when the place has one)
+  and what is kept.
+- **The comparison**: a row for each kind, its word over it: `DIFFERS` in the accent,
+  `SAME` and `CAN'T TELL` plain. Rows that differ come first, then the addresses
+  they name. `status_ok` and `status_warn` are not used: a difference is no verdict.
+- **In CAPTURES**: `REFERENCE`, with DELETE alone.
+
 ## 60. Amendment AQ — The Games Hub [ACCEPTED]
 
 **Accepted by the product owner, 2026-11-17,** after reviewing the visual
