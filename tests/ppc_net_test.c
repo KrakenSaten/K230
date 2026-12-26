@@ -974,8 +974,66 @@ static void test_bounds(void)
     check("freed twice does no harm", (ppc_net_free(&nt), nt.mem == NULL));
 }
 
+/* A device's IPv6 addresses, by what neighbour discovery ties to its MAC. */
+static void test_ip6(void)
+{
+    static const uint8_t mac[6] = { 0x02, 0x00, 0x5e, 0x10, 0x00, 0x66 };
+    static const uint8_t ll[16] = { 0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x66 };
+    static const uint8_t gua[16] = { 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x66 };
+    static const uint8_t zero[16];
+    struct ppc_net nt;
+    uint8_t b[14 + 40 + 32];
+    unsigned i;
+    int ok = 1;
+
+    if (ppc_net_init(&nt) != 0) {
+        check("the tables", 0);
+        return;
+    }
+    for (i = 0; i < 5; i++) {
+        /* an NA of its link-local, an NS from its global; then what is not
+         * its own: another MAC in the option, no option, one cut short */
+        const uint8_t *target = i == 0 ? ll : gua;
+        struct ppc_frame fr = { b, i == 4 ? sizeof(b) - 4 : sizeof(b), sizeof(b), 0, PPC_PKT_UNKNOWN };
+        struct ppc_record r;
+        const struct ppc_net_host *h;
+        uint32_t pay;
+        unsigned k;
+
+        memset(b, 0, sizeof(b));
+        memset(b, 0xff, 6);
+        memcpy(b + 6, mac, 6);
+        b[11] = (uint8_t)(mac[5] + (i > 1 ? i : 0));
+        b[12] = 0x86, b[13] = 0xdd, b[14] = 0x60, b[19] = 32, b[20] = 58, b[21] = 255;
+        memcpy(b + 22, target, 16);
+        b[38] = 0xff, b[39] = 2, b[53] = 1;
+        b[54] = i == 1 ? 135 : 136;
+        memcpy(b + 62, i == 1 ? ll : target, 16);
+        b[78] = i == 1 ? 1 : 2, b[79] = i == 3 ? 0 : 1;
+        memcpy(b + 80, mac, 6);
+        if (i == 4) {
+            b[85] = b[11];
+        }
+        pay = ppc_decode(&fr, &r);
+        ppc_net_frame(&nt, &r, b, fr.cap_len, pay, i + 1);
+        for (k = 0, h = NULL; k < PPC_NET_HOSTS; k++) {
+            h = nt.hosts[k].used && memcmp(nt.hosts[k].mac, b + 6, 6) == 0 ? &nt.hosts[k] : h;
+        }
+        ok &= h != NULL && (i == 0   ? memcmp(h->ll6, ll, 16) == 0 && memcmp(h->ip6, zero, 16) == 0
+                            : i == 1 ? memcmp(h->ll6, ll, 16) == 0 && memcmp(h->ip6, gua, 16) == 0
+                                     : memcmp(h->ll6, zero, 16) == 0 && memcmp(h->ip6, zero, 16) == 0);
+        if (!ok) {
+            printf("     case %u\n", i);
+            break;
+        }
+    }
+    check("a device's own IPv6 addresses, its link-local and another; none from a proxy, without its MAC, or cut", ok);
+    ppc_net_free(&nt);
+}
+
 int main(void)
 {
+    test_ip6();
     test_arp_plain();
     test_arp_moves();
     test_arp_probe();

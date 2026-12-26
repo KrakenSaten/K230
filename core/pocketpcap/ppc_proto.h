@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 18 /* DNS over TCP: two more figures on the diag line (17 brought REFERENCE) */
+#define PPC_PROTO_VERSION 19 /* IPv6 ND: a device's IPv6 addresses on net.host, four PORT events (18 brought DNS over TCP) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -1452,6 +1452,8 @@ struct ppc_net_totals {
 struct ppc_evt_net_host {
     char mac[PPC_MAC_TEXT];
     char ip[PPC_IP_TEXT];    /* "" when not known */
+    char ll6[PPC_ADDR_TEXT]; /* its IPv6 link-local address, and the other it used last, by neighbour discovery; "" (protocol 19) */
+    char ip6[PPC_ADDR_TEXT];
     uint8_t flags;           /* PPC_NH_* */
     uint32_t pkts;
     uint64_t bytes;
@@ -1799,6 +1801,11 @@ enum ppc_port_kind {
     PPC_PK_VLAN_TAGGED,   /* frames with a VLAN tag arrive: v1 the first VLAN id */
     PPC_PK_DOT1X_ASKED,   /* the switch asks for 802.1X (EAP-Request/Identity): mac the authenticator */
     PPC_PK_DOT1X_FAILURE, /* an EAP-Failure: mac the authenticator */
+    /* phase 6; after the others, since a recording's journal holds the number */
+    PPC_PK_ND_DEFENDED,   /* a DAD probe was answered, the address is in use: a, mac the holder, mac2 the prober */
+    PPC_PK_ND_NO_REPLY,   /* this device's neighbour solicitations unanswered: a the address; v1 1 a router's */
+    PPC_PK_RS_NO_RA,      /* this device's router solicitation, and no advertisement seen */
+    PPC_PK_ND_REDIRECT,   /* a router says there is a better first hop: a the destination, b the hop, mac the router */
     PPC_PK_COUNT
 };
 /* Severities: enum ppc_net_sev (PPC_NS_NOTE, PPC_NS_WARN). */

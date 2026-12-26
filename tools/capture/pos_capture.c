@@ -6217,6 +6217,16 @@ static void cmd_services(struct helper *h, const struct ppc_cmd *c)
 
 #undef FLOW_ADD
 
+static void ip6_or_none(const uint8_t *a, char *out, size_t size)
+{
+    static const uint8_t zero[16];
+
+    out[0] = '\0';
+    if (memcmp(a, zero, 16) != 0) {
+        ppc_format_addr(out, size, a, 16);
+    }
+}
+
 static void cmd_net(struct helper *h, const struct ppc_cmd *c)
 {
     static char buf[8 * 1024];
@@ -6255,6 +6265,8 @@ static void cmd_net(struct helper *h, const struct ppc_cmd *c)
         e.flags = hosts[i]->flags;
         e.pkts = hosts[i]->pkts;
         e.bytes = hosts[i]->bytes;
+        ip6_or_none(hosts[i]->ll6, e.ll6, sizeof(e.ll6));
+        ip6_or_none(hosts[i]->ip6, e.ip6, sizeof(e.ip6));
         snprintf(e.name, sizeof(e.name), "%s", hosts[i]->name);
         NET_ADD(ppc_evt_format_net_host(line, sizeof(line), &e));
     }

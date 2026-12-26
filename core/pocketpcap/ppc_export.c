@@ -97,6 +97,10 @@ static const char *const port_titles[PPC_PK_COUNT] = {
     "TAGGED FRAMES ARRIVE",
     "THE SWITCH ASKS FOR 802.1X",
     "AN EAP-FAILURE WAS SEEN",
+    "A PROBED IPV6 ADDRESS IS IN USE",
+    "NOTHING HEARD FROM AN IPV6 ADDRESS",
+    "NO IPV6 ROUTER HEARD",
+    "A ROUTER NAMES A BETTER FIRST HOP",
 };
 
 /* What a recording's notes say of it (enum ppc_rj_note); LEAD and

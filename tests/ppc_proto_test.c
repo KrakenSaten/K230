@@ -596,8 +596,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 18 (DNS over TCP: two figures more on diag; REFERENCE brought 17)",
-          PPC_PROTO_VERSION == 18);
+    check("protocol 19 (IPv6 ND: net.host, four PORT events; DNS over TCP brought 18)",
+          PPC_PROTO_VERSION == 19);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);

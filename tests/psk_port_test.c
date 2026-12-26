@@ -443,7 +443,7 @@ static void answer(bool events, uint32_t nevents_cap)
     apply(&e);
 
     for (k = 1; events && k < PPC_PK_COUNT && k <= nevents_cap; k++) {
-        static const uint8_t warn[PPC_PK_COUNT] = { 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0 };
+        static const uint8_t warn[PPC_PK_COUNT] = { 0, 0, 1, 0, 1, 1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
         const char *a = k <= PPC_PK_ND_DAD ? "fe80::2" : k <= PPC_PK_STP_BRIDGES ? "8000.00:00:5e:00:53:cc" : "Gi1/0/15";
 
         memset(&e, 0, sizeof(e));

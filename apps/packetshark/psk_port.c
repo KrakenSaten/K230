@@ -804,6 +804,10 @@ const char *psk_port_event_title(unsigned kind)
         "TAGGED FRAMES ARRIVE",
         "THE SWITCH ASKS FOR 802.1X",
         "AN EAP-FAILURE WAS SEEN",
+        "A PROBED IPV6 ADDRESS IS IN USE",
+        "NOTHING HEARD FROM AN IPV6 ADDRESS",
+        "NO IPV6 ROUTER HEARD",
+        "A ROUTER NAMES A BETTER FIRST HOP",
     };
 
     return kind < PPC_PK_COUNT ? titles[kind] : "?";
@@ -874,6 +878,35 @@ static void event_words(const struct ppc_evt_port_event *e, char *seen, size_t s
                  "Another device may be about to take an address in use. A probe exists to find exactly this, and the "
                  "prober then backs off; if it does not, both claims keep coming.");
         snprintf(doubt, dn, "THE PROBER MAY BACK OFF, AS IT SHOULD");
+        break;
+    case PPC_PK_ND_DEFENDED:
+        snprintf(seen, sn, "%s probed for %s (duplicate address detection), and %s answered that it holds it.", mac2, a, mac);
+        snprintf(means, mn,
+                 "The address is in use, and the prober may now do without it or choose another. A device moved to another "
+                 "adapter, or a proxy, looks the same.");
+        snprintf(doubt, dn, "THE PROBE DID WHAT IT IS FOR");
+        break;
+    case PPC_PK_ND_NO_REPLY:
+        snprintf(seen, sn, "This device asked for %s%s three times or more, and nothing was heard from it (neighbour discovery).", a,
+                 e->v1 ? ", a router that advertises here," : "");
+        snprintf(means, mn,
+                 "It may be off, gone or asleep, or on another segment; or what it sent was lost. An address nobody has gives the "
+                 "same silence.");
+        snprintf(doubt, dn, "IT MAY BE OFF, ASLEEP OR ELSEWHERE");
+        break;
+    case PPC_PK_RS_NO_RA:
+        snprintf(seen, sn, "This device asked for an IPv6 router, and none was heard in the 10 s after.");
+        snprintf(means, mn,
+                 "There may be no IPv6 here, which is ordinary. Where there should be, a switch that filters router "
+                 "advertisements or multicast may be why.");
+        snprintf(doubt, dn, "ORDINARY WHERE THERE IS NO IPV6");
+        break;
+    case PPC_PK_ND_REDIRECT:
+        snprintf(seen, sn, "A router (frames from %s) told a device to reach %s through %s.", mac, a, b);
+        snprintf(means, mn,
+                 "It may be routine: two routers on one segment, or a destination on this link. A device that poses as a router "
+                 "can send the same.");
+        snprintf(doubt, dn, "ROUTINE WITH TWO ROUTERS ON A SEGMENT");
         break;
     case PPC_PK_STP_ROOT:
         snprintf(seen, sn, "The spanning tree root changed from %s to %s.", b, a);
@@ -1075,6 +1108,9 @@ static const char *event_host(const struct psk_model *m, const struct ppc_evt_po
     case PPC_PK_D6_SERVERS:
     case PPC_PK_ND_DUPLICATE:
     case PPC_PK_ND_DAD:
+    case PPC_PK_ND_DEFENDED:
+    case PPC_PK_ND_NO_REPLY:
+    case PPC_PK_ND_REDIRECT:
         return strchr(e->a, ':') ? e->a : e->mac;
     case PPC_PK_STP_ROOT:
     case PPC_PK_STP_TC:

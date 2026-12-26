@@ -1525,7 +1525,8 @@ static const char *const port_kind_id[PPC_PK_COUNT] = {
     "dhcpv6_second_server", "ipv6_address_claimed_twice", "ipv6_dad_for_claimed_address",
     "stp_root_changed", "stp_topology_change", "stp_more_than_one_bridge", "neighbour_changed",
     "more_than_one_switch", "neighbour_left", "vlan_advertisements_disagree", "tagged_frames_seen",
-    "dot1x_asked", "dot1x_failure",
+    "dot1x_asked", "dot1x_failure", "ipv6_probed_address_in_use", "ipv6_neighbour_not_heard", "ipv6_router_not_heard",
+    "ipv6_redirect",
 };
 
 static void cap_words(struct jw *w, const char *k, uint16_t caps)
