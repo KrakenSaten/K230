@@ -498,4 +498,5 @@ Found by H-BG-2:
 - **The mark takes taps meant for tabs under it in landscape.** Its target reaches 48 px down, so the upper part of MAP
   in RIFT and of Watch in Clock opens the sheet; from 54 px down the tab gets the tap. At Large text it also covers
   words: the end of Calendar, Calculator, Settings, Relay Nine, RetroAmp, DeskBuddy and Terminal in portrait, the
-  names of the card tables, and PROBLEMS in Zabbix in landscape. For the owner to decide.
+  names of the card tables, and PROBLEMS in Zabbix in landscape. The owner decided the same day: a lower target,
+  now to 40 px, and the words stay covered. Not yet run on a unit.
