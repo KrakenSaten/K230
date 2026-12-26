@@ -45,6 +45,20 @@
 
 /* Two MACs that claim one IPv6 address within this long are both alive. */
 #define PPC_PORT_DUP_NS 60000000000ull
+/* This device's neighbour solicitations (RFC 4861 10: three, a second apart)
+ * are unanswered this long after the third or later, or, while it goes on
+ * asking, this long after the first; forgotten when it has not asked again. */
+#define PPC_PORT_NS_WAITS 8u
+#define PPC_PORT_NS_TRIES 3u
+#define PPC_PORT_NS_WAIT_NS 2000000000ull
+#define PPC_PORT_NS_ASK_NS 5000000000ull
+#define PPC_PORT_NS_FORGET_NS 10000000000ull
+/* A claim this soon after a duplicate address probe answers it. */
+#define PPC_PORT_DAD_PROBES 8u
+#define PPC_PORT_DAD_NS 3000000000ull
+/* Three router solicitations, four seconds apart (RFC 4861 10), and no
+ * advertisement. */
+#define PPC_PORT_RS_WAIT_NS 10000000000ull
 /* A neighbour silent this much longer than its TTL has left. */
 #define PPC_PORT_TTL_GRACE_NS 5000000000ull
 

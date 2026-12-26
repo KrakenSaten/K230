@@ -252,8 +252,7 @@ a recording; the gateway is IPv4 only; a reference keeps 128 devices, and says w
 
 Messages inside connections to port 53 are paired, timed and counted with those over UDP, in the DNS sheet, WHEN, the
 record and COMPARE. The sheet has a line `n MESSAGES OVER TCP`, which also says how many connections could not be
-followed whole. INSPECT shows a layer *DNS OVER TCP* when a segment begins with a message. **Tested on the host, not on
-a unit.**
+followed whole. INSPECT shows a layer *DNS OVER TCP* when a segment begins with a message. On Unit A 2026-12-26: PASS on eth0 (HEADERS) and wlan0 (FULL), 8 of 8 messages, times within 0.5 ms of what the asking program measured.
 
 - **Nothing new is kept.** HEADERS has kept up to 1,024 bytes of a segment on port 53 since M1.
 - 128 connections at once; the one silent longest gives way. No byte is guessed: a connection is let go rather than
@@ -261,3 +260,16 @@ a unit.**
 - A list row and an export still read as TCP: a segment is not a message.
 - A zone transfer's many answers are counted as one, timed at its first.
 - DNS over TLS, HTTPS or QUIC is encrypted, and is not told from other traffic.
+
+## 13. IPv6 neighbour discovery (phase 6, protocol 19)
+
+PORT had the routers, their prefixes and disagreements, DHCPv6 and addresses claimed twice since protocol 11. Added: four
+events ([PORT.md](PORT.md)): a probed address that is in use, an address and a router this device asked for and did not
+hear, and redirects. A device's sheet in NETWORK shows its IPv6 addresses. On Unit A 2026-12-26: a neighbour not heard was told once and an ordinary router raised nothing;
+the other three events are tested on the host only.
+
+- **Nothing new is kept or exported but the events**, which are in the record and in exports as PORT's others are. A
+  device's IPv6 addresses are on the screen only: not in the record, an export's table or a reference.
+- Only this device's own questions are judged. The answers to others are unicast and do not pass a switch port.
+- Most DAD probes go to groups this capture does not join (PORT.md): *in use* is seldom seen for other devices.
+- A recording made by this version, opened by an older one, may hold event kinds that one does not know.

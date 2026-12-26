@@ -55,6 +55,8 @@ struct ppc_reread {
     uint8_t losses_known;
     uint8_t stopped_by;      /* enum ppc_reason, PPC_REASON_NONE when not known */
     char iface[PPC_IFACE_MAX]; /* a plain name, or "" */
+    uint8_t have_gw;         /* the device's own gateway then (records since protocol 19) */
+    uint8_t gw[4];
     char started_utc[24];    /* "2026-12-01T10:00:00Z", or "" */
     char stopped_utc[24];    /* the same, or "" */
     uint64_t start_wall_s;   /* started_utc as seconds since 1970; 0 when not known */

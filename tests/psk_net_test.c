@@ -113,6 +113,8 @@ static void test_protocol(void)
     h.pkts = 48417;
     h.bytes = 31400000000ull;
     snprintf(h.name, sizeof(h.name), "desk-pc");
+    snprintf(h.ll6, sizeof(h.ll6), "fe80::200:5eff:fe10:2");
+    snprintf(h.ip6, sizeof(h.ip6), "2001:db8::20");
     check("a device is written and read back",
           ppc_evt_format_net_host(line, sizeof(line), &h) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_NET_HOST &&
               memcmp(&e.u.net_host, &h, sizeof(h)) == 0);
@@ -121,17 +123,20 @@ static void test_protocol(void)
     check("one without address or name too",
           ppc_evt_format_net_host(line, sizeof(line), &h) > 0 && ppc_evt_parse(line, &e) == PPC_EVT_NET_HOST &&
               e.u.net_host.ip[0] == '\0' && e.u.net_host.name[0] == '\0');
+    check("an IPv6 address that is not one is not taken",
+          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t0\t1\t60\t-\tfe80::<b>\t-\n", &e) == PPC_EVT_BAD &&
+              ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t0\t1\t60\t-\n", &e) == PPC_EVT_BAD);
     snprintf(h.ip, sizeof(h.ip), "192.0.2.x");
     check("an address that is not one is not put on a line", ppc_evt_format_net_host(line, sizeof(line), &h) < 0);
     check("nor taken from one",
-          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t<b>\t0\t1\t60\t-\n", &e) == PPC_EVT_BAD &&
-              ppc_evt_parse("net.host\tnot-a-mac\t-\t0\t1\t60\t-\n", &e) == PPC_EVT_BAD &&
-              ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t99\t1\t60\t-\n", &e) == PPC_EVT_BAD);
+          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t<b>\t0\t1\t60\t-\t-\t-\n", &e) == PPC_EVT_BAD &&
+              ppc_evt_parse("net.host\tnot-a-mac\t-\t0\t1\t60\t-\t-\t-\n", &e) == PPC_EVT_BAD &&
+              ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t99\t1\t60\t-\t-\t-\n", &e) == PPC_EVT_BAD);
     check("a name is made printable ASCII",
-          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t0\t1\t60\ta\x01\xc3\xa5z\n", &e) == PPC_EVT_NET_HOST &&
+          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t0\t1\t60\ta\x01\xc3\xa5z\t-\t-\n", &e) == PPC_EVT_NET_HOST &&
               strcmp(e.u.net_host.name, "a...z") == 0);
     check("a name too long for its field is refused",
-          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t0\t1\t60\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n", &e) == PPC_EVT_BAD);
+          ppc_evt_parse("net.host\t02:00:5e:10:00:02\t-\t0\t1\t60\taaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\t-\t-\n", &e) == PPC_EVT_BAD);
 
     memset(&s, 0, sizeof(s));
     snprintf(s.ip, sizeof(s.ip), "192.0.2.1");

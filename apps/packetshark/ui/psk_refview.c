@@ -239,6 +239,7 @@ void psk_refsheet_build(struct psk_app *a)
     lv_obj_set_flex_flow(u->keep_box, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(u->keep_box, 8, 0);
     lv_obj_set_style_margin_top(u->keep_box, 8, 0);
+    lv_obj_add_flag(u->keep_box, LV_OBJ_FLAG_OVERFLOW_VISIBLE); /* the field's focus ring lies outside it */
     pocketui_label(u->keep_box, "KEEP THIS CAPTURE AS A REFERENCE", POS_STYLE_CAPTION);
     u->field = pocketui_text_field(u->keep_box, "Name of the place", true);
     lv_textarea_set_max_length(u->field, PPC_REF_PLACE - 1u);

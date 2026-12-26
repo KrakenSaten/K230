@@ -224,6 +224,26 @@ struct claim {
     uint64_t last_ns;
 };
 
+/* This device's neighbour solicitations for an address, unanswered so far. */
+struct nswait {
+    uint8_t used;
+    uint8_t judged;
+    uint8_t tries;
+    uint8_t ip[16];
+    uint32_t seq;        /* the first */
+    uint64_t first_ns;
+    uint64_t last_ns;
+};
+
+/* A duplicate address probe seen, for the claim that may answer it. */
+struct probe6 {
+    uint8_t used;
+    uint8_t ip[16];
+    uint8_t mac[6];
+    uint32_t seq;
+    uint64_t ns;
+};
+
 struct pevt {
     uint8_t used;
     uint8_t kind;
@@ -268,6 +288,11 @@ struct ppc_port {
     struct d6srv d6srv[PPC_PORT_D6SRV];
     struct d6tx d6tx[PPC_PORT_D6TX];
     struct claim addr6[PPC_PORT_ADDR6];
+    struct nswait nswaits[PPC_PORT_NS_WAITS];
+    struct probe6 probes6[PPC_PORT_DAD_PROBES];
+    uint8_t rs_wait;     /* this device asked for a router: 1 waiting, 2 said */
+    uint32_t rs_seq;     /* the first solicitation */
+    uint64_t rs_ns;
     struct pevt events[PPC_PORT_EVENTS];
     struct ppc_port_totals st;
     struct ppc_evt_port_id id; /* what ppc_port_identity() hands out */
@@ -1500,13 +1525,118 @@ static struct claim *claim_of(struct ppc_port *pt, const uint8_t *ip, int make)
     return spare;
 }
 
+/* An answer for ip was seen, or it was heard of: nothing waits for it. */
+static void ns_answered(struct ppc_port *pt, const uint8_t *ip)
+{
+    unsigned i;
+
+    for (i = 0; i < PPC_PORT_NS_WAITS; i++) {
+        if (pt->nswaits[i].used && memcmp(pt->nswaits[i].ip, ip, 16) == 0) {
+            pt->nswaits[i].used = 0;
+        }
+    }
+}
+
+/* This device asked who has ip. Only its own questions are waited for: the
+ * answers to others are unicast and may never pass here. */
+static void ns_asked(struct ppc_port *pt, const uint8_t *ip, uint64_t now, uint32_t seq)
+{
+    struct nswait *spare = &pt->nswaits[0];
+    unsigned i;
+
+    for (i = 0; i < PPC_PORT_NS_WAITS; i++) {
+        struct nswait *w = &pt->nswaits[i];
+
+        if (w->used && memcmp(w->ip, ip, 16) == 0) {
+            if (since(now, w->last_ns) > PPC_PORT_NS_FORGET_NS) {
+                break; /* another round */
+            }
+            w->last_ns = now;
+            w->tries = (uint8_t)(w->tries < 255u ? w->tries + 1u : 255u);
+            return;
+        }
+        if (spare->used && (!w->used || w->last_ns < spare->last_ns)) {
+            spare = w;
+        }
+    }
+    if (i < PPC_PORT_NS_WAITS) {
+        spare = &pt->nswaits[i];
+    }
+    memset(spare, 0, sizeof(*spare));
+    spare->used = 1;
+    spare->tries = 1;
+    memcpy(spare->ip, ip, 16);
+    spare->seq = seq;
+    spare->first_ns = spare->last_ns = now;
+}
+
+static void probed(struct ppc_port *pt, const uint8_t *ip, const uint8_t *mac, uint64_t now, uint32_t seq)
+{
+    struct probe6 *spare = &pt->probes6[0];
+    unsigned i;
+
+    for (i = 0; i < PPC_PORT_DAD_PROBES; i++) {
+        struct probe6 *p = &pt->probes6[i];
+
+        if (p->used && memcmp(p->ip, ip, 16) == 0 && memcmp(p->mac, mac, 6) == 0) {
+            spare = p;
+            break;
+        }
+        if (spare->used && (!p->used || p->ns < spare->ns)) {
+            spare = p;
+        }
+    }
+    spare->used = 1;
+    memcpy(spare->ip, ip, 16);
+    memcpy(spare->mac, mac, 6);
+    spare->seq = seq;
+    spare->ns = now;
+}
+
+/* A redirect (RFC 4861 4.5, 8.1): from a router's link-local address, about
+ * a destination that is no group, to a link-local hop or the destination. */
+static int redirect(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *p, uint32_t n, const uint8_t *mac,
+                    uint32_t seq)
+{
+    const uint8_t *hop = p + 8;
+    const uint8_t *dst = p + 24;
+    char a[PPC_ADDR_TEXT];
+    char b[PPC_ADDR_TEXT];
+
+    if (n < 40u || p[1] != 0 || !ip6_linklocal(r->src) || !mac_ok(mac) || dst[0] == 0xff || ip6_unspec(dst) ||
+        (!ip6_linklocal(hop) && memcmp(hop, dst, 16) != 0)) {
+        return -1;
+    }
+    ip6_text(dst, a, sizeof(a));
+    ip6_text(hop, b, sizeof(b));
+    event(pt, PPC_PK_ND_REDIRECT, a, b, mac, NULL, 0, 0, r->rel_ns, seq, 0);
+    return 0;
+}
+
 /* A link-layer option says ip is at mac. */
 static void claim(struct ppc_port *pt, const uint8_t *ip, const uint8_t *mac, uint64_t now, uint32_t seq)
 {
     struct claim *c;
+    unsigned i;
 
     if (ip6_unspec(ip) || ip[0] == 0xff || !mac_ok(mac)) {
         return;
+    }
+    ns_answered(pt, ip);
+    for (i = 0; i < PPC_PORT_DAD_PROBES; i++) {
+        struct probe6 *p = &pt->probes6[i];
+
+        /* Another device holds the address that was probed for: the probe
+         * did what it is for (RFC 4862 5.4). */
+        if (p->used && memcmp(p->ip, ip, 16) == 0 && memcmp(p->mac, mac, 6) != 0) {
+            p->used = 0;
+            if (since(now, p->ns) <= PPC_PORT_DAD_NS) {
+                char a[PPC_ADDR_TEXT];
+
+                ip6_text(ip, a, sizeof(a));
+                event(pt, PPC_PK_ND_DEFENDED, a, NULL, mac, p->mac, 0, 0, now, seq, p->seq);
+            }
+        }
     }
     c = claim_of(pt, ip, 1);
     if (memcmp(c->mac, zero16, 6) != 0 && memcmp(c->mac, mac, 6) != 0 && c->fresh &&
@@ -1553,7 +1683,7 @@ static void nd(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d
     uint32_t end;
     int hop255;
 
-    if (type < 133 || type > 136) {
+    if (type < 133 || type > 137) {
         return;
     }
     end = ip6_end(d, n, &l3);
@@ -1565,6 +1695,16 @@ static void nd(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d
     switch (type) {
     case 133:
         pt->st.rs++;
+        if ((r->flags & PPC_F_OUT) && !pt->rs_wait) {
+            pt->rs_wait = 1;
+            pt->rs_seq = seq;
+            pt->rs_ns = now;
+        }
+        return;
+    case 137:
+        if (!hop255 || redirect(pt, r, d + pay, end - pay, mac, seq) != 0) {
+            pt->st.bad++;
+        }
         return;
     case 134: {
         struct ppc_ra ra;
@@ -1574,6 +1714,7 @@ static void nd(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d
             pt->st.bad++;
             return;
         }
+        pt->rs_wait = 0;
         ra_frame(pt, r, &ra, mac, seq);
         return;
     }
@@ -1601,7 +1742,15 @@ static void nd(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d
                 ip6_text(x.target, a, sizeof(a));
                 event(pt, PPC_PK_ND_DAD, a, NULL, c->mac, mac, 0, 0, now, seq, c->seq);
             }
+            if (mac_ok(mac) && !ip6_unspec(x.target) && x.target[0] != 0xff) {
+                probed(pt, x.target, mac, now, seq);
+            }
             return;
+        }
+        if (type == 136) {
+            ns_answered(pt, x.target); /* with or without its MAC */
+        } else if ((r->flags & PPC_F_OUT) && !ip6_unspec(x.target) && x.target[0] != 0xff) {
+            ns_asked(pt, x.target, now, seq);
         }
         if (x.has_ll) {
             claim(pt, type == 135 ? r->src : x.target, x.ll, now, seq);
@@ -1780,6 +1929,10 @@ void ppc_port_blind(struct ppc_port *pt)
     for (i = 0; i < PPC_PORT_ADDR6; i++) {
         pt->addr6[i].fresh = 0;
     }
+    /* an answer may have passed unseen */
+    memset(pt->nswaits, 0, sizeof(pt->nswaits));
+    memset(pt->probes6, 0, sizeof(pt->probes6));
+    pt->rs_wait = pt->rs_wait == 1 ? 0 : pt->rs_wait;
 }
 
 void ppc_port_tick(struct ppc_port *pt, uint64_t now_ns)
@@ -1806,6 +1959,32 @@ void ppc_port_tick(struct ppc_port *pt, uint64_t now_ns)
     }
     if (changed) {
         id_refresh(pt);
+    }
+    for (i = 0; i < PPC_PORT_NS_WAITS; i++) {
+        struct nswait *w = &pt->nswaits[i];
+        char a[PPC_ADDR_TEXT];
+        unsigned k;
+        unsigned router = 0;
+
+        if (!w->used) {
+            continue;
+        }
+        if (!w->judged && ((w->tries >= PPC_PORT_NS_TRIES && since(now_ns, w->last_ns) >= PPC_PORT_NS_WAIT_NS) ||
+                           (w->tries >= PPC_PORT_NS_TRIES && since(now_ns, w->first_ns) >= PPC_PORT_NS_ASK_NS))) {
+            w->judged = 1;
+            for (k = 0; k < PPC_PORT_ROUTERS; k++) {
+                router |= pt->routers[k].used && memcmp(pt->routers[k].ip, w->ip, 16) == 0;
+            }
+            ip6_text(w->ip, a, sizeof(a));
+            event(pt, PPC_PK_ND_NO_REPLY, a, NULL, NULL, NULL, router, 0, now_ns, w->seq, 0);
+        }
+        if (since(now_ns, w->last_ns) > PPC_PORT_NS_FORGET_NS) {
+            w->used = 0;
+        }
+    }
+    if (pt->rs_wait == 1 && since(now_ns, pt->rs_ns) >= PPC_PORT_RS_WAIT_NS) {
+        pt->rs_wait = 2; /* said once, until a router is heard */
+        event(pt, PPC_PK_RS_NO_RA, NULL, NULL, NULL, NULL, 0, 0, now_ns, pt->rs_seq, 0);
     }
 }
 
