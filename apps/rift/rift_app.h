@@ -378,6 +378,12 @@ int rift_app_in_background(void);
  * at most once a second: a number, with muted channels left out. */
 void rift_bg_say_unread(struct rift_app *a, int64_t now);
 
+/* rift_remote.c, for rift_app.c's declaration. */
+struct cJSON;
+extern const char *const rift_ipc_opens[];
+int rift_ipc_request(void *priv, const char *method, const struct cJSON *params, struct cJSON **result,
+                     const char **message);
+
 /* rift_background.c, for rift_app.c's create and destroy. */
 /* A new block: the model, the connection (not yet attempted), the reader's
  * stored choices, ACTIVITY. Not the session until adopted. */
