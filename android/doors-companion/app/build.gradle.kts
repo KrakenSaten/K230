@@ -71,5 +71,5 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.79")
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.87")
 }
