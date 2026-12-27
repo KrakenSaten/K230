@@ -78,7 +78,9 @@ The Relay (amendment 3) stands for phones and units without a tailnet.
   after the same route check (rule 51).
 - The same day, with the phone off the unit's Wi-Fi: a paired session came in
   over the tailnet, and Vision's picture went through it (VERIFIED).
-- **Not run on a unit:** the engine switch of rule 53.
+- The engine switched from the phone over the tailnet, MeshCore to UMSHNO and
+  back, about 1.5 s each way; the gateway was reading the mesh again 1.2 s
+  after the switch back (VERIFIED).
 
 ## Decision record
 
