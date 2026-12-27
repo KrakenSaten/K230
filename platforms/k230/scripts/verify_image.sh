@@ -203,6 +203,15 @@ if [ "${P2_LBA:-0}" -gt 0 ] && [ "${P2_CNT:-0}" -gt 0 ]; then
                 note "ok  ${path} absent (made on the unit)"
             fi
         done
+        # The doors-tailscale package is installed by hand, never shipped
+        # (ADR-021), and its state holds one unit's private node key.
+        for path in /var/lib/pocketos/tailscale /opt/doors-tailscale /etc/init.d/S75tailscaled; do
+            if rootfs_has "${path}"; then
+                bad "${path}: Tailscale is a separate package and must not be in the image"
+            else
+                note "ok  ${path} absent (separate package)"
+            fi
+        done
         # Root's password is set on the unit (Settings > Companion), never in
         # the image (platforms/k230/README.md): a hash shipped would be every
         # unit's password, and the serial console's.

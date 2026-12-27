@@ -1,0 +1,50 @@
+#!/bin/sh
+# doors-tailscale: Tailscale for developer SSH on a Doors unit (ADR-021,
+# docs/services/TAILSCALE.md).
+#
+# Copyright (c) 2026 Doors authors.
+# SPDX-License-Identifier: Apache-2.0
+
+INIT=/etc/init.d/S75tailscaled
+DEFAULTS=/etc/default/tailscaled
+SOCK=/run/doors-tailscale/tailscaled.sock
+CLI=/opt/doors-tailscale/tailscale
+
+ts() { "$CLI" --socket="$SOCK" "$@"; }
+
+set_enable() { # <0|1>, other lines kept
+	{ [ -f "$DEFAULTS" ] && grep -v '^TAILSCALED_ENABLE=' "$DEFAULTS"; echo "TAILSCALED_ENABLE=$1"; } > "$DEFAULTS.new" &&
+		mv -f "$DEFAULTS.new" "$DEFAULTS"
+}
+
+wait_sock() {
+	_n=0
+	while [ ! -S "$SOCK" ]; do
+		_n=$((_n + 1))
+		[ "$_n" -gt 30 ] && { echo "tailscaled does not answer; see /var/lib/pocketos/log/tailscaled.stdio.log" >&2; return 1; }
+		sleep 1
+	done
+}
+
+case "$1" in
+enable)
+	# A refused start leaves the switch off: nothing surprising at next boot.
+	set_enable 1 || exit 1
+	"$INIT" start || { set_enable 0; exit 1; } ;;
+disable)
+	# The switch first, so that a stop that fails still ends at the next boot.
+	set_enable 0 || exit 1
+	trap '' HUP
+	"$INIT" stop ;;
+login)
+	wait_sock || exit 1
+	ts up --hostname="${2:-doors-$(cat /sys/class/net/wlan0/address 2>/dev/null | tr -d : | tail -c 7)}" \
+		--accept-dns=false --accept-routes=false --ssh=false || exit 1
+	# The tailnet may ask its devices to update themselves; this one is pinned.
+	ts set --auto-update=false ;;
+logout) ts logout ;;
+status) ts status ;;
+*)
+	echo "Usage: doors-tailscale enable | disable | login [name] | logout | status"
+	exit 1 ;;
+esac

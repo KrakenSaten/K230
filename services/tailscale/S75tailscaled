@@ -1,0 +1,121 @@
+#!/bin/sh
+# Tailscale for developer SSH, under pos-supervise (BusyBox init). ADR-021.
+#
+# DISABLED BY DEFAULT. Installed by hand from the doors-tailscale package; it
+# is in no image and no deploy. Switched on per unit in
+# /etc/default/tailscaled, which no package ships:
+#
+#   TAILSCALED_ENABLE=1
+#
+# `doors-tailscale enable` writes that line and starts it.
+#
+# Userspace networking hands inbound tailnet connections to 127.0.0.1, so
+# start stops the image's telnetd (loopback, root by password) and refuses
+# while sshd lets root in by password or another loopback listener is there:
+# tailscaled-run --check. The clock is waited for by tailscaled-run, under the
+# supervisor, so a unit without a network still boots at its usual speed.
+#
+# Copyright (c) 2026 Doors authors.
+# SPDX-License-Identifier: Apache-2.0
+
+SUPERVISE=/usr/bin/pos-supervise
+RUNNER=/opt/doors-tailscale/tailscaled-run
+TELNET=/etc/init.d/S50telnet
+PIDFILE=/var/run/tailscaled-supervise.pid
+CHILD_PIDFILE=/run/pocketos/tailscaled.pid
+LOGDIR=/var/lib/pocketos/log
+LOGFILE=$LOGDIR/tailscaled.stdio.log
+STATEDIR=/var/lib/pocketos/tailscale
+
+TAILSCALED_ENABLE=0
+export POCKETOS_LOG_DIR=$LOGDIR
+
+running() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+
+wait_gone() { # <pid> <seconds>
+	_n=0
+	while running "$1"; do
+		_n=$((_n + 1))
+		[ "$_n" -gt "$2" ] && return 1
+		sleep 1
+	done
+	return 0
+}
+
+pids() {
+	sup=""; child=""
+	[ -s "$PIDFILE" ] && sup=$(cat "$PIDFILE")
+	[ -s "$CHILD_PIDFILE" ] && child=$(cat "$CHILD_PIDFILE")
+}
+
+start() {
+	[ -r /etc/default/tailscaled ] && . /etc/default/tailscaled
+	printf "Starting tailscaled: "
+	if [ "$TAILSCALED_ENABLE" != "1" ]; then
+		echo "disabled (set TAILSCALED_ENABLE=1 in /etc/default/tailscaled)"
+		return 0
+	fi
+	for f in "$RUNNER" "$SUPERVISE"; do
+		[ -x "$f" ] || { echo "FAILED: enabled, but $f is not installed or not executable"; return 1; }
+	done
+	pids
+	if running "$sup" || running "$child"; then
+		echo "already running"; return 0
+	fi
+	if [ -x "$TELNET" ] && [ -s /var/run/telnetd.pid ]; then
+		_t=$(cat /var/run/telnetd.pid)
+		"$TELNET" stop >/dev/null 2>&1
+		wait_gone "$_t" 3
+	fi
+	if ! why=$("$RUNNER" --check 2>&1); then
+		echo "REFUSED: $why"
+		return 1
+	fi
+	mkdir -p /run/pocketos /var/run "$LOGDIR" "$STATEDIR"
+	# The state directory holds the node's private key.
+	chmod 0700 "$STATEDIR"
+	[ -f "$LOGFILE" ] && mv -f "$LOGFILE" "$LOGFILE.1"
+	# Appended to, so that tailscaled-run can empty it when it has grown.
+	(umask 077; : > "$LOGFILE")
+	POS_SUPERVISE_PIDFILE="$PIDFILE" nohup "$SUPERVISE" tailscaled "$RUNNER" >>"$LOGFILE" 2>&1 </dev/null &
+	echo $! > "$PIDFILE"
+	echo "OK"
+}
+
+stop() {
+	printf "Stopping tailscaled: "
+	pids
+	if ! running "$sup" && ! running "$child"; then
+		rm -f "$PIDFILE" "$CHILD_PIDFILE"
+		echo "not running"
+		return 0
+	fi
+	forced=""
+	running "$sup" && kill "$sup" 2>/dev/null
+	if ! wait_gone "$sup" 5; then
+		# The supervisor leaves only after the daemon has: force the daemon.
+		running "$child" && kill -KILL "$child" 2>/dev/null
+		wait_gone "$sup" 2 || kill -KILL "$sup" 2>/dev/null
+		forced=" (forced)"
+	fi
+	if running "$child"; then
+		kill "$child" 2>/dev/null
+		wait_gone "$child" 5 || { kill -KILL "$child" 2>/dev/null; forced=" (forced)"; }
+	fi
+	if ! wait_gone "$sup" 1 || ! wait_gone "$child" 1; then
+		echo "FAILED, still running"
+		return 1
+	fi
+	rm -f "$PIDFILE" "$CHILD_PIDFILE"
+	echo "OK$forced"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	# Run over the tailnet itself, stop ends the session this came from; the
+	# start must still happen.
+	restart|reload) trap '' HUP; stop && start ;;
+	*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
+exit $?
