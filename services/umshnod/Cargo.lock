@@ -308,6 +308,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "embassy-sync"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "23c06913a13bb2873162c05f7177f2f59c4835808a829c7c7315588463ae1c53"
+dependencies = [
+ "critical-section",
+ "embedded-io-async",
+ "futures-core",
+ "futures-sink",
+ "heapless 0.9.4",
+ "mutex-traits",
+]
+
+[[package]]
 name = "embassy-time"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -697,6 +711,12 @@ dependencies = [
  "wasi",
  "windows-sys",
 ]
+
+[[package]]
+name = "mutex-traits"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3929f2b5633d29cf7b6624992e5f3c1e9334f1193423e12d17be4faf678cde3f"
 
 [[package]]
 name = "nb"
@@ -1262,7 +1282,7 @@ version = "0.1.0"
 source = "git+https://github.com/KrakenSaten/UMSHNO?rev=c3ee34a885710b6f1a292b00039b14ae62a5ad99#c3ee34a885710b6f1a292b00039b14ae62a5ad99"
 dependencies = [
  "embassy-futures",
- "embassy-sync",
+ "embassy-sync 0.8.0",
  "embedded-storage-async",
  "heapless 0.8.0",
  "sequential-storage",
@@ -1352,7 +1372,7 @@ name = "umsh-hal"
 version = "0.1.0"
 source = "git+https://github.com/KrakenSaten/UMSHNO?rev=c3ee34a885710b6f1a292b00039b14ae62a5ad99#c3ee34a885710b6f1a292b00039b14ae62a5ad99"
 dependencies = [
- "embassy-sync",
+ "embassy-sync 0.8.0",
  "embassy-time",
 ]
 
@@ -1431,7 +1451,7 @@ version = "0.1.0"
 source = "git+https://github.com/KrakenSaten/UMSHNO?rev=c3ee34a885710b6f1a292b00039b14ae62a5ad99#c3ee34a885710b6f1a292b00039b14ae62a5ad99"
 dependencies = [
  "embassy-futures",
- "embassy-sync",
+ "embassy-sync 0.8.0",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "heapless 0.8.0",
@@ -1478,7 +1498,7 @@ name = "umsh-ulcp-admin"
 version = "0.1.0"
 source = "git+https://github.com/KrakenSaten/UMSHNO?rev=c3ee34a885710b6f1a292b00039b14ae62a5ad99#c3ee34a885710b6f1a292b00039b14ae62a5ad99"
 dependencies = [
- "embassy-sync",
+ "embassy-sync 0.8.0",
  "umsh-ulcp",
  "umsh-ulcp-runtime",
 ]
@@ -1488,7 +1508,7 @@ name = "umsh-ulcp-device"
 version = "0.1.0"
 source = "git+https://github.com/KrakenSaten/UMSHNO?rev=c3ee34a885710b6f1a292b00039b14ae62a5ad99#c3ee34a885710b6f1a292b00039b14ae62a5ad99"
 dependencies = [
- "embassy-sync",
+ "embassy-sync 0.8.0",
  "heapless 0.8.0",
  "umsh-core",
  "umsh-crypto",
@@ -1503,7 +1523,7 @@ version = "0.1.0"
 source = "git+https://github.com/KrakenSaten/UMSHNO?rev=c3ee34a885710b6f1a292b00039b14ae62a5ad99#c3ee34a885710b6f1a292b00039b14ae62a5ad99"
 dependencies = [
  "embassy-futures",
- "embassy-sync",
+ "embassy-sync 0.8.0",
  "embassy-time",
  "heapless 0.8.0",
  "rand",
@@ -1585,7 +1605,7 @@ name = "umshnod"
 version = "0.1.0"
 dependencies = [
  "critical-section",
- "embassy-sync",
+ "embassy-sync 0.9.0",
  "embassy-time",
  "embassy-time-driver",
  "embassy-time-queue-utils",

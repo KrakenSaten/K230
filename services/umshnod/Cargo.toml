@@ -38,7 +38,7 @@ umsh-ulcp-simdev = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee3
 umsh-ux-communicator = { git = "https://github.com/KrakenSaten/UMSHNO", rev = "c3ee34a885710b6f1a292b00039b14ae62a5ad99", features = ["tdeck"] }
 lora-phy = { version = "3.0.2-alpha", default-features = false }
 embedded-storage-async = "0.4.1"
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 embassy-time = "0.5"
 embassy-time-driver = "0.2"
 embassy-time-queue-utils = "0.3"
