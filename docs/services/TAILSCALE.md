@@ -2,8 +2,7 @@
 
 An optional package for developers and administrators (ADR-021). It is in no
 image and no deploy, and it is off until a unit's owner turns it on. It does
-also carries DOORS Companion for paired phones (ADR-019 amendment 4,
-proposed): see "Companion" below.
+also carries DOORS Companion for paired phones (ADR-019 amendment 4): see "Companion" below.
 
 ## Build and install
 

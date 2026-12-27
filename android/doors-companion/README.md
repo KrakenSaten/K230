@@ -56,7 +56,7 @@ section 2.
 
   A third way is for the unit's address in a tailnet only, while Tailscale is
   on: from the phone's address on the VPN network, after the same route check
-  (ADR-019 amendment 4, proposed; not yet run on a phone).
+  (ADR-019 amendment 4).
 
   Nothing else is tried without a joined Wi-Fi network, and nothing goes over
   mobile data or another VPN. The hotspot way was **verified on one physical phone**

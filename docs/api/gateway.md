@@ -263,7 +263,7 @@ Limits: `vision.share {on: true}`, `vision.mode`, `vision.set` and `vision.reset
 
 ## 9b. Remote start (`remote_start`)
 
-ADR-019 amendment 4 (proposed). Each method needs `remote_start` **and** the
+ADR-019 amendment 4. Each method needs `remote_start` **and** the
 scope named; the capability `remote_start` is offered to a client that holds
 it. Together at most twenty a minute per client, counted with Vision's.
 

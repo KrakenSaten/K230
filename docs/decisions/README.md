@@ -58,7 +58,7 @@ authoritative.
 | [019-A2](ADR-019-amendment-2-product-integration.md) | Companion in the image, its Settings switch (sysd `companion.*`), the device password and SSH hardening | Accepted, 2026-11-25 (implemented by PR #190; hardware gate PASS on Units B and A, 2026-11-27) |
 | [020](ADR-020-umshno-engine.md) | UMSHNO as a second mesh engine for RIFT (`umshnod`), switched by sysd without a reboot | Proposed, 2026-12-13 (Dual Mesh M1 implemented, host-tested; not on a unit) |
 | [019-A3](ADR-019-amendment-3-relay.md) | An optional self-hosted DOORS Relay: outbound TCP 443, local-first, end-to-end gateway TLS (amends rules 2, 3, 5 and 13) | Accepted, 2026-11-27 (phase 1 relay server in `relay/`, PR #194; the unit and app phases not started) |
-| [019-A4](ADR-019-amendment-4-remote-start.md) | Remote start: a phone opens RIFT, PacketShark and Vision with nobody at the unit; Companion over Tailscale | Proposed, 2026-12-27 |
-| [016-A15](ADR-016-amendment-15-remote-start.md) | A capture started from a phone with Remote start | Proposed, 2026-12-27 |
-| [006-A2](ADR-006-amendment-2-remote-open.md) | Vision opened from a phone with Remote start | Proposed, 2026-12-27 |
+| [019-A4](ADR-019-amendment-4-remote-start.md) | Remote start: a phone opens RIFT, PacketShark and Vision with nobody at the unit; Companion over Tailscale | Accepted, 2026-12-27 |
+| [016-A15](ADR-016-amendment-15-remote-start.md) | A capture started from a phone with Remote start | Accepted, 2026-12-27 |
+| [006-A2](ADR-006-amendment-2-remote-open.md) | Vision opened from a phone with Remote start | Accepted, 2026-12-27 |
 | [021](ADR-021-tailscale-developer-access.md) | Tailscale as an optional, separately installed package for developer SSH (userspace networking, off by default) | Accepted, 2026-12-27 |

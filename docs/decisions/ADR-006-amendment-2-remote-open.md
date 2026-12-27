@@ -1,7 +1,6 @@
 # ADR-006 amendment 2: Vision opened from a phone
 
-Status: **Proposed**, on the product owner's direction of 2026-12-27 to remove
-what makes a person be at the unit to start Vision.
+Status: **Accepted** by the product owner on 2026-12-27, as written.
 Date: 2026-12-27
 Deciders: product owner (final), AI engineering partner (author)
 Depends on: ADR-019 amendment 4 (`remote_start`).
@@ -26,3 +25,4 @@ RECOGNIZE or READ, nothing stored.
 | --- | --- | --- |
 | 2026-12-27 | Direction given | Product owner |
 | 2026-12-27 | Proposed, with its implementation | AI engineering partner |
+| 2026-12-27 | **Accepted as written** | Product owner |

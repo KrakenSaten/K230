@@ -1,9 +1,6 @@
 # ADR-019 amendment 4: Remote start, and Companion over Tailscale
 
-Status: **Proposed.** The product owner gave the direction on 2026-12-27:
-remove what makes a person be at the unit to start PacketShark, RIFT or
-Vision, and make Companion work while Tailscale is on. The rules below are the
-author's reading of that and wait for the owner's acceptance.
+Status: **Accepted** by the product owner on 2026-12-27, as written.
 Date: 2026-12-27
 Deciders: product owner (final), AI engineering partner (author)
 
@@ -90,3 +87,4 @@ The Relay (amendment 3) stands for phones and units without a tailnet.
 | 2026-12-27 | Direction given, as above | Product owner |
 | 2026-12-27 | The engine switch from the phone (rule 53) asked for | Product owner |
 | 2026-12-27 | Proposed, with its implementation | AI engineering partner |
+| 2026-12-27 | **Accepted as written**, rules 43 to 53 | Product owner |

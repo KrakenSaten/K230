@@ -651,7 +651,7 @@ changes, or a turn starts or stops waiting for the open app (`turn_waiting`), to
 Anyone who can connect to the socket can drive the UI. v0 relies on socket
 permissions (root only). Screenshot paths are not restricted.
 
-#### Remote start (ADR-019 amendment 4, proposed)
+#### Remote start (ADR-019 amendment 4)
 
 `rift.open`, `capture.open`, `capture.start {iface, limit_s, client}`,
 `vision.open` open their app, **through the lock** (`ipc_unlocks` in
