@@ -1097,9 +1097,16 @@ static void test_eapol(void)
     pf_eapol_frame(&F, 2, PPC_EAPOL_LOGOFF, 0, 0, 0, NULL, 0, 0);
     row(F.b, F.n, &t);
     check("EAPOL-Logoff", strcmp(t.info, "EAPOL Logoff") == 0);
-    pf_eapol_frame(&F, 2, 7, 0, 0, 0, NULL, 0, 0);
+    pf_eapol_frame(&F, 2, PPC_EAPOL_MKA, 0, 0, 0, "\x01\x10secret", 8, 0);
     row(F.b, F.n, &t);
-    check("an unknown EAPOL type", strcmp(t.info, "EAPOL type 7") == 0);
+    check("MACsec key agreement is named, and HEADERS keeps its EAPOL header only",
+          strcmp(t.info, "EAPOL MKA") == 0 && stored(F.b, F.n, PPC_KEEP_HEADERS) == 14 + 4);
+    pf_eapol_frame(&F, 2, PPC_EAPOL_ANN_REQ, 0, 0, 0, NULL, 0, 0);
+    row(F.b, F.n, &t);
+    check("an EAPOL announcement request", strcmp(t.info, "EAPOL Announcement request") == 0);
+    pf_eapol_frame(&F, 2, 9, 0, 0, 0, NULL, 0, 0);
+    row(F.b, F.n, &t);
+    check("an unknown EAPOL type", strcmp(t.info, "EAPOL type 9") == 0);
     pf_eapol_frame(&F, 1, 0, PPC_EAP_REQUEST, 1, 1, NULL, 0, 0);
     F.b[17] = 2; /* EAP body shorter than an EAP header */
     check("an EAP body under four bytes is BAD", ppc_eapol_parse(F.b + 14, F.n - 14, &e) == 0 &&

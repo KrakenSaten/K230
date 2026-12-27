@@ -59,6 +59,9 @@
 /* Three router solicitations, four seconds apart (RFC 4861 10), and no
  * advertisement. */
 #define PPC_PORT_RS_WAIT_NS 10000000000ull
+/* A frame to this device this long after 802.1X was first asked for came
+ * through a port that had time to close. */
+#define PPC_PORT_X_SETTLE_NS 1000000000ull
 /* A neighbour silent this much longer than its TTL has left. */
 #define PPC_PORT_TTL_GRACE_NS 5000000000ull
 

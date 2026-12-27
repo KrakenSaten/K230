@@ -100,7 +100,7 @@ fuzzed. Text from a frame is made printable ASCII and cut to a fixed size.
 | LLDP (IEEE 802.1AB) | ethertype `0x88cc` | chassis id and subtype, port id and subtype, TTL (0 = shutdown), port description, system name and description, capabilities (available, enabled), management address; IEEE 802.1: port VLAN id, VLAN names (first four); IEEE 802.3: MAC/PHY (autonegotiation, MAU type), power via MDI (class, pair, type, source, priority, requested and allocated power), maximum frame size; LLDP-MED: capabilities and device class, network policy (voice VLAN, priority, DSCP, tagged), extended power |
 | CDP (v1, v2) | 802.3 LLC/SNAP, OUI `00000c`, PID `0x2000` | device id, port id, platform, capabilities, addresses (first IPv4 or IPv6), native VLAN, VoIP VLAN, duplex, power, VTP domain |
 | STP / RSTP / MSTP | 802.3 LLC `42 42 03`; PVST+ in SNAP PID `0x010b` | protocol version, BPDU type, flags (topology change, proposal, port role, learning, forwarding, agreement, TC ack), root bridge id, root path cost, bridge id, port id, timers; MSTP configuration name and revision; PVST+ originating VLAN |
-| 802.1X (EAPOL) | ethertype `0x888e` | version, packet type (EAP, Start, Logoff, Key, ASF alert); EAP code, identifier and type. **Never the EAP identity's text or any method data** |
+| 802.1X (EAPOL) | ethertype `0x888e` | version, packet type (EAP, Start, Logoff, Key, ASF alert, MKA, announcements); EAP code, identifier and type. **Never the EAP identity's text or any method data** |
 | IEEE 802.1Q | the decoder's tag walk | VLAN ids on frames, priority, tagged and untagged counts |
 | IPv6 ND (RFC 4861) | ICMPv6 133-137 | RS, RA (hop limit, M, O, preference, router lifetime, reachable and retransmit times, source link-layer address, MTU, prefixes with L and A flags and lifetimes, RDNSS, DNSSL presence, route information count), NS and NA (target, flags R S O, link-layer option), redirect |
 | DHCPv6 (RFC 8415) | UDP 546/547 | message type, transaction id, client and server DUID, IA_NA addresses, DNS servers, status code, relay messages (the outer layer) |
@@ -149,6 +149,10 @@ seen, count; worded "what was seen / what it may mean"):
 | Tagged frames seen | frames with a VLAN tag arrive | note: a trunk or a voice VLAN (inferred) |
 | 802.1X asked | the switch sends EAP-Request/Identity to this port | note: the port may admit traffic only after authentication; this device does not answer it |
 | 802.1X failure seen | an EAP-Failure | note |
+| Traffic arrives without 802.1X (phase 6) | an identity was asked for, this device sent no EAPOL, and a second or more later an ARP or IP frame came to this device's own MAC; once a capture. Broadcast and multicast do not count, since a closed port may still send them | note: a guest VLAN, let in by its MAC address, a port that only monitors, or another device on the link |
+| 802.1X success seen (phase 6) | an EAP-Success; it says whether this device sent EAPOL itself | note: another device's login, or a port set to open |
+| Two authenticators (phase 6) | EAP requests from a second MAC | note: the cable moved, or a desk switch asks too |
+| MACsec key agreement (phase 6) | an EAPOL-MKA frame from another device; its type only is read | note: the port may want MACsec, or only offer it |
 
 Nothing is judged while frames pass unseen (HOLD, shedding): waits are let go
 and counted, as in §4c of PACKETSHARK.md.

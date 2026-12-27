@@ -294,7 +294,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 19 /* IPv6 ND: a device's IPv6 addresses on net.host, four PORT events (18 brought DNS over TCP) */
+#define PPC_PROTO_VERSION 20 /* 802.1X: four PORT events (19 brought IPv6 ND) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -1806,6 +1806,11 @@ enum ppc_port_kind {
     PPC_PK_ND_NO_REPLY,   /* this device's neighbour solicitations unanswered: a the address; v1 1 a router's */
     PPC_PK_RS_NO_RA,      /* this device's router solicitation, and no advertisement seen */
     PPC_PK_ND_REDIRECT,   /* a router says there is a better first hop: a the destination, b the hop, mac the router */
+    PPC_PK_DOT1X_AUTHS,   /* two authenticators ask: mac, mac2, the lower first */
+    PPC_PK_DOT1X_SUCCESS, /* an EAP-Success: mac the authenticator; v1 1 this device sent EAPOL itself */
+    PPC_PK_DOT1X_OPEN,    /* 802.1X asked and not answered by this device, and a frame came to it all the same: mac
+                           * the authenticator, mac2 the frame's sender, seq2 the request */
+    PPC_PK_DOT1X_MKA,     /* MACsec key agreement on the link: mac its sender */
     PPC_PK_COUNT
 };
 /* Severities: enum ppc_net_sev (PPC_NS_NOTE, PPC_NS_WARN). */

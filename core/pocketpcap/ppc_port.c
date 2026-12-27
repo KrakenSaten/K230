@@ -152,6 +152,11 @@ struct dot1x {
     uint32_t successes;
     uint32_t failures;
     uint32_t own;
+    uint8_t asked;       /* an identity was asked for, and no frame passed unseen since */
+    uint8_t open_said;   /* DOT1X_OPEN is said once a capture */
+    uint8_t asker[6];
+    uint32_t asked_seq;
+    uint64_t asked_ns;   /* the first time */
     uint8_t methods_n;
     uint8_t method[PPC_PORT_EAP_METHODS];
     uint32_t seq;
@@ -414,7 +419,7 @@ static const char *bridge_mac(const char *t)
 
 /* What makes two events of a kind the same thing seen again. */
 static int same_event(const struct pevt *e, unsigned kind, const char *a, const char *b, const uint8_t *mac,
-                      uint32_t v1, uint32_t v2)
+                      const uint8_t *mac2, uint32_t v1, uint32_t v2)
 {
     if (!e->used || e->kind != kind) {
         return 0;
@@ -445,7 +450,13 @@ static int same_event(const struct pevt *e, unsigned kind, const char *a, const 
         return 1;
     case PPC_PK_DOT1X_ASKED:
     case PPC_PK_DOT1X_FAILURE:
+    case PPC_PK_DOT1X_SUCCESS:
+    case PPC_PK_DOT1X_MKA:
         return memcmp(e->mac, mac, 6) == 0;
+    case PPC_PK_DOT1X_AUTHS:
+        return memcmp(e->mac, mac, 6) == 0 && memcmp(e->mac2, mac2, 6) == 0;
+    case PPC_PK_DOT1X_OPEN:
+        return 1;
     default:
         return 0;
     }
@@ -475,7 +486,7 @@ static unsigned event(struct ppc_port *pt, unsigned kind, const char *a, const c
     }
     for (i = 0; i < PPC_PORT_EVENTS; i++) {
         e = &pt->events[i];
-        if (same_event(e, kind, a, b, m, v1, v2)) {
+        if (same_event(e, kind, a, b, m, mac2 ? mac2 : zero16, v1, v2)) {
             if (e->count < 0xffffffffu) {
                 e->count++;
             }
@@ -1184,6 +1195,11 @@ static void eapol_frame(struct ppc_port *pt, const struct ppc_eapol *e, const ui
     case PPC_EAPOL_KEY:
         x->keys++;
         return;
+    case PPC_EAPOL_MKA:
+        if (!own) {
+            event(pt, PPC_PK_DOT1X_MKA, NULL, NULL, mac, NULL, 0, 0, now, seq, 0);
+        }
+        return;
     case PPC_EAPOL_EAP:
         break;
     default:
@@ -1193,6 +1209,7 @@ static void eapol_frame(struct ppc_port *pt, const struct ppc_eapol *e, const ui
     case PPC_EAP_REQUEST: {
         struct auth *spare = NULL;
         struct auth *a = NULL;
+        const struct auth *other = NULL;
         unsigned i;
 
         if (own) {
@@ -1219,11 +1236,30 @@ static void eapol_frame(struct ppc_port *pt, const struct ppc_eapol *e, const ui
             memset(a, 0, sizeof(*a));
             a->used = 1;
             memcpy(a->mac, mac, 6);
+            for (i = 0; i < PORT_AUTHS; i++) {
+                const struct auth *c = &pt->auths[i];
+
+                if (c != a && c->used && (!other || c->last_ns > other->last_ns)) {
+                    other = c;
+                }
+            }
+            if (other) { /* one pair, with the one heard last: many can't fill the ring */
+                int lower = memcmp(mac, other->mac, 6) < 0;
+
+                event(pt, PPC_PK_DOT1X_AUTHS, NULL, NULL, lower ? mac : other->mac, lower ? other->mac : mac, 0, 0, now,
+                      seq, 0);
+            }
         }
         a->requests++;
         a->last_ns = now;
         if (e->eap_type == 1) {
             x->id_requests++;
+            if (!x->asked) {
+                x->asked = 1;
+                x->asked_ns = now;
+            }
+            x->asked_seq = seq;
+            memcpy(x->asker, mac, 6);
             event(pt, PPC_PK_DOT1X_ASKED, NULL, NULL, mac, NULL, 0, 0, now, seq, 0);
         } else if (e->eap_type > 2) {
             /* A method the authenticator asks for (not Identity, not a
@@ -1241,6 +1277,9 @@ static void eapol_frame(struct ppc_port *pt, const struct ppc_eapol *e, const ui
         return;
     case PPC_EAP_SUCCESS:
         x->successes++;
+        if (!own) {
+            event(pt, PPC_PK_DOT1X_SUCCESS, NULL, NULL, mac, NULL, x->own != 0, 0, now, seq, 0);
+        }
         return;
     case PPC_EAP_FAILURE:
         x->failures++;
@@ -1255,6 +1294,22 @@ static void eapol_frame(struct ppc_port *pt, const struct ppc_eapol *e, const ui
 static int is_own(const struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d)
 {
     return (r->flags & PPC_F_OUT) || (pt->have_self && memcmp(d + 6, pt->self, 6) == 0);
+}
+
+/* An ARP or IP frame to this device's own MAC, though the switch asked for
+ * 802.1X and this device sent no EAPOL: the port is not closed to it. A
+ * group's frames say nothing, since a closed port may still send those. */
+static void open_port(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d, uint32_t seq)
+{
+    struct dot1x *x = &pt->x;
+
+    if (!x->asked || x->open_said || x->own || !pt->have_self || memcmp(d, pt->self, 6) != 0 || is_own(pt, r, d) ||
+        (r->l3 != PPC_L3_IPV4 && r->l3 != PPC_L3_IPV6 && r->l3 != PPC_L3_ARP) || (r->flags & PPC_F_MALFORMED) ||
+        since(r->rel_ns, x->asked_ns) < PPC_PORT_X_SETTLE_NS) {
+        return;
+    }
+    x->open_said = 1;
+    event(pt, PPC_PK_DOT1X_OPEN, NULL, NULL, x->asker, d + 6, 0, 0, r->rel_ns, seq, x->asked_seq);
 }
 
 static void control(struct ppc_port *pt, const struct ppc_record *r, const uint8_t *d, uint32_t n, uint32_t seq)
@@ -1900,6 +1955,7 @@ void ppc_port_frame(struct ppc_port *pt, const struct ppc_record *r, const uint8
         control(pt, r, d, n, seq);
         return;
     }
+    open_port(pt, r, d, seq);
     if (r->l3 != PPC_L3_IPV6 || (r->flags & (PPC_F_MALFORMED | PPC_F_NONFIRST)) || pay_off > n) {
         return;
     }
@@ -1933,6 +1989,7 @@ void ppc_port_blind(struct ppc_port *pt)
     memset(pt->nswaits, 0, sizeof(pt->nswaits));
     memset(pt->probes6, 0, sizeof(pt->probes6));
     pt->rs_wait = pt->rs_wait == 1 ? 0 : pt->rs_wait;
+    pt->x.asked = 0;
 }
 
 void ppc_port_tick(struct ppc_port *pt, uint64_t now_ns)
