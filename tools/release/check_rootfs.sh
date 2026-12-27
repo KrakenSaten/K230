@@ -30,6 +30,8 @@
 #     decides whether a unit runs the Companion gateway (Settings > Companion
 #     writes it through sysd, ADR-019 amendment 2): shipped, it would switch
 #     the gateway on or off for every unit the image or a deploy reaches.
+#     /etc/default/tailscaled is the same for the separate doors-tailscale
+#     package (ADR-021).
 #
 # Exit 0 when every check passes, 1 when any fails, 2 on usage.
 #
@@ -60,7 +62,7 @@ SUPERVISE=usr/bin/pos-supervise
 # The binaries that carry a build stamp. pos-wave and pos-spixfer link no
 # pocketlog and print no build; pos-supervise and pos-hwcheck are scripts.
 STAMPED="usr/bin/doors usr/bin/doors-shell usr/sbin/radiod usr/sbin/sysd usr/sbin/netd usr/sbin/meshcored usr/sbin/gatewayd"
-PER_UNIT="etc/default/meshcored etc/default/gatewayd"
+PER_UNIT="etc/default/meshcored etc/default/gatewayd etc/default/tailscaled"
 
 if [ "${1:-}" = "--list" ]; then
     {

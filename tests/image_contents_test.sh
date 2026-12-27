@@ -317,6 +317,14 @@ if rootfs_img "${TMP}/doors.img" mkbootimg_rootfs_doors; then
     gw_default() { mkbootimg_rootfs_doors "$1"; printf 'GATEWAYD_ENABLE=1\n' > "$1/etc/default/gatewayd"; }
     gate_refuses "a per-unit gateway switch shipped in the image" gw-default gw_default \
         "/etc/default/gatewayd is in the tree; it is per-unit"
+    # Tailscale (ADR-021) is a separate package: not its switch, its program or
+    # one unit's node key.
+    ts_default() { mkbootimg_rootfs_doors "$1"; printf 'TAILSCALED_ENABLE=1\n' > "$1/etc/default/tailscaled"; }
+    gate_refuses "a per-unit Tailscale switch shipped in the image" ts-default ts_default \
+        "/etc/default/tailscaled is in the tree; it is per-unit"
+    ts_state() { mkbootimg_rootfs_doors "$1"; mkdir -p "$1/var/lib/pocketos/tailscale"; printf '{}\n' > "$1/var/lib/pocketos/tailscale/tailscaled.state"; }
+    gate_refuses "an image that ships a unit's Tailscale state" ts-state ts_state \
+        "/var/lib/pocketos/tailscale: Tailscale is a separate package and must not be in the image"
     sshd_vendor() {
         mkbootimg_rootfs_doors "$1"; mkdir -p "$1/etc/ssh"; printf '#!/bin/sh\n' > "$1/usr/sbin/sshd"; chmod 0755 "$1/usr/sbin/sshd"
         printf '#PermitRootLogin prohibit-password\nPermitRootLogin yes\nPasswordAuthentication yes\nPermitEmptyPasswords no\n' > "$1/etc/ssh/sshd_config"

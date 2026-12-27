@@ -1,0 +1,69 @@
+#!/bin/sh
+# tailscaled with the settings ADR-021 fixes. pos-supervise runs this; it
+# checks the unit, waits for the clock and becomes tailscaled.
+#
+#   tailscaled-run            run it
+#   tailscaled-run --check    exit 0 if it may run, else say why and exit 1
+#
+# Copyright (c) 2026 Doors authors.
+# SPDX-License-Identifier: Apache-2.0
+
+SSHD=/usr/sbin/sshd
+STATEDIR=/var/lib/pocketos/tailscale
+RUNDIR=/run/doors-tailscale
+LOGFILE=/var/lib/pocketos/log/tailscaled.stdio.log
+LOG_MAX=1048576
+umask 077
+
+check() {
+	# As sshd itself reads its file, for a login handed over by tailscaled.
+	_v=$("$SSHD" -T -C user=root,host=localhost,addr=127.0.0.1 2>/dev/null |
+		awk '$1 == "permitrootlogin" { print $2 }')
+	case "$_v" in
+	without-password|prohibit-password|forced-commands-only|no) ;;
+	"") echo "cannot read sshd's settings, so root's login by password cannot be ruled out"; return 1 ;;
+	*) echo "sshd lets root in by password; set PermitRootLogin prohibit-password in /etc/ssh/sshd_config and reload sshd"; return 1 ;;
+	esac
+	if ! _t=$(netstat -lnt 2>/dev/null); then
+		echo "cannot list the listening ports"; return 1
+	fi
+	_l=$(echo "$_t" | awk '$1 ~ /^tcp/ && $NF == "LISTEN" {
+		n = split($4, a, ":"); port = a[n]
+		host = substr($4, 1, length($4) - length(port) - 1)
+		if (port != 22 && (host ~ /^(::ffff:)?127\./ || host == "0.0.0.0" || host == "::" || host == "::1")) printf "%s ", $4
+	}')
+	if [ -n "$_l" ]; then
+		echo "these listeners would be open to the tailnet: $_l"; return 1
+	fi
+	return 0
+}
+
+if [ "$1" = --check ]; then check; exit; fi
+
+check || exit 1
+
+# No RTC: the clock is 1970 until NTP has answered, and TLS fails before that.
+_said=""
+while [ "$(date +%Y)" -lt 2026 ]; do
+	[ -z "$_said" ] && { echo "tailscaled-run: waiting for the clock ($(date))"; _said=1; }
+	sleep 2
+done
+
+mkdir -p "$STATEDIR" "$RUNDIR"
+chmod 0700 "$STATEDIR" "$RUNDIR"
+
+# tailscaled logs every change of path to a peer, some MB a day. $$ stays its
+# pid after exec, so this ends within a minute of it.
+me=$$
+(
+	while sleep 60 && kill -0 "$me" 2>/dev/null; do
+		if [ "$(wc -c < "$LOGFILE" 2>/dev/null || echo 0)" -gt "$LOG_MAX" ]; then
+			cp "$LOGFILE" "$LOGFILE.1" && : > "$LOGFILE"
+		fi
+	done
+) &
+
+# Without TS_LOGS_DIR it keeps a file in /var/lib/tailscale, upload or not.
+export HOME=$STATEDIR TS_LOGS_DIR=$STATEDIR
+exec /opt/doors-tailscale/tailscaled --tun=userspace-networking \
+	--statedir="$STATEDIR" --socket="$RUNDIR/tailscaled.sock" --no-logs-no-support
