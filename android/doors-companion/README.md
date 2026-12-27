@@ -54,8 +54,12 @@ section 2.
       route leaves from that address (`core/LocalTransport.kt`,
       `core/OwnLinks.kt`).
 
+  A third way is for the unit's address in a tailnet only, while Tailscale is
+  on: from the phone's address on the VPN network, after the same route check
+  (ADR-019 amendment 4, proposed; not yet run on a phone).
+
   Nothing else is tried without a joined Wi-Fi network, and nothing goes over
-  mobile data or a VPN. The hotspot way was **verified on one physical phone**
+  mobile data or another VPN. The hotspot way was **verified on one physical phone**
   on 2026-11-27: the Flip8 (Android 17, One UI), with pairing, the session,
   reconnects, and no mobile data. The sweep over a hotspot has not run on
   hardware.

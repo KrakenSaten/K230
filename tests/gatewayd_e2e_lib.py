@@ -214,6 +214,7 @@ class Ctl:
 # ---- the service ----------------------------------------------------------------
 
 proc = None
+TAILNET = os.path.join(RUN, "ip4")  # what doors-tailscale writes; absent unless a suite makes it
 
 
 def start():
@@ -221,7 +222,7 @@ def start():
     env = dict(os.environ, POCKETOS_RUNTIME_DIR=RUN, POCKETOS_STATE_DIR=STATE, POCKETOS_LOG_DIR=LOGS,
                POCKETOS_LOG_STDERR="0")
     proc = subprocess.Popen([BIN, "--test-listen", HOST, "--test-port", str(PORT), "--test-shadow", SHADOW,
-                             "--test-passwd", PASSWD],
+                             "--test-passwd", PASSWD, "--test-tailnet", TAILNET],
                             env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     end = time.time() + 10
     while time.time() < end:
@@ -316,7 +317,7 @@ def pace():
 class Client:
     """One TLS connection. pin: the unit's fingerprint to insist on."""
 
-    def __init__(self, ident, pin=None, max_tls=None, session=None, chain=None, ctx=None, rcvbuf=None):
+    def __init__(self, ident, pin=None, max_tls=None, session=None, chain=None, ctx=None, rcvbuf=None, host=None):
         if ctx is None:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             ctx.check_hostname = False
@@ -333,7 +334,7 @@ class Client:
             # connection so that it is the one advertised.
             raw.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
         raw.settimeout(5)
-        raw.connect((HOST, PORT))
+        raw.connect((host or HOST, PORT))
         self.s = ctx.wrap_socket(raw, session=session)
         self.s.settimeout(5)
         self.next = 1

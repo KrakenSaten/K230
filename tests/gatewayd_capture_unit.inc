@@ -292,7 +292,7 @@ static void test_capture(void)
     /* The gateway's own cancel, and everything else of a capture, is not a
      * method a client can name. */
     CHECK(gw_method_find("capture.request_cancel") == NULL && gw_method_find("capture.state") == NULL &&
-          gw_method_find("capture.stats") == NULL && gw_method_find("capture.start") == NULL &&
+          gw_method_find("capture.stats") == NULL &&
           gw_method_find("capture.discard") == NULL && gw_method_find("capture.save") == NULL &&
           gw_method_find("capture.rows") == NULL && gw_method_find("shell.subscribe") == NULL &&
           gw_method_find("shell.open") == NULL);
@@ -306,8 +306,52 @@ static void test_capture(void)
             shell_rows += all[k].service != NULL && strcmp(all[k].service, "shell") == 0;
             CHECK(strncmp(all[k].name, "shell.", 6) != 0);
         }
-        /* The shell's socket also answers five rows of Vision (test_vision). */
-        CHECK(capture_rows == 4 && shell_rows == 4 + 5);
+        /* The shell's socket also answers five rows of Vision (test_vision)
+         * and the five of Remote start. */
+        CHECK(capture_rows == 4 + 2 && shell_rows == 4 + 5 + 5);
+    }
+    /* Remote start (ADR-019 amendment 4): five rows, each by remote_start and
+     * the scope that shows the app, and by neither alone. */
+    {
+        static const struct {
+            const char *name;
+            unsigned with;
+        } open_rows[] = {{"rift.open", GW_S_MESH_READ},
+                         {"capture.open", GW_S_CAPTURE_VIEW},
+                         {"capture.start", GW_S_CAPTURE_CONTROL},
+                         {"vision.open", GW_S_VISION},
+                         {"vision.close", GW_S_VISION}};
+        size_t k;
+        cJSON *in, *out;
+
+        for (k = 0; k < sizeof(open_rows) / sizeof(open_rows[0]); k++) {
+            const struct gw_method *o = gw_method_find(open_rows[k].name);
+
+            CHECK(o != NULL && o->kind == GW_K_OPEN && o->who == GW_W_PAIRED &&
+                  o->scope == (GW_S_REMOTE_START | open_rows[k].with));
+            CHECK(gw_policy_check(o, GW_W_PAIRED, GW_S_REMOTE_START) == GW_V_FORBIDDEN);
+            CHECK(gw_policy_check(o, GW_W_PAIRED, GW_S_ALL & ~GW_S_REMOTE_START) == GW_V_FORBIDDEN);
+            CHECK(gw_policy_check(o, GW_W_PAIRED, o->scope) == GW_V_OK);
+            CHECK(gw_policy_check(o, GW_W_CANDIDATE, GW_S_ALL) == GW_V_UNKNOWN);
+        }
+        CHECK((GW_S_DEFAULT & GW_S_REMOTE_START) == 0 && gw_scope_parse("remote_start") == GW_S_REMOTE_START);
+        CHECK(gw_method_find("capture.start")->params == gw_capture_params_ask);
+        in = parse("{\"starting\":true,\"client\":\"LEAK\"}");
+        out = gw_capture_starting(in);
+        CHECK(cJSON_GetArraySize(out) == 1 && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(out, "starting")));
+        cJSON_Delete(in);
+        cJSON_Delete(out);
+        in = parse("{\"shown\":true}");
+        CHECK(gw_capture_starting(in) == NULL && gw_capture_starting(NULL) == NULL);
+        cJSON_Delete(in);
+        /* A capture behind another screen: that it is there, and its state. */
+        in = parse("{\"available\":false,\"background\":true,\"state\":\"hold\",\"iface\":\"eth0\",\"seen\":9}");
+        out = gw_capture_status(in);
+        CHECK(cJSON_GetArraySize(out) == 3 && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(out, "available")) &&
+              cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(out, "background")) &&
+              strcmp(cJSON_GetObjectItemCaseSensitive(out, "state")->valuestring, "hold") == 0);
+        cJSON_Delete(in);
+        cJSON_Delete(out);
     }
     /* A scope set with control and no view is not one a client can hold. */
     CHECK(!gw_scopes_valid(GW_S_CAPTURE_CONTROL) && gw_scopes_valid(GW_S_CAPTURE_VIEW | GW_S_CAPTURE_CONTROL));

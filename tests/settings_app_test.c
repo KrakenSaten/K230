@@ -2769,7 +2769,8 @@ int main(void)
     check("pair: the phone that presented the code, by its name and key",
           shows("A PHONE WANTS TO PAIR") && shows("Pixel 8") && shows("C0C1 C2C3 C4C5 C6C7") && !qr_shown());
     check("pair: what it will get, in words, beside the decision", shows("It will get: Status, RIFT, sending"));
-    check("pair: ALLOW waits for the keys to be compared", disabled("ALLOW") && shows("Compare the keys first: ALLOW waits for YES."));
+    check("pair: ALLOW waits for the keys to be compared", disabled("ALLOW") && shows("THE KEYS ARE THE SAME") &&
+              shows("ALLOW can be tapped once you have said that the keys are the same."));
     check("pair: what it will get unless changed: status and RIFT, reading and sending",
           strcmp(switch_text("Device status"), "ON") == 0 && strcmp(switch_text("Read RIFT"), "ON") == 0 &&
               strcmp(switch_text("Send RIFT messages"), "ON") == 0 && strcmp(switch_text("PacketShark figures"), "OFF") == 0 &&
@@ -2784,16 +2785,16 @@ int main(void)
     check_page("Pair a phone, deciding, landscape");
     shot("09-pair-decide-landscape");
     use_display(POS_ROTATION_0, PANEL_CORNER);
-    tap("NO");
-    check("pair: YES once the person says the keys match, and ALLOW can be tapped", shows("YES") && !disabled("ALLOW"));
+    tap("THE KEYS ARE THE SAME");
+    check("pair: confirmed once the person says the keys are the same, and ALLOW can be tapped", shows("SAME KEY: CONFIRMED") && !disabled("ALLOW"));
     /* Another phone takes the door: the confirmation was not for it. */
     g_gw_cand = 3;
     tick();
     check("pair: another phone's key resets the comparison",
-          shows("Stranger") && shows("D00D FEED 1122 3344") && shows("NO") && disabled("ALLOW"));
+          shows("Stranger") && shows("D00D FEED 1122 3344") && shows("THE KEYS ARE THE SAME") && disabled("ALLOW"));
     g_gw_cand = 2;
     tick();
-    tap("NO");
+    tap("THE KEYS ARE THE SAME");
     /* Its permissions, with what each needs. */
     tap_switch("Read RIFT");
     check("pair: reading off takes sending with it",
@@ -2823,7 +2824,7 @@ int main(void)
     g_gw_cand = 3;
     g_gw_pair_state = "waiting";
     tick();
-    tap("NO");
+    tap("THE KEYS ARE THE SAME");
     g_gw_cand = 1;
     calls_reset();
     tap("ALLOW");

@@ -35,6 +35,8 @@ class LocalTransportTest {
         var links: List<OwnLink> = emptyList(),
         var seen: List<OwnLink>? = null,
         var source: (Int) -> Int? = { null },
+        var tailnet: Int? = null,
+        var bind: IOException? = null,
     ) : LocalPlatform {
         val viaWifi = mutableListOf<Int>()
         val viaOwn = mutableListOf<Pair<Int, Int>>()
@@ -44,8 +46,10 @@ class LocalTransportTest {
         override fun joinedAddress() = joinedAddress
         override fun ownLinks() = links
         override fun ownLinksSeen() = seen ?: links
+        override fun tailnetAddress() = tailnet
 
         override fun connectJoined(to: Int, port: Int, timeoutMs: Int): Socket {
+            bind?.let { throw it }
             synchronized(this) { viaWifi += to }
             return Socket()
         }
@@ -200,5 +204,48 @@ class LocalTransportTest {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             assertThrows(IOException::class.java) { Unbound.connect(q("192.0.2.1"), q("127.0.0.1"), server.localPort, 1000) }
         }
+    }
+
+    // ---- the tailnet (ADR-019 amendment 4) ----
+
+    @Test
+    fun aTailnetAddressGoesByTheTunnelOrNotAtAll() = runBlocking {
+        val own = q("100.70.1.2")
+        val up = Fake(joined = true, joinedAddress = q("192.168.1.5"), source = { own }, tailnet = own)
+        assertTrue(LocalTransport(Fake(tailnet = own)).available())
+        LocalTransport(up).connect("100.101.102.103", 47231, 1000).close()
+        assertEquals(listOf(own to q("100.101.102.103")), up.viaOwn)
+        assertTrue("never bound to the Wi-Fi", up.viaWifi.isEmpty())
+
+        val off = Fake(joined = true, joinedAddress = q("192.168.1.5"), source = { own })
+        refused(LocalTransport(off), "100.101.102.103")
+        assertTrue(off.nothingOpened())
+        // The mobile operator's own 100.64.0.0/10, or a tunnel that does not carry the address.
+        for (answer in listOf<Int?>(mobile, q("100.90.0.1"), null)) {
+            val p = Fake(source = { answer }, tailnet = own)
+            refused(LocalTransport(p), "100.101.102.103")
+            assertTrue("$answer", p.nothingOpened())
+        }
+        // Tailscale alone is no way to a local address, nor to the rest of 100/8.
+        for (h in listOf("192.168.1.10", "100.63.255.255", "100.128.0.1", "8.8.8.8")) refused(LocalTransport(Fake(source = { own }, tailnet = own)), h)
+    }
+
+    @Test
+    fun aVpnThatForbidsChoosingTheWifiIsPassedByOnlyOnTheWifisOwnRoute() = runBlocking {
+        val own = q("192.168.1.5")
+        val forbidden = java.net.SocketException("Binding socket to network 100 failed: EPERM (Operation not permitted)")
+        val p = Fake(joined = true, joinedAddress = own, source = { own }, bind = forbidden)
+        LocalTransport(p).connect("192.168.1.10", 47231, 1000).close()
+        assertEquals(listOf(own to q("192.168.1.10")), p.viaOwn)
+        // The tunnel carries the address (an exit node), or there is no route.
+        for (answer in listOf<Int?>(q("100.70.1.2"), null)) {
+            val t = Fake(joined = true, joinedAddress = own, source = { answer }, bind = forbidden)
+            refused(LocalTransport(t), "192.168.1.10")
+            assertTrue(t.nothingOpened())
+        }
+        // Nobody answered: that is the answer, and nothing else is tried.
+        val away = Fake(joined = true, joinedAddress = own, source = { own }, bind = java.net.ConnectException("refused"))
+        refused(LocalTransport(away), "192.168.1.10")
+        assertTrue(away.nothingOpened() && away.asked.isEmpty())
     }
 }

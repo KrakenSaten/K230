@@ -856,6 +856,25 @@ static int rift_back(void *priv)
     return 0;
 }
 
+/* rift.open, for a phone with Remote start (ADR-019 amendment 4): the shell
+ * has opened the app before it asks, so there is nothing left to do. */
+static const char *const rift_ipc_opens[] = { "rift.open", NULL };
+
+static int rift_ipc_request(void *priv, const char *method, const cJSON *params, cJSON **result, const char **message)
+{
+    (void)params;
+    if (strcmp(method, "rift.open") != 0) {
+        *message = "unknown method";
+        return POCKETIPC_ERR_UNKNOWN_METHOD;
+    }
+    if (!priv) {
+        *message = "RIFT could not be opened";
+        return POCKETIPC_ERR_BACKEND;
+    }
+    *result = cJSON_CreateObject();
+    return 0;
+}
+
 const struct pocketos_app app_rift = {
     .id = RIFT_APP_ID,
     .name = "RIFT",
@@ -880,4 +899,8 @@ const struct pocketos_app app_rift = {
     /* The session outlives the screen (DS §51) and ends here when the shell
      * stops or re-executes, if CLOSE RIFT has not ended it first. */
     .shutdown = rift_shutdown,
+    .ipc_prefix = "rift.",
+    .ipc_request = rift_ipc_request,
+    .ipc_opens = rift_ipc_opens,
+    .ipc_unlocks = rift_ipc_opens,
 };

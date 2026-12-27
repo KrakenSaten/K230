@@ -252,10 +252,14 @@ enum class CaptureAccess {
     OPEN,
 }
 
-/** Where a start request stands. A request starts nothing: a person at the unit does. */
-enum class StartRequest { NONE, SHOWN, STARTED, REFUSED, TIMED_OUT }
+/**
+ * Where a start stands. [SHOWN]: a request, which starts nothing until a
+ * person taps START on the unit. [STARTING]: a start of a phone with Remote
+ * start, which the unit has taken.
+ */
+enum class StartRequest { NONE, SHOWN, STARTING, STARTED, REFUSED, TIMED_OUT }
 
-enum class CaptureCommand { HOLD, RESUME, STOP, REQUEST_START }
+enum class CaptureCommand { HOLD, RESUME, STOP, REQUEST_START, START, OPEN }
 
 /** What a screen needs, whoever made it. [simulated] is never true for figures read from a unit. */
 data class CaptureView(
@@ -263,6 +267,10 @@ data class CaptureView(
     val access: CaptureAccess = CaptureAccess.OFFLINE,
     /** The unit granted `capture_control` as well. */
     val canControl: Boolean = false,
+    /** The unit granted `remote_start`: PacketShark is opened, and with [canControl] a capture started, with nobody at the unit. */
+    val canRemote: Boolean = false,
+    /** PacketShark is not in front, and a capture goes on behind another screen (ADR-016 amendment 11). */
+    val background: Boolean = false,
     val status: CaptureStatus? = null,
     /** The last [CaptureFeed.KEPT] seconds, oldest first. Memory only. */
     val history: List<CaptureSample> = emptyList(),
@@ -295,6 +303,12 @@ interface CaptureSource {
 
     /** Asks the unit to show its start sheet. [limitS] is one of [CaptureLimits]. */
     suspend fun requestStart(iface: String, limitS: Int)
+
+    /** Starts a capture with nobody at the unit. Only with [CaptureView.canRemote]. */
+    suspend fun start(iface: String, limitS: Int)
+
+    /** Opens PacketShark on the unit. Only with [CaptureView.canRemote]. */
+    suspend fun open()
 
     fun dismissNotice()
 }

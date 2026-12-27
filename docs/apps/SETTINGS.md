@@ -114,7 +114,7 @@ refusal is said as what happened and what to do (`sv_companion_error_text`).
 **Companion > a phone**: its name, key, `Connected now` or `Not connected`,
 the date it was paired when the unit's clock was set then; WHAT IT MAY DO,
 one switch per scope with what each means (Device status, Read RIFT, Send RIFT
-messages, PacketShark figures, PacketShark control, Vision picture). Their
+messages, PacketShark figures, PacketShark control, Vision picture, Remote start). Their
 dependencies are kept by the switches: sending on brings reading, reading off
 takes sending, likewise PacketShark's control and its figures. A tap sends the
 whole set (`gateway.set_scopes`), and a connected phone is held to it from its
@@ -130,9 +130,9 @@ what to do, this unit's key, `Closes in 1:47` and CANCEL. The page reads
 `gateway.status` once a second. A phone at the door is "A phone is
 connecting...". One that presented the code shows its name for itself and its
 key in mono (0 and D, 8 and B told apart; the name, the phone's own claim, is
-the smaller of the two), with "Same key on the phone" NO/YES.
-**ALLOW cannot be tapped until that is YES**, and a different phone's key
-sets it back to NO. Beside the decision: "It will get: Status, RIFT, sending"
+the smaller of the two), with the button THE KEYS ARE THE SAME.
+**ALLOW cannot be tapped until that was tapped** (it then says SAME KEY:
+CONFIRMED), and a different phone's key takes the confirmation back. Beside the decision: "It will get: Status, RIFT, sending"
 and the six switches (status and RIFT reading and sending on, PacketShark and
 Vision off, as PAIRING.md §4 says). REFUSE and ALLOW send `gateway.pair_decide`
 with the key that was compared and the chosen scopes: gatewayd decides about

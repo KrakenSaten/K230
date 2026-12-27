@@ -106,6 +106,10 @@ class SimulatedVision(
         if (setting.accepts(value)) _view.update { it.copy(settings = it.settings + (setting to value)) }
     }
 
+    override suspend fun openOnUnit() = Unit
+
+    override suspend fun closeOnUnit() = Unit
+
     override suspend fun resetCounts() = act { _view.update { it.copy(countAb = 0, countBa = 0) } }
 
     private suspend fun act(what: () -> Unit) {

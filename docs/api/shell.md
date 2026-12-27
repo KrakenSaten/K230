@@ -650,3 +650,18 @@ changes, or a turn starts or stops waiting for the open app (`turn_waiting`), to
 
 Anyone who can connect to the socket can drive the UI. v0 relies on socket
 permissions (root only). Screenshot paths are not restricted.
+
+#### Remote start (ADR-019 amendment 4, proposed)
+
+`rift.open`, `capture.open`, `capture.start {iface, limit_s, client}`,
+`vision.open` open their app, **through the lock** (`ipc_unlocks` in
+`ui/shell/app.h`). Error 3 while an alarm shows. Error 5 when the app in front
+is busy (`busy` in `app.h`: a capture that is not kept, a recording).
+
+- `capture.start` answers `{"starting": true}`; the next poll starts it, and
+  `capture.state` says how it went. Refused over a capture a person at the unit
+  began, and under a sheet.
+- `vision.close` closes a Vision that `vision.open` opened and nobody has
+  touched. That Vision also closes after 60 s without a `vision.*` request.
+
+Test: `tests/remote_start_shell_test.sh`.

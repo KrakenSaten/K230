@@ -75,6 +75,7 @@ import app.doors.companion.core.VisionMode
 import app.doors.companion.core.VisionSetting
 import app.doors.companion.core.VisionSource
 import app.doors.companion.core.VisionView
+import app.doors.companion.core.UnitRemote
 import kotlinx.coroutines.launch
 
 /*
@@ -188,12 +189,15 @@ fun VisionScreen(link: Link, onBack: () -> Unit) {
                     TelemetryBezel(view)
                     StreamBezel(view, shown?.skipped ?: 0)
                     CameraBezel(view)
+                    if (view.canRemote) GhostButton("Close Vision on the unit") { scope.launch { source.closeOnUnit() } }
                 } else {
-                    VisionGate(view, state)
+                    view.notice?.let { Notice(it, source::dismissNotice) }
+                    VisionGate(view, state) { scope.launch { source.openOnUnit() } }
                     Bezel("On this unit") {
                         val hello = (state as? LinkState.Online)?.hello
                         KeyValue("Gateway serves it", if (hello == null) "—" else if ("vision" in hello.capabilities || view.access == VisionAccess.NOT_GRANTED) "Yes" else "No", mono = false)
                         KeyValue("Vision", if (hello == null) "—" else if ("vision" in scopes) "Granted" else "Not granted", mono = false)
+                        KeyValue("Remote start", if (hello == null) "—" else if (UnitRemote.SCOPE in scopes) "Granted" else "Not granted", mono = false)
                     }
                     if (!view.simulated) {
                         GhostButton("Open the simulated viewfinder") { demo = true }
@@ -578,18 +582,19 @@ private fun CameraBezel(view: VisionView) {
 // ---- when Vision cannot be read -----------------------------------------------------
 
 @Composable
-private fun VisionGate(view: VisionView, link: LinkState) {
+private fun VisionGate(view: VisionView, link: LinkState, onOpen: () -> Unit) {
     val (title, body) = when (view.access) {
         VisionAccess.OFFLINE -> "The unit is away" to
             "Nothing of Vision is stored on the phone, so there is nothing to show until the session is back." +
-            if (link is LinkState.NoWifi) " The unit is reached over Wi-Fi or this phone's hotspot only." else ""
+            if (link is LinkState.NoWifi) " The unit is reached over Wi-Fi, this phone's hotspot or Tailscale." else ""
         VisionAccess.NOT_SERVED -> "Not served by this unit" to
             "This unit's gateway does not serve Vision. Showing Vision on a paired phone needs a Doors that has it, and this unit's does not."
         VisionAccess.NOT_GRANTED -> "Not granted to this phone" to
-            "On the unit, open Settings, then Companion, and switch this phone on under Show Vision on. That is done once; after it the picture comes by itself whenever Vision is open on the unit."
+            "On the unit, open Settings, then Companion, then this phone, and switch on Vision picture. That is done once; after it the picture comes by itself whenever Vision is open on the unit."
         VisionAccess.WAITING -> "Asking the unit" to "Waiting for Vision's state."
         VisionAccess.CLOSED -> "Vision is not open on the unit" to
-            "The camera runs only while Vision is the app in front there, and a phone cannot open it."
+            "The camera runs only while Vision is the app in front there." +
+            if (view.canRemote) " Opening it from here turns the camera on, also when the unit is locked. It closes again a minute after this screen is left." else " Open it on the unit. A phone may open it when Remote start is switched on for it there."
         VisionAccess.OPEN -> "No reading yet" to "Waiting for Vision's state."
     }
     Bezel("Vision") {
@@ -597,5 +602,9 @@ private fun VisionGate(view: VisionView, link: LinkState) {
         Spacer(Modifier.height(12.dp))
         Text(title, style = Type.Title)
         Text(body, style = Type.Body, modifier = Modifier.padding(top = 6.dp))
+        if (view.access == VisionAccess.CLOSED && view.canRemote) {
+            Spacer(Modifier.height(12.dp))
+            InstrumentKey(if (view.busy) "Opening…" else "Open Vision on the unit", Modifier.fillMaxWidth(), enabled = !view.busy, onClick = onOpen)
+        }
     }
 }

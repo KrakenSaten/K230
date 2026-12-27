@@ -28,14 +28,16 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 
 /**
- * The phone's side of [LocalTransport]. Two ways, and no other:
+ * The phone's side of [LocalTransport]. Three ways, and no other:
  * - the Wi-Fi network the phone joined, with sockets bound to it explicitly
  *   (CONTRACTS.md section 2), so a LAN without internet is not bypassed over
  *   mobile data;
  * - a hotspot or tethering link the phone hosts itself, which Android gives
  *   an app no joined network for (core/OwnLinks.kt), only for an address
  *   inside that link's subnet, and only after the kernel confirmed the route.
- * Without either, nothing connects.
+ * - the phone's address in a tailnet, while a VPN network holds one, only
+ *   for the unit's address there (ADR-019 amendment 4).
+ * Without any of them, nothing connects.
  */
 class WifiTransport(context: Context) : Transport {
     private val cm = context.getSystemService(ConnectivityManager::class.java)
@@ -49,6 +51,9 @@ class WifiTransport(context: Context) : Transport {
     /** The own links as last looked at: only for [available]; a socket always looks again. */
     @Volatile
     private var seen: List<OwnLink> = emptyList()
+
+    @Volatile
+    private var seenTailnet: Int? = null
 
     /** Called when Wi-Fi arrives, leaves or changes address, and when an own link appears, goes or changes. */
     var onChange: () -> Unit = {}
@@ -114,6 +119,10 @@ class WifiTransport(context: Context) : Transport {
         override fun ownLinks(): List<OwnLink> = scan()
 
         override fun ownLinksSeen(): List<OwnLink> = seen
+
+        override fun tailnetAddress(): Int? = tailnet()
+
+        override fun tailnetSeen(): Int? = seenTailnet
     }
     private val local = LocalTransport(platform)
 
@@ -126,6 +135,7 @@ class WifiTransport(context: Context) : Transport {
         cm.registerNetworkCallback(request, callback)
         registered = true
         seen = scan()
+        seenTailnet = tailnet()
         // A hotspot that starts or stops changes no network an app is told
         // about, so the own links are looked at again every few seconds, and
         // only while the app is in front.
@@ -143,6 +153,7 @@ class WifiTransport(context: Context) : Transport {
         network = null
         address = null
         seen = emptyList()
+        seenTailnet = null
     }
 
     override fun available(): Boolean = local.available()
@@ -153,10 +164,23 @@ class WifiTransport(context: Context) : Transport {
 
     private fun look() {
         val now = scan()
-        if (now != seen) {
+        val tail = tailnet()
+        if (now != seen || tail != seenTailnet) {
             seen = now
+            seenTailnet = tail
             onChange()
         }
+    }
+
+    /** The phone's address in a tailnet: an address of 100.64.0.0/10 on a VPN network. On mobile data the same range is the operator's, and is none. */
+    private fun tailnet(): Int? = try {
+        @Suppress("DEPRECATION")
+        cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+            .mapNotNull { cm.getLinkProperties(it) }
+            .flatMap { lp -> lp.linkAddresses.mapNotNull { la -> (la.address as? Inet4Address)?.let { Ipv4.of(it.address) } } }
+            .firstOrNull { Ipv4.isTailnet(it) }
+    } catch (e: Exception) {
+        null
     }
 
     /**

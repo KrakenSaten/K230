@@ -60,7 +60,7 @@ try:
                ("capture.request_start", ASK)]))
     check("the gateway's own cancel is no method of a client (code 1), nor is anything else of a capture or the shell",
           all(err_code(a.call(m, p)) == 1 for m, p in
-              [("capture.request_cancel", None), ("capture.request_cancel", {"request": "00"}), ("capture.start", ASK),
+              [("capture.request_cancel", None), ("capture.request_cancel", {"request": "00"}),
                ("capture.discard", None), ("capture.save", None), ("shell.subscribe", None), ("shell.open", {"id": "x"}),
                ("shell.tap", {"text": "START"})]))
     r = a.call("gateway.subscribe", {"topics": ["capture"]})

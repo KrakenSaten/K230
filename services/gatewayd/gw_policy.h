@@ -28,7 +28,11 @@ enum gw_scope {
     GW_S_CAPTURE_VIEW = 1u << 3,
     GW_S_CAPTURE_CONTROL = 1u << 4,
     GW_S_VISION = 1u << 5,
-    GW_S_ALL = (1u << 6) - 1u,
+    /* Remote start (ADR-019 amendment 4): opens RIFT, PacketShark and Vision
+     * on the unit and starts a capture, each only with the scope that shows
+     * it as well. Never part of GW_S_DEFAULT. */
+    GW_S_REMOTE_START = 1u << 6,
+    GW_S_ALL = (1u << 7) - 1u,
 };
 /* What a newly approved client gets when the person chose nothing else. */
 #define GW_S_DEFAULT (GW_S_STATUS | GW_S_MESH_READ | GW_S_MESH_SEND)
@@ -51,6 +55,7 @@ enum gw_kind {
     GW_K_SEND,          /* mesh.send: at most once per client_msg_id (gw_send.h) */
     GW_K_RESEND,        /* mesh.resend: the same, as meshcored's mesh.send {resend} */
     GW_K_CAPTURE,       /* passed to PacketShark on the shell's socket, without blocking (gw_capture.h) */
+    GW_K_OPEN,          /* opens an app on the unit, or starts a capture there: passed to the shell's socket */
     GW_K_VISION,        /* Vision on the shell's socket: passed on or answered here (gw_vision.h) */
 };
 
@@ -71,7 +76,7 @@ struct gw_method {
     const char *name;           /* as the client sends it and as upstream knows it */
     enum gw_kind kind;
     unsigned who;               /* GW_W_* bits */
-    unsigned scope;             /* one GW_S_* bit, or 0: none needed */
+    unsigned scope;             /* GW_S_* bits, all of them needed; 0: none */
     const char *service;        /* the pocketipc service that answers it */
     cJSON *(*filter)(const cJSON *result);
     /* The parameters this method takes: checked, and written again from

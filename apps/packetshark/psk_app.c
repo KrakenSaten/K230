@@ -2397,12 +2397,17 @@ bool psk_stays(const struct psk_app *a)
     }
 }
 
+static void remote_go(struct psk_app *a);
+
 /* The screen may go dark over it, by the timer too (rule 78). */
 static void stay_watch(struct psk_app *a)
 {
     bool runs = psk_stays(a) && (a->model->state == PPC_STATE_CAPTURING || a->model->state == PPC_STATE_HOLD);
 
     a->stay_ran |= runs;
+    /* Nor does a capture a phone started, once it has stopped, hold the screen
+     * on: there may be nobody here to put it out. */
+    runs |= a->by_companion && psk_capture_present(a) && a->model->state == PPC_STATE_STOPPED;
     if (runs != a->dark_let) {
         a->dark_let = runs;
         pocketos_shell_let_dark(runs);
@@ -2420,6 +2425,7 @@ static void on_poll(lv_timer_t *t)
     react(a, changed);
     stay_watch(a);
     request_watch(a);
+    remote_go(a);
     reader_watch(a);
     announce(a);
     turn_watch(a);
@@ -2691,6 +2697,8 @@ bool psk_reopened(const struct psk_app *a)
            a->tl.src == PSK_TL_WINDOW;
 }
 
+static bool sheet_up(const struct psk_app *a);
+
 static void close_reopened(struct psk_app *a)
 {
     psk_session_discard(a->session);
@@ -2871,6 +2879,51 @@ static void request_answer(struct psk_app *a, bool go)
         start_failed(a); /* no helper could be started: said on the setup screen */
     }
     psk_live_paint(a, PSK_CHANGED_STATE);
+}
+
+/* A start a phone with Remote start asked for (psk_ipc_start; ADR-016
+ * amendment 15): begun by the poll, never inside the answer. What was on the
+ * screen and is safe to leave goes first: a capture an earlier start from a
+ * phone left stopped, an error panel, a file that is on the card. */
+static void remote_go(struct psk_app *a)
+{
+    char who[PSK_CLIENT_TEXT];
+
+    if (!a->remote_go) {
+        return;
+    }
+    if (a->starting || sheet_up(a) || psk_now() < a->remote_go_ms || psk_now() - a->remote_go_ms >= PSK_REMOTE_GO_MS) {
+        a->remote_go = false; /* somebody here was first, or the helper never went */
+        request_over(a, a->starting ? 0 : PSK_RR_REFUSED);
+        return;
+    }
+    if (psk_reopened(a)) {
+        close_reopened(a);
+    } else if (psk_capture_present(a)) {
+        psk_session_discard(a->session);
+        a->discarding = psk_session_active(a->session);
+        back_to_setup(a);
+    } else if (a->failed_view) {
+        back_to_setup(a);
+    }
+    if (a->discarding) {
+        return;
+    }
+    a->remote_go = false;
+    snprintf(who, sizeof(who), "%s", a->req_client);
+    if (a->cur != PSK_TAB_LIVE) {
+        psk_select_tab(a, PSK_TAB_LIVE);
+    }
+    request_answer(a, true);
+    if (a->starting) {
+        char body[96];
+        struct pocketos_notice n = { .app_id = "packetshark", .source = "PACKETSHARK", .title = "Started from a phone",
+                                     .body = body, .accent = -1, .hold_ms = 6000 };
+
+        snprintf(body, sizeof(body), "%s started this capture.", who[0] ? who : "A paired phone");
+        LOG_INFO("packetshark: a capture was started from a paired phone");
+        pocketos_shell_notify(&n);
+    }
 }
 
 /* The answer to a live request's sheet, by a finger on one of its buttons or
@@ -4315,16 +4368,21 @@ int64_t psk_app_cost_cpu(void *priv)
  *   capture.request_start   raises a sheet that asks; the shell opens the app
  *                           for it (ipc_opens), never through the lock
  *   capture.request_cancel  takes that sheet down again
+ *   capture.start           starts a capture for a phone with Remote start
+ *                           (amendment 15); opens the app, through the lock too
+ *   capture.open            opens the app the same way, and starts nothing
  *   capture.request_live    raises a sheet that asks for a capture to be sent to
  *                           a command in an SSH session (amendment 13)
  *   capture.live_status     where that request stands, and its account
  *   capture.live_cancel     takes its sheet down again
  *
- * Nothing here starts a capture, discards or saves one: a capture starts
- * when a finger taps START, on the setup screen or on the request's sheet
- * (ADR-016 rules 1 and 1a). */
+ * Nothing here saves a capture. One starts when a finger taps START, on the
+ * setup screen or on the request's sheet (ADR-016 rules 1 and 1a), or by
+ * capture.start, which only a phone with Remote start reaches. */
 static const char *const psk_ipc_status[] = { "capture.status", NULL };
-static const char *const psk_ipc_opens[] = { "capture.request_start", "capture.request_live", NULL };
+static const char *const psk_ipc_opens[] = { "capture.request_start", "capture.request_live", "capture.start",
+                                             "capture.open", NULL };
+static const char *const psk_ipc_unlocks[] = { "capture.start", "capture.open", NULL };
 
 /* capture.status: the capture's state and aggregate figures, from the model
  * this app already holds. It reads; it sends the helper nothing, starts
@@ -4551,6 +4609,85 @@ static int psk_ipc_ask(struct psk_app *a, const cJSON *params, cJSON **result, c
     return 0;
 }
 
+/* What a START from outside may ask for: an interface setup offers and never
+ * AIR, a time limit of the list. */
+static bool remote_offered(const struct psk_app *a, const char *iface, double limit_s, const char **message)
+{
+    bool offered = false;
+    bool timed = false;
+    int i;
+
+    for (i = 0; i < a->nifs; i++) {
+        offered |= strcmp(a->ifs[i].name, iface) == 0 && psk_iface_usable(&a->ifs[i]) && !a->ifs[i].air;
+    }
+    for (i = 0; i < PSK_LIMITS; i++) {
+        timed |= psk_limit_min[i] != 0 && limit_s == (double)(psk_limit_min[i] * 60u);
+    }
+    if (!offered || !timed) {
+        *message = offered ? "that time limit is not offered" : "that interface is not offered";
+    }
+    return offered && timed;
+}
+
+/* capture.start {iface, limit_s, client}: a phone the owner gave Remote start
+ * begins a capture with nobody here (ADR-016 amendment 15). HEADERS with a
+ * time limit, as a request's START; never FULL, never a recording. The
+ * packets of a capture a person here began are never thrown away for it. */
+static int psk_ipc_start(struct psk_app *a, const cJSON *params, cJSON **result, const char **message)
+{
+    const cJSON *iface = cJSON_GetObjectItemCaseSensitive(params, "iface");
+    const cJSON *limit = cJSON_GetObjectItemCaseSensitive(params, "limit_s");
+    const cJSON *client = cJSON_GetObjectItemCaseSensitive(params, "client");
+
+    if (!a || !a->model) {
+        *message = "PacketShark is not ready";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (!cJSON_IsString(iface) || !cJSON_IsNumber(limit) || (client && !cJSON_IsString(client))) {
+        *message = "iface and limit_s are needed; client is a text";
+        return POCKETIPC_ERR_INVALID_PARAMS;
+    }
+    if (a->starting || a->remote_go) {
+        *message = "a capture is starting";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (sheet_up(a)) {
+        *message = "a sheet is open on the unit";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (psk_capture_present(a) && !psk_reopened(a) &&
+        (a->model->state != PPC_STATE_STOPPED || !a->by_companion)) {
+        *message = "a capture is on the unit";
+        return POCKETIPC_ERR_POLICY;
+    }
+    if (!remote_offered(a, iface->valuestring, limit->valuedouble, message)) {
+        return POCKETIPC_ERR_POLICY;
+    }
+    client_text(client, a->req_client, sizeof(a->req_client));
+    a->req_token[0] = '\0';
+    a->req_last = PSK_RQ_NONE;
+    a->req_outcome = 0;
+    snprintf(a->req_iface, sizeof(a->req_iface), "%s", iface->valuestring);
+    a->req_limit_s = (uint32_t)limit->valuedouble;
+    a->remote_go = true;
+    a->remote_go_ms = psk_now();
+    *result = cJSON_CreateObject();
+    if (*result) {
+        cJSON_AddBoolToObject(*result, "starting", true);
+    }
+    return 0;
+}
+
+/* Leaving PacketShark now would end a capture (app.h busy): not one that is
+ * kept when it is left, nor a file that is on the card. */
+static bool psk_busy(void *priv)
+{
+    const struct psk_app *a = priv;
+
+    return a && a->model && (a->starting || (psk_capture_present(a) && !psk_reopened(a) && !psk_stays(a) &&
+                                             !(a->by_companion && a->model->state == PPC_STATE_STOPPED)));
+}
+
 /* capture.request_cancel {request}: whoever asked no longer does (the phone
  * went, or lost its right to ask). The sheet goes as if refused.
  *
@@ -4731,6 +4868,13 @@ static int psk_ipc_request(void *priv, const char *method, const cJSON *params, 
     if (strcmp(method, "capture.request_start") == 0) {
         return psk_ipc_ask(priv, params, result, message);
     }
+    if (strcmp(method, "capture.start") == 0) {
+        return psk_ipc_start(priv, params, result, message);
+    }
+    if (strcmp(method, "capture.open") == 0) {
+        *result = cJSON_CreateObject(); /* the shell has opened it */
+        return 0;
+    }
     if (strcmp(method, "capture.request_live") == 0) {
         return psk_ipc_live(priv, params, result, message);
     }
@@ -4834,6 +4978,8 @@ const struct pocketos_app app_packetshark = {
     .ipc_request = psk_ipc_request,
     .ipc_status = psk_ipc_status,
     .ipc_opens = psk_ipc_opens,
+    .ipc_unlocks = psk_ipc_unlocks,
+    .busy = psk_busy,
     .screen_off = psk_screen_off,
     .screen_on = psk_screen_on,
     /* A capture that stayed when the app was left (psk_bg.h) */

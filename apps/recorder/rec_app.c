@@ -593,6 +593,15 @@ static void rec_destroy(void *priv)
     free(a);
 }
 
+/* Leaving now would end a recording (app.h busy). */
+static bool rec_busy(void *priv)
+{
+    const struct rec_app *a = priv;
+
+    return a && (a->ctl.m.state == REC_ST_STARTING || a->ctl.m.state == REC_ST_RECORDING ||
+                 a->ctl.m.state == REC_ST_PAUSED);
+}
+
 LV_IMAGE_DECLARE(pos_app_icon_recorder);
 
 const struct pocketos_app app_recorder = {
@@ -605,6 +614,7 @@ const struct pocketos_app app_recorder = {
     .create = rec_create,
     .tick = NULL,
     .destroy = rec_destroy,
+    .busy = rec_busy,
     /* Fullscreen like Wave: the body from the header down, and the MIC ON
      * hint in the header. */
     .chrome = POCKETOS_CHROME_NONE,

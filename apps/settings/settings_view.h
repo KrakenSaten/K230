@@ -225,8 +225,9 @@ enum sv_scope_bit {
     SV_SCOPE_CAPTURE_VIEW = 1u << 3,
     SV_SCOPE_CAPTURE_CONTROL = 1u << 4,
     SV_SCOPE_VISION = 1u << 5,
+    SV_SCOPE_REMOTE_START = 1u << 6,
 };
-#define SV_SCOPES 6
+#define SV_SCOPES 7
 /* What a new pairing gets unless the person changes it (PAIRING.md §4). */
 #define SV_SCOPES_DEFAULT (SV_SCOPE_STATUS | SV_SCOPE_MESH_READ | SV_SCOPE_MESH_SEND)
 

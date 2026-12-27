@@ -55,7 +55,7 @@ struct app_ipc_stats {
     uint32_t closed_status;  /* status methods answered for a closed app */
     uint32_t closed_refused; /* other methods refused because the app was not open */
     uint32_t opened;         /* apps opened by an opening method */
-    uint32_t open_refused;   /* opening methods refused: locked, or an alarm showing */
+    uint32_t open_refused;   /* opening methods refused: locked, an alarm showing, or a busy app in front */
     uint32_t events;         /* events an app raised */
     uint32_t events_dropped; /* events refused: not the raising app's prefix */
 };
@@ -65,6 +65,8 @@ const struct pocketos_app *app_ipc_owner(const struct pocketos_app *const *apps,
                                          const char *method);
 /* What `method` of `app` gets while the app is not in front. */
 enum app_ipc_closed app_ipc_closed_rule(const struct pocketos_app *app, const char *method);
+/* Whether `method`, which opens `app`, does so through the lock too. */
+bool app_ipc_unlocks(const struct pocketos_app *app, const char *method);
 /* Whether `app` may raise `event`: only a name under its own prefix. */
 bool app_ipc_event_allowed(const struct pocketos_app *app, const char *event);
 /* Whether the declarations of all apps are sound: 0, or -1 with the reason

@@ -67,6 +67,8 @@ class Hello(
     val bootId: String?,
     /** `limits.send_per_min`: how many sends a minute the gateway takes from one phone. */
     val sendPerMin: Int? = null,
+    /** The unit's address in its tailnet, while it listens there. */
+    val tailnet: String? = null,
 )
 
 /**
@@ -223,6 +225,7 @@ class GatewayConnection(private val socket: Socket) : Closeable {
             wallMs = r.long("wall_ms"),
             bootId = r.string("boot_id"),
             sendPerMin = r.obj("limits")?.long("send_per_min")?.toInt()?.takeIf { it > 0 },
+            tailnet = r.string("tailnet")?.takeIf { PairingUri.isTailnetIpv4(it) },
         )
     }
 

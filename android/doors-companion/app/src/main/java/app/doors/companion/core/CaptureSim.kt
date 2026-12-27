@@ -86,6 +86,11 @@ class SimulatedCapture(
         null
     }
 
+    // The simulation plays a phone without Remote start: neither is offered.
+    override suspend fun start(iface: String, limitS: Int) = requestStart(iface, limitS)
+
+    override suspend fun open() = Unit
+
     private suspend fun command(what: CaptureCommand, act: () -> String?) {
         if (_view.value.busy != null) return
         _view.update { it.copy(busy = what, notice = null) }

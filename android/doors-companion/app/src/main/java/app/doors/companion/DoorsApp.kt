@@ -16,6 +16,7 @@ import app.doors.companion.core.PairOutcome
 import app.doors.companion.core.PairingUri
 import app.doors.companion.core.SimulatedCapture
 import app.doors.companion.core.SimulatedVision
+import app.doors.companion.core.UnitRemote
 import app.doors.companion.data.MeshDb
 import app.doors.companion.data.RoomMeshStore
 import app.doors.companion.data.RoomSendStore
@@ -63,7 +64,10 @@ class Link(app: Application) {
 
     /** Vision's state and, for a phone the unit has authorized, its picture: read only while the Vision screen shows it. Never stored. */
     val vision = GatewayVision()
-    val session = GatewaySession(transport, identity, VERSION, onUnitMoved = { store.save(it) }, features = listOf(mesh, send, capture, vision))
+
+    /** Opening RIFT on the unit's screen, for a phone with Remote start. */
+    val remote = UnitRemote()
+    val session = GatewaySession(transport, identity, VERSION, onUnitMoved = { store.save(it) }, features = listOf(mesh, send, capture, vision, remote))
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -170,6 +174,6 @@ class Link(app: Application) {
     }
 
     companion object {
-        const val VERSION = "0.3.0"
+        const val VERSION = "0.5.0"
     }
 }

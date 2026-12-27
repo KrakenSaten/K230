@@ -69,7 +69,7 @@ check "main.c makes no trust decision of its own" \
 table=$(awk '/^static const struct gw_method METHODS\[\]/,/^};/' $D/gw_policy.c)
 names=$(echo "$table" | grep -oE '\{"[a-z_.]+"' | tr -d '{"')
 check "the method table was found" "$([ -n "$names" ] && echo 1 || echo 0)"
-bad=$(echo "$names" | grep -vE '^mesh\.(send|resend)$' | grep -E '^shell\.|reboot|poweroff|expand|eject|radio_setup|connect|forget|set_enabled|configure|\.send|set_name|set_path_hash|channel_add|channel_remove|node_remove|reset_path|advert|discover|remote_|app_send|pair_begin|pair_decide|revoke|set_scopes|^gateway\.scope$|^vision\.(pull|frame|state|stats|enrol|open|start|save)$' || true)
+bad=$(echo "$names" | grep -vE '^mesh\.(send|resend)$' | grep -E '^shell\.|reboot|poweroff|expand|eject|radio_setup|connect|forget|set_enabled|configure|\.send|set_name|set_path_hash|channel_add|channel_remove|node_remove|reset_path|advert|discover|mesh\.remote_|app_send|pair_begin|pair_decide|revoke|set_scopes|^gateway\.scope$|^vision\.(pull|frame|state|stats|enrol|start|save)$' || true)
 check "no method that changes the unit, and none of the shell" "$([ -z "$bad" ] && echo 1 || echo 0)"
 [ -n "$bad" ] && echo "$bad" | sed 's/^/       /'
 # The shell (ADR-019 rule 6 as amended 2026-11-22): one connection to its
@@ -81,20 +81,35 @@ check "no method that changes the unit, and none of the shell" "$([ -z "$bad" ] 
 # the gateway also calls six methods of the Vision app - five of them rows a
 # client with the scope vision can reach, the sixth, vision.pull, the
 # gateway's own - and still no other (section 4d below).
-# "shell" is written 14 times: 9 rows, the one connection, the service name
+# And as amended on 2026-12-27 (ADR-019 amendment 4): five rows of Remote
+# start, which open RIFT, PacketShark or Vision by the app's own method or
+# start a capture (section 4e).
+# "shell" is written 19 times: 14 rows, the one connection, the service name
 # in the two gateway.upstream events, and the two answers of
 # gateway.subscribe.
 check "the shell's socket is opened in one place" \
-    "$([ "$(grep -c 'gw_uplink_new("shell"' $D/main.c)" = 1 ] && [ "$(grep -ho '"shell"' $SRC | wc -l)" = 14 ] && echo 1 || echo 0)"
+    "$([ "$(grep -c 'gw_uplink_new("shell"' $D/main.c)" = 1 ] && [ "$(grep -ho '"shell"' $SRC | wc -l)" = 19 ] && echo 1 || echo 0)"
 shell_rows=$(echo "$table" | grep '"shell"' | grep -oE '\{"[a-z_.]+"' | tr -d '{"' | sort | tr '\n' ' ')
-check "its rows are the four capture methods and the five of Vision ($shell_rows)" \
-    "$([ "$shell_rows" = "capture.hold capture.request_start capture.status capture.stop vision.mode vision.reset vision.set vision.share vision.status " ] && echo 1 || echo 0)"
-check "every capture row is of the capture kind and needs a capture scope" \
+check "its rows are the four capture methods, the five of Vision and the five of Remote start ($shell_rows)" \
+    "$([ "$shell_rows" = "capture.hold capture.open capture.request_start capture.start capture.status capture.stop rift.open vision.close vision.mode vision.open vision.reset vision.set vision.share vision.status " ] && echo 1 || echo 0)"
+openrows=$(echo "$table" | grep -A1 'GW_K_OPEN' | tr -d '\n' | tr -s ' ')
+check "the five rows of Remote start each need remote_start and the scope that shows the app" \
+    "$([ "$(echo "$table" | grep -cE '\{"[a-z._]+", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START \| GW_S_(MESH_READ|CAPTURE_VIEW|CAPTURE_CONTROL|VISION), "shell", gw_(vision_done|capture_starting),')" = 5 ] &&
+       [ "$(echo "$table" | grep -c 'GW_K_OPEN')" = 5 ] &&
+       echo "$openrows" | grep -q '"capture.start", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_CAPTURE_CONTROL, "shell", gw_capture_starting, gw_capture_params_ask}' && echo 1 || echo 0)"
+check "Remote start is no part of what a new pairing gets, and a phone is named by its paired name" \
+    "$(grep -q '^#define GW_S_DEFAULT (GW_S_STATUS | GW_S_MESH_READ | GW_S_MESH_SEND)$' $D/gw_policy.h &&
+       awk '/^static bool do_open\(/,/^}/' $D/main.c | grep -q 'cJSON_AddStringToObject(up, "client", G.store.c\[idx\].name)' && echo 1 || echo 0)"
+check "the tailnet's listener is loopback's, only while a phone is paired, and admits no pairing" \
+    "$(awk '/^static void tailnet_update\(/,/^}/' $D/main.c | grep -q 'listen_on(htonl(INADDR_LOOPBACK), TAILNET_EPOLL_ID)' &&
+       awk '/^static void tailnet_update\(/,/^}/' $D/main.c | grep -q 'G.store.n == 0' &&
+       awk '/^static int admit\(/,/^}/' $D/main.c | grep -q '!s->tailnet && gw_pair_admits' && echo 1 || echo 0)"
+check "every other capture row is of the capture kind and needs a capture scope" \
     "$([ "$(echo "$table" | grep -cE '\{"capture\.[a-z_]+", GW_K_CAPTURE, GW_W_PAIRED, GW_S_CAPTURE_(VIEW|CONTROL), "shell", gw_capture_')" = 4 ] &&
-       [ "$(echo "$table" | grep -c '"capture\.')" = 4 ] && echo 1 || echo 0)"
+       [ "$(echo "$table" | grep -c '"capture\.')" = 6 ] && echo 1 || echo 0)"
 called=$(grep -ohE 'gw_uplink_call\(G\.shell, ("[a-z_.]+"|m->name)' $D/main.c | sed 's/.*G\.shell, //' | sort | uniq -c | awk '{print $2 "x" $1}' | tr '\n' ' ')
 check "on it the gateway calls capture.status, capture.request_cancel, vision.status, vision.share, vision.pull and a row by its name, and nothing else ($called)" \
-    "$([ "$called" = '"capture.request_cancel"x1 "capture.status"x1 "vision.pull"x1 "vision.share"x1 "vision.status"x1 m->namex2 ' ] && echo 1 || echo 0)"
+    "$([ "$called" = '"capture.request_cancel"x1 "capture.status"x1 "vision.pull"x1 "vision.share"x1 "vision.status"x1 m->namex3 ' ] && echo 1 || echo 0)"
 check "the gateway asks capture.status only for somebody: no question of its own on connecting" \
     "$(awk '/^static void cap_on_state\(/,/^}/' $D/main.c | grep -q 'gw_uplink_call' && echo 0 ||
        { awk '/^static void cap_tick\(/,/^}/' $D/main.c | grep -B3 'gw_uplink_call(G.shell, "capture.status"' |
@@ -137,8 +152,9 @@ check "the capture block was found, and names result only to filter it, to read 
     "$([ -n "$capblock" ] && [ -z "$(echo "$capblock" | grep -E '\bresult\b' |
        grep -vE 'result (!=|==) NULL|gw_filter_result\(q->m, result\)|GetObjectItemCaseSensitive\(result, "shown"\)|gw_capture_step\(&G\.cap, result,|cap_ask_answered\(result, code, now\)|const cJSON \*result, int code')" ] && echo 1 || echo 0)"
 none "the capture code is free of I/O and of the session's types" 'SSL|socket\(|epoll|read\(|write\(|LOG_|struct sess' $D/gw_capture.c $D/gw_capture.h
-check "upstream calls pass no client parameter" \
-    "$(grep -q 'pocketipc_call_timeout(u->fd, m->name, NULL,' $D/main.c && echo 1 || echo 0)"
+check "the one upstream call with a parameter is the engine switch, checked by its row" \
+    "$(grep -q 'pocketipc_call_timeout(u->fd, m->name, params,' $D/main.c && [ "$(grep -c 'upstream_call(m, up, &code)' $D/main.c)" = 1 ] &&
+       [ "$(echo "$table" | grep -A1 GW_K_UPSTREAM | grep -c params_)" = 1 ] && echo "$table" | grep -A1 '"mesh_engine.switch", GW_K_UPSTREAM, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_MESH_READ, "sysd"' | grep -q params_engine && echo 1 || echo 0)"
 check "upstream methods are called only by table name" \
     "$([ "$(grep -c 'pocketipc_call' $D/main.c)" = 1 ] && echo 1 || echo 0)"
 
@@ -148,14 +164,14 @@ check "upstream methods are called only by table name" \
 # client calls that reaches nothing (vision.ack), and three events
 # (vision.frame, vision.state, vision.stats).
 visnames=$(grep -ohE '"vision\.[a-z_.]*"' $SRC | sort -u | tr -d '"' | tr '\n' ' ')
-check "the vision names in the source are the ten of the amendment ($visnames)" \
-    "$([ "$visnames" = "vision.ack vision.frame vision.mode vision.pull vision.reset vision.set vision.share vision.state vision.stats vision.status " ] && echo 1 || echo 0)"
+check "the vision names in the source are the ten of the amendment and Remote start's two ($visnames)" \
+    "$([ "$visnames" = "vision.ack vision.close vision.frame vision.mode vision.open vision.pull vision.reset vision.set vision.share vision.state vision.stats vision.status " ] && echo 1 || echo 0)"
 visrows=$(echo "$table" | grep -oE '\{"vision\.[a-z_]+"' | tr -d '{"' | sort | tr '\n' ' ')
-check "the vision rows are six, and vision.pull is none of them ($visrows)" \
-    "$([ "$visrows" = "vision.ack vision.mode vision.reset vision.set vision.share vision.status " ] && echo 1 || echo 0)"
+check "the vision rows are six and Remote start's two, and vision.pull is none of them ($visrows)" \
+    "$([ "$visrows" = "vision.ack vision.close vision.mode vision.open vision.reset vision.set vision.share vision.status " ] && echo 1 || echo 0)"
 check "every vision row is of the Vision kind, for a paired client, by the scope vision" \
     "$([ "$(echo "$table" | grep -cE '\{"vision\.[a-z_]+", GW_K_VISION, GW_W_PAIRED, GW_S_VISION, ("shell", gw_vision_[a-z_]+|NULL, NULL), ')" = 6 ] &&
-       [ "$(echo "$table" | grep -cE 'GW_K_VISION|GW_S_VISION|"vision\.')" = 6 ] && echo 1 || echo 0)"
+       [ "$(echo "$table" | grep -v 'GW_K_OPEN' | grep -cE 'GW_K_VISION|GW_S_VISION|"vision\.')" = 6 ] && echo 1 || echo 0)"
 check "vision.ack reaches no service: the gateway answers it alone" \
     "$(echo "$table" | grep -q '{"vision.ack", GW_K_VISION, GW_W_PAIRED, GW_S_VISION, NULL, NULL, gw_vision_params_ack},' && echo 1 || echo 0)"
 check "the scope vision is no part of what a new pairing gets" \
@@ -226,7 +242,7 @@ check "the gateway's own calls to meshcored are status, subscribe, messages and 
     "$([ "$own" = '"mesh.messages""mesh.send""mesh.status""mesh.subscribe"' ] && echo 1 || echo 0)"
 check "every other call to meshcored is a table row by its name" \
     "$([ "$(grep -c 'gw_uplink_call(G.mesh,' $D/main.c)" = 7 ] && [ "$(grep -c 'gw_uplink_call(G.mesh, m->name,' $D/main.c)" = 2 ] &&
-       [ "$(grep -c 'gw_uplink_call(' $D/main.c)" = 14 ] && [ "$(grep -c 'gw_uplink_call(G.shell,' $D/main.c)" = 7 ] && echo 1 || echo 0)"
+       [ "$(grep -c 'gw_uplink_call(' $D/main.c)" = 15 ] && [ "$(grep -c 'gw_uplink_call(G.shell,' $D/main.c)" = 8 ] && echo 1 || echo 0)"
 check "what goes upstream with a client's request is the row's own parameter check" \
     "$(grep -q 'gw_uplink_call(G.mesh, m->name, up,' $D/main.c && grep -q 'm->params(params, &up)' $D/main.c && echo 1 || echo 0)"
 # 4c. Sending (M4.2): two rows, by mesh_send only; one place passes a
@@ -270,8 +286,8 @@ none "no include of capture, radio or mesh code" '#include.*(pocketpcap|RadioLib
 none "no device node is opened" '"/dev/' $SRC
 
 # 7. The hooks.
-hooks=$(grep -n 'test-listen\|test-port\|test-shadow\|test-passwd' $D/main.c | wc -l)
-guarded=$(awk '/#ifdef GATEWAYD_TEST_HOOKS/,/#endif/' $D/main.c | grep -c 'test-listen\|test-port\|test-shadow\|test-passwd')
+hooks=$(grep -n 'test-listen\|test-tailnet\|test-port\|test-shadow\|test-passwd' $D/main.c | wc -l)
+guarded=$(awk '/#ifdef GATEWAYD_TEST_HOOKS/,/#endif/' $D/main.c | grep -c 'test-listen\|test-tailnet\|test-port\|test-shadow\|test-passwd')
 check "every test option is inside GATEWAYD_TEST_HOOKS" "$([ "$hooks" -gt 0 ] && [ "$hooks" = "$guarded" ] && echo 1 || echo 0)"
 if [ -x $D/gatewayd ]; then
     check "the shipped binary has no test option" \

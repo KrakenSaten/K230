@@ -270,4 +270,65 @@ class LinkStateTest {
         store.clear() // forgetting is the only way to another pin
         store.save(other)
     }
+
+    // ---- 3. the tailnet (ADR-019 amendment 4) ----
+
+    /** Plays the tailnet: 100.101.102.103 is 127.0.0.4 here. */
+    private class Tailnet : Transport {
+        override suspend fun connect(host: String, port: Int, timeoutMs: Int): Socket = withContext(Dispatchers.IO) {
+            Socket().apply { connect(InetSocketAddress(if (host == TAIL) "127.0.0.4" else host, port), timeoutMs) }
+        }
+
+        override suspend fun probe(port: Int): List<String> = emptyList()
+        override fun available() = true
+    }
+
+    private fun run(unit: PairedUnit, moved: (PairedUnit) -> Unit = {}): LinkState = runBlocking {
+        val session = GatewaySession(Tailnet(), phone, "test", onUnitMoved = moved, backoff = { 15 }, helloTimeoutMs = 1000)
+        val loop = scope.launch { session.run(unit) }
+        try {
+            withTimeout(10_000) { session.state.first { it is LinkState.Online || it is LinkState.Stopped } }
+        } finally {
+            loop.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun theUnitsOwnWordForItsTailnetAddressIsKept() {
+        val port = unit("127.0.0.1") { i, o ->
+            readFrame(i)
+            write(o, """{"id":1,"result":{"proto":1,"device_id":"${Fingerprint.hex(unitKey.fingerprint())}","name":"u","paired":true,"scopes":[],"capabilities":[],"tailnet":"$TAIL"}}""")
+            Thread.sleep(400)
+        }
+        var moved: PairedUnit? = null
+        run(paired(port)) { moved = it }
+        assertEquals(TAIL, moved!!.tailnet)
+        assertEquals("the local address stays", "127.0.0.1", moved!!.host)
+        val dir = Files.createTempDirectory("doors-store").toFile()
+        UnitStore(dir).save(moved!!.copy(host = "192.168.1.20"))
+        assertEquals(TAIL, UnitStore(dir).unit.value!!.tailnet)
+        assertEquals(listOf("192.168.1.20", TAIL), UnitStore(dir).unit.value!!.endpoints())
+    }
+
+    @Test
+    fun awayFromHomeTheUnitIsFoundByTheTailnetAndNotMovedThere() {
+        val port = unit("127.0.0.4") { i, o -> hello(i, o); Thread.sleep(400) }
+        var moved: PairedUnit? = null
+        val s = run(paired(port).copy(tailnet = TAIL)) { moved = it } // nothing at 127.0.0.1
+        assertEquals(TAIL, (s as LinkState.Online).host)
+        assertNull("its local address is not replaced", moved)
+    }
+
+    @Test
+    fun aStrangerAtTheLocalAddressDoesNotHideTheTailnet() {
+        val port = unit("127.0.0.1", identity = TestIdentity.create()) { _, _ -> }
+        unit("127.0.0.4", port) { i, o -> hello(i, o); Thread.sleep(400) }
+        assertTrue(run(paired(port).copy(tailnet = TAIL)) is LinkState.Online)
+        servers.last().close()
+        assertEquals("a stranger, and nobody by the tailnet", LinkState.Stopped(Stop.WRONG_UNIT), run(paired(port).copy(tailnet = TAIL)))
+    }
+
+    private companion object {
+        const val TAIL = "100.101.102.103"
+    }
 }

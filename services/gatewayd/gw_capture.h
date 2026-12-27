@@ -55,6 +55,8 @@ cJSON *gw_capture_command(const cJSON *result);
 /* capture.request_start: {"shown": true}, or NULL when the unit did not say
  * so. */
 cJSON *gw_capture_shown(const cJSON *result);
+/* capture.start: {"starting": true}, or NULL when the unit did not say so. */
+cJSON *gw_capture_starting(const cJSON *result);
 /* capture.hold {on}: a boolean and nothing else. */
 int gw_capture_params_hold(const cJSON *in, cJSON **out);
 /* capture.request_start {iface, limit_s}: an interface name of the kind the

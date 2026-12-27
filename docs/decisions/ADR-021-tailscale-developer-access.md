@@ -3,6 +3,8 @@
 Status: **Accepted** by the product owner on 2026-12-27, as written. At that
 point nothing was implemented beyond a test kit, since replaced by the package
 (`services/tailscale`, `docs/services/TAILSCALE.md`).
+Changed by ADR-019 amendment 4 (proposed): Companion may use the tailnet too,
+through `gatewayd`'s own loopback listener, which rule 5's check lets through.
 Date: 2026-12-27
 Deciders: product owner (final), AI engineering partner (author)
 

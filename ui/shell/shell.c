@@ -258,6 +258,9 @@ struct shell {
     /* True for the length of create() when the shell itself is creating the
      * app that was in front again (app.h pocketos_shell_app_reopening). */
     bool app_reopening;
+    /* True while an opening method has the shell open its app (app.h
+     * pocketos_shell_app_remote_open). */
+    bool app_remote_open;
 };
 
 static struct shell sh;
@@ -2655,6 +2658,11 @@ int pocketos_shell_set_text_size(enum pos_text_size size)
     return shell_set_text_size(size, false);
 }
 
+bool pocketos_shell_app_remote_open(void)
+{
+    return sh.app_remote_open;
+}
+
 bool pocketos_shell_app_reopening(void)
 {
     return sh.app_reopening;
@@ -3604,8 +3612,9 @@ static void serve_app_method(struct pocketipc_server *s, struct pocketipc_client
             return;
         case APP_IPC_CLOSED_OPEN:
             /* Opening is what a person does, and a locked unit has nobody at
-             * it: unlike shell.open, this never opens the lock. */
-            if (shell_lock_is_locked() || shell_alarm_visible()) {
+             * it: unlike shell.open, this opens the lock only for a method
+             * its app names in ipc_unlocks. An alarm is never covered. */
+            if ((shell_lock_is_locked() && !app_ipc_unlocks(owner, method)) || shell_alarm_visible()) {
                 ipc_stats.open_refused++;
                 pocketipc_server_reply(s, c, pocketipc_error_response(
                     id, POCKETIPC_ERR_POLICY, "the unit is locked or showing an alarm"));
@@ -3621,12 +3630,25 @@ static void serve_app_method(struct pocketipc_server *s, struct pocketipc_client
                     id, POCKETIPC_ERR_BUSY, "the app cannot be opened in this orientation"));
                 return;
             }
+            /* What a person here began in another app is not ended from
+             * outside. */
+            if (sh.app && sh.app != owner && sh.app->busy && sh.app->busy(sh.app_priv)) {
+                ipc_stats.open_refused++;
+                pocketipc_server_reply(s, c, pocketipc_error_response(
+                    id, POCKETIPC_ERR_BUSY, "another app is busy on the unit"));
+                return;
+            }
             shell_power_wake(method);
             shell_power_activity();
-            if (sh.app != owner) {
-                app_open(owner);
+            if (shell_lock_is_locked()) {
+                shell_lock_open(false, method);
             }
             if (sh.app != owner) {
+                sh.app_remote_open = true;
+                app_open(owner);
+                sh.app_remote_open = false;
+            }
+            if (sh.app != owner || shell_lock_is_locked()) {
                 ipc_stats.open_refused++;
                 pocketipc_server_reply(s, c, pocketipc_error_response(
                     id, POCKETIPC_ERR_BUSY, "the app could not be opened now"));

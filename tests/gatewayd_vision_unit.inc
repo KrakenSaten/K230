@@ -142,7 +142,7 @@ static void test_vision(void)
     static const char *const rows[] = {"vision.status", "vision.share", "vision.ack",
                                        "vision.mode",   "vision.set",   "vision.reset", NULL};
     static const char *const not_rows[] = {"vision.pull",  "vision.frame", "vision.state", "vision.stats",
-                                           "vision.enrol", "vision.forget", "vision.open", "vision.start",
+                                           "vision.enrol", "vision.forget", "vision.start",
                                            "vision.save",  "gateway.scope", NULL};
     const struct gw_method *m;
     struct gw_vision_seen seen;
@@ -170,7 +170,7 @@ static void test_vision(void)
     CHECK(gw_scopes_from_json(a, &mask) == 0 && mask == GW_S_VISION);
     cJSON_Delete(a);
     a = gw_scopes_json(GW_S_ALL);
-    CHECK(cJSON_GetArraySize(a) == 6);
+    CHECK(cJSON_GetArraySize(a) == 7);
     cJSON_Delete(a);
     /* The topic: held with the scope and with no other. */
     a = parse("{\"topics\":[\"vision\"]}");
@@ -203,7 +203,7 @@ static void test_vision(void)
     for (k = 0; i > 0; i--) {
         k += m[i - 1].kind == GW_K_VISION || m[i - 1].scope == GW_S_VISION || strncmp(m[i - 1].name, "vision.", 7) == 0;
     }
-    CHECK(k == 6);
+    CHECK(k == 6 + 2); /* and vision.open and vision.close, of Remote start */
 
     /* The status: the contract's fields and no other, each checked. */
     raw = vis_raw("track", "off", "");
