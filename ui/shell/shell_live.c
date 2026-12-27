@@ -307,15 +307,15 @@ static bool mark_build(void)
  * square; the colour says it a second time. */
 static void mark_paint(void)
 {
-    lv_color_t c = lw.now.ended  ? pos_theme_color(POS_COLOR_TEXT_SECONDARY)
-                   : lw.now.warn ? pos_theme_color(POS_COLOR_STATUS_WARN)
-                                 : pos_theme_color(POS_COLOR_STATUS_ERROR);
+    enum pos_color_token c = lw.now.ended  ? POS_COLOR_TEXT_SECONDARY
+                             : lw.now.warn ? POS_COLOR_STATUS_WARN
+                                           : POS_COLOR_STATUS_ERROR;
 
     lv_label_set_text(lw.word, lw.label);
     lv_obj_set_style_radius(lw.dot, lw.now.ended ? 0 : LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(lw.dot, c, 0);
+    pos_obj_paint(lw.dot, POS_PAINT_BG, c, 0, 0);
     lv_obj_set_style_bg_opa(lw.dot, lw.now.held ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(lw.dot, c, 0);
+    pos_obj_paint(lw.dot, POS_PAINT_BORDER, c, 0, 0);
     lv_obj_set_style_border_width(lw.dot, 3, 0);
 }
 
