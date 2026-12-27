@@ -5,7 +5,8 @@ are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
 it is in no release: stabilisation (§7), a capture behind another screen (§8),
 MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
 DNS over TCP (§12), IPv6 neighbour discovery (§13) and 802.1X (§14). Left of
-phase 6: TLS server names, which need the owner's decision first.
+phase 6: TLS server names, which need the owner's decision first
+([amendment 16](../../decisions/ADR-016-amendment-16-server-names.md), proposed).
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
