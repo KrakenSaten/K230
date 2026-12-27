@@ -98,6 +98,8 @@
 /* START on that sheet takes no tap for this long after the sheet appears:
  * a finger already on its way to something else is not an answer. */
 #define PSK_REQUEST_SETTLE_MS 1500
+/* A start from a phone waits this long at most for the old helper to go. */
+#define PSK_REMOTE_GO_MS 5000
 /* The header says a companion is reading for this long after the last
  * capture.status (ADR-016 rule 20). Whoever reads for a phone asks at
  * least this often while the phone reads, and not when it does not. */
@@ -1353,7 +1355,11 @@ struct psk_app {
     uint8_t req_outcome; /* enum psk_remote_reason: REFUSED or TIMEOUT until it has been said; 0 none */
     uint8_t req_last;    /* enum psk_remote_request: how the last request ended, for capture.status */
     char req_token[PSK_TOKEN_TEXT]; /* what the asker called this request: a cancel must name it */
-    bool by_companion;   /* the capture was started from that sheet */
+    bool by_companion;   /* the capture was started from that sheet, or by a phone with Remote start */
+    /* capture.start (ADR-016 amendment 15), taken by the next poll and given
+     * up after PSK_REMOTE_GO_MS; it uses the request's fields above */
+    bool remote_go;
+    int64_t remote_go_ms;
     /* rule 20: somebody outside the app is reading */
     bool reader_seen;
     int64_t reader_ms;   /* the last capture.* request */

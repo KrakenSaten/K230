@@ -98,11 +98,11 @@ class GatewayVision(
                 awaitCancellation()
             }
             live = conn
-            combine(scopes, watching) { s, w -> (SCOPE in s) to w }
+            combine(scopes, watching) { s, w -> Triple(SCOPE in s, UnitRemote.SCOPE in s, w) }
                 .distinctUntilChanged()
-                .collectLatest { (granted, shown) ->
+                .collectLatest { (granted, remote, shown) ->
                     _frame.value = null
-                    _view.value = VisionView(access = if (granted) VisionAccess.WAITING else VisionAccess.NOT_GRANTED)
+                    _view.value = VisionView(access = if (granted) VisionAccess.WAITING else VisionAccess.NOT_GRANTED, canRemote = granted && remote)
                     if (granted && shown) read(conn)
                 }
         } catch (_: IOException) {
@@ -178,7 +178,7 @@ class GatewayVision(
 
     private fun closed() {
         _frame.value = null
-        _view.value = VisionView(access = VisionAccess.CLOSED)
+        _view.update { VisionView(access = VisionAccess.CLOSED, canRemote = it.canRemote, busy = it.busy, notice = it.notice) }
     }
 
     private fun status(o: JsonObject) {
@@ -351,11 +351,27 @@ class GatewayVision(
         null
     }
 
-    private suspend fun command(send: suspend (GatewayConnection) -> String?) {
+    override suspend fun openOnUnit() = command(open = false, refused = "The unit did not open it: an alarm is on its screen.", busy = REMOTE_BUSY) { conn ->
+        conn.call("vision.open", timeoutMs = CALL_MS)
+        null
+    }
+
+    override suspend fun closeOnUnit() = command(refused = "Vision was opened, or used, at the unit. It is closed there.", busy = REMOTE_BUSY) { conn ->
+        conn.call("vision.close", timeoutMs = CALL_MS)
+        null
+    }
+
+    /** [open]: only while Vision is in front on the unit. [refused] and [busy]: what those answers mean for this command. */
+    private suspend fun command(
+        open: Boolean = true,
+        refused: String = "The unit refused it. Sharing may have been stopped there.",
+        busy: String = "Another phone is being shown the picture.",
+        send: suspend (GatewayConnection) -> String?,
+    ) {
         val conn = live
         val v = _view.value
         if (v.busy) return
-        if (conn == null || v.access != VisionAccess.OPEN) {
+        if (conn == null || (open && v.access != VisionAccess.OPEN)) {
             _view.update { it.copy(notice = "Vision is not readable on the unit right now.") }
             return
         }
@@ -366,10 +382,10 @@ class GatewayVision(
                 send(conn)
             } catch (e: GatewayError) {
                 when (e.code) {
-                    GatewayError.POLICY -> "The unit refused it. Sharing may have been stopped there."
+                    GatewayError.POLICY -> refused
                     GatewayError.NOT_PERMITTED -> "Not granted to this phone on the unit."
                     GatewayError.RATE -> "Too many requests. Wait a little."
-                    GatewayError.BUSY -> "Another phone is being shown the picture."
+                    GatewayError.BUSY -> busy
                     else -> "The unit did not take it."
                 }
             } catch (_: TimeoutCancellationException) {
@@ -389,6 +405,7 @@ class GatewayVision(
         const val POLL_MS = 3_000L
         const val CALL_MS = 5_000L
         const val MAX_LABELS = 400
+        private const val REMOTE_BUSY = "Another app on the unit is recording or capturing, and is not interrupted."
         private val SHARING = setOf(PreviewState.LIVE, PreviewState.STALLED)
     }
 }

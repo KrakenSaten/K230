@@ -10,12 +10,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.net.ConnectException
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.NoRouteToHostException
 import java.net.Proxy
 import java.net.Socket
+import java.net.SocketTimeoutException
 
 /** What the phone gives [LocalTransport]. On the phone: device/WifiTransport.kt. */
 interface LocalPlatform {
@@ -34,6 +37,12 @@ interface LocalPlatform {
     /** The own links as last looked at, perhaps a few seconds old: only for deciding whether to try. */
     fun ownLinksSeen(): List<OwnLink> = ownLinks()
 
+    /** The phone's own address in a tailnet, from a VPN network that is up, or null. Every socket looks again. */
+    fun tailnetAddress(): Int? = null
+
+    /** The same as last looked at: only for deciding whether to try. */
+    fun tailnetSeen(): Int? = tailnetAddress()
+
     /** The source address the kernel picks for an unbound socket of this app to [to], or null. Sends nothing. */
     fun routeSource(to: Int, port: Int): Int? = Unbound.source(to, port)
 
@@ -47,14 +56,23 @@ interface LocalPlatform {
  * joined, as before; or, for an address inside the subnet of a hotspot or
  * tethering link the phone itself hosts, left unbound from the phone's address
  * on that link, and only after the kernel confirmed that the route to that
- * address leaves from there. Nothing else: no address outside those subnets
- * is reached without a joined Wi-Fi network, and nothing goes over mobile
- * data or a VPN.
+ * address leaves from there; or, for the unit's address in a tailnet, from
+ * the phone's own address there, while Tailscale is on (ADR-019 amendment 4)
+ * and after the same question to the kernel. Nothing else: no address outside
+ * those subnets is reached without a joined Wi-Fi network, and nothing goes
+ * bare over mobile data.
  */
 class LocalTransport(private val platform: LocalPlatform) : Transport {
-    override fun available(): Boolean = platform.joined() || platform.ownLinksSeen().isNotEmpty()
+    override fun available(): Boolean = platform.joined() || platform.ownLinksSeen().isNotEmpty() || platform.tailnetSeen() != null
 
     override suspend fun connect(host: String, port: Int, timeoutMs: Int): Socket = withContext(Dispatchers.IO) {
+        Ipv4.tailnet(host)?.let { to ->
+            val own = platform.tailnetAddress() ?: throw IOException("Tailscale is not on")
+            // Only by the tunnel: were it down, this address could be somebody
+            // else's behind the mobile network.
+            if (platform.routeSource(to, port) != own) throw IOException("the route to the address does not go by Tailscale")
+            return@withContext platform.connectFrom(own, to, port, timeoutMs)
+        }
         val to = Ipv4.local(host) ?: throw IOException("not a local address")
         val path = OwnLinks.pathFor(to, platform.joined(), platform.ownLinks())
             ?: throw IOException("no Wi-Fi network, and no hotspot of this phone holds the address")
@@ -84,7 +102,7 @@ class LocalTransport(private val platform: LocalPlatform) : Transport {
     private fun open(path: Path, to: Int, port: Int, timeoutMs: Int): Socket {
         if (Ipv4.local(Ipv4.text(to)) == null) throw IOException("not a local address")
         return when (path) {
-            Path.Joined -> platform.connectJoined(to, port, timeoutMs)
+            Path.Joined -> joined(to, port, timeoutMs)
             is Path.Own -> {
                 // The kernel's own answer for an unbound socket of this app,
                 // asked before any packet leaves: the route to this address
@@ -96,6 +114,22 @@ class LocalTransport(private val platform: LocalPlatform) : Transport {
                 platform.connectFrom(path.link.own, to, port, timeoutMs)
             }
         }
+    }
+
+    /**
+     * Bound to the Wi-Fi network. A VPN that is on, Tailscale for one, may
+     * forbid an app to choose that network itself: then a socket from the
+     * phone's address on that Wi-Fi, once the kernel said that the route
+     * leaves from there, so it is the same network and not the tunnel.
+     */
+    private fun joined(to: Int, port: Int, timeoutMs: Int): Socket = try {
+        platform.connectJoined(to, port, timeoutMs)
+    } catch (e: IOException) {
+        // These three are the network's own answers: the socket was let through.
+        if (e is ConnectException || e is SocketTimeoutException || e is NoRouteToHostException) throw e
+        val own = platform.joinedAddress() ?: throw e
+        if (platform.routeSource(to, port) != own) throw e
+        platform.connectFrom(own, to, port, timeoutMs)
     }
 
     companion object {

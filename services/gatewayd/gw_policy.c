@@ -98,6 +98,38 @@ static cJSON *filter_system_status(const cJSON *r)
     return out;
 }
 
+/* Which mesh engine runs and how a switch goes: words of the list and
+ * booleans. sysd's own sentence for a failure stays on the unit. */
+static cJSON *filter_mesh_engine(const cJSON *r)
+{
+    static const char *const engines[] = {"meshcore", "umshno", NULL};
+    static const char *const states[] = {"idle", "running", "done", "failed", NULL};
+    const cJSON *engine = cJSON_GetObjectItemCaseSensitive(r, "engine");
+    const cJSON *state = cJSON_GetObjectItemCaseSensitive(r, "state");
+    const cJSON *avail = cJSON_GetObjectItemCaseSensitive(r, "available");
+    cJSON *o, *sub;
+    size_t e, s;
+
+    for (e = 0; engines[e] != NULL && !(cJSON_IsString(engine) && strcmp(engine->valuestring, engines[e]) == 0); e++) {
+    }
+    for (s = 0; states[s] != NULL && !(cJSON_IsString(state) && strcmp(state->valuestring, states[s]) == 0); s++) {
+    }
+    if (engines[e] == NULL || states[s] == NULL || !cJSON_IsObject(avail)) {
+        return NULL;
+    }
+    o = cJSON_CreateObject();
+    sub = cJSON_AddObjectToObject(o, "available");
+    if (sub == NULL || cJSON_AddStringToObject(o, "engine", engines[e]) == NULL ||
+        cJSON_AddStringToObject(o, "state", states[s]) == NULL ||
+        cJSON_AddBoolToObject(o, "restored", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "restored"))) == NULL ||
+        cJSON_AddBoolToObject(sub, "meshcore", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(avail, "meshcore"))) == NULL ||
+        cJSON_AddBoolToObject(sub, "umshno", cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(avail, "umshno"))) == NULL) {
+        cJSON_Delete(o);
+        return NULL;
+    }
+    return o;
+}
+
 static cJSON *filter_wifi_status(const cJSON *r)
 {
     /* No BSSID: it locates the network. */
@@ -304,6 +336,26 @@ static int params_node(const cJSON *in, cJSON **out)
     }
     *out = cJSON_CreateObject();
     if (*out == NULL || cJSON_AddStringToObject(*out, "node", node->valuestring) == NULL) {
+        cJSON_Delete(*out);
+        *out = NULL;
+        return -1;
+    }
+    return 0;
+}
+
+/* mesh_engine.switch {engine}: one of the two words. */
+static int params_engine(const cJSON *in, cJSON **out)
+{
+    static const char *const names[] = {"engine", NULL};
+    const cJSON *e = cJSON_GetObjectItemCaseSensitive(in, "engine");
+
+    *out = NULL;
+    if (!only_members(in, names) || !cJSON_IsString(e) ||
+        (strcmp(e->valuestring, "meshcore") != 0 && strcmp(e->valuestring, "umshno") != 0)) {
+        return -1;
+    }
+    *out = cJSON_CreateObject();
+    if (*out == NULL || cJSON_AddStringToObject(*out, "engine", e->valuestring) == NULL) {
         cJSON_Delete(*out);
         *out = NULL;
         return -1;
@@ -566,6 +618,21 @@ static const struct gw_method METHODS[] = {
     {"vision.mode", GW_K_VISION, GW_W_PAIRED, GW_S_VISION, "shell", gw_vision_done, gw_vision_params_mode},
     {"vision.set", GW_K_VISION, GW_W_PAIRED, GW_S_VISION, "shell", gw_vision_done, gw_vision_params_set},
     {"vision.reset", GW_K_VISION, GW_W_PAIRED, GW_S_VISION, "shell", gw_vision_done, NULL},
+    /* Remote start (ADR-019 amendment 4): these five and no other. Each
+     * needs remote_start and the scope that shows the app. They open one of
+     * three apps by its own method, no shell.* one, and capture.start begins
+     * a capture of headers with a time limit. */
+    /* Which mesh engine RIFT runs on, and the switch RIFT's own SYSTEM tab
+     * asks sysd for (rule 53): the one row that changes the node. */
+    {"mesh_engine.status", GW_K_UPSTREAM, GW_W_PAIRED, GW_S_MESH_READ, "sysd", filter_mesh_engine, NULL},
+    {"mesh_engine.switch", GW_K_UPSTREAM, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_MESH_READ, "sysd", filter_mesh_engine,
+     params_engine},
+    {"rift.open", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_MESH_READ, "shell", gw_vision_done, NULL},
+    {"capture.open", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_CAPTURE_VIEW, "shell", gw_vision_done, NULL},
+    {"capture.start", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_CAPTURE_CONTROL, "shell", gw_capture_starting,
+     gw_capture_params_ask},
+    {"vision.open", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_VISION, "shell", gw_vision_done, NULL},
+    {"vision.close", GW_K_OPEN, GW_W_PAIRED, GW_S_REMOTE_START | GW_S_VISION, "shell", gw_vision_done, NULL},
 };
 
 const struct gw_method *gw_methods(size_t *count)
@@ -614,6 +681,7 @@ static const struct {
     {GW_S_CAPTURE_VIEW, "capture_view"},
     {GW_S_CAPTURE_CONTROL, "capture_control"},
     {GW_S_VISION, "vision"},
+    {GW_S_REMOTE_START, "remote_start"},
 };
 #define SCOPE_COUNT (sizeof(SCOPES) / sizeof(SCOPES[0]))
 

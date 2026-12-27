@@ -59,6 +59,11 @@ enum app_ipc_closed app_ipc_closed_rule(const struct pocketos_app *app, const ch
     return APP_IPC_CLOSED_REFUSE;
 }
 
+bool app_ipc_unlocks(const struct pocketos_app *app, const char *method)
+{
+    return app && method && listed(app->ipc_unlocks, method) && listed(app->ipc_opens, method);
+}
+
 bool app_ipc_event_allowed(const struct pocketos_app *app, const char *event)
 {
     return app && app->ipc_prefix && app->ipc_request && event &&
@@ -123,7 +128,7 @@ int app_ipc_check(const struct pocketos_app *const *apps, size_t count, char *wh
         }
         if (!app->ipc_prefix) {
             /* An app that serves nothing declares nothing. */
-            if (app->ipc_request || app->ipc_status || app->ipc_opens) {
+            if (app->ipc_request || app->ipc_status || app->ipc_opens || app->ipc_unlocks) {
                 snprintf(why, whylen, "app %s: serves methods without an ipc_prefix", app->id);
                 return -1;
             }
@@ -154,6 +159,13 @@ int app_ipc_check(const struct pocketos_app *const *apps, size_t count, char *wh
             if (listed(app->ipc_status, app->ipc_opens[k])) {
                 snprintf(why, whylen, "app %s: \"%s\" is both a status and an opening method", app->id,
                          app->ipc_opens[k]);
+                return -1;
+            }
+        }
+        for (k = 0; app->ipc_unlocks && app->ipc_unlocks[k]; k++) {
+            if (!listed(app->ipc_opens, app->ipc_unlocks[k])) {
+                snprintf(why, whylen, "app %s: \"%s\" opens through the lock but is no opening method", app->id,
+                         app->ipc_unlocks[k]);
                 return -1;
             }
         }

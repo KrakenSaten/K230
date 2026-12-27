@@ -551,6 +551,9 @@ static void on_pair_again(lv_event_t *e)
     open_pairing(lv_event_get_user_data(e));
 }
 
+#define SAME_KEY_ASK "THE KEYS ARE THE SAME"
+#define SAME_KEY_SAID "SAME KEY: CONFIRMED"
+
 static void on_keys_match(lv_event_t *e)
 {
     struct settings_app *a = lv_event_get_user_data(e);
@@ -631,7 +634,6 @@ static void build_pair(struct settings_app *a)
     const struct sv_pair *pr = &a->pair;
     lv_obj_t *p;
     lv_obj_t *r;
-    lv_obj_t *left;
     char line[SV_TEXT];
 
     switch (pr->phase) {
@@ -676,10 +678,10 @@ static void build_pair(struct settings_app *a)
         /* Mono: 0 and D, 8 and B are told apart when keys are compared. */
         settings_wrap_label(p, pr->cand_key_show, POS_STYLE_VALUE);
         pair_words(a, p, 0);
-        r = word_row(p, &left);
-        settings_wrap_label(left, "Same key on the phone", POS_STYLE_ROW_TITLE);
-        a->w.match_btn = settings_button(r, "NO", on_keys_match, a, 0);
-        lv_obj_set_width(a->w.match_btn, SETTINGS_TOGGLE_W);
+        /* Its words are what the person says by tapping it: a NO/YES switch
+         * was not understood (owner, 2026-12-27). */
+        a->w.match_btn = settings_button(p, SAME_KEY_ASK, on_keys_match, a, 0);
+        lv_obj_set_width(a->w.match_btn, LV_PCT(100));
         a->w.phone_state = settings_wrap_label(p, "", POS_STYLE_TEXT_SECONDARY);
         a->w.pair_countdown = settings_wrap_label(p, pr->countdown, POS_STYLE_CAPTION);
         r = settings_hrow(p, SETTINGS_BTN_H);
@@ -717,10 +719,10 @@ static void repaint_pair(struct settings_app *a)
     if (pr->phase != SV_PAIR_DECIDE || !a->w.match_btn) {
         return;
     }
-    lv_label_set_text(lv_obj_get_child(a->w.match_btn, 0), pr->keys_match ? "YES" : "NO");
-    settings_accent(a->w.match_btn, pr->keys_match);
+    lv_label_set_text(lv_obj_get_child(a->w.match_btn, 0), pr->keys_match ? SAME_KEY_SAID : SAME_KEY_ASK);
+    settings_accent(a->w.match_btn, !pr->keys_match); /* the next thing to tap, then ALLOW is */
     settings_set_enabled(a->w.allow_btn, sv_pair_can_allow(pr));
-    paint_label(a->w.pair_hint, sv_pair_can_allow(pr) ? "" : "Compare the keys first: ALLOW waits for YES.",
+    paint_label(a->w.pair_hint, sv_pair_can_allow(pr) ? "" : "ALLOW can be tapped once you have said that the keys are the same.",
                 SV_TONE_MUTED);
     paint_scopes(a, pr->scopes);
     {

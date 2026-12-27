@@ -203,6 +203,12 @@ struct vision_app {
     char share_name[VISION_REMOTE_NAME_MAX];
     int64_t share_asked_ms;   /* when the viewer last asked for a picture */
     uint32_t share_seq;       /* the number of the picture last handed out; only grows while the app lives */
+    /* A phone opened this screen (vision.open) and nobody has touched it
+     * since: it may close it again, and it closes by itself when no phone
+     * has asked anything of it for VISION_REMOTE_LEFT_MS. */
+    bool remote_opened;
+    bool remote_close;
+    int64_t remote_asked_ms;
     uint32_t share_seen;      /* the session's number of that picture */
     lv_obj_t *share_bar;
     lv_obj_t *share_text;
@@ -1038,6 +1044,35 @@ static void share_paint(struct vision_app *a)
     lv_obj_move_foreground(a->share_bar);
 }
 
+/* A finger or a key is down now. (LVGL's own idle time says nothing here: the
+ * shell keeps it at zero while Vision holds the screen on.) */
+static bool touched(void)
+{
+    lv_indev_t *i;
+
+    for (i = lv_indev_get_next(NULL); i; i = lv_indev_get_next(i)) {
+        if (lv_indev_get_state(i) == LV_INDEV_STATE_PRESSED) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A screen a phone opened. True when it is to close now. */
+static bool remote_left(struct vision_app *a, int64_t now)
+{
+    if (!a->remote_opened) {
+        return false;
+    }
+    /* A touch or a key since it was opened: it is that person's now. */
+    if (touched()) {
+        a->remote_opened = false;
+        a->remote_close = false;
+        return false;
+    }
+    return a->remote_close || now - a->remote_asked_ms >= VISION_REMOTE_LEFT_MS;
+}
+
 /* Every poll: a share that can no longer be is ended here, whatever the
  * gateway does. */
 static void share_check(struct vision_app *a, int64_t now)
@@ -1223,6 +1258,11 @@ static void on_poll(lv_timer_t *t)
     int64_t now = now_ms();
     bool changed = vision_model_tick(&a->model, now);
 
+    if (remote_left(a, now)) {
+        LOG_INFO("vision: closed; the phone that opened it is done");
+        pocketos_shell_go_home(); /* a is gone */
+        return;
+    }
     /* What a companion asked for since the last poll (vision_ipc_request). */
     if (a->remote_acts) {
         unsigned acts = a->remote_acts;
@@ -1898,11 +1938,17 @@ static void *vision_create(lv_obj_t *root)
     vision_model_init(&a->model);
     /* Opened by somebody: Vision opened anew, and STOP's word ends. Created
      * again by the shell while in front: STOP stands (share_stop_held). */
-    if (!pocketos_shell_app_reopening()) {
+    if (!pocketos_shell_app_reopening() && !pocketos_shell_app_remote_open()) {
         share_stop_held = false;
     } else if (share_stop_held) {
+        /* Nor does a phone that opens Vision undo a STOP tapped here. */
         a->share = VISION_SHARE_STOPPED;
-        LOG_INFO("vision: created again by the shell; sharing stays stopped");
+        LOG_INFO("vision: not opened by a person here; sharing stays stopped");
+    }
+    if (pocketos_shell_app_remote_open()) {
+        a->remote_opened = true;
+        a->remote_asked_ms = now_ms();
+        LOG_INFO("vision: opened from a paired phone");
     }
     {
         /* The owner's choices from the last time; the defaults when there
@@ -2012,6 +2058,9 @@ static int vision_back(void *priv)
  * of at most VISION_SHARE_MAX_BYTES, as text. */
 
 static const char *const vision_ipc_status[] = { "vision.status", NULL };
+/* A phone with Remote start may open Vision, through the lock too (ADR-006
+ * amendment 2, ADR-019 amendment 4). The mark and STOP are as ever. */
+static const char *const vision_ipc_opens[] = { "vision.open", NULL };
 
 static int vision_ipc_share(struct vision_app *a, const cJSON *params, cJSON **result, const char **message)
 {
@@ -2123,6 +2172,20 @@ static int vision_ipc_request(void *priv, const char *method, const cJSON *param
         *message = "Vision is not running";
         return POCKETIPC_ERR_POLICY;
     }
+    a->remote_asked_ms = now_ms();
+    if (strcmp(method, "vision.open") == 0) {
+        *result = cJSON_CreateObject(); /* the shell has opened it */
+        return 0;
+    }
+    if (strcmp(method, "vision.close") == 0) {
+        if (!a->remote_opened) {
+            *message = "Vision was opened on the unit";
+            return POCKETIPC_ERR_POLICY;
+        }
+        a->remote_close = true; /* the next poll: this answer goes first */
+        *result = cJSON_CreateObject();
+        return 0;
+    }
     if (strcmp(method, "vision.status") == 0) {
         *result = vision_remote_status(&a->model, &a->session, a->share, a->share_client);
         return 0;
@@ -2174,4 +2237,6 @@ const struct pocketos_app app_vision = {
     .ipc_prefix = "vision.",
     .ipc_request = vision_ipc_request,
     .ipc_status = vision_ipc_status,
+    .ipc_opens = vision_ipc_opens,
+    .ipc_unlocks = vision_ipc_opens,
 };

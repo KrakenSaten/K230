@@ -572,4 +572,102 @@ class CaptureTest {
         assertEquals("wlan0", started.status!!.iface)
         sim.watch(false)
     }
+
+    // ---- Remote start (ADR-016 amendment 15) ----
+
+    @Test
+    fun aStartNeedsRemoteStartAndIsNotARequest() = runBlocking {
+        val base = serving(status = """{"available":false,"background":true,"state":"capturing"}""")
+        val unit = FakeUnit { method, params ->
+            when (method) {
+                "capture.start" -> """{"starting":true}"""
+                "capture.open" -> "{}"
+                else -> base(method, params)
+            }
+        }
+        val scopes = MutableStateFlow(setOf("capture_view", "capture_control"))
+        val capture = GatewayCapture(pollMs = 50)
+        capture.watch(true)
+        val job = scope.launch { capture.run(paired, unit.connect(), hello("capture"), scopes) }
+        await("closed, with a capture behind") { capture.view.value.access == CaptureAccess.CLOSED && capture.view.value.background }
+
+        capture.start("eth0", 300)
+        capture.open()
+        assertFalse(unit.methods().any { it == "capture.start" || it == "capture.open" })
+        assertNotNull(capture.view.value.notice)
+
+        scopes.value = setOf("capture_view", "capture_control", "remote_start")
+        await("remote") { capture.view.value.canRemote && capture.view.value.access == CaptureAccess.CLOSED }
+        capture.open()
+        assertEquals(1, unit.methods().count { it == "capture.open" })
+        capture.start("eth0", 0)
+        capture.start("eth0 full", 300)
+        assertFalse("only what the unit offers", unit.methods().contains("capture.start"))
+        capture.start("eth0", 300)
+        assertEquals(setOf("iface", "limit_s"), unit.asked.last { it.first == "capture.start" }.second.keys)
+        assertEquals(StartRequest.STARTING, capture.view.value.request)
+        unit.write("""{"event":"capture.state","data":{"state":"capturing","reason":"none","iface":"eth0","keep":"headers","limit_s":300}}""")
+        await("started") { capture.view.value.request == StartRequest.STARTED }
+        job.cancelAndJoin()
+    }
+
+    @Test
+    fun aStartThatIsRefusedOrNeverComesIsSaid() = runBlocking {
+        val base = serving()
+        var answer = "!3"
+        val idle = example.replace("\"capturing\"", "\"idle\"")
+        val unit = FakeUnit { method, params -> if (method == "capture.start") answer else if (method == "capture.status") idle else base(method, params) }
+        var clock = 1_000_000L
+        val capture = GatewayCapture(now = { clock }, pollMs = 50)
+        capture.watch(true)
+        val job = scope.launch { capture.run(paired, unit.connect(), hello("capture"), MutableStateFlow(setOf("capture_view", "capture_control", "remote_start"))) }
+        await("open") { capture.view.value.access == CaptureAccess.OPEN }
+        capture.start("eth0", 300)
+        assertNotNull(capture.view.value.notice)
+        assertEquals(StartRequest.NONE, capture.view.value.request)
+        answer = """{"starting":true}"""
+        capture.start("eth0", 300)
+        assertEquals(StartRequest.STARTING, capture.view.value.request)
+        clock += GatewayCapture.STARTING_MS + 1
+        await("given up") { capture.view.value.request == StartRequest.REFUSED }
+        job.cancelAndJoin()
+    }
+
+    // ---- the mesh engine (ADR-019 amendment 4, rule 53) ----
+
+    @Test
+    fun theEngineIsReadByAnyReaderAndSwitchedOnlyWithRemoteStart() = runBlocking {
+        var engine = "umshno"
+        var state = "idle"
+        val unit = FakeUnit { method, params ->
+            if (method == "mesh_engine.switch") state = "running".also { engine = params.string("engine")!! }
+            if (method.startsWith("mesh_engine.")) """{"engine":"$engine","state":"$state","restored":false,"available":{"meshcore":true,"umshno":true}}""" else "!1"
+        }
+        val scopes = MutableStateFlow(setOf("mesh_read"))
+        val remote = UnitRemote(pollMs = 5_000, switchPollMs = 30)
+        val job = scope.launch { remote.run(paired, unit.connect(), hello("mesh"), scopes) }
+        await("read") { remote.engine.value == EngineView(MeshEngine.UMSHNO, switching = false, failed = false, canSwitch = false) }
+        scopes.value = setOf("mesh_read", "remote_start")
+        await("may switch") { remote.engine.value?.canSwitch == true }
+        assertFalse("never by itself", unit.methods().contains("mesh_engine.switch"))
+        assertNull(remote.switchEngine(MeshEngine.MESHCORE))
+        assertEquals("meshcore", unit.asked.last { it.first == "mesh_engine.switch" }.second.string("engine"))
+        await("switching") { remote.engine.value?.switching == true }
+        state = "done"
+        await("MeshCore, without waiting for the slow poll") { remote.engine.value.let { it?.engine == MeshEngine.MESHCORE && !it.switching } }
+        job.cancelAndJoin()
+        assertNull(remote.engine.value)
+    }
+
+    @Test
+    fun anOlderDoorsIsAskedForItsEngineOnce() = runBlocking {
+        val unit = FakeUnit { _, _ -> "!1" }
+        val remote = UnitRemote(pollMs = 20)
+        val job = scope.launch { remote.run(paired, unit.connect(), hello("mesh"), MutableStateFlow(setOf("mesh_read"))) }
+        await("asked") { unit.methods().isNotEmpty() }
+        delay(150)
+        assertEquals(listOf("mesh_engine.status"), unit.methods())
+        assertNull(remote.engine.value)
+        job.cancelAndJoin()
+    }
 }

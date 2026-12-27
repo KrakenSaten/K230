@@ -67,15 +67,21 @@ enum class Screen { Home, Telemetry, Connection, Rift, PacketShark, Vision }
 
 private class Look(val pill: String, val color: Color, val pulse: Boolean, val open: Float, val line: String)
 
+private fun way(host: String, unit: PairedUnit): String = when (host) {
+    "" -> unit.host
+    unit.tailnet -> "Tailscale $host"
+    else -> host
+}
+
 private fun look(state: LinkState, unit: PairedUnit): Look = when (state) {
-    is LinkState.Online -> Look("Open", Doors.Ok, false, 1f, "${unit.host}  ·  TLS 1.3  ·  key pinned")
-    is LinkState.Connecting -> Look("Knocking", Doors.Accent, true, 0.10f, "Reaching ${unit.host}")
+    is LinkState.Online -> Look("Open", Doors.Ok, false, 1f, "${way(state.host, unit)}  ·  TLS 1.3  ·  key pinned")
+    is LinkState.Connecting -> Look("Knocking", Doors.Accent, true, 0.10f, "Reaching ${way(state.host, unit)}")
     is LinkState.Waiting -> when (state.trouble) {
         Trouble.NOT_ADMITTED -> Look("Not let in", Doors.Warn, false, 0f, "The unit answered but did not let this phone in. Trying again")
         Trouble.UNREACHABLE -> Look("Away", Doors.Warn, false, 0f, "No answer on this network. Trying again shortly")
         Trouble.LOST -> Look("Away", Doors.Warn, false, 0f, "The connection was lost. Trying again shortly")
     }
-    LinkState.NoWifi -> Look("No Wi-Fi", Doors.Muted, false, 0f, "The unit is reached over Wi-Fi or this phone's hotspot only")
+    LinkState.NoWifi -> Look("No network", Doors.Muted, false, 0f, if (unit.tailnet != null) "Join the unit's Wi-Fi, or turn on Tailscale on this phone" else "The unit is reached over Wi-Fi, this phone's hotspot or Tailscale")
     LinkState.Idle -> Look("Idle", Doors.Muted, false, 0f, "Not connected")
     is LinkState.Stopped -> when (state.why) {
         Stop.REVOKED -> Look("Removed", Doors.Error, false, 0f, "The unit says this phone was removed")
@@ -466,13 +472,14 @@ fun ConnectionScreen(link: Link, unit: PairedUnit, onBack: () -> Unit) {
                 Hairline()
                 KeyValue("Kept in", mine?.second ?: "—", mono = false)
                 KeyValue("Transport", "TLS 1.3, both keys pinned", mono = false)
-                KeyValue("Route", "Wi-Fi only", mono = false)
+                KeyValue("Route", if ((state as? LinkState.Online)?.host?.let { it == unit.tailnet } == true) "Tailscale" else "Local network", mono = false)
                 Text("Compare these digits with the unit's Companion page. Nothing else decides who the app talks to.", style = Type.Body, modifier = Modifier.padding(top = 8.dp))
             }
         }
         Section("Session") {
             Panel(Modifier.fillMaxWidth()) {
                 KeyValue("Address", "${unit.host}:${unit.port}")
+                KeyValue("Tailscale address", unit.tailnet ?: "Not known")
                 KeyValue("Protocol", hello?.proto?.let { "v$it" } ?: "—")
                 KeyValue("Doors", listOfNotNull(hello?.version, hello?.build).joinToString("  ·  ").ifEmpty { "—" })
                 KeyValue("Unit clock", if (hello == null) "—" else if (hello.clockSet) "Set" else "Not set", mono = false)

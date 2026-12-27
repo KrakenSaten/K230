@@ -41,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -67,6 +68,8 @@ import app.doors.companion.core.FeedKind
 import app.doors.companion.core.MarkKind
 import app.doors.companion.core.MeshLink
 import app.doors.companion.core.MeshMessage
+import app.doors.companion.core.EngineView
+import app.doors.companion.core.MeshEngine
 import app.doors.companion.core.MeshPhase
 import app.doors.companion.core.PairedUnit
 import app.doors.companion.data.ChannelRow
@@ -76,6 +79,7 @@ import app.doors.companion.data.MessageRow
 import app.doors.companion.data.NodeRow
 import app.doors.companion.data.UnitRow
 import app.doors.companion.data.markKind
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.ln
@@ -205,6 +209,21 @@ private fun RiftRoom(link: Link, unit: PairedUnit, tab: Tab, onTab: (Tab) -> Uni
                 Pill(look.pill, look.color, look.pulse)
             }
         }
+        item(key = "remote") {
+            val can by link.remote.canOpenRift.collectAsStateWithLifecycle()
+            if (can) {
+                val scope = rememberCoroutineScope()
+                var said by remember { mutableStateOf<String?>(null) }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GhostButton("Open RIFT on the unit") { scope.launch { said = link.remote.openRift() } }
+                    said?.let { Text(it, style = Type.Body, modifier = Modifier.padding(horizontal = 4.dp)) }
+                }
+            }
+        }
+        item(key = "engine") {
+            val engine by link.remote.engine.collectAsStateWithLifecycle()
+            engine?.let { EnginePanel(it) { to -> link.remote.switchEngine(to) } }
+        }
         item(key = "scope") { ScopePanel(mesh, bins, row, nodes.size, stored, now) }
         look.line?.let { line -> item(key = "phase") { Text(line, style = Type.Body, modifier = Modifier.padding(horizontal = 4.dp)) } }
         marks.lastOrNull()?.let { m ->
@@ -228,6 +247,44 @@ private fun RiftRoom(link: Link, unit: PairedUnit, tab: Tab, onTab: (Tab) -> Uni
             Tab.Channels -> channels(channels, threads, open)
             Tab.Nodes -> nodes(nodes, now, open)
             Tab.Activity -> activity(bins, feed, marks, row, mesh, stored, now)
+        }
+    }
+}
+
+/**
+ * Which mesh the unit's radio runs. This app reads MeshCore alone, so UMSHNO
+ * is why the room is quiet; the switch changes the network the unit is on and
+ * is asked about once.
+ */
+@Composable
+private fun EnginePanel(e: EngineView, onSwitch: suspend (MeshEngine) -> String?) {
+    val scope = rememberCoroutineScope()
+    var asking by remember(e.engine) { mutableStateOf(false) }
+    var said by remember(e.engine) { mutableStateOf<String?>(null) }
+    if (e.engine == MeshEngine.MESHCORE && !e.canSwitch && !e.switching) return
+    Panel(Modifier.fillMaxWidth(), tint = if (e.engine == MeshEngine.UMSHNO) Doors.Warn.copy(alpha = 0.07f) else Doors.Surface) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (e.switching) "The unit is switching mesh" else "The unit runs ${e.engine.word}", style = Type.BodyStrong)
+            if (e.switching) {
+                Text("This can take half a minute. If the other does not start, the unit goes back.", style = Type.Body)
+            } else {
+                if (e.engine == MeshEngine.UMSHNO) Text("This app reads MeshCore only. Until the unit runs it, nothing new arrives here.", style = Type.Body)
+                (said ?: if (e.failed) "The last switch failed." else null)?.let { Text(it, style = Type.Body, color = Doors.Warn) }
+                if (e.canSwitch && !asking) GhostButton("Switch the unit to ${e.other.word}") { asking = true }
+                if (e.canSwitch && asking) {
+                    Text(
+                        if (e.other == MeshEngine.UMSHNO) "The unit leaves the MeshCore network, and this app gets no messages until it is switched back." else "The unit leaves the UMSHNO network.",
+                        style = Type.Body,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        GhostButton("Cancel", Modifier.weight(1f)) { asking = false }
+                        GhostButton("Switch", Modifier.weight(1f), color = Doors.Warn) {
+                            asking = false
+                            scope.launch { said = onSwitch(e.other) }
+                        }
+                    }
+                }
+            }
         }
     }
 }

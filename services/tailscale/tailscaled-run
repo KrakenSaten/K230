@@ -10,6 +10,7 @@
 
 SSHD=/usr/sbin/sshd
 STATEDIR=/var/lib/pocketos/tailscale
+CLI=/opt/doors-tailscale/tailscale
 RUNDIR=/run/doors-tailscale
 LOGFILE=/var/lib/pocketos/log/tailscaled.stdio.log
 LOG_MAX=1048576
@@ -24,13 +25,15 @@ check() {
 	"") echo "cannot read sshd's settings, so root's login by password cannot be ruled out"; return 1 ;;
 	*) echo "sshd lets root in by password; set PermitRootLogin prohibit-password in /etc/ssh/sshd_config and reload sshd"; return 1 ;;
 	esac
+	# 47231 is gatewayd's own listener for the tailnet (ADR-019 amendment 4):
+	# TLS with both keys pinned, paired phones only.
 	if ! _t=$(netstat -lnt 2>/dev/null); then
 		echo "cannot list the listening ports"; return 1
 	fi
 	_l=$(echo "$_t" | awk '$1 ~ /^tcp/ && $NF == "LISTEN" {
 		n = split($4, a, ":"); port = a[n]
 		host = substr($4, 1, length($4) - length(port) - 1)
-		if (port != 22 && (host ~ /^(::ffff:)?127\./ || host == "0.0.0.0" || host == "::" || host == "::1")) printf "%s ", $4
+		if (port != 22 && $4 != "127.0.0.1:47231" && (host ~ /^(::ffff:)?127\./ || host == "0.0.0.0" || host == "::" || host == "::1")) printf "%s ", $4
 	}')
 	if [ -n "$_l" ]; then
 		echo "these listeners would be open to the tailnet: $_l"; return 1
@@ -51,12 +54,28 @@ done
 
 mkdir -p "$STATEDIR" "$RUNDIR"
 chmod 0700 "$STATEDIR" "$RUNDIR"
+rm -f "$RUNDIR/ip4"
 
 # tailscaled logs every change of path to a peer, some MB a day. $$ stays its
-# pid after exec, so this ends within a minute of it.
+# pid after exec, so this ends within ten seconds of it.
+#
+# $RUNDIR/ip4 is the unit's address while it is signed in: gatewayd listens
+# for paired phones while the file is there. Asked for every ten seconds for
+# five minutes, then every minute; every ten minutes once it is known.
 me=$$
 (
-	while sleep 60 && kill -0 "$me" 2>/dev/null; do
+	n=0
+	while sleep 10 && kill -0 "$me" 2>/dev/null; do
+		n=$((n + 1))
+		if [ -s "$RUNDIR/ip4" ]; then due=$((n % 60)); elif [ "$n" -gt 30 ]; then due=$((n % 6)); else due=0; fi
+		if [ "$due" = 0 ]; then
+			ip=$("$CLI" --socket="$RUNDIR/tailscaled.sock" ip -4 2>/dev/null | head -n 1)
+			case "$ip" in
+			100.*) echo "$ip" > "$RUNDIR/ip4.new" && mv -f "$RUNDIR/ip4.new" "$RUNDIR/ip4" ;;
+			*) rm -f "$RUNDIR/ip4" ;;
+			esac
+		fi
+		[ $((n % 6)) = 0 ] || continue
 		if [ "$(wc -c < "$LOGFILE" 2>/dev/null || echo 0)" -gt "$LOG_MAX" ]; then
 			cp "$LOGFILE" "$LOGFILE.1" && : > "$LOGFILE"
 		fi

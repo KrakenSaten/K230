@@ -62,6 +62,7 @@ import app.doors.companion.core.LinkState
 import app.doors.companion.core.Observation
 import app.doors.companion.core.Severity
 import app.doors.companion.core.StartRequest
+import app.doors.companion.core.UnitRemote
 import app.doors.companion.core.Telemetry
 import app.doors.companion.core.TrafficClass
 import app.doors.companion.core.array
@@ -180,12 +181,13 @@ fun PacketSharkScreen(link: Link, onBack: () -> Unit) {
                 } else {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (wide) notes()
-                        Gate(view, state)
+                        Gate(view, state) { scope.launch { source.open() } }
                         Bezel("On this unit") {
                             val hello = (state as? LinkState.Online)?.hello
                             KeyValue("Gateway serves it", if (hello == null) "—" else if (GatewayCapture.CAPABILITY in hello.capabilities) "Yes" else "Not yet", mono = false)
                             KeyValue("Capture view", if (hello == null) "—" else if (GatewayCapture.SCOPE_VIEW in scopes) "Granted" else "Not granted", mono = false)
                             KeyValue("Capture control", if (hello == null) "—" else if (GatewayCapture.SCOPE_CONTROL in scopes) "Granted" else "Not granted", mono = false)
+                            KeyValue("Remote start", if (hello == null) "—" else if (UnitRemote.SCOPE in scopes) "Granted" else "Not granted", mono = false)
                         }
                         InterfacesBezel(ifaces, status?.iface)
                         if (!view.simulated) {
@@ -204,9 +206,9 @@ fun PacketSharkScreen(link: Link, onBack: () -> Unit) {
             }
         }
         if (sheet) {
-            StartSheet(ifaces, view.simulated, onCancel = { sheet = false }) { iface, limit ->
+            StartSheet(ifaces, view.simulated, view.canRemote, onCancel = { sheet = false }) { iface, limit ->
                 sheet = false
-                scope.launch { source.requestStart(iface, limit) }
+                scope.launch { if (view.canRemote) source.start(iface, limit) else source.requestStart(iface, limit) }
             }
         }
     }
@@ -238,19 +240,19 @@ fun InstrumentBar(title: String, onBack: () -> Unit, trailing: @Composable () ->
 // ---- when there is nothing to read ------------------------------------------
 
 @Composable
-private fun Gate(view: CaptureView, link: LinkState) {
+private fun Gate(view: CaptureView, link: LinkState, onOpen: () -> Unit) {
     val (title, body) = when (view.access) {
         CaptureAccess.OFFLINE -> "The unit is away" to
             "Capture figures are read live and never stored on the phone, so there is nothing to show until the session is back." +
-            if (link is LinkState.NoWifi) " The unit is reached over Wi-Fi or this phone's hotspot only." else ""
+            if (link is LinkState.NoWifi) " The unit is reached over Wi-Fi, this phone's hotspot or Tailscale." else ""
         CaptureAccess.NOT_SERVED -> "Not served by this unit" to
-            "This unit's gateway does not serve capture. Reading PacketShark from a phone is a proposed change to the capture rules (ADR-016, amendment 1) and is in no released Doors yet."
+            "This unit's gateway does not serve capture. It needs a newer Doors."
         CaptureAccess.NOT_GRANTED -> "Not granted to this phone" to
-            "Capture view is given to a phone on the unit. Its Settings has no switch for it yet: it is given from the unit's command line (gateway.scope). Hold, stop and start requests need Capture control as well."
+            "On the unit, open Settings, then Companion, then this phone, and switch on PacketShark figures. Hold and stop need PacketShark control as well, and starting from here with nobody at the unit needs Remote start."
         CaptureAccess.WAITING -> "Asking the unit" to "Waiting for PacketShark's state."
-        CaptureAccess.CLOSED -> "PacketShark is not open on the unit" to
+        CaptureAccess.CLOSED -> (if (view.background) "A capture runs behind another screen" else "PacketShark is not open on the unit") to
             "Its figures can be read only while PacketShark is the app in front there." +
-            if (view.canControl) " Open it on the unit, or ask for a capture from here: the request opens it." else " Open it on the unit."
+            if (view.canRemote) (if (view.background) " Opening it does not disturb the capture." else " You can open it, or start a capture, from here.") else if (view.canControl) " Open it on the unit, or ask for a capture from here: the request opens it." else " Open it on the unit."
         CaptureAccess.OPEN -> "No reading yet" to "Waiting for the first figures."
     }
     Bezel("Capture") {
@@ -266,6 +268,10 @@ private fun Gate(view: CaptureView, link: LinkState) {
         Spacer(Modifier.height(14.dp))
         Text(title, style = Type.Title)
         Text(body, style = Type.Body, modifier = Modifier.padding(top = 6.dp))
+        if (view.access == CaptureAccess.CLOSED && view.canRemote) {
+            Spacer(Modifier.height(12.dp))
+            InstrumentKey(if (view.busy == CaptureCommand.OPEN) "Opening…" else "Open PacketShark on the unit", Modifier.fillMaxWidth(), enabled = view.busy == null, onClick = onOpen)
+        }
     }
 }
 
@@ -318,7 +324,7 @@ private fun SessionLine(s: CaptureStatus, stale: Boolean, ageS: Long) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(s.iface.ifEmpty { "—" }, style = Type.Reading)
                     Tag(if (s.fullBytes) "Full packets" else "Headers", if (s.fullBytes) Doors.Warn else Doors.Muted)
-                    if (s.requestedByCompanion) Tag("Asked from a phone", Doors.Accent)
+                    if (s.requestedByCompanion) Tag("From a phone", Doors.Accent)
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
@@ -599,8 +605,9 @@ private fun ControlNotes(view: CaptureView, onDismiss: () -> Unit) {
                 Text("The unit shows a sheet that names this phone. Nothing is captured unless someone taps START there.", style = Type.MonoSmall)
             }
         }
+        view.request == StartRequest.STARTING -> Statement("The unit is starting the capture.")
         !view.canControl -> Statement("View only. The unit has not granted this phone capture control, so hold, stop and start requests are not offered.")
-        view.request == StartRequest.REFUSED -> Statement("The start was refused on the unit.", color = Doors.Warn)
+        view.request == StartRequest.REFUSED -> Statement(if (view.canRemote) "The capture did not start on the unit." else "The start was refused on the unit.", color = Doors.Warn)
         view.request == StartRequest.TIMED_OUT -> Statement("Nobody answered the start sheet on the unit.", color = Doors.Warn)
     }
 }
@@ -612,7 +619,7 @@ private fun ControlNotes(view: CaptureView, onDismiss: () -> Unit) {
  */
 @Composable
 private fun ControlKeys(view: CaptureView, s: CaptureStatus?, compact: Boolean, onHold: (Boolean) -> Unit, onStop: () -> Unit, onAsk: () -> Unit) {
-    if (!view.canControl || view.request == StartRequest.SHOWN) return
+    if (!view.canControl || view.request == StartRequest.SHOWN || view.request == StartRequest.STARTING) return
     var confirmStop by remember { mutableStateOf(false) }
     // A confirmation that is not used goes away by itself.
     LaunchedEffect(confirmStop) {
@@ -642,7 +649,7 @@ private fun ControlKeys(view: CaptureView, s: CaptureStatus?, compact: Boolean, 
             }
         } else {
             InstrumentKey(
-                if (view.busy == CaptureCommand.REQUEST_START) "Asking…" else if (compact) "Ask to start" else "Ask the unit to start",
+                if (view.busy == CaptureCommand.REQUEST_START) "Asking…" else if (view.busy == CaptureCommand.START) "Starting…" else if (view.canRemote) "Start a capture" else if (compact) "Ask to start" else "Ask the unit to start",
                 if (compact) Modifier.width(180.dp).height(44.dp) else Modifier.weight(1f),
                 color = Doors.Tx, filled = true, enabled = view.busy == null && s?.state != CaptureState.SAVING, onClick = onAsk,
             )
@@ -652,7 +659,7 @@ private fun ControlKeys(view: CaptureView, s: CaptureStatus?, compact: Boolean, 
 
 /** What a request may ask for, and what it cannot: chosen here, confirmed on the unit. */
 @Composable
-private fun StartSheet(ifaces: List<UnitIface>, simulated: Boolean, onCancel: () -> Unit, onSend: (String, Int) -> Unit) {
+private fun StartSheet(ifaces: List<UnitIface>, simulated: Boolean, remote: Boolean, onCancel: () -> Unit, onSend: (String, Int) -> Unit) {
     val usable = ifaces.filter { it.up && it.carrier }
     var iface by rememberSaveable { mutableStateOf(usable.firstOrNull()?.name ?: "") }
     var limit by rememberSaveable { mutableStateOf(900) }
@@ -669,9 +676,10 @@ private fun StartSheet(ifaces: List<UnitIface>, simulated: Boolean, onCancel: ()
                 .navigationBarsPadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("Ask the unit to start", style = Type.Title)
+            Text(if (remote) "Start a capture on the unit" else "Ask the unit to start", style = Type.Title)
             Text(
-                "The unit opens PacketShark and shows a sheet naming this phone, the interface and the limit. The capture starts only if someone taps START there within 60 seconds." +
+                if (remote) "PacketShark opens on the unit and the capture starts at once, also when the unit is locked. The unit says that this phone started it. A stopped capture a phone started earlier is discarded."
+                else "The unit opens PacketShark and shows a sheet naming this phone, the interface and the limit. The capture starts only if someone taps START there within 60 seconds." +
                     if (simulated) " In this simulation the tap is played for you." else "",
                 style = Type.Body,
             )
@@ -689,7 +697,7 @@ private fun StartSheet(ifaces: List<UnitIface>, simulated: Boolean, onCancel: ()
             Text("Full packets and a capture without a limit can only be chosen on the unit.", style = Type.MonoSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 InstrumentKey("Cancel", Modifier.weight(1f), onClick = onCancel)
-                InstrumentKey("Send request", Modifier.weight(1f), color = Doors.Tx, filled = true, enabled = iface.isNotEmpty() && usable.any { it.name == iface }) { onSend(iface, limit) }
+                InstrumentKey(if (remote) "Start" else "Send request", Modifier.weight(1f), color = Doors.Tx, filled = true, enabled = iface.isNotEmpty() && usable.any { it.name == iface }) { onSend(iface, limit) }
             }
         }
     }

@@ -78,7 +78,7 @@ static int probe_request(void *priv, const char *method, const cJSON *params, cJ
         cJSON_AddNumberToObject(*result, "asked", p->asked);
         return 0;
     }
-    if (strcmp(method, "probe.echo") == 0 || strcmp(method, "probe.open") == 0) {
+    if (strcmp(method, "probe.echo") == 0 || strcmp(method, "probe.open") == 0 || strcmp(method, "probe.unlock") == 0) {
         const cJSON *text = params ? cJSON_GetObjectItemCaseSensitive(params, "text") : NULL;
 
         *result = cJSON_CreateObject();
@@ -167,7 +167,8 @@ static int probe_request(void *priv, const char *method, const cJSON *params, cJ
 }
 
 static const char *const probe_status[] = { "probe.status", NULL };
-static const char *const probe_opens[] = { "probe.open", NULL };
+static const char *const probe_opens[] = { "probe.open", "probe.unlock", NULL };
+static const char *const probe_unlocks[] = { "probe.unlock", NULL };
 
 static const struct pocketos_app app_probe = {
     .id = "probe",
@@ -179,6 +180,7 @@ static const struct pocketos_app app_probe = {
     .ipc_request = probe_request,
     .ipc_status = probe_status,
     .ipc_opens = probe_opens,
+    .ipc_unlocks = probe_unlocks,
 };
 
 /* The unsound ones. None is ever opened: the shell must not start. */

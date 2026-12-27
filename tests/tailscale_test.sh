@@ -53,6 +53,7 @@ EOS
 cat > "$ROOT/opt/doors-tailscale/tailscale" <<EOS
 #!/bin/sh
 echo "\$*" >> "$ROOT/cli.args"
+case "\$*" in *"ip -4") [ -s "$ROOT/tailnet.ip" ] && cat "$ROOT/tailnet.ip" || exit 1 ;; esac
 EOS
 cat > "$ROOT/usr/sbin/sshd" <<EOS
 #!/bin/sh
@@ -130,6 +131,25 @@ out=$("$CTL" disable 2>&1); rc=$?
 check "disable stops daemon and supervisor and turns the switch off" \
     "$(t [ "$rc" = 0 -a "$(t has "$out" OK)" = 1 -a ! -d "/proc/$last" -a ! -d "/proc/$sup" -a "$(grep -c '^TAILSCALED_ENABLE=0$' "$SWITCH")" = 1 ])"
 check "stop when stopped is safe" "$(t has "$("$S75" stop 2>&1)" "not running")"
+
+# ---- the address for Companion (ADR-019 amendment 4) ------------------------------
+IP4="$ROOT/run/doors-tailscale/ip4"
+good_unit; echo 100.101.102.103 > "$ROOT/tailnet.ip"
+mkdir -p "$ROOT/run/doors-tailscale"; echo 100.64.0.9 > "$IP4"
+echo "tcp        0      0 127.0.0.1:47231         0.0.0.0:*               LISTEN" >> "$ROOT/listeners"
+out=$("$CTL" enable 2>&1); rc=$?
+check "gatewayd's own loopback listener does not stop it" "$(t [ "$rc" = 0 ])"
+daemon_up
+check "an address left from before is gone at the start" "$(t [ "$(cat "$IP4" 2>/dev/null)" != 100.64.0.9 ])"
+n=0; while [ ! -s "$IP4" ] && [ $n -lt 150 ]; do sleep 0.1; n=$((n + 1)); done
+check "signed in: the unit's address is written for gatewayd" "$(t [ "$(cat "$IP4" 2>/dev/null)" = 100.101.102.103 ])"
+check "and only root may write it" "$(t [ "$(stat -c %a "$IP4" 2>/dev/null)" = 600 ])"
+"$CTL" logout >/dev/null 2>&1
+check "logout takes it away" "$(t [ ! -e "$IP4" ])"
+echo 100.101.102.103 > "$IP4"
+"$CTL" disable >/dev/null 2>&1
+check "and so does disable" "$(t [ ! -e "$IP4" ])"
+rm -f "$ROOT/tailnet.ip"
 
 # ---- refusals -------------------------------------------------------------------
 refused() { # <label> <text expected>

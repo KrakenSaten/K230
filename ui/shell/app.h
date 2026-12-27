@@ -182,6 +182,16 @@ struct pocketos_app {
      * {"available": false}. From memory, as ipc_request. NULL: nothing is
      * added. Appended and zero, so the API version stays. */
     void (*ipc_away)(const char *method, struct cJSON *result);
+    /* Of ipc_opens, the methods that open the app through the lock as well:
+     * a phone the unit's owner gave Remote start asks (ADR-019 amendment 4).
+     * The lock is no security (shell_lock.h). An alarm still refuses. NULL:
+     * none. Appended and zero, so the API version stays. */
+    const char *const *ipc_unlocks;
+    /* Whether leaving this app now would end work a person here began (a
+     * capture that is not kept, a recording). Asked before an opening method
+     * puts another app in its place, which is then refused. NULL: never.
+     * Appended and zero, so the API version stays. */
+    bool (*busy)(void *priv);
 };
 
 /* Shell services available to apps. */
@@ -194,6 +204,9 @@ bool pocketos_shell_app_event(const char *event, struct cJSON *data);
 /* Whether the open app is in front: neither the lock nor an alarm over it.
  * An app asks before it makes an event it would only have dropped. */
 bool pocketos_shell_app_in_front(void);
+/* True inside create() when an opening method made the shell open the app
+ * (ipc_opens): nobody at the unit chose to. */
+bool pocketos_shell_app_remote_open(void);
 void pocketos_shell_set_status_hint(const char *text); /* short text at the app header's right end */
 void pocketos_shell_go_home(void);
 /* Temporarily use the whole app body: the existing NONE chrome, no shell

@@ -261,6 +261,35 @@ Limits: `vision.share {on: true}`, `vision.mode`, `vision.set` and `vision.reset
 - **Modes that are never shared:** a picture that arrives while the unit's last reported mode is `face`, `recognize` or `read` is dropped and the preview ended. Whether a preview may begin is the unit's to say (error 3).
 - **Logging:** when a preview began and ended and why, by the first 16 hex digits of the client's fingerprint. No picture, name or answer of the unit.
 
+## 9b. Remote start (`remote_start`)
+
+ADR-019 amendment 4. Each method needs `remote_start` **and** the
+scope named; the capability `remote_start` is offered to a client that holds
+it. Together at most twenty a minute per client, counted with Vision's.
+
+| Method | Also needs | Does | Answer |
+| --- | --- | --- | --- |
+| `rift.open` | `mesh_read` | shows RIFT on the unit | `{}` |
+| `capture.open` | `capture_view` | shows PacketShark | `{}` |
+| `capture.start` `{iface, limit_s}` | `capture_control` | starts a capture of headers; `limit_s` is 300, 900 or 3600 | `{starting: true}`; then `capture.state` |
+| `vision.open` | `vision` | shows Vision, which turns the camera on | `{}` |
+| `vision.close` | `vision` | closes a Vision a phone opened | `{}` |
+| `mesh_engine.status` | `mesh_read` alone | which mesh engine runs | `{engine, state, restored, available: {meshcore, umshno}}`; `engine` is `meshcore` or `umshno`, `state` is `idle`, `running`, `done` or `failed` |
+| `mesh_engine.switch` `{engine}` | `mesh_read` | has sysd switch to it | the same, `running`; read the status until it is not |
+
+The first five open through the lock. Error 3: an alarm is on the screen, or what the
+app itself refuses (a person's capture is there, a sheet is open, Vision was
+opened at the unit). Error 5: another app is recording or capturing. Error 9:
+no shell, or an older Doors.
+
+**The tailnet.** While `doors-tailscale` is signed in, `gateway.hello` carries
+`tailnet`, the unit's address there, and the gateway answers paired clients on
+it at the same port. An unknown key is refused there, also while a pairing
+window is open.
+
+`capture.status` may answer `{available: false, background: true, state}`: a
+capture runs behind another screen.
+
 ## 10. The local control surface (`gatewayd.sock`)
 
 pocketipc, root only, for Settings and `doors`. Never reachable from the network. Settings > Companion is its client on the unit (`docs/apps/SETTINGS.md`): `gateway.status` and `gateway.clients` once a second, `gateway.pair_begin`, `gateway.pair_cancel` and `gateway.pair_decide {allow, scopes[]}` for pairing, `gateway.set_scopes` and `gateway.revoke` on a phone's page. Switching the gateway on and off is not here: it is sysd's `companion.set_enabled` (`docs/api/system.md`).

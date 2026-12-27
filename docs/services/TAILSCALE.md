@@ -2,8 +2,7 @@
 
 An optional package for developers and administrators (ADR-021). It is in no
 image and no deploy, and it is off until a unit's owner turns it on. It does
-not carry Companion: `gatewayd` is not reachable through it, and the DOORS
-Relay stays the plan for the phone (ADR-019 amendment 3).
+also carries DOORS Companion for paired phones (ADR-019 amendment 4): see "Companion" below.
 
 ## Build and install
 
@@ -43,7 +42,8 @@ therefore first stops the image's telnetd, and `enable` refuses and stays off
 when:
 
 - sshd would let root in by password, or its settings cannot be read;
-- a TCP listener other than port 22 accepts loopback connections.
+- a TCP listener other than port 22 and `gatewayd`'s own `127.0.0.1:47231`
+  accepts loopback connections.
 
 The message names the reason. This is checked at each start, not while it
 runs. Turning Tailscale off does not start telnetd; the next boot does.
@@ -51,10 +51,25 @@ runs. Turning Tailscale off does not start telnetd; the next boot does.
 With no RTC the clock is 1970 until NTP has answered. The daemon waits for it
 under the supervisor; the boot does not.
 
+## Companion
+
+Nothing to set up on the unit. While Tailscale is signed in the package keeps
+the unit's address in `/run/doors-tailscale/ip4`, and `gatewayd` answers
+paired phones there. On the phone:
+
+1. Connect once on the unit's own network, so that the app learns the address
+   (Connection > Tailscale address).
+2. Install Tailscale on the phone, sign in to the same tailnet and turn it on.
+
+The app then finds the unit from anywhere. The address is known to `gatewayd`
+within about 15 seconds of a sign-in. Pairing is still done on the unit's own
+network.
+
 ## What the tailnet sees
 
-- **Port 22** and Tailscale's own PeerAPI port. ntpd's UDP 123 is not checked.
-- In a tailnet with other people, limit the unit to TCP 22 in the tailnet
+- **Port 22**, `gatewayd`'s **47231** while a phone is paired (TLS, paired keys
+  only), and Tailscale's own PeerAPI port. ntpd's UDP 123 is not checked.
+- In a tailnet with other people, limit the unit to TCP 22 and 47231 in the tailnet
   policy before it joins.
 - sshd logs every tailnet login as `127.0.0.1`.
 
@@ -96,4 +111,4 @@ used 32 MB idle.
 
 Not done: `REMOVE.sh` on a logged-in unit, a tailnet rule, access from outside
 the home network, a 24-hour run, key expiry. Possible later work: a switch and QR login
-in Settings, Companion over Tailscale, telnetd removed from the image.
+in Settings, telnetd removed from the image.
