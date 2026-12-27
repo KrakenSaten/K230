@@ -879,6 +879,14 @@ int ppc_stp_parse(const uint8_t *p, uint32_t n, int pvst, struct ppc_stp *out)
 
 /* ---- 802.1X -------------------------------------------------------------------------- */
 
+const char *ppc_eapol_type_word(uint8_t type)
+{
+    static const char *const word[] = { "EAP", "Start", "Logoff", "Key", "ASF alert", "MKA", "Announcement",
+                                        "Announcement (specific)", "Announcement request" };
+
+    return type < sizeof(word) / sizeof(word[0]) ? word[type] : "";
+}
+
 int ppc_eapol_parse(const uint8_t *p, uint32_t n, struct ppc_eapol *out)
 {
     memset(out, 0, sizeof(*out));

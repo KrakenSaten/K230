@@ -101,6 +101,10 @@ static const char *const port_titles[PPC_PK_COUNT] = {
     "NOTHING HEARD FROM AN IPV6 ADDRESS",
     "NO IPV6 ROUTER HEARD",
     "A ROUTER NAMES A BETTER FIRST HOP",
+    "TWO AUTHENTICATORS ASK FOR 802.1X",
+    "AN EAP-SUCCESS WAS SEEN",
+    "TRAFFIC ARRIVES WITHOUT 802.1X",
+    "MACSEC KEY AGREEMENT IS SPOKEN",
 };
 
 /* What a recording's notes say of it (enum ppc_rj_note); LEAD and

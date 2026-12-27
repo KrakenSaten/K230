@@ -1,9 +1,11 @@
 # PacketShark: where it stands
 
-**2026-12-25, after Doors 0.7.0.** Brought up to date with the stabilisation
-that followed the release (§7). It gathers what the other pages say.
-Where they differ, they are right and this page is old. No new phase has been
-started.
+**2026-12-27.** It gathers what the other pages say. Where they differ, they
+are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
+it is in no release: stabilisation (§7), a capture behind another screen (§8),
+MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
+DNS over TCP (§12), IPv6 neighbour discovery (§13) and 802.1X (§14). Left of
+phase 6: TLS server names, which need the owner's decision first.
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
@@ -243,7 +245,8 @@ findings and no marks; a record of such a capture says `live_connection` among w
 ## 11. Compared with a reference (ADR-016 amendment 14)
 
 A stopped or reopened capture can be kept as a named place's reference, and a later one held against
-it: [REFERENCE.md](REFERENCE.md). Protocol 17. **Tested on the host, not on a unit.**
+it: [REFERENCE.md](REFERENCE.md). Protocol 17. Passed on Unit A 2026-12-26 but for two captures on different days
+([results](../../hardware/PACKETSHARK_ACCEPTANCE.md)).
 
 Limits: one capture against one, so an unusual hour shows as a difference; not for AIR, MIRROR or a stretch of
 a recording; the gateway is IPv4 only; a reference keeps 128 devices, and says when there were more.
@@ -272,4 +275,18 @@ the other three events are tested on the host only.
   device's IPv6 addresses are on the screen only: not in the record, an export's table or a reference.
 - Only this device's own questions are judged. The answers to others are unicast and do not pass a switch port.
 - Most DAD probes go to groups this capture does not join (PORT.md): *in use* is seldom seen for other devices.
+- A recording made by this version, opened by an older one, may hold event kinds that one does not know.
+
+## 14. 802.1X (phase 6, protocol 20)
+
+PORT had the requests, their methods, the failures and the counts since protocol 11. Added: four events ([PORT.md](PORT.md)):
+traffic that arrives although this device did not answer, an EAP-Success, a second authenticator, and MACsec key agreement
+(MKA). The ACCESS sheet says *TRAFFIC ARRIVES ALL THE SAME* in place of *THE PORT MAY ADMIT TRAFFIC ONLY AFTER
+AUTHENTICATION* once that is seen. **Tested on the host, not on a unit**: that needs a switch port with 802.1X (P7).
+
+- **Nothing new is kept.** HEADERS keeps EAPOL's header and the EAP header, as before; never an identity, a method's data or a key.
+- Doors has no 802.1X client. PacketShark answers nothing and tries no login.
+- *Traffic arrives* is not judged when this device sent EAPOL itself, when its MAC is not known, or across frames that
+  passed unseen, until the switch asks again.
+- Behind a desk switch the frame may come from a neighbour there and not through the port; the event says so.
 - A recording made by this version, opened by an older one, may hold event kinds that one does not know.

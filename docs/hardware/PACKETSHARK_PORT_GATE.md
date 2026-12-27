@@ -46,7 +46,7 @@ This page stays the definition of its own checks.
 | P4 | Switch identity | Within 60 s of START, PORT's CONNECTED TO, against the switch's own configuration and `show lldp neighbors` (or equivalent) | System name, port id, port description, management address and PVID match; ADVERTISED BY LLDP (and CDP if on) |
 | P5 | Voice VLAN and power | The switch's LLDP-MED policy and PoE settings | VOICE shows the voice VLAN. POWER shows what the switch advertises, or `NONE ADVERTISED` |
 | P6 | Spanning tree | The switch's STP root and protocol; toggle a port elsewhere on the switch to make a topology change | SPANNING TREE shows the root and RSTP/MSTP. A topology change appears as a note with its count |
-| P7 | 802.1X (optional) | Move the cable to the 802.1X port | ACCESS says the switch asks for 802.1X (SEEN) and that this device does not answer it. The record holds no EAP identity |
+| P7 | 802.1X (optional) | Move the cable to the 802.1X port | ACCESS says the switch asks for 802.1X (SEEN) and that this device does not answer it. The record holds no EAP identity. Phase 6: with a guest VLAN, *TRAFFIC ARRIVES WITHOUT 802.1X* once DHCP has answered; on a closed port, not |
 | P8 | IPv6 | The VLAN's router | ROUTERS lists the router, its prefix, M/O and RDNSS. With a second router advertising different flags (optional, isolated VLAN): one warning, both routers named |
 | P9 | Absence is not a fault | A port or switch with LLDP off | PORT says it is listening and what absence may mean. No word says missing, failed or misconfigured |
 | P10 | Capture filter | START with `IP AND ARP` | PORT says switch protocols are not captured by that filter, by name |

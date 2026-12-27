@@ -745,6 +745,31 @@ static void lists(void)
         M.c.first_seq = 4000;
         r.ev = event(PPC_PK_DOT1X_ASKED, PPC_NS_NOTE, 3000, "", "", "00:00:5e:00:53:12");
         n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &r, l, PSK_DIAG_LINES);
+        {
+            const char *had = NULL;
+            const char *now = NULL;
+            struct psk_port_ref q;
+            struct ppc_evt_port_event keep;
+
+            memset(&q, 0, sizeof(q));
+            q.what = PSK_PSH_TILE;
+            q.tile = PSK_TILE_ACCESS;
+            ok = 1;
+            n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &q, l, PSK_DIAG_LINES);
+            for (i = 0; i < n; i++) {
+                had = strncmp(l[i].text, "THE PORT MAY ADMIT", 18) == 0 ? l[i].text : had;
+            }
+            keep = M.port.evt[0];
+            M.port.evt[0] = event(PPC_PK_DOT1X_OPEN, PPC_NS_NOTE, 4100, "", "", "00:00:5e:00:53:12");
+            n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &q, l, PSK_DIAG_LINES);
+            for (i = 0; i < n; i++) {
+                ok &= strncmp(l[i].text, "THE PORT MAY ADMIT", 18) != 0;
+                now = strcmp(l[i].text, "TRAFFIC ARRIVES ALL THE SAME") == 0 && l[i].tag == PSK_TAG_SEEN ? l[i].text : now;
+            }
+            check("ACCESS: a port that may be closed, until traffic is seen to arrive", ok && had && now);
+            M.port.evt[0] = keep;
+            n = psk_port_sheet_lines(&M, PPC_CFILTER_ALL, &r, l, PSK_DIAG_LINES);
+        }
         check("an event whose packet has left the buffer opens nothing, and says so",
               n >= 3 && l[2].go == PSK_GO_NONE && strstr(l[2].why, "Its packet has left the buffer."));
         n = psk_port_finds(&M, f, 16);

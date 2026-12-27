@@ -495,6 +495,136 @@ static void test_dot1x(void)
     ppc_port_set_self(P, NULL);
 }
 
+/* An ARP reply from src to dst (0: to everyone). */
+static void arp_to(unsigned src, unsigned dst)
+{
+    uint8_t m[6];
+    unsigned i;
+
+    memset(F.b, 0, 60);
+    F.n = 60;
+    if (dst) {
+        pf_mac(m, dst);
+        memcpy(F.b, m, 6);
+    } else {
+        memset(F.b, 0xff, 6);
+    }
+    pf_mac(m, src);
+    memcpy(F.b + 6, m, 6);
+    F.b[12] = 8, F.b[13] = 6;
+    F.b[15] = 1, F.b[16] = 8, F.b[18] = 6, F.b[19] = 4, F.b[21] = 2;
+    memcpy(F.b + 22, m, 6);
+    for (i = 0; i < 4; i++) {
+        F.b[28 + i] = (uint8_t)(i ? 0 : 10);
+    }
+}
+
+static void ask(unsigned src, unsigned eap_type, uint64_t at)
+{
+    pf_eapol_frame(&F, src, 0, PPC_EAP_REQUEST, 1, eap_type, NULL, 0, 0);
+    feed(at);
+}
+
+/* Phase 6: traffic though 802.1X was not answered, a success, a second
+ * authenticator, MACsec key agreement. */
+static void test_dot1x_open(void)
+{
+    struct ppc_evt_port_event e;
+    uint8_t self[6];
+
+    printf("-- 802.1X: what the port does --\n");
+    pf_mac(self, 0x40);
+
+    fresh();
+    ppc_port_set_self(P, self);
+    arp_to(7, 0x40);
+    feed(0);
+    ask(30, 1, 1 * S);
+    arp_to(7, 0x40);
+    feed(1 * S + PPC_PORT_X_SETTLE_NS - 1);
+    arp_to(7, 0);
+    feed(5 * S);
+    arp_to(7, 0x41);
+    feed(5 * S);
+    arp_to(0x40, 0x40);
+    feed(5 * S);
+    check("before it asks, within a second, to everyone, to another device, from itself: nothing said", events(PPC_PK_DOT1X_OPEN, NULL) == 0);
+    ask(30, 1, 6 * S);
+    arp_to(7, 0x40);
+    feed(7 * S);
+    arp_to(8, 0x40);
+    feed(8 * S);
+    check("a frame to this device after it asked: a note, once, with the authenticator, the sender and both packets",
+          events(PPC_PK_DOT1X_OPEN, &e) == 1 && e.sev == PPC_NS_NOTE && e.count == 1 &&
+              strcmp(e.mac, "00:00:5e:00:53:1e") == 0 && strcmp(e.mac2, "00:00:5e:00:53:07") == 0 && e.seq == 8 && e.seq2 == 7);
+
+    fresh();
+    ppc_port_set_self(P, self);
+    ask(30, 1, 0);
+    pf_eapol_frame(&F, 0x40, PPC_EAPOL_START, 0, 0, 0, NULL, 0, 0);
+    feed(1 * S);
+    arp_to(7, 0x40);
+    feed(9 * S);
+    check("this device spoke 802.1X itself: not judged", events(PPC_PK_DOT1X_OPEN, NULL) == 0);
+
+    fresh();
+    ppc_port_set_self(P, self);
+    ask(30, 1, 0);
+    ppc_port_blind(P);
+    arp_to(7, 0x40);
+    feed(9 * S);
+    check("frames passed unseen: its question is let go", events(PPC_PK_DOT1X_OPEN, NULL) == 0);
+    ask(30, 1, 10 * S);
+    arp_to(7, 0x40);
+    feed(12 * S);
+    check("until it asks again", events(PPC_PK_DOT1X_OPEN, NULL) == 1);
+
+    fresh();
+    ask(30, 1, 0);
+    arp_to(7, 0x40);
+    feed(9 * S);
+    check("this device's MAC not known: not judged", events(PPC_PK_DOT1X_OPEN, NULL) == 0);
+
+    fresh();
+    ppc_port_set_self(P, self);
+    pf_eapol_frame(&F, 30, 0, PPC_EAP_SUCCESS, 6, 0, NULL, 0, 0);
+    feed(0);
+    check("an EAP-Success nobody here asked for: a note", events(PPC_PK_DOT1X_SUCCESS, &e) == 1 && e.sev == PPC_NS_NOTE &&
+                                                              strcmp(e.mac, "00:00:5e:00:53:1e") == 0 && e.v1 == 0);
+    pf_eapol_frame(&F, 0x40, PPC_EAPOL_START, 0, 0, 0, NULL, 0, 0);
+    feed(1 * S);
+    pf_eapol_frame(&F, 30, 0, PPC_EAP_SUCCESS, 7, 0, NULL, 0, 0);
+    feed(2 * S);
+    check("the same again is counted, and says that this device sent EAPOL",
+          events(PPC_PK_DOT1X_SUCCESS, &e) == 1 && e.count == 2 && e.v1 == 1);
+
+    fresh();
+    ask(30, 1, 0);
+    ask(30, 25, 1 * S);
+    check("one authenticator, asking twice: one", events(PPC_PK_DOT1X_AUTHS, NULL) == 0);
+    ask(20, 1, 2 * S);
+    ask(30, 1, 3 * S);
+    ask(20, 1, 4 * S);
+    check("two: a note, once, the lower MAC first", events(PPC_PK_DOT1X_AUTHS, &e) == 1 && e.count == 1 && e.sev == PPC_NS_NOTE &&
+                                                       strcmp(e.mac, "00:00:5e:00:53:14") == 0 &&
+                                                       strcmp(e.mac2, "00:00:5e:00:53:1e") == 0 && e.seq == 3);
+    ask(21, 1, 5 * S);
+    check("a third: one pair more, with the one heard last", events(PPC_PK_DOT1X_AUTHS, NULL) == 2);
+
+    fresh();
+    ppc_port_set_self(P, self);
+    pf_eapol_frame(&F, 0x40, PPC_EAPOL_MKA, 0, 0, 0, "\x01", 1, 0);
+    feed(0);
+    check("MKA from this device: nothing", events(PPC_PK_DOT1X_MKA, NULL) == 0);
+    pf_eapol_frame(&F, 30, PPC_EAPOL_MKA, 0, 0, 0, "\x01", 1, 0);
+    feed(1 * S);
+    feed(3 * S);
+    check("MKA from the switch: one note, its count rising, and no request", events(PPC_PK_DOT1X_MKA, &e) == 1 && e.count == 2 &&
+                                                                                 strcmp(e.mac, "00:00:5e:00:53:1e") == 0 &&
+                                                                                 T().eap_req == 0 && T().eapol == 3);
+    ppc_port_set_self(P, NULL);
+}
+
 /* ---- IPv6 -------------------------------------------------------------------------------- */
 
 static void ra(unsigned id, unsigned flags, unsigned lifetime, unsigned net, uint32_t valid, uint32_t mtu, uint64_t at)
@@ -1163,6 +1293,7 @@ int main(void)
     test_many_and_vlans();
     test_stp();
     test_dot1x();
+    test_dot1x_open();
     test_routers();
     test_claims();
     test_nd();

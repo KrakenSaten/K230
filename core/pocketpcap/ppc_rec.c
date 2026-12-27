@@ -1000,8 +1000,17 @@ static void ev_key(const struct ev_in *e, char *key, size_t n)
             break;
         case PPC_PK_DOT1X_ASKED:
         case PPC_PK_DOT1X_FAILURE:
+        case PPC_PK_DOT1X_SUCCESS:
+        case PPC_PK_DOT1X_MKA:
             a = "";
             mac = e->mac;
+            break;
+        case PPC_PK_DOT1X_AUTHS:
+            a = e->mac;
+            b = e->mac2;
+            break;
+        case PPC_PK_DOT1X_OPEN:
+            a = "";
             break;
         default:
             b = e->b;

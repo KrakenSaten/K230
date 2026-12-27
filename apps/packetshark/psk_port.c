@@ -808,6 +808,10 @@ const char *psk_port_event_title(unsigned kind)
         "NOTHING HEARD FROM AN IPV6 ADDRESS",
         "NO IPV6 ROUTER HEARD",
         "A ROUTER NAMES A BETTER FIRST HOP",
+        "TWO AUTHENTICATORS ASK FOR 802.1X",
+        "AN EAP-SUCCESS WAS SEEN",
+        "TRAFFIC ARRIVES WITHOUT 802.1X",
+        "MACSEC KEY AGREEMENT IS SPOKEN",
     };
 
     return kind < PPC_PK_COUNT ? titles[kind] : "?";
@@ -973,6 +977,39 @@ static void event_words(const struct ppc_evt_port_event *e, char *seen, size_t s
                  "Another device's login may have been turned down, or the switch may have ended an attempt that timed "
                  "out.");
         snprintf(doubt, dn, "ANOTHER DEVICE'S LOGIN, OR A TIMEOUT");
+        break;
+    case PPC_PK_DOT1X_AUTHS:
+        snprintf(seen, sn, "Two devices ask for 802.1X on this link: %s and %s.", mac, mac2);
+        snprintf(means, mn,
+                 "The cable may have been moved to another port, or a desk switch that asks for 802.1X itself may be in "
+                 "between.");
+        snprintf(doubt, dn, "THE CABLE MOVED, OR A SWITCH IS IN BETWEEN");
+        break;
+    case PPC_PK_DOT1X_SUCCESS:
+        snprintf(seen, sn, "An EAP-Success from %s was seen. %s", mac,
+                 e->v1 ? "This device sent EAPOL frames itself." : "This device sent no EAPOL frame.");
+        snprintf(means, mn,
+                 "%sThe switch may have let another device on this link in, or it may be set to open the port without "
+                 "asking.",
+                 e->v1 ? "Something on this device may have logged in. " : "");
+        snprintf(doubt, dn, "ANOTHER DEVICE'S LOGIN, OR A PORT SET TO OPEN");
+        break;
+    case PPC_PK_DOT1X_OPEN:
+        snprintf(seen, sn,
+                 "The switch (%s) asked for 802.1X and this device did not answer. A frame to this device came all the "
+                 "same, from %s.",
+                 mac, mac2);
+        snprintf(means, mn,
+                 "The port may be in a guest VLAN, may have let this device in by its MAC address, or may only monitor. "
+                 "Another device on this link may also have logged in, or have sent the frame itself.");
+        snprintf(doubt, dn, "GUEST VLAN, LET IN BY MAC, OR ANOTHER'S LOGIN");
+        break;
+    case PPC_PK_DOT1X_MKA:
+        snprintf(seen, sn, "MACsec key agreement (MKA) frames from %s were seen.", mac);
+        snprintf(means, mn,
+                 "The port may want encrypted frames, or only offer to. Doors has no MACsec client. What is encrypted "
+                 "can't be read here.");
+        snprintf(doubt, dn, "THE PORT MAY WANT MACSEC, OR ONLY OFFER IT");
         break;
     default:
         snprintf(seen, sn, "An event this version has no words for.");
@@ -1570,10 +1607,23 @@ static unsigned sheet_power(const struct psk_model *m, struct psk_diag_line *out
     return n;
 }
 
+static const struct ppc_evt_port_event *event_of(const struct psk_model *m, unsigned kind)
+{
+    uint32_t i;
+
+    for (i = 0; m->have_port_lists && i < m->port.nevt; i++) {
+        if (m->port.evt[i].kind == kind) {
+            return &m->port.evt[i];
+        }
+    }
+    return NULL;
+}
+
 static unsigned sheet_access(const struct psk_model *m, struct psk_diag_line *out, unsigned max)
 {
     const struct ppc_port_totals *pt = &m->pt;
     const struct ppc_evt_port_dot1x *d = m->have_port_lists && m->port.have_dot1x ? &m->port.dot1x : NULL;
+    const struct ppc_evt_port_event *open;
     struct psk_diag_line *l;
     unsigned n = 0;
     unsigned i;
@@ -1620,8 +1670,15 @@ static unsigned sheet_access(const struct psk_model *m, struct psk_diag_line *ou
                 snprintf(l->why, sizeof(l->why), "Doors has no 802.1X client: it sent no EAPOL frame.");
             }
         }
-        l = add_line(out, &n, max, PSK_SEV_NOTE, PSK_TAG_INFERRED);
-        if (l) {
+        open = event_of(m, PPC_PK_DOT1X_OPEN);
+        l = add_line(out, &n, max, PSK_SEV_NOTE, open ? PSK_TAG_SEEN : PSK_TAG_INFERRED);
+        if (l && open) {
+            snprintf(l->text, sizeof(l->text), "TRAFFIC ARRIVES ALL THE SAME");
+            snprintf(l->why, sizeof(l->why),
+                     "A frame to this device came after the switch had asked. The port may be in a guest VLAN, or have let "
+                     "this device in by its MAC address.");
+            go_open(m, l, open->seq);
+        } else if (l) {
             snprintf(l->text, sizeof(l->text), "THE PORT MAY ADMIT TRAFFIC ONLY AFTER AUTHENTICATION");
             snprintf(l->why, sizeof(l->why),
                      "A switch that asks usually holds a port closed, or in a guest VLAN, until a client "

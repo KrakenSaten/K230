@@ -544,7 +544,6 @@ static void stp_info(const struct ppc_record *r, const uint8_t *bytes, uint32_t 
 static void eapol_info(const struct ppc_record *r, const uint8_t *bytes, uint32_t n, uint32_t pdu, int have,
                        char *out, size_t outlen)
 {
-    static const char *const types[] = { NULL, "Start", "Logoff", "Key", "ASF alert" };
     struct ppc_eapol e;
     const char *code;
     const char *etype;
@@ -561,8 +560,8 @@ static void eapol_info(const struct ppc_record *r, const uint8_t *bytes, uint32_
         e.eap_type = (uint8_t)r->b;
     }
     if (e.type != PPC_EAPOL_EAP) {
-        if (e.type < sizeof(types) / sizeof(types[0])) {
-            snprintf(out, outlen, "EAPOL %s", types[e.type]);
+        if (ppc_eapol_type_word(e.type)[0]) {
+            snprintf(out, outlen, "EAPOL %s", ppc_eapol_type_word(e.type));
         } else {
             snprintf(out, outlen, "EAPOL type %u", (unsigned)e.type);
         }

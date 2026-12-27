@@ -1634,7 +1634,6 @@ static void stp_layer(struct walk *w, uint32_t off, const char *summary)
 
 static void eapol_layer(struct walk *w, uint32_t off, const char *summary)
 {
-    static const char *const types[] = { "EAP", "Start", "Logoff", "Key", "ASF alert" };
     static const char *const codes[] = { "?", "request", "response", "success", "failure" };
     const uint8_t *p = w->b + off;
     uint32_t body;
@@ -1645,7 +1644,7 @@ static void eapol_layer(struct walk *w, uint32_t off, const char *summary)
     }
     body = rd16(p + 2);
     field(w, "VERSION", (int32_t)off, 1, NULL, "%u", p[0]);
-    field(w, "TYPE", (int32_t)off + 1, 1, NULL, "%u %s", p[1], p[1] < 5 ? types[p[1]] : "");
+    field(w, "TYPE", (int32_t)off + 1, 1, NULL, "%u %s", p[1], ppc_eapol_type_word(p[1]));
     field(w, "LENGTH", (int32_t)off + 2, 2, NULL, "%u", (unsigned)body);
     end = off + 4u + body;
     if (p[1] != PPC_EAPOL_EAP || body < 4 || !have(w, off + 4, 4)) {
