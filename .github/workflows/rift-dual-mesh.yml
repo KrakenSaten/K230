@@ -47,7 +47,7 @@ jobs:
         run: |
           cargo build --locked --manifest-path services/umshnod/Cargo.toml
           bash tests/umshnod_harness_test.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: umshnod-host
           path: services/umshnod/target/debug/umshnod
@@ -96,7 +96,7 @@ jobs:
           mkdir -p "$RIFT_SHOTS_DIR"
           UMSHNOD=out/umshnod/umshnod RIFT_APP_TEST=out/rift-umsh-shell/rift_app_test \
             bash tests/rift_umsh_ui_test.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: rift-umsh-screenshots

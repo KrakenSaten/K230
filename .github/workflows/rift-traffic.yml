@@ -69,7 +69,7 @@ jobs:
               out/rift-traffic-shell/rift_app_test
           done
           python3 tests/rift_traffic_shell_test.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: rift-traffic-simulator-screenshots
