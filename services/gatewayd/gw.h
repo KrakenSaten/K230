@@ -10,6 +10,11 @@
 #ifndef GATEWAYD_GW_H
 #define GATEWAYD_GW_H
 
+/* The unit's address in its tailnet, written by the optional doors-tailscale
+ * package while it is signed in (ADR-019 amendment 4), and gone otherwise.
+ * While it is there the gateway also listens on loopback, which is where
+ * Tailscale's userspace networking hands inbound connections. */
+#define GW_TAILNET_FILE "/run/doors-tailscale/ip4"
 #define GW_PORT 47231
 #define GW_PROTO 1
 #define GW_API_VERSION 0          /* the local gateway.* control API */

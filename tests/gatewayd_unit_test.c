@@ -383,7 +383,7 @@ static void test_policy(void)
         CHECK(gw_method_find(m->name) == m);
         if (m->kind == GW_K_UPSTREAM) {
             CHECK(m->service != NULL && m->filter != NULL);
-            CHECK(m->scope != 0 && gw_scope_name(m->scope) != NULL);
+            CHECK(m->scope != 0 && (gw_scope_name(m->scope) != NULL || m->scope == (GW_S_REMOTE_START | GW_S_MESH_READ)));
             CHECK(m->who == GW_W_PAIRED);
         }
         if ((m->who & GW_W_CANDIDATE) != 0) {

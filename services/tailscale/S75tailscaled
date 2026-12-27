@@ -85,6 +85,7 @@ start() {
 stop() {
 	printf "Stopping tailscaled: "
 	pids
+	rm -f /run/doors-tailscale/ip4
 	if ! running "$sup" && ! running "$child"; then
 		rm -f "$PIDFILE" "$CHILD_PIDFILE"
 		echo "not running"

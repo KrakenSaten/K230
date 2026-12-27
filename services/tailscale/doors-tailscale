@@ -42,7 +42,7 @@ login)
 		--accept-dns=false --accept-routes=false --ssh=false || exit 1
 	# The tailnet may ask its devices to update themselves; this one is pinned.
 	ts set --auto-update=false ;;
-logout) ts logout ;;
+logout) rm -f /run/doors-tailscale/ip4; ts logout ;;
 status) ts status ;;
 *)
 	echo "Usage: doors-tailscale enable | disable | login [name] | logout | status"

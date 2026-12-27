@@ -157,6 +157,14 @@ object Ipv4 {
         return host.split('.').fold(0) { a, o -> (a shl 8) or o.toInt() }
     }
 
+    /** An address of a tailnet, or null. */
+    fun tailnet(host: String): Int? {
+        if (!PairingUri.isTailnetIpv4(host)) return null
+        return host.split('.').fold(0) { a, o -> (a shl 8) or o.toInt() }
+    }
+
+    fun isTailnet(a: Int): Boolean = (a ushr 22) == ((100 shl 2) or 1)
+
     /** RFC 1918 only (10/8, 172.16/12, 192.168/16): what Android's tethering assigns. */
     fun isPrivate(a: Int): Boolean = (a ushr 24) == 10 || (a ushr 20) == 0xac1 || (a ushr 16) == 0xc0a8
 }

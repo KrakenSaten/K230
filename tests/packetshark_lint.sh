@@ -774,8 +774,8 @@ check "a capture is started in five places: START on setup, START on a request's
        body psk_do | grep -B3 'psk_sheet_show(a, PSK_SHEET_MIRROR);' | grep -q 'if (a->mirror && psk_mirror_can(a)) {' &&
        echo 1 || echo 0)"
 hits=$(code $A/*.c $A/ui/*.c | grep -cE '\brequest_answer\(')
-check "the sheet's answer is reached only from a tap on one of its buttons, or Back as REFUSE" \
-    "$([ "$hits" = "2" ] && body psk_sheet_answer | grep -q 'request_answer(a, go);' &&
+check "the sheet's answer is reached only from a tap on one of its buttons, Back as REFUSE, or a start from a phone with Remote start (amendment 15)" \
+    "$([ "$hits" = "3" ] && body psk_sheet_answer | grep -q 'request_answer(a, go);' && body remote_go | grep -q 'request_answer(a, true);' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -cE 'psk_sheet_answer\(')" = "4" ] &&
        code $A/ui/psk_sheets.c | grep -A3 '^static void on_go' | grep -q 'psk_sheet_answer(lv_event_get_user_data(e), true);' &&
        body psk_back | grep -q 'psk_sheet_answer(a, false); /\* Back is REFUSE \*/' && echo 1 || echo 0)"
@@ -846,8 +846,8 @@ check "from START on, no setup row takes a tap: the interface, the options, a sh
 check "nothing is made to be raised while the app is not in front" \
     "$(body announce | grep -q 'if (!pocketos_shell_app_in_front()) {' && echo 1 || echo 0)"
 hits=$(grep -ohE '"capture\.[a-z_]+"' $A/*.c $A/ui/*.c | LC_ALL=C sort -u | tr '\n' ' ')
-check "the app knows eight methods and two events, and no other capture.* name ($hits)" \
-    "$([ "$hits" = '"capture.hold" "capture.live_cancel" "capture.live_status" "capture.request_cancel" "capture.request_live" "capture.request_start" "capture.state" "capture.stats" "capture.status" "capture.stop" ' ] && echo 1 || echo 0)"
+check "the app knows ten methods and two events, and no other capture.* name ($hits)" \
+    "$([ "$hits" = '"capture.hold" "capture.live_cancel" "capture.live_status" "capture.open" "capture.request_cancel" "capture.request_live" "capture.request_start" "capture.start" "capture.state" "capture.stats" "capture.status" "capture.stop" ' ] && echo 1 || echo 0)"
 hits=$(code $A/*.c $A/ui/*.c | grep -cE 'pocketos_shell_app_event\(')
 check "events are raised in three places: the poll's one a turn, and leaving a capture or a request" \
     "$([ "$hits" = "3" ] && [ "$(body announce | grep -c 'pocketos_shell_app_event(')" = "1" ] &&
@@ -855,10 +855,19 @@ check "events are raised in three places: the poll's one a turn, and leaving a c
 check "every event is made by psk_remote, from the figures" \
     "$(body announce | grep -q 'data = due == PSK_REMOTE_DUE_STATE ? psk_remote_state_json(&f) : psk_remote_json(&f);' &&
        [ "$(body psk_destroy | grep -c 'data = psk_remote_state_json(&f);')" = "2" ] && echo 1 || echo 0)"
-check "two methods open PacketShark, the start request and the live one, and only capture.status is answered for a closed app" \
-    "$(code $A/psk_app.c | grep -q 'psk_ipc_opens\[\] = { "capture.request_start", "capture.request_live", NULL };' &&
+check "four methods open PacketShark, two of them through the lock (Remote start's), and only capture.status is answered for a closed app" \
+    "$(code $A/psk_app.c | grep -A1 'psk_ipc_opens\[\] = {' | tr -d '\n' | tr -s ' ' | grep -q '{ "capture.request_start", "capture.request_live", "capture.start", "capture.open", NULL };' &&
+       code $A/psk_app.c | grep -q 'psk_ipc_unlocks\[\] = { "capture.start", "capture.open", NULL };' &&
        [ "$(code $A/*.c $A/ui/*.c | grep -c 'psk_ipc_opens')" = "2" ] &&
        code $A/psk_app.c | grep -q 'psk_ipc_status\[\] = { "capture.status", NULL };' && echo 1 || echo 0)"
+
+# ---- a start from a phone with Remote start (ADR-016 amendment 15) -----------------
+hits=$({ body psk_ipc_start; body remote_go; } | grep -nE 'PPC_KEEP_FULL|run_rec *=|rec\.on *= *true|stay *= *true|mirror *= *true|capture_command')
+check "it asks for no FULL, no recording, no mirror and nothing that stays" \
+    "$([ -z "$hits" ] && [ -n "$(body psk_ipc_start)" ] && [ -n "$(body remote_go)" ] && echo 1 || echo 0)"
+check "it never takes the place of a capture a person here began" \
+    "$(body psk_ipc_start | grep -A1 'if (psk_capture_present(a) && !psk_reopened(a) &&' | grep -q 'a->model->state != PPC_STATE_STOPPED || !a->by_companion' && echo 1 || echo 0)"
+check "and the unit says who started it" "$(body remote_go | grep -q 'pocketos_shell_notify(&n);' && echo 1 || echo 0)"
 
 # ---- EVIDENCE OUT's filter expressions (protocol 13, EVIDENCE.md §2) --------------
 # The compiler and matcher allocate nothing, read no clock, open nothing and

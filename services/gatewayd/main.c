@@ -103,6 +103,7 @@ struct sess {
     uint8_t fp[GW_FP_LEN];
     bool hello;
     bool closing;           /* close once the output is written */
+    bool tailnet;           /* it came in by the tailnet's listener */
     bool pair_waiting;      /* gateway.pair is waiting for the person */
     double pair_id;
     int64_t deadline_ms;    /* the handshake's, then gateway.hello's; 0: none */
@@ -137,6 +138,7 @@ struct mesh_req {
 
 #define MESH_EPOLL_ID UINT64_MAX
 #define SHELL_EPOLL_ID (UINT64_MAX - 1)
+#define TAILNET_EPOLL_ID (UINT64_MAX - 2)
 /* The gateway's own requests to meshcored; a client's start at TAG_CLIENT. */
 #define TAG_STATUS 1
 #define TAG_SUBSCRIBE 2
@@ -159,6 +161,9 @@ static struct {
     int epfd;
     int lfd;                        /* the TCP listener, or -1 */
     uint32_t laddr;                 /* what it is bound to, network order */
+    int tfd;                        /* the tailnet's listener, on loopback (ADR-019 amendment 4), or -1 */
+    uint32_t taddr;                 /* the unit's address in the tailnet while it listens, network order */
+    const char *tailnet_file;
     uint16_t port;
     const char *iface;
     const char *listen_override;    /* test hooks only */
@@ -407,6 +412,19 @@ static void close_all_sessions(const char *why)
     }
 }
 
+/* Those of one listener: a Wi-Fi address that changes ends no session that
+ * came by the tailnet, nor the other way round. */
+static void close_sessions_of(bool tailnet, const char *why)
+{
+    int i;
+
+    for (i = 0; i < SESS_SLOTS; i++) {
+        if (G.s[i].st != S_FREE && G.s[i].tailnet == tailnet) {
+            sess_close(&G.s[i], why);
+        }
+    }
+}
+
 static void sess_events(struct sess *s, uint32_t ev)
 {
     struct epoll_event e;
@@ -581,11 +599,54 @@ static void listener_close(const char *why)
     G.lfd = -1;
     G.laddr = 0;
     LOG_INFO("listener closed: %s", why);
-    close_all_sessions("listener closed");
+    close_sessions_of(false, "listener closed");
 }
 
-/* Why the listener is closed, or NULL when nothing forbids it. */
-static const char *closed_reason(uint32_t addr)
+static void tailnet_close(const char *why)
+{
+    if (G.tfd < 0) {
+        return;
+    }
+    (void)epoll_ctl(G.epfd, EPOLL_CTL_DEL, G.tfd, NULL);
+    close(G.tfd);
+    G.tfd = -1;
+    G.taddr = 0;
+    LOG_INFO("tailnet listener closed: %s", why);
+    close_sessions_of(true, "listener closed");
+}
+
+/* The unit's address in its tailnet, from the file doors-tailscale keeps
+ * while it is signed in: a plain file of root's, one address of
+ * 100.64.0.0/10. 0 for none, or for a file that is anything else. */
+static uint32_t tailnet_addr(void)
+{
+    char text[32];
+    struct in_addr a;
+    struct stat sb;
+    ssize_t n;
+    int fd = open(G.tailnet_file, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
+
+    if (fd < 0) {
+        return 0;
+    }
+    n = fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode) && (sb.st_uid == 0 || sb.st_uid == geteuid()) &&
+                (sb.st_mode & 022) == 0
+            ? read(fd, text, sizeof(text) - 1)
+            : -1;
+    close(fd);
+    if (n <= 0) {
+        return 0;
+    }
+    text[n] = '\0';
+    text[strcspn(text, "\r\n")] = '\0';
+    if (inet_pton(AF_INET, text, &a) != 1 || (ntohl(a.s_addr) >> 22) != ((100u << 2) | 1u)) {
+        return 0;
+    }
+    return a.s_addr;
+}
+
+/* Why no listener may be open at all, or NULL. */
+static const char *closed_always(void)
 {
     if (G.identity_fault) {
         return "identity_fault";
@@ -599,6 +660,17 @@ static const char *closed_reason(uint32_t addr)
     if (G.store.n == 0 && !gw_pair_open(&G.pair)) {
         return "no_clients";
     }
+    return NULL;
+}
+
+/* Why the listener is closed, or NULL when nothing forbids it. */
+static const char *closed_reason(uint32_t addr)
+{
+    const char *why = closed_always();
+
+    if (why != NULL) {
+        return why;
+    }
     if (addr == 0) {
         return "no_address";
     }
@@ -608,28 +680,17 @@ static const char *closed_reason(uint32_t addr)
     return NULL;
 }
 
-/* Brings the listener to what the state says it should be. Called after
- * anything that state depends on changed, and every RECHECK_MS. */
-static void listener_update(void)
+/* A listening socket on one address, in the loop as `id`, or -1. */
+static int listen_on(uint32_t addr, uint64_t id)
 {
-    uint32_t addr = wanted_addr();
-    const char *why = closed_reason(addr);
     struct sockaddr_in sa;
     struct epoll_event e;
     char text[INET_ADDRSTRLEN];
     int fd, one = 1;
 
-    if (why != NULL) {
-        listener_close(why);
-        return;
-    }
-    if (G.lfd >= 0 && G.laddr == addr) {
-        return;
-    }
-    listener_close("address changed");
     fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) {
-        return;
+        return -1;
     }
     (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
     memset(&sa, 0, sizeof(sa));
@@ -638,16 +699,59 @@ static void listener_update(void)
     sa.sin_addr.s_addr = addr; /* one address, never the wildcard */
     memset(&e, 0, sizeof(e));
     e.events = EPOLLIN;
-    e.data.u64 = 0;
+    e.data.u64 = id;
     if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) != 0 || listen(fd, GW_MAX_PENDING) != 0 ||
         epoll_ctl(G.epfd, EPOLL_CTL_ADD, fd, &e) != 0) {
         LOG_WARN("listen failed: %s", strerror(errno));
         close(fd);
+        return -1;
+    }
+    LOG_INFO("listening on %s:%u", inet_ntop(AF_INET, &sa.sin_addr, text, sizeof(text)), (unsigned)G.port);
+    return fd;
+}
+
+/* The tailnet's listener: open while doors-tailscale is signed in and a
+ * phone is paired. A pairing window alone does not open it: pairing is done
+ * at the unit, on its own network. */
+static void tailnet_update(void)
+{
+    uint32_t addr = tailnet_addr();
+    const char *why = closed_always();
+
+    if (why == NULL && G.store.n == 0) {
+        why = "no_clients";
+    }
+    if (why == NULL && addr == 0) {
+        why = "no tailnet address";
+    }
+    if (why != NULL) {
+        tailnet_close(why);
         return;
     }
-    G.lfd = fd;
-    G.laddr = addr;
-    LOG_INFO("listening on %s:%u", inet_ntop(AF_INET, &sa.sin_addr, text, sizeof(text)), (unsigned)G.port);
+    if (G.tfd < 0) {
+        G.tfd = listen_on(htonl(INADDR_LOOPBACK), TAILNET_EPOLL_ID);
+    }
+    G.taddr = G.tfd >= 0 ? addr : 0;
+}
+
+/* Brings the listeners to what the state says they should be. Called after
+ * anything that state depends on changed, and every RECHECK_MS. */
+static void listener_update(void)
+{
+    uint32_t addr = wanted_addr();
+    const char *why = closed_reason(addr);
+
+    tailnet_update();
+    if (why != NULL) {
+        listener_close(why);
+        return;
+    }
+    if (G.lfd >= 0 && G.laddr == addr) {
+        return;
+    }
+    listener_close("address changed");
+    G.lfd = listen_on(addr, 0);
+    G.laddr = G.lfd >= 0 ? addr : 0;
 }
 
 static int count_state(enum sess_state st, bool paired_only)
@@ -674,9 +778,10 @@ static int admit(void *user, SSL *ssl, const uint8_t fp[GW_FP_LEN])
     }
     if (gw_store_find(&G.store, fp) >= 0) {
         s->who = GW_W_PAIRED;
-    } else if (gw_pair_admits(&G.pair, now)) {
+    } else if (!s->tailnet && gw_pair_admits(&G.pair, now)) {
         /* Rule 14: an unknown key gets through only while a window is open
-         * and nobody else is at the door, and then only to gateway.pair. */
+         * and nobody else is at the door, and then only to gateway.pair.
+         * Never by the tailnet, which admits paired keys alone. */
         gw_pair_candidate(&G.pair, s->id, fp, now);
         s->who = GW_W_CANDIDATE;
     } else {
@@ -740,7 +845,7 @@ static void sess_handshake(struct sess *s)
              s->who == GW_W_PAIRED ? "paired" : "pairing candidate", s->peer);
 }
 
-static void listener_accept(void)
+static void listener_accept(int lfd)
 {
     for (;;) {
         struct sockaddr_in sa;
@@ -750,7 +855,7 @@ static void listener_accept(void)
         int64_t now = mono_ms();
         int fd, i, one = 1;
 
-        fd = accept4(G.lfd, (struct sockaddr *)&sa, &slen, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        fd = accept4(lfd, (struct sockaddr *)&sa, &slen, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (fd < 0) {
             return;
         }
@@ -770,6 +875,7 @@ static void listener_accept(void)
         memset(s, 0, sizeof(*s));
         s->fd = fd;
         s->id = ++G.next_id;
+        s->tailnet = lfd == G.tfd;
         (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
         inet_ntop(AF_INET, &sa.sin_addr, s->peer, sizeof(s->peer));
         s->ssl = SSL_new(G.ctx);
@@ -796,7 +902,7 @@ static void listener_accept(void)
 /* Calls one allowlisted method of a service, with a deadline on the connect
  * and on the call. NULL with *code: an upstream error code, or
  * GW_ERR_UPSTREAM when the service is not there or did not answer. */
-static cJSON *upstream_call(const struct gw_method *m, int *code)
+static cJSON *upstream_call(const struct gw_method *m, cJSON *params, int *code)
 {
     struct upstream *u = NULL;
     char err[160];
@@ -811,22 +917,25 @@ static cJSON *upstream_call(const struct gw_method *m, int *code)
     }
     *code = GW_ERR_UPSTREAM;
     if (u == NULL) {
+        cJSON_Delete(params);
         return NULL;
     }
     /* A service that just failed to answer is not asked again at once:
      * every call blocks this loop for its deadline, and a client that
      * repeats the request must not be able to turn that into a stall. */
     if (mono_ms() < u->retry_ms) {
+        cJSON_Delete(params);
         return NULL;
     }
     if (u->fd < 0) {
         u->fd = pocketipc_connect_timeout(u->service, GW_UPSTREAM_CONNECT_MS);
         if (u->fd < 0) {
             u->retry_ms = mono_ms() + UPSTREAM_BACKOFF_MS;
+            cJSON_Delete(params);
             return NULL;
         }
     }
-    res = pocketipc_call_timeout(u->fd, m->name, NULL, GW_UPSTREAM_CALL_MS, &c, err, sizeof(err));
+    res = pocketipc_call_timeout(u->fd, m->name, params, GW_UPSTREAM_CALL_MS, &c, err, sizeof(err));
     if (res == NULL) {
         if (c == 0) {
             /* A transport failure or a timeout: the connection can no
@@ -2065,6 +2174,19 @@ static bool do_send(struct sess *s, const cJSON *id, const struct gw_method *m, 
  * preview whose viewer went away, gave the topic back, was revoked, lost
  * the scope or stopped acknowledging is ended here, and the unit is told. */
 
+/* A client may open an app on the unit: that goes by the same connection. */
+static bool remote_wanted(void)
+{
+    int i;
+
+    for (i = 0; !G.identity_fault && !G.state_fault && i < G.store.n; i++) {
+        if ((G.store.c[i].scopes & GW_S_REMOTE_START) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool vis_wanted(void)
 {
     int i;
@@ -2080,11 +2202,12 @@ static bool vis_wanted(void)
     return false;
 }
 
-/* The connection is Vision's to keep: a client holds the scope, or the unit
- * has not yet answered that a preview is over. */
+/* The connection is to be kept without a capture's reader: a client holds
+ * Vision or Remote start, or the unit has not yet answered that a preview is
+ * over. */
 static bool vis_holds_link(void)
 {
-    return vis_wanted() || G.vis_offs > 0;
+    return vis_wanted() || remote_wanted() || G.vis_offs > 0;
 }
 
 /* The shell is connected and has not said that it knows no vision.status. */
@@ -2593,11 +2716,72 @@ static bool do_vision(struct sess *s, const cJSON *id, const struct gw_method *m
     return true;
 }
 
+/* ---- Remote start (ADR-019 amendment 4) ---------------------------------- *
+ *
+ * rift.open, capture.open, capture.start, vision.open and vision.close. The
+ * row has said who may call it; what is sent is the row's own parameters and,
+ * for a capture, the name this unit gave the phone. The unit opens the app
+ * and answers; how the app then stands is read as ever. */
+static bool do_open(struct sess *s, const cJSON *id, const struct gw_method *m, const cJSON *params, int idx)
+{
+    int64_t now = mono_ms();
+    struct mesh_req *q;
+    cJSON *up = NULL;
+
+    if (m->params != NULL ? m->params(params, &up) != 0 : !gw_params_empty(params)) {
+        return reply_error(s, id, POCKETIPC_ERR_INVALID_PARAMS, "invalid params");
+    }
+    if (idx < 0 || !G.cap_up) {
+        cJSON_Delete(up);
+        return reply_error(s, id, GW_ERR_UPSTREAM, "upstream unavailable");
+    }
+    /* Counted with Vision's requests: each wakes the unit's one hart. */
+    if (!gw_vision_rate(&G.vis, s->fp, now)) {
+        cJSON_Delete(up);
+        return reply_error(s, id, GW_ERR_RATE, "rate limited");
+    }
+    if (up != NULL && cJSON_AddStringToObject(up, "client", G.store.c[idx].name) == NULL) {
+        cJSON_Delete(up);
+        return reply_error(s, id, POCKETIPC_ERR_BACKEND, "upstream error");
+    }
+    q = req_new(s, id, m);
+    if (q == NULL) {
+        cJSON_Delete(up);
+        return reply_error(s, id, POCKETIPC_ERR_BUSY, "busy");
+    }
+    if (gw_uplink_call(G.shell, m->name, up, q->tag, now, GW_VISION_CALL_MS) != 0) {
+        req_cancel(s, q);
+        return reply_error(s, id, GW_ERR_UPSTREAM, "upstream unavailable");
+    }
+    return true;
+}
+
+static bool open_on_reply(uint64_t tag, const cJSON *result, int code)
+{
+    int i;
+
+    for (i = 0; i < GW_MESH_PENDING; i++) {
+        struct mesh_req *q = &G.req[i];
+
+        if (q->used && q->tag == tag && q->m->kind == GW_K_OPEN) {
+            /* A shell that knows no such method is an older Doors. */
+            req_done(q, result != NULL ? gw_filter_result(q->m, result) : NULL,
+                     result != NULL                         ? POCKETIPC_ERR_BACKEND
+                     : code == POCKETIPC_ERR_UNKNOWN_METHOD ? GW_ERR_UPSTREAM
+                                                            : code);
+            G.cap_poll_due = true;
+            G.vis_poll_due = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The shell's socket serves two apps: each answer and each change of the
  * link goes to the part it belongs to. */
 static void shell_on_reply(void *user, uint64_t tag, const cJSON *result, int code)
 {
-    if (!vis_on_reply(tag, result, code)) {
+    if (!open_on_reply(tag, result, code) && !vis_on_reply(tag, result, code)) {
         cap_on_reply(user, tag, result, code);
     }
 }
@@ -2660,7 +2844,17 @@ static cJSON *hello_result(const struct sess *s, unsigned scopes)
          * other. Whether Vision is in front now is vision.status. */
         cJSON_AddItemToArray(caps, cJSON_CreateString("vision"));
     }
+    if ((scopes & GW_S_REMOTE_START) != 0) {
+        cJSON_AddItemToArray(caps, cJSON_CreateString("remote_start"));
+    }
     cJSON_AddItemToObject(r, "capabilities", caps);
+    if (G.taddr != 0) {
+        /* Where the phone finds this unit when it is not on its network. */
+        struct in_addr ta = {.s_addr = G.taddr};
+        char tail[INET_ADDRSTRLEN];
+
+        cJSON_AddStringToObject(r, "tailnet", inet_ntop(AF_INET, &ta, tail, sizeof(tail)));
+    }
     cJSON_AddNumberToObject(r, "wall_ms", (double)w * 1000.0);
     cJSON_AddBoolToObject(r, "clock_set", w > WALL_SET_AFTER);
     cJSON_AddStringToObject(r, "boot_id", G.boot_id);
@@ -2765,15 +2959,19 @@ static bool do_unpair(struct sess *s, const cJSON *id, int idx)
 
 static bool do_upstream(struct sess *s, const cJSON *id, const struct gw_method *m, const cJSON *params)
 {
-    cJSON *res, *filtered;
+    cJSON *res, *filtered, *up = NULL;
     int code = 0;
 
-    /* Every M2 upstream method takes no parameters, and nothing a client
-     * sends is ever passed on as one. */
-    if (!gw_params_empty(params)) {
+    /* One upstream method takes a parameter, mesh_engine.switch, and what is
+     * passed on is the row's own check of it, written again. */
+    if (m->params != NULL ? m->params(params, &up) != 0 : !gw_params_empty(params)) {
         return reply_error(s, id, POCKETIPC_ERR_INVALID_PARAMS, "invalid params");
     }
-    res = upstream_call(m, &code);
+    if (m->params != NULL && !gw_vision_rate(&G.vis, s->fp, mono_ms())) {
+        cJSON_Delete(up);
+        return reply_error(s, id, GW_ERR_RATE, "rate limited");
+    }
+    res = upstream_call(m, up, &code);
     if (res == NULL) {
         /* The upstream's own words stay on the unit. */
         return reply_error(s, id, code, code == GW_ERR_UPSTREAM ? "upstream unavailable" : "upstream error");
@@ -2853,6 +3051,9 @@ static bool sess_request(struct sess *s, const uint8_t *p, size_t n)
                 break;
             case GW_K_VISION:
                 alive = do_vision(s, id, m, params, idx);
+                break;
+            case GW_K_OPEN:
+                alive = do_open(s, id, m, params, idx);
                 break;
             case GW_K_NODES:
                 alive = do_nodes(s, id, m, params);
@@ -3060,6 +3261,10 @@ static cJSON *status_json(void)
         cJSON_AddNumberToObject(r, "port", G.port);
     } else {
         cJSON_AddStringToObject(r, "closed", why != NULL ? why : "listen_failed");
+    }
+    if (G.taddr != 0) {
+        a.s_addr = G.taddr;
+        cJSON_AddStringToObject(r, "tailnet", inet_ntop(AF_INET, &a, text, sizeof(text)));
     }
     cJSON_AddBoolToObject(r, "password_set", G.password_set);
     cJSON_AddBoolToObject(r, "identity_fault", G.identity_fault);
@@ -3550,7 +3755,7 @@ int main(int argc, char **argv)
     char lock_path[GW_STORE_PATH_MAX];
     static const struct gw_uplink_cb mesh_cb = {mesh_on_state, mesh_on_event, mesh_on_reply};
     static const struct gw_uplink_cb shell_cb = {shell_on_state, cap_on_event, shell_on_reply};
-    struct epoll_event evs[SESS_SLOTS + 3];
+    struct epoll_event evs[SESS_SLOTS + 4];
     enum gw_tls_identity_result idr;
     struct sigaction sa;
     uint8_t jrnd[8];
@@ -3559,6 +3764,8 @@ int main(int argc, char **argv)
 
     memset(&G, 0, sizeof(G));
     G.lfd = -1;
+    G.tfd = -1;
+    G.tailnet_file = GW_TAILNET_FILE;
     G.port = GW_PORT;
     G.iface = "wlan0";
     G.shadow = GW_GATE_SHADOW;
@@ -3583,6 +3790,8 @@ int main(int argc, char **argv)
          * (tests/gatewayd_lint.sh checks its strings). */
         } else if (strcmp(argv[i], "--test-listen") == 0 && i + 1 < argc) {
             G.listen_override = argv[++i];
+        } else if (strcmp(argv[i], "--test-tailnet") == 0 && i + 1 < argc) {
+            G.tailnet_file = argv[++i];
         } else if (strcmp(argv[i], "--test-port") == 0 && i + 1 < argc) {
             G.port = (uint16_t)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--test-shadow") == 0 && i + 1 < argc) {
@@ -3692,11 +3901,15 @@ int main(int argc, char **argv)
 
         (void)pocketipc_server_poll_fd(G.ctl, G.resume_soon ? 0 : vis_wait_ms(mono_ms()), G.epfd, &ready);
         G.resume_soon = false;
-        n = ready ? epoll_wait(G.epfd, evs, SESS_SLOTS + 3, 0) : 0;
+        n = ready ? epoll_wait(G.epfd, evs, SESS_SLOTS + 4, 0) : 0;
         for (i = 0; i < n; i++) {
             if (evs[i].data.u64 == 0) {
                 if (G.lfd >= 0) {
-                    listener_accept();
+                    listener_accept(G.lfd);
+                }
+            } else if (evs[i].data.u64 == TAILNET_EPOLL_ID) {
+                if (G.tfd >= 0) {
+                    listener_accept(G.tfd);
                 }
             } else if (evs[i].data.u64 == MESH_EPOLL_ID) {
                 if (gw_uplink_connected(G.mesh)) {
@@ -3751,6 +3964,7 @@ int main(int argc, char **argv)
 
     LOG_INFO("stopping");
     listener_close("stopping");
+    tailnet_close("stopping");
     close_all_sessions("stopping");
     (void)gw_pair_cancel(&G.pair);
     gw_uplink_free(G.mesh);

@@ -208,7 +208,7 @@ try:
     check("the gateway's own vision.pull is no method of a client (code 1), nor is an event's name or anything else of Vision",
           all(err_code(a.call(m, p)) == 1 for m, p in
               [("vision.pull", None), ("vision.pull", {"after_seq": 0}), ("vision.frame", None), ("vision.state", None),
-               ("vision.stats", None), ("vision.enrol", {"name": "x"}), ("vision.forget", None), ("vision.open", None),
+               ("vision.stats", None), ("vision.enrol", {"name": "x"}), ("vision.forget", None),
                ("vision.save", None)]))
     check("gateway.scope is no method of a client (code 1): a client cannot give itself a scope",
           err_code(a.call("gateway.scope", {"client": A.fp_hex, "scope": "vision", "on": True})) == 1 and

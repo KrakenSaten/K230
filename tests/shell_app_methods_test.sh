@@ -58,9 +58,9 @@ check "the probe is in no app list" '^0$' "$(call shell.info | grep -c '"id": *"
 stop_shell
 
 # ---- 2. what the product's apps serve: PacketShark its status (H2); none opens itself
-is "PacketShark, Vision (its preview for a companion, PR #174) and the probe declare a prefix, and no other app" "apps/packetshark/psk_app.c apps/vision/vision_app.c ui/shell/app_probe.c" \
+is "PacketShark, RIFT, Vision and the probe declare a prefix, and no other app" "apps/packetshark/psk_app.c apps/rift/rift_app.c apps/vision/vision_app.c ui/shell/app_probe.c" \
    "$(grep -rlE '\.ipc_prefix[[:space:]]*=' apps ui --include='*.c' | sort | tr '\n' ' ' | sed 's/ $//')"
-is "PacketShark (its start request, H4) and the probe declare an opening method, and no other app" "apps/packetshark/psk_app.c ui/shell/app_probe.c" \
+is "PacketShark, RIFT, Vision (Remote start, ADR-019 amendment 4) and the probe declare an opening method, and no other app" "apps/packetshark/psk_app.c apps/rift/rift_app.c apps/vision/vision_app.c ui/shell/app_probe.c" \
    "$(grep -rlE '\.ipc_opens[[:space:]]*=' apps ui --include='*.c' | sort | tr '\n' ' ' | sed 's/ $//')"
 is "the probe's methods are compiled only with the simulator's hooks" 1 \
    "$(sed -n '/^#if defined(POCKETOS_SHELL_TEST_HOOKS) && POCKETOS_SHELL_TEST_HOOKS$/,/^#else$/p' ui/shell/app_probe.c | grep -c 'static const struct pocketos_app app_probe')"
@@ -154,6 +154,11 @@ check "still closed with another app in front" '^ERR 3 Probe is not open' "$(cal
 check "the opening method takes its place" '^OK {"created": 2, "text": "again"}$' "$(call probe.open '{"text": "again"}')"
 is "the probe is in front again" probe "$(current)"
 check "the shell is alive" '^1$' "$(kill -0 $SP 2>/dev/null && echo 1 || echo 0)"
+# ---- 9b. through the lock (ipc_unlocks; Remote start, ADR-019 amendment 4)
+call shell.home >/dev/null; call shell.lock >/dev/null
+check "locked: an opening method that is not named in ipc_unlocks is refused" '^ERR 3 the unit is locked' "$(call probe.open)"
+check "one that is opens its app" '^OK ' "$(call probe.unlock '{"text": "hi"}')"
+is "in front, unlocked" "False probe" "$(locked) $(current)"
 stop_shell
 
 # ---- 10. unsound declarations: the shell does not start ----------------------------

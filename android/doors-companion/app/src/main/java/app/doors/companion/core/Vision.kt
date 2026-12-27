@@ -207,6 +207,8 @@ data class VisionView(
     val busy: Boolean = false,
     val notice: String? = null,
     val readAtMs: Long = 0,
+    /** The unit granted `remote_start` as well: this phone may open Vision there, and close what it opened. */
+    val canRemote: Boolean = false,
 )
 
 /**
@@ -236,6 +238,12 @@ interface VisionSource {
 
     /** TRACK and TRAFFIC: the counters back to zero. */
     suspend fun resetCounts()
+
+    /** Opens Vision, and with it the camera, on the unit. Only with [VisionView.canRemote]. */
+    suspend fun openOnUnit()
+
+    /** Closes a Vision that a phone opened. The unit refuses one that was opened there. */
+    suspend fun closeOnUnit()
     fun dismissNotice()
 }
 

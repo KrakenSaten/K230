@@ -2347,8 +2347,9 @@ static void remote_control(void)
     CHECK("a method that is not served is unknown and does nothing",
           remote_call("capture.discard", NULL, st, sizeof(st), &ch) == POCKETIPC_ERR_UNKNOWN_METHOD &&
               remote_call("capture.save", NULL, st, sizeof(st), &ch) == POCKETIPC_ERR_UNKNOWN_METHOD &&
+              /* a person's capture is never replaced from a phone (amendment 15) */
               remote_call("capture.start", "{\"iface\": \"synth0\", \"limit_s\": 300}", st, sizeof(st), &ch) ==
-                  POCKETIPC_ERR_UNKNOWN_METHOD &&
+                  POCKETIPC_ERR_POLICY &&
               remote_is("capturing", "none") && !shown("Discard this capture?"));
     CHECK("capture.stop: taken", remote_call("capture.stop", NULL, st, sizeof(st), &ch) == 0 &&
                                      strcmp(st, "capturing") == 0 && ch == 1);

@@ -287,6 +287,8 @@ class VisionTest {
         // In order: a later picture replaces it, an earlier or the same one again never does.
         unit.write(picture(5))
         await("the later one") { vision.frame.value?.seq == 5L }
+        // It is shown a moment before its acknowledgement is on its way: counted only then.
+        await("the later one is acknowledged") { unit.asked.any { it.first == "vision.ack" && it.second.long("seq") == 5L } }
         val acked = unit.asked.count { it.first == "vision.ack" }
         unit.write(picture(4))
         await("the earlier one is acknowledged") { unit.asked.count { it.first == "vision.ack" } == acked + 1 }
@@ -411,5 +413,37 @@ class VisionTest {
         sim.watch(false)
         assertNull(sim.frame.value)
         assertEquals(PreviewState.OFF, sim.view.value.preview)
+    }
+
+    // ---- Remote start (ADR-006 amendment 2) ----
+
+    @Test
+    fun visionIsOpenedAndClosedOnTheUnitOnlyWithRemoteStart() = runBlocking {
+        var open = false
+        val base = serving()
+        val unit = FakeUnit { method, params ->
+            when (method) {
+                "vision.open" -> "{}".also { open = true }
+                "vision.close" -> "!3"
+                "vision.status" -> if (open) base(method, params) else """{"available":false}"""
+                else -> base(method, params)
+            }
+        }
+        val scopes = MutableStateFlow(setOf("vision", "remote_start"))
+        val vision = GatewayVision(pollMs = 50)
+        vision.watch(true)
+        val job = scope.launch { vision.run(paired, unit.connect(), hello("vision"), scopes) }
+        await("closed") { vision.view.value.access == VisionAccess.CLOSED }
+        assertTrue(vision.view.value.canRemote)
+        assertFalse("never opened by itself", unit.methods().contains("vision.open"))
+        vision.openOnUnit()
+        await("open") { vision.view.value.access == VisionAccess.OPEN && vision.view.value.canRemote }
+        await("the picture follows by itself") { vision.view.value.preview == PreviewState.LIVE }
+        vision.closeOnUnit()
+        assertNotNull("one opened there is closed there", vision.view.value.notice)
+
+        scopes.value = setOf("vision")
+        await("no longer") { !vision.view.value.canRemote && vision.view.value.access != VisionAccess.OFFLINE }
+        job.cancelAndJoin()
     }
 }

@@ -68,10 +68,14 @@ class PairingUri private constructor(
             null
         }
 
+        private fun octets(host: String): List<Int>? =
+            IPV4.matchEntire(host)?.groupValues?.drop(1)?.map { it.toInt() }?.takeIf { o -> o.none { it > 255 } }
+
+        /** An address of a tailnet (100.64.0.0/10). Never in a pairing code: pairing is done on the unit's own network. */
+        fun isTailnetIpv4(host: String): Boolean = octets(host)?.let { it[0] == 100 && it[1] in 64..127 } ?: false
+
         fun isLocalIpv4(host: String): Boolean {
-            val m = IPV4.matchEntire(host) ?: return false
-            val o = m.groupValues.drop(1).map { it.toInt() }
-            if (o.any { it > 255 }) return false
+            val o = octets(host) ?: return false
             return o[0] == 10 || o[0] == 127 ||
                 (o[0] == 172 && o[1] in 16..31) ||
                 (o[0] == 192 && o[1] == 168) ||

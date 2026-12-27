@@ -344,7 +344,7 @@ big=$(find "$SRC" -name '*.c' ! -name 'rift_emoji_img.c' ! -name 'rift_emoji_seq
 check "no source file has become a monolith${big:+ ($big)}" "$([ -z "$big" ] && echo 1 || echo 0)"
 for part in rift_model.c rift_messages.c rift_arrivals.c rift_channels.c rift_actions.c \
             rift_order.c rift_format.c rift_format_msg.c rift_ipc.c rift_notify.c rift_sound.c \
-            rift_store.c rift_dm_sound.c rift_app.c rift_background.c rift_traffic.c \
+            rift_store.c rift_dm_sound.c rift_app.c rift_background.c rift_remote.c rift_traffic.c \
             rift_strip.c rift_net.c \
             ui/rift_widgets.c ui/rift_fit.c ui/rift_graph.c ui/rift_activity.c ui/rift_nodes.c \
             ui/rift_node_row.c ui/rift_detail.c ui/rift_comms.c ui/rift_conv_list.c \

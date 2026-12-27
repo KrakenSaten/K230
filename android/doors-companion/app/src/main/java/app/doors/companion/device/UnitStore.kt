@@ -36,7 +36,8 @@ class UnitStore(dir: File) {
         val port = o.long("port")!!.toInt()
         require(Fingerprint.parseHex(fp).size == Fingerprint.LEN && PairingUri.isLocalIpv4(host) && port in 1..65535)
         val known = o.array("known_hosts").mapNotNull { (it as? JsonPrimitive)?.content }.filter { PairingUri.isLocalIpv4(it) && it != host }.take(3)
-        PairedUnit(fp.lowercase(), o.string("name") ?: "DOORS unit", host, port, o.long("paired_at_ms") ?: 0, known)
+        PairedUnit(fp.lowercase(), o.string("name") ?: "DOORS unit", host, port, o.long("paired_at_ms") ?: 0, known,
+            tailnet = o.string("tailnet")?.takeIf { PairingUri.isTailnetIpv4(it) })
     } catch (e: Exception) {
         null
     }
@@ -54,6 +55,7 @@ class UnitStore(dir: File) {
             put("host", unit.host)
             put("port", unit.port)
             put("paired_at_ms", unit.pairedAtMs)
+            unit.tailnet?.let { put("tailnet", it) }
             put("known_hosts", JsonArray(unit.knownHosts.map { JsonPrimitive(it) }))
         }.toString())
         if (!tmp.renameTo(file)) {

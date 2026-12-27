@@ -127,7 +127,7 @@ fun PairFlow(link: Link) {
                     Threshold(0.07f, Doors.Accent, Modifier.fillMaxWidth().height(250.dp), searching = true)
                     Text("A door to\nyour unit.", style = Type.Display)
                     Text(
-                        "Pairing is started on the unit and stays open for two minutes. Its Settings has no pairing page yet: the unit's command line gives the pairing link (gateway.pair_begin), to scan as a code or to paste. The link carries the unit's key, so this phone knows the unit before it says anything.",
+                        "On the unit, open Settings, then Companion, then Pair a phone, and scan the code it shows. The code is good for two minutes and carries the unit's key.",
                         style = Type.Body,
                     )
                     Spacer(Modifier.height(6.dp))
@@ -192,7 +192,7 @@ fun PairFlow(link: Link) {
                     Label(if (tokenTaken) "Waiting for the unit" else "Reaching the unit", color = Doors.Accent)
                     Threshold(if (tokenTaken) 0.22f else 0.05f, Doors.Accent, Modifier.fillMaxWidth().height(250.dp), searching = true)
                     Text(if (tokenTaken) "Allow it\non the unit." else "Knocking.", style = Type.Display)
-                    Text("The unit shows this phone's name and key. Check the digits, then tap Allow there.", style = Type.Body)
+                    Text("The unit shows this phone's name and key. If the digits are the same as here, tap THE KEYS ARE THE SAME there, then ALLOW.", style = Type.Body)
                     Panel(Modifier.fillMaxWidth()) {
                         Label("This phone's key")
                         Text(mine ?: "····  ····  ····  ····", style = Type.Figure, modifier = Modifier.padding(top = 6.dp))

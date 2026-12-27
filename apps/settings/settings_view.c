@@ -912,13 +912,17 @@ const struct sv_scope_info sv_scope_table[SV_SCOPES] = {
       SV_SCOPE_MESH_READ },
     { "capture_view", SV_SCOPE_CAPTURE_VIEW, "PacketShark figures", "Capture counters only, never packets.", 0 },
     { "capture_control", SV_SCOPE_CAPTURE_CONTROL, "PacketShark control",
-      "HOLD and STOP; START still needs a tap here. Needs PacketShark figures.", SV_SCOPE_CAPTURE_VIEW },
+      "HOLD and STOP; START needs a tap here unless Remote start is on. Needs PacketShark figures.", SV_SCOPE_CAPTURE_VIEW },
     { "vision", SV_SCOPE_VISION, "Vision picture",
       "The camera's picture whenever Vision is open here. Vision names the phone and has STOP.", 0 },
+    { "remote_start", SV_SCOPE_REMOTE_START, "Remote start",
+      "Opens RIFT, PacketShark and Vision and starts a capture with nobody here, also when locked. Only what is on above.",
+      0 },
 };
 
 /* Short words for the line under a phone, in the table's order. */
-static const char *const scope_words[SV_SCOPES] = { "status", "RIFT", "sending", "PacketShark", "control", "Vision" };
+static const char *const scope_words[SV_SCOPES] = { "status", "RIFT", "sending", "PacketShark", "control", "Vision",
+                                                    "remote start" };
 
 unsigned sv_scopes_from_json(const cJSON *list)
 {

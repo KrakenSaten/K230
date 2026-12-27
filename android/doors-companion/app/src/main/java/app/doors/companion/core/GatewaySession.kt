@@ -30,11 +30,13 @@ data class PairedUnit(
     val pairedAtMs: Long,
     /** Earlier addresses the unit was found at, newest first, at most three. */
     val knownHosts: List<String> = emptyList(),
+    /** The unit's address in its tailnet, as the unit itself said it over a pinned session; null until it has. */
+    val tailnet: String? = null,
 ) {
     val pin: ByteArray get() = Fingerprint.parseHex(fingerprint)
 
-    /** Where the loop may look: the last good address, then the saved ones. */
-    fun endpoints(): List<String> = (listOf(host) + knownHosts).distinct().take(4)
+    /** Where the loop may look: the last good address, then the tailnet's, then the saved ones. */
+    fun endpoints(): List<String> = (listOfNotNull(host, tailnet) + knownHosts).distinct().take(5)
 
     /** The same unit, by the same pin, at another address. */
     fun movedTo(newHost: String): PairedUnit =
@@ -44,7 +46,8 @@ data class PairedUnit(
 /**
  * How sockets reach the unit. On the phone ([LocalTransport]): bound to the
  * Wi-Fi network it joined, or, inside the subnet of a hotspot it hosts itself,
- * from its own address there once the route is confirmed. Never mobile data.
+ * from its own address there once the route is confirmed, or by Tailscale to
+ * the unit's address in the tailnet. Never bare mobile data.
  */
 interface Transport {
     /** A connected TCP socket, or an IOException. */
@@ -53,7 +56,7 @@ interface Transport {
     /** Addresses on the phone's own subnets (the joined Wi-Fi's and each own hotspot's, each at most a /24) where the port answers. Called only by [GatewaySession.locate]. */
     suspend fun probe(port: Int): List<String>
 
-    /** False while there is neither a joined Wi-Fi network nor a hotspot of the phone's own to use. */
+    /** False while there is neither a joined Wi-Fi network, a hotspot of the phone's own, nor Tailscale to use. */
     fun available(): Boolean
 }
 
@@ -69,8 +72,8 @@ fun interface SessionFeature {
 sealed interface LinkState {
     data object Idle : LinkState
     data object NoWifi : LinkState
-    data class Connecting(val attempt: Int) : LinkState
-    data class Online(val hello: Hello) : LinkState
+    data class Connecting(val attempt: Int, val host: String = "") : LinkState
+    data class Online(val hello: Hello, val host: String = "") : LinkState
     data class Waiting(val retryInMs: Long, val reason: String, val trouble: Trouble) : LinkState
 
     /** The loop has ended and will not run again by itself. */
@@ -174,6 +177,8 @@ class GatewaySession(
         var unit = initial
         var attempt = 0
         var endpoint = 0
+        // Another key answered at the last good address, and the tailnet is still to be asked.
+        var stranger = false
         try {
             while (true) {
                 if (!transport.available()) {
@@ -187,7 +192,7 @@ class GatewaySession(
                 val hosts = unit.endpoints()
                 val host = hosts[endpoint.coerceAtMost(hosts.lastIndex)]
                 val primary = host == unit.host
-                _state.value = LinkState.Connecting(attempt)
+                _state.value = LinkState.Connecting(attempt, host)
                 var reason: String
                 var trouble: Trouble
                 var verified = false
@@ -207,13 +212,15 @@ class GatewaySession(
                             _state.value = LinkState.Stopped(Stop.REVOKED)
                             return
                         }
-                        if (!primary) {
-                            unit = unit.movedTo(host)
-                            onUnitMoved(unit)
-                        }
+                        // The tailnet's address is kept beside the local one, never in its place.
+                        val before = unit
+                        if (!primary && host != unit.tailnet) unit = unit.movedTo(host)
+                        if (hello.tailnet != null) unit = unit.copy(tailnet = hello.tailnet)
+                        if (unit != before) onUnitMoved(unit)
                         endpoint = 0
+                        stranger = false
                         _scopes.value = hello.scopes
-                        _state.value = LinkState.Online(hello)
+                        _state.value = LinkState.Online(hello, host)
                         val since = System.nanoTime()
                         if (serve(unit, conn, hello)) {
                             _state.value = LinkState.Stopped(Stop.REVOKED)
@@ -242,8 +249,14 @@ class GatewaySession(
                     trouble = Trouble.NOT_ADMITTED
                 } catch (e: IOException) {
                     if (GatewayTls.isPinMismatch(e) && primary) {
-                        _state.value = LinkState.Stopped(Stop.WRONG_UNIT)
-                        return
+                        // On somebody else's network the address may be
+                        // anyone's. A unit with a tailnet address is asked
+                        // there before the loop gives up.
+                        if (unit.tailnet == null) {
+                            _state.value = LinkState.Stopped(Stop.WRONG_UNIT)
+                            return
+                        }
+                        stranger = true
                     }
                     if (verified) {
                         // The unit proved its key and closed without an answer.
@@ -263,6 +276,10 @@ class GatewaySession(
                     continue
                 }
                 endpoint = 0
+                if (stranger && trouble == Trouble.UNREACHABLE) {
+                    _state.value = LinkState.Stopped(Stop.WRONG_UNIT)
+                    return
+                }
                 val wait = backoff(attempt++)
                 _state.value = LinkState.Waiting(wait, reason, trouble)
                 if (withTimeoutOrNull(wait) { kicks.receive() } != null) attempt = 0

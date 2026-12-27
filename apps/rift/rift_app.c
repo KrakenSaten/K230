@@ -880,4 +880,8 @@ const struct pocketos_app app_rift = {
     /* The session outlives the screen (DS §51) and ends here when the shell
      * stops or re-executes, if CLOSE RIFT has not ended it first. */
     .shutdown = rift_shutdown,
+    .ipc_prefix = "rift.",
+    .ipc_request = rift_ipc_request,
+    .ipc_opens = rift_ipc_opens,
+    .ipc_unlocks = rift_ipc_opens,
 };

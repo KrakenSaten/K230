@@ -13,8 +13,8 @@ android {
         applicationId = "app.doors.companion"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.5.0"
     }
 
     // One debug and one release type, and no flavors: there is no variant in

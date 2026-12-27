@@ -109,7 +109,13 @@ cJSON *gw_capture_status(const cJSON *result)
     av = cJSON_GetObjectItemCaseSensitive(result, "available");
     if (!cJSON_IsTrue(av)) {
         /* Not there to be read, or an answer that does not say: nothing else. */
-        if (cJSON_AddBoolToObject(o, "available", false) == NULL) {
+        if (cJSON_AddBoolToObject(o, "available", false) == NULL ||
+            /* A capture that goes on behind another screen (ADR-016 amendment
+             * 11): that it does, and its state. No figure. */
+            (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result, "background")) &&
+             (cJSON_AddBoolToObject(o, "background", true) == NULL ||
+              cJSON_AddStringToObject(o, "state",
+                                      word(cJSON_GetObjectItemCaseSensitive(result, "state"), STATES, "idle")) == NULL))) {
             cJSON_Delete(o);
             return NULL;
         }
@@ -197,6 +203,21 @@ cJSON *gw_capture_shown(const cJSON *result)
     }
     o = cJSON_CreateObject();
     if (o == NULL || cJSON_AddBoolToObject(o, "shown", true) == NULL) {
+        cJSON_Delete(o);
+        return NULL;
+    }
+    return o;
+}
+
+cJSON *gw_capture_starting(const cJSON *result)
+{
+    cJSON *o;
+
+    if (!cJSON_IsObject(result) || !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(result, "starting"))) {
+        return NULL;
+    }
+    o = cJSON_CreateObject();
+    if (o == NULL || cJSON_AddBoolToObject(o, "starting", true) == NULL) {
         cJSON_Delete(o);
         return NULL;
     }
