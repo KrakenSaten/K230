@@ -1,6 +1,6 @@
 # PacketShark R2: the vantage and trust gate (hardware)
 
-**Status:** H-PERSIST run on Unit B for R3 on 2026-12-02 and passed (PACKETSHARK.md §9.21). One gap: no power cut left a part file, so the sweep was shown only on parts left by `kill -9`. Every other test is planned and not run.
+**Status:** H-PERSIST run on Unit B for R3 on 2026-12-02 and passed (PACKETSHARK.md §9.21). One gap: no power cut left a part file, so the sweep was shown only on parts left by `kill -9`. H-AIR-1 (in part), H-AIR-2 and H-AIR-3 run on Unit B on 2026-12-28, and the synthetic part of G1: see [Results](#results-unit-b-2026-12-28). Every other test is planned and not run.
 
 **The order** of H-ETH-1, H-ETH-2, H-PROMISC and H-SPAN is in [PACKETSHARK_ACCEPTANCE.md](PACKETSHARK_ACCEPTANCE.md) (2026-12-16), with everything else of PacketShark that waits for hardware. Their definitions are here.
 
@@ -40,6 +40,65 @@
 | **H-STAB-1** driver soak | rtw88 and AIR stability over hours | 4 h survey, screen on; RSS, MemAvailable, Slab every minute; dmesg | Flat after the first 10 min; no warning | **Pass**: helper RSS ≤ 32 MiB; MemAvailable and Slab within ±2 MB of minute 10; no oops or warning from rtw88 | STOP, DISCARD |
 | **H-STAB-2** `8189fs` baseline | Attribute the onboard warning (S8) | 2 h with the dongle unplugged and rtw88 unloaded (`DOORS_USBWIFI_ENABLE=0` or `S42doors-usbwifi stop`), wlan0 in normal use; then 2 h with the dongle in and idle; then 2 h AIR survey; count `rtw_lps_state_chk` warnings | Either the same rate without the adapter (onboard, unrelated) or only with it | **Pass** = attribution written as VERIFIED with counts; no driver change | `S42doors-usbwifi start`; default file back; base state |
 | **H-IMG** the image with `doors-rtw88` | Packaging in a real image | Only after the owner approves an image build and flash: build `k230_pocketos_defconfig`; check `/lib/modules/6.6.36/updates/rtw88/*.ko`, `modules.dep`, `/lib/firmware/rtw88/rtw8822b_fw.bin` sha256 `378ff7b4…`, `/usr/share/licenses/doors-rtw88/`, `S42doors-usbwifi` order after S40; cold boot with and without the dongle | Driver loaded after `8189fs`; `wlan0` onboard; adapter `wlan2`, down | **Pass**: all present by hash; AIR W1 G2-G3 pass on the image | Reflash the previous image (owner) |
+
+## Results, Unit B, 2026-12-28
+
+Doors 0.7.0 at `0f45b417`, RTL8822BU on U1, `wlan0` associated on CH 1. The
+helper and its tuner ran as shipped; a second packet socket on `psk-mon0`
+counted beside them and stored nothing. Reception is the owner's access point's
+beacons against its TSF and beacon interval. Only counts were kept. Figures are
+VERIFIED for this unit, place and hour.
+
+**H-AIR-1: not passed; the cause is narrowed, not found.** 30 s a run on CH 1
+(the plan says 60), 25 s on CH 6 and 11.
+
+| Channel | `wlan0` up | `wlan0` off |
+| --- | --- | --- |
+| 1 | 61.4 %, 38.7 % | 43.2 %, 42.5 % |
+| 6 (no access point of the owner's; the best three others) | 14.9-50.9 % | 18.9-42.2 % |
+| 11 | 76.9 % | 76.5 % |
+
+- Turning the onboard radio off did not improve reception: it is not the cause.
+- Two runs in the same condition differ by 23 points on CH 1, so a single run
+  says little there.
+- Left: the channel, U1's placement and the driver. Not run: (c) `wlan0` on
+  5 GHz, (d) the extension cable, (e) a reference receiver.
+
+**H-AIR-2: passed**, at 60 s a channel (the plan says 120).
+
+| Channel | Reception | Frames | With another frequency | FCS-bad | `rx_dropped` |
+| --- | --- | --- | --- | --- | --- |
+| 36 | 98.8 % (579 of 586) | 8,753 | 0 | 0 | +0 |
+| 149 | 99.0 % (580 of 586) | 2,705 | 0 | 0 | +0 |
+
+S11 stays open: `rx_dropped` did not move here, and rose by 2 in one hopping
+run without an FCS-bad frame.
+
+**H-AIR-3: the share passes; the labels were wrong, and are corrected in the
+tables.** Eight channels at 250 ms.
+
+- 300 s: listening share 12.48-12.58 % a channel, 12.5 % planned.
+- 300 s: 371 of 20,972 beacons (1.8 %) carried the next channel's label.
+- 100 s: more than 1 % of the beacons of 26 of 41 access points, 3.3 % at worst.
+- 100 s: 119 of 120 came within 5 ms of the new label, the last at 5.3 ms.
+- The helper's beacons per channel against the count by the access points' own
+  channel, summed over the channels: the shipped helper was 55 off in 60 s; with
+  the correction (settle time 5 ms) 15 in 60 s and 7 in 100 s. The settle time
+  was then set to 10 ms, which is host-tested and not run on the unit.
+
+**G1, the helper on synthetic traffic** (`synth:2000`, 25 s, twice each):
+
+| | CPU of the hart | RSS | Lost |
+| --- | --- | --- | --- |
+| no mark | 1.92 %, 1.96 % | 14,464 kB | 0 |
+| eight marks | 1.92 %, 1.96 % | 14,592 kB | 0 |
+
+`pos-capture bench`, three runs: the engine adds 35-46 ns a frame (budget
+150 ns), about 0.01 % of the hart at 2,000 a second. Not measured: the shell's
+share, real traffic at line rate, and H-WHEN's counts against controlled traffic.
+
+The `rtw_lps_state_chk` warnings did not increase during H-AIR-1 and H-AIR-2
+(16 before and after).
 
 ## Order and stop rules
 

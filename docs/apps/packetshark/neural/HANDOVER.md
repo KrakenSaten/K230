@@ -73,7 +73,9 @@ The owner adopted the review's order on 27 November 2026 (INDEPENDENT-REVIEW §9
    - the engine linked into `pos-capture`, protocol 7, and WHEN on a mark's page, observation-only, with automatic verdicts off;
    - replay parity 40 of 40.
 
-   Next: G1 and live WHEN on a unit; E2's return-path check and E1's reason fix in a new engine freeze; field evidence (G3/G6) before any verdict.
+   **G1 in part, Unit B, 2026-12-28:** the engine adds 35-46 ns a frame; the helper at 2,000 synthetic frames a second takes 1.9 % of the hart and 14.6 MB, the same with eight marks as with none ([gate results](../../../hardware/PACKETSHARK_R2_GATE.md#results-unit-b-2026-12-28)).
+
+   Next: the rest of G1 (the shell's share, line rate) and live WHEN on a unit; E2's return-path check and E1's reason fix in a new engine freeze; field evidence (G3/G6) before any verdict.
 7. Add the CPU scorer backend and its contract.
 8. Revisit the KPU only under G4-N. K2 as specified stays NO-GO.
 
