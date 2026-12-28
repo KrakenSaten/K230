@@ -177,13 +177,26 @@
  *                                     an AIR capture's totals, once a second
  *                                     while capturing, on stop, and before
  *                                     each answer below
- *     air.begin <req> <bss> <sta> <chans>
+ *     air.begin <req> <bss> <sta> <chans> <facts>
  *     air.bss <bssid> <freq> <chan> <sec> <rssi> <rssi_max> <beacons> <frames>
- *             <stations> <leaves> <first_us> <last_us> <flags> <ssid|->
+ *             <stations> <leaves> <first_us> <last_us> <heard> <due>
+ *             <load|-> <load_sta> <flags> <ssid|->
+ *                                     heard of due: beacons, while the radio
+ *                                     listened there; load (of 255) and
+ *                                     load_sta: what it says itself
  *     air.sta <pseudonym> <bssid|-> <freq> <rssi> <frames> <bytes> <probes>
  *             <joins> <leaves> <first_us> <last_us> <flags>
  *     air.ch <freq> <chan> <frames> <bytes> <beacons> <mgmt> <data>
- *            <airtime_us> <dwell_ms> <rssi_max>
+ *            <airtime_us> <dwell_ms> <rssi_max> <retries> <says|-> <said_by>
+ *                                     retries: of data; says: the median
+ *                                     (of 255) of what said_by access points
+ *                                     say of the channel's use
+ *     air.fact <kind> <from> <to> <bssid> <bssid|-> <seq> <count>
+ *              <first_us> <last_us>   what an access point did that is worth
+ *                                     a look (protocol 22; ADR-016 amendment
+ *                                     17, rule 114), the newest first, at
+ *                                     most PPC_AIR_WIRE_FACTS; air.begin's
+ *                                     <facts> is how many there are
  *     air.end <req>                   the answer to `air`, queued whole: at
  *                                     most PPC_AIR_WIRE_BSS access points
  *                                     (strongest first), PPC_AIR_WIRE_STA
@@ -297,7 +310,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 21 /* server names: `names`, two figures on flow, two fields on flow.detail (20 brought 802.1X) */
+#define PPC_PROTO_VERSION 22 /* AIR's health: air.fact, four fields on air.bss, three on air.ch, one on air.begin, a kind of evidence (21 brought server names) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -1228,6 +1241,7 @@ enum ppc_evt_kind {
     PPC_EVT_AIR_BSS,
     PPC_EVT_AIR_STA,
     PPC_EVT_AIR_CH,
+    PPC_EVT_AIR_FACT,
     PPC_EVT_AIR_END,   /* u.air_head (req only) */
     PPC_EVT_RECORD,    /* protocol 9: u.saved (phase PPC_SAVE_DONE or PPC_SAVE_FAIL, bytes, name) */
     PPC_EVT_REOPENED,  /* protocol 10: u.reopened */
@@ -1541,6 +1555,7 @@ enum ppc_ev_kind {
     PPC_EV_AIR_STA_NEW,  /* a station heard for the first time */
     PPC_EV_AIR_JOIN,     /* authentication or (re)association, either way */
     PPC_EV_AIR_LEAVE,    /* deauthentication or disassociation */
+    PPC_EV_AIR_FACT,     /* an access point's fact (protocol 22): mac is its BSSID, b enum ppc_air_fact_kind */
     PPC_EV_KINDS
 };
 
@@ -1690,6 +1705,8 @@ struct ppc_air_totals {
 #define PPC_AIR_WIRE_BSS 48u
 #define PPC_AIR_WIRE_STA 48u
 #define PPC_AIR_WIRE_CHANS 48u
+#define PPC_AIR_WIRE_FACTS 24u
+#define PPC_AIR_FACT_KINDS 5u /* enum ppc_air_fact_kind (ppc_air.h), its none counted */
 #define PPC_AIR_SSID_TEXT 33
 
 /* air.bss's flags */
@@ -1703,7 +1720,7 @@ struct ppc_air_totals {
 
 struct ppc_evt_air_head {
     uint32_t req;
-    uint32_t bss, sta, chans;
+    uint32_t bss, sta, chans, facts;
 };
 
 struct ppc_evt_air_bss {
@@ -1714,6 +1731,9 @@ struct ppc_evt_air_bss {
     int8_t rssi, rssi_max; /* dBm, 0 unknown */
     uint32_t beacons, frames, stations, leaves;
     uint64_t first_us, last_us;
+    uint32_t heard, due;   /* beacons, while the radio listened there; due 0: not known */
+    int16_t load;          /* the channel's use, of 255, as it says; -1 it says nothing */
+    uint16_t load_sta;     /* the stations it says it has */
     uint8_t flags;         /* PPC_AB_* */
     char ssid[PPC_AIR_SSID_TEXT]; /* "" when hidden or not heard */
 };
@@ -1737,6 +1757,18 @@ struct ppc_evt_air_ch {
     uint32_t beacons, mgmt, data;
     uint64_t airtime_us, dwell_ms;
     int8_t rssi_max;
+    uint32_t retries;      /* of data */
+    int16_t says;          /* the median of what its access points say, of 255; -1 none did */
+    uint32_t said_by;
+};
+
+struct ppc_evt_air_fact {
+    uint8_t kind;          /* enum ppc_air_fact_kind (ppc_air.h) */
+    uint8_t from, to;
+    char bssid[PPC_MAC_TEXT];
+    char other[PPC_MAC_TEXT]; /* "" none */
+    uint32_t seq, count;
+    uint64_t first_us, last_us;
 };
 
 struct ppc_evt_row {
@@ -2179,6 +2211,7 @@ struct ppc_evt {
         struct ppc_evt_air_bss air_bss;
         struct ppc_evt_air_sta air_sta;
         struct ppc_evt_air_ch air_ch;
+        struct ppc_evt_air_fact air_fact;
         struct ppc_port_totals port;
         struct ppc_evt_port_id port_id;
         struct ppc_evt_port_head port_head;
@@ -2281,6 +2314,7 @@ int ppc_evt_format_air_begin(char *buf, size_t n, const struct ppc_evt_air_head 
 int ppc_evt_format_air_bss(char *buf, size_t n, const struct ppc_evt_air_bss *b);
 int ppc_evt_format_air_sta(char *buf, size_t n, const struct ppc_evt_air_sta *s);
 int ppc_evt_format_air_ch(char *buf, size_t n, const struct ppc_evt_air_ch *c);
+int ppc_evt_format_air_fact(char *buf, size_t n, const struct ppc_evt_air_fact *f);
 int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req);
 int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_t packets, uint32_t total,
                          uint64_t bytes, const char *name);

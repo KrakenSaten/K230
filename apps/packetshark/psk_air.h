@@ -49,6 +49,17 @@ const char *psk_air_mix(const struct psk_model *m, char *buf, size_t buflen);
  * listened to, the pseudonyms. */
 const char *psk_air_note(const struct psk_model *m, char *buf, size_t buflen);
 
+/* W2 (ADR-016 amendment 17). How well an access point is heard: "HEARD 61%",
+ * "TOO SHORT TO TELL" under PSK_AIR_HEARD_MIN beacons due, "" on a
+ * replay, whose listening time is not known. */
+#define PSK_AIR_HEARD_MIN 10u
+#define PSK_AIR_RETRY_MIN 100u /* data frames heard before a share of them is said */
+const char *psk_air_heard(const struct psk_model *m, const struct ppc_evt_air_bss *b, char *buf, size_t buflen);
+/* A fact's title, what else it can be, and what it is of: "EXAMPLE-NET · CH 1 TO CH 6". */
+const char *psk_air_fact_title(unsigned kind);
+const char *psk_air_fact_doubt(unsigned kind);
+const char *psk_air_fact_what(const struct psk_model *m, const struct ppc_evt_air_fact *f, char *buf, size_t buflen);
+
 /* An access point's two lines: "DOORS-LAB · CH 1 · WPA2/3", then
  * "-48 dBm · 2 STATIONS · 120 FRAMES"; a hidden one says so. */
 void psk_air_bss_lines(const struct psk_model *m, unsigned i, char *l1, size_t n1, char *l2, size_t n2);

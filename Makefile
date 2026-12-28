@@ -2498,7 +2498,7 @@ tests/ppc_pcapng_test: tests/ppc_pcapng_test.o $(PPC_OBJS)
 # EVIDENCE OUT (EVIDENCE.md §3): the export engine on a capture in miniature;
 # it links the app's words of the events to hold its own titles equal.
 tests/ppc_export_test: tests/ppc_export_test.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_model.o \
-                       $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_flow.o $(PPC_OBJS)
+                       $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_flow.o $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 tests/ppc_export_test.o: tests/ppc_testframes.h tests/ppc_portframes.h
 PACKETSHARK_TESTS += tests/ppc_export_test
@@ -2580,35 +2580,35 @@ tests/capture_tune_test.o: tests/capture_tune_test.c tools/capture/capture_tune.
 tests/capture_tune_test: tests/capture_tune_test.o tests/capture_tune_hooks.o $(PPC_OBJS) $(PATHS_OBJS) $(LOG_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 
-tests/psk_model_test tests/psk_net_test: tests/%: tests/%.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+tests/psk_model_test tests/psk_net_test: tests/%: tests/%.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/psk_air_test: tests/psk_air_test.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
-tests/psk_ev_test: tests/psk_ev_test.o $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+tests/psk_ev_test: tests/psk_ev_test.o $(PSK_DIR)/psk_ev.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
-tests/psk_in_test: tests/psk_in_test.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+tests/psk_in_test: tests/psk_in_test.o $(PSK_DIR)/psk_in.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 tests/psk_summary_test: tests/psk_summary_test.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/psk_model.o \
-                        $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_flow.o $(PPC_APP_OBJS)
+                        $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_flow.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 # PORT's words (docs/apps/packetshark/PORT.md §7): built model states, no
 # helper; the summary's PORT line with them.
 tests/psk_port_test: tests/psk_port_test.o $(PSK_DIR)/psk_port.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_model.o \
-                     $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_flow.o $(PPC_APP_OBJS)
+                     $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PSK_DIR)/psk_flow.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 # FLOW's words (docs/apps/packetshark/FLOW.md §1, §5): built model states, no
 # helper; the summary's FLOWS line with them.
 tests/psk_flow_test: tests/psk_flow_test.o $(PSK_DIR)/psk_flow.o $(PSK_DIR)/psk_summary.o $(PSK_DIR)/psk_port.o \
-                     $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+                     $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
-tests/psk_remote_test: tests/psk_remote_test.o $(PSK_DIR)/psk_remote.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+tests/psk_remote_test: tests/psk_remote_test.o $(PSK_DIR)/psk_remote.o $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lcjson -lm
 
 tests/psk_session_test: tests/psk_session_test.o $(PSK_OBJS) $(PPC_APP_OBJS)
@@ -2651,26 +2651,27 @@ PACKETSHARK_TEST_RUN += && ./tests/ppc_export_test && \
 # and a captures folder the test fills; no helper, no screen.
 PSK_OBJS += $(PSK_DIR)/psk_xout.o
 tests/psk_xout_test: tests/psk_xout_test.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_saves.o $(PSK_DIR)/psk_model.o \
-                     $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+                     $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 PACKETSHARK_TESTS += tests/psk_xout_test
 # COMPARE's words (ADR-016 amendment 14), the same way.
 PSK_OBJS += $(PSK_DIR)/psk_ref.o
 tests/psk_ref_test: tests/psk_ref_test.o $(PSK_DIR)/psk_ref.o $(PSK_DIR)/psk_xout.o $(PSK_DIR)/psk_saves.o \
-                    $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PPC_APP_OBJS)
+                    $(PSK_DIR)/psk_model.o $(PSK_DIR)/psk_net.o $(PSK_DIR)/psk_air.o $(PPC_APP_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 PACKETSHARK_TESTS += tests/psk_ref_test
 PACKETSHARK_TEST_RUN += && ./tests/psk_xout_test && ./tests/psk_ref_test
 PACKETSHARK_TEST_RUN += && python3 tests/pos_capture_ref_test.py tools/capture/pos-capture tests/pos-capture-testhooks
 PACKETSHARK_TEST_RUN += && python3 tests/pos_capture_dnstcp_test.py tools/capture/pos-capture tests/pos-capture-testhooks
 PACKETSHARK_TEST_RUN += && python3 tests/pos_capture_sni_test.py tools/capture/pos-capture tests/pos-capture-testhooks
+PACKETSHARK_TEST_RUN += && python3 tests/pos_capture_air_test.py tests/pos-capture-testhooks
 # RECORDER's words (protocol 14; docs/apps/packetshark/RECORDER.md §6): the
 # setup, the running recording, the timeline, and recordings in a captures
 # folder the test fills; built model states, no helper, no screen. It is held
 # against the history and the exports as the helper has them (PPC_OBJS): the
 # words they share, and the columns a view asks for.
 PSK_OBJS += $(PSK_DIR)/psk_rec.o
-PSK_REC_WITH := psk_rec psk_xout psk_saves psk_summary psk_flow psk_port psk_net psk_model
+PSK_REC_WITH := psk_rec psk_xout psk_saves psk_summary psk_flow psk_port psk_net psk_air psk_model
 tests/psk_rec_test: tests/psk_rec_test.o $(PSK_REC_WITH:%=$(PSK_DIR)/%.o) $(PPC_OBJS)
 	$(CC) $(ALL_CFLAGS) -o $@ $^ $(LDFLAGS) $(PPC_LIBS) -lm
 PACKETSHARK_TESTS += tests/psk_rec_test
@@ -2735,24 +2736,24 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_ref_test tests/ppc_ref_test.c $(PPC_DIR)/ppc_ref.c \
 	    $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) -lcjson -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_model_test tests/psk_model_test.c \
-	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_net_test tests/psk_net_test.c \
-	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_summary_test tests/psk_summary_test.c \
-	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_flow.c \
+	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PSK_DIR)/psk_flow.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_port_test tests/psk_port_test.c \
-	    $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_flow.c \
+	    $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PSK_DIR)/psk_flow.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_flow_test tests/psk_flow_test.c \
-	    $(PSK_DIR)/psk_flow.c $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c \
+	    $(PSK_DIR)/psk_flow.c $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_port.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_ev_test tests/psk_ev_test.c \
-	    $(PSK_DIR)/psk_ev.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_ev.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_remote_test tests/psk_remote_test.c \
-	    $(PSK_DIR)/psk_remote.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lcjson -lm
+	    $(PSK_DIR)/psk_remote.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lcjson -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_session_test tests/psk_session_test.c \
-	    $(PSK_DIR)/psk_session.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_saves.c \
+	    $(PSK_DIR)/psk_session.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PSK_DIR)/psk_saves.c \
 	    $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tools/capture/pos-capture tools/capture/pos_capture.c \
 	    tools/capture/capture_priv.c tools/capture/capture_tune.c tools/capture/capture_rec.c $(PPC_DIR)/ppc_report.c $(PPC_DIR)/ppc_reread.c $(PPC_DIR)/ppc_ref.c $(PPC_DIR)/ppc_intel.c $(PPC_SAN_SRCS) \
@@ -2790,6 +2791,7 @@ packetshark-san-test:
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_sni_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
+	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_air_test.py $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_ref_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	ASAN_OPTIONS=handle_segv=0 python3 tests/pos_capture_live_test.py $(PSK_SAN_DIR)/tools/capture/pos-capture \
@@ -2799,7 +2801,7 @@ packetshark-san-test:
 	ASAN_OPTIONS=handle_segv=0 bash tests/pos_capture_vexpr_test.sh $(PSK_SAN_DIR)/tools/capture/pos-capture \
 	    $(PSK_SAN_DIR)/tests/pos-capture-testhooks
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_export_test tests/ppc_export_test.c $(PSK_DIR)/psk_port.c \
-	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_flow.c $(PPC_SAN_SRCS) -lm
+	    $(PSK_DIR)/psk_summary.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PSK_DIR)/psk_flow.c $(PPC_SAN_SRCS) -lm
 	cd $(PSK_SAN_DIR) && ./tests/ppc_export_test
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/ppc_rjournal_test tests/ppc_rjournal_test.c $(PPC_SAN_SRCS)
 	cd $(PSK_SAN_DIR) && ./tests/ppc_rjournal_test
@@ -2823,11 +2825,11 @@ packetshark-san-test:
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_air_test tests/psk_air_test.c \
 	    $(PSK_DIR)/psk_air.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_in_test tests/psk_in_test.c \
-	    $(PSK_DIR)/psk_in.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_in.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_xout_test tests/psk_xout_test.c $(PSK_DIR)/psk_xout.c \
-	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -o $(PSK_SAN_DIR)/tests/psk_ref_test tests/psk_ref_test.c $(PSK_DIR)/psk_ref.c $(PSK_DIR)/psk_xout.c \
-	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PPC_DIR)/ppc_proto.c -lm
+	    $(PSK_DIR)/psk_saves.c $(PSK_DIR)/psk_model.c $(PSK_DIR)/psk_net.c $(PSK_DIR)/psk_air.c $(PPC_DIR)/ppc_proto.c -lm
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -o $(PSK_SAN_DIR)/tests/capture_priv_test tests/capture_priv_test.c \
 	    tools/capture/capture_priv.c core/pocketpaths.c
 	$(CC) $(PSK_SAN_CFLAGS) -DPOS_CAPTURE_TEST_HOOKS=1 -Itools/capture -o $(PSK_SAN_DIR)/tests/capture_tune_test tests/capture_tune_test.c \

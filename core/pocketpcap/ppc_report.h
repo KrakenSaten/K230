@@ -64,7 +64,7 @@
  * (`loss_counted_at`) and where they cannot be (`losses_not_counted`), and
  * the limitations carry `losses_before_capture_not_counted`. No key of
  * version 1 changed its meaning. */
-#define PPC_REPORT_VERSION 5
+#define PPC_REPORT_VERSION 6
 /* Version 3 (PORT, ADR-016 amendment 7): a `port` object - the groups
  * joined, the switch's own protocols, VLANs and IPv6's infrastructure,
  * their events. Under rule 44 a neighbour's names are written only when
@@ -86,6 +86,12 @@
  * "pcapng-radiotap" for a pcapng (as before, "pcap-ethernet" or
  * "pcap-radiotap", for a classic file). A frame number is the packet's
  * place in either file. No key of version 4 changed its meaning. */
+/* Version 6 (AIR W2, ADR-016 amendment 17): `air` gains `facts` - what
+ * access points did, by BSSID and with the session's pseudonym of a name
+ * under HEADERS (rule 117); each access point its beacons heard of those
+ * due and what it says of its channel; each channel its retries and what
+ * its access points say. The evidence counts gain `air_fact`. No key of
+ * version 5 changed its meaning. */
 #define PPC_REPORT_MAX (192u * 1024u)
 /* Lists and how many of each are written, at most. */
 #define PPC_REPORT_DEVICES 64u

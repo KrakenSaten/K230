@@ -162,14 +162,14 @@ static void test_pseudonyms(void)
 /* ---- decode, keep, tables ----------------------------------------------------------- */
 
 struct said_log {
-    unsigned n[5];
+    unsigned n[6];
 };
 
 static void on_said(void *ctx, const struct ppc_air_said *s)
 {
     struct said_log *l = ctx;
 
-    if ((unsigned)s->ev < 5) {
+    if ((unsigned)s->ev < 6) {
         l->n[s->ev]++;
     }
 }
@@ -376,6 +376,7 @@ static void test_plan_and_proto(void)
     struct ppc_evt_air_bss b;
     struct ppc_evt_air_sta s;
     struct ppc_evt_air_ch ch;
+    struct ppc_evt_air_fact fa;
     int i;
 
     check("a hop plan parses", ppc_air_plan_parse("20:250:1,6,11,36,40,44,48,149", &p) == 0 && p.n == 8 &&
@@ -443,14 +444,33 @@ static void test_plan_and_proto(void)
     ch.airtime_us = 123456;
     ch.dwell_ms = 2500;
     ch.rssi_max = -45;
+    ch.says = -1;
+    ch.retries = 7;
     check("air.ch round-trips", ppc_evt_format_air_ch(buf, sizeof(buf), &ch) > 0 &&
                                     ppc_evt_parse(buf, &e) == PPC_EVT_AIR_CH && e.u.air_ch.airtime_us == 123456 &&
-                                    e.u.air_ch.rssi_max == -45);
+                                    e.u.air_ch.rssi_max == -45 && e.u.air_ch.says == -1 &&
+                                    e.u.air_ch.retries == 7);
+    memset(&fa, 0, sizeof(fa));
+    fa.kind = PPC_AFK_CHANNEL;
+    fa.from = 1;
+    fa.to = 6;
+    fa.seq = 99;
+    fa.count = 2;
+    fa.last_us = 5000000000ull;
+    snprintf(fa.bssid, sizeof(fa.bssid), "02:00:00:00:00:01");
+    check("air.fact round-trips", ppc_evt_format_air_fact(buf, sizeof(buf), &fa) > 0 &&
+                                      ppc_evt_parse(buf, &e) == PPC_EVT_AIR_FACT && e.u.air_fact.from == 1 &&
+                                      e.u.air_fact.to == 6 && e.u.air_fact.seq == 99 && !e.u.air_fact.other[0] &&
+                                      e.u.air_fact.last_us == 5000000000ull);
+    fa.kind = PPC_AFK_COUNT;
+    check("air.fact of a kind not known is refused, either way",
+          ppc_evt_format_air_fact(buf, sizeof(buf), &fa) < 0 && PPC_AFK_COUNT == PPC_AIR_FACT_KINDS &&
+              ppc_evt_parse("air.fact\t5\t1\t6\t02:00:00:00:00:01\t-\t1\t1\t1\t1", &e) == PPC_EVT_BAD);
     check("air.bss with a byte too many is refused", ppc_evt_parse("air.bss\t02:00:00:00:00:01\t1\t1\t1\t-1\t-1\t1\t1\t1"
-                                                                   "\t1\t1\t1\t9\tx",
+                                                                   "\t1\t1\t1\t0\t0\t-\t0\t9\tx",
                                                                    &e) == PPC_EVT_BAD);
     for (i = 0; i < 2; i++) {
-        check(i ? "the evidence kinds: twenty-two counts" : "protocol 21 (8 brought AIR)", i ? PPC_EV_KINDS == 23 : PPC_PROTO_VERSION == 21);
+        check(i ? "the evidence kinds: twenty-three counts" : "protocol 22 (8 brought AIR)", i ? PPC_EV_KINDS == 24 : PPC_PROTO_VERSION == 22);
     }
 }
 
@@ -951,11 +971,295 @@ static void test_final_privacy(void)
     ppc_air_free(&a);
 }
 
+/* ---- W2: how well, and facts (ADR-016 amendment 17) --------------------------------- */
+
+struct bcn {
+    uint8_t id;        /* the access point */
+    const char *name;
+    uint8_t chan;
+    uint8_t sec;       /* enum ppc_air_sec: OPEN, WPA2 or WPA3 */
+    int load;          /* -1 none */
+    int probe;         /* a probe response */
+    int cut;           /* its last element says more than there is */
+    int retry;
+};
+
+static unsigned freq_of(unsigned chan)
+{
+    return chan > 14 ? 5000 + 5 * chan : 2407 + 5 * chan;
+}
+
+static void send_on(struct ppc_air *a, const struct bcn *x, unsigned radio_freq, uint64_t us)
+{
+    uint8_t b[140] = { 0x80 };
+    uint32_t n = 36;
+    size_t l = strlen(x->name);
+
+    b[0] = x->probe ? 0x50 : 0x80;
+    b[1] = x->retry ? 0x08 : 0;
+    memset(b + 4, 0xff, 6);
+    b[10] = b[16] = 0x02;
+    b[15] = b[21] = x->id;
+    b[32] = 100;
+    b[34] = x->sec == PPC_AIR_SEC_OPEN ? 0 : 0x10;
+    b[n++] = 0;
+    b[n++] = (uint8_t)l;
+    memcpy(b + n, x->name, l);
+    n += (uint32_t)l;
+    b[n++] = 3;
+    b[n++] = 1;
+    b[n++] = x->chan;
+    if (x->load >= 0) {
+        const uint8_t e[7] = { 11, 5, 9, 0, (uint8_t)x->load, 0, 0 };
+
+        memcpy(b + n, e, sizeof(e));
+        n += sizeof(e);
+    }
+    if (x->sec != PPC_AIR_SEC_OPEN) {
+        const uint8_t e[22] = { 48, 20, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac, 4, 1, 0, 0, 0x0f, 0xac,
+                                x->sec == PPC_AIR_SEC_WPA3 ? 8 : 2, 0, 0 };
+
+        memcpy(b + n, e, sizeof(e));
+        n += sizeof(e);
+    }
+    if (x->cut) {
+        b[n++] = 221;
+        b[n++] = 40;
+    }
+    at(a, radio_freq, us, b, n);
+}
+
+static void snd(struct ppc_air *a, const struct bcn *x, uint64_t us)
+{
+    send_on(a, x, freq_of(x->chan), us);
+}
+
+static unsigned facts_of(const struct ppc_air *a, unsigned kind)
+{
+    unsigned n = 0;
+    unsigned i;
+
+    for (i = 0; i < a->nfacts; i++) {
+        n += a->fact[i].kind == kind;
+    }
+    return n;
+}
+
+/* A minute on one channel, hearing pc of every hundred beacons, booked a
+ * second at a time; or hopped, a quarter second in every one. */
+static unsigned heard_pc(unsigned pc, int hopped, unsigned secs)
+{
+    static struct ppc_air a;
+    struct bcn x = { 1, "one", 1, PPC_AIR_SEC_WPA2, -1, 0, 0, 0 };
+    const struct ppc_air_bss *e;
+    uint32_t rnd = 12345;
+    uint64_t us;
+    uint64_t book = 0;
+    unsigned r;
+    static const uint8_t id[6] = { 0x02, 0, 0, 0, 0, 1 };
+
+    ppc_air_init(&a);
+    ppc_air_tuned(&a, 0, 0, 2412);
+    for (us = 50000; us < (uint64_t)secs * 1000000u; us += 102400) {
+        uint64_t in = us % 1000000u;
+
+        while (us >= book + 1000000u) {
+            if (hopped) {
+                ppc_air_tuned(&a, 2412, 250, 2437);
+                ppc_air_tuned(&a, 2437, 750, 2412);
+            } else {
+                ppc_air_tuned(&a, 2412, 1000, 2412);
+            }
+            book += 1000000u;
+        }
+        rnd = rnd * 1103515245u + 12345u;
+        if ((!hopped || in < 250000) && (rnd >> 16) % 100u < pc) {
+            snd(&a, &x, us);
+        }
+    }
+    e = ppc_air_find_bss(&a, id);
+    r = e && ppc_air_due(e) ? (unsigned)((e->heard * 1000ull + ppc_air_due(e) / 2) / ppc_air_due(e)) : 0;
+    ppc_air_free(&a);
+    return r;
+}
+
+static void test_health(void)
+{
+    static const unsigned pc[4] = { 100, 60, 10, 3 };
+    static const uint8_t id1[6] = { 0x02, 0, 0, 0, 0, 1 };
+    static struct ppc_air a;
+    struct bcn x = { 1, "one", 1, PPC_AIR_SEC_WPA2, 186, 0, 0, 0 };
+    const struct ppc_air_bss *e;
+    unsigned i;
+    unsigned n = 0;
+    char what[96];
+
+    for (i = 0; i < 4; i++) {
+        /* an hour or more: the sample's own spread is far under the point asked for */
+        unsigned got = heard_pc(pc[i], 0, 7200);
+        unsigned hop = heard_pc(pc[i], 1, 7200);
+
+        snprintf(what, sizeof(what), "heard: %u %% reads %u.%u %%, hopped %u.%u %%", pc[i], got / 10, got % 10, hop / 10,
+                 hop % 10);
+        check(what, got + 10 >= pc[i] * 10 && got <= pc[i] * 10 + 10 && hop + 10 >= pc[i] * 10 && hop <= pc[i] * 10 + 10);
+    }
+    ppc_air_init(&a);
+    snd(&a, &x, 1000);
+    snd(&a, &x, 103400);
+    e = ppc_air_find_bss(&a, id1);
+    check("says: its channel's use and its stations", e && e->has_load && e->load == 186 && e->load_sta == 9);
+    ppc_air_tuned(&a, 2412, 1000, 2412);
+    check("heard: the visit it was first heard in counts for nothing", e && ppc_air_due(e) == 0 && e->heard == 0);
+    snd(&a, &x, 1200000);
+    ppc_air_unseen(&a, 1);
+    ppc_air_unseen(&a, 0);
+    ppc_air_tuned(&a, 2412, 1000, 2412);
+    check("heard: nor a visit of which a part passed unread", e && ppc_air_due(e) == 0 && e->heard == 0);
+    snd(&a, &x, 2200000);
+    ppc_air_tuned(&a, 2412, 1000, 2412);
+    check("heard: the next one does", e && ppc_air_due(e) == 10 && e->heard == 1);
+    x.id = 2;
+    x.load = 20;
+    snd(&a, &x, 2300000);
+    x.id = 3;
+    x.load = 100;
+    snd(&a, &x, 2400000);
+    x.id = 4;
+    x.load = -1;
+    snd(&a, &x, 2500000);
+    check("says: a channel's is the median of those that say, and how many", ppc_air_chan_load(&a, 1, &n) == 100 && n == 3);
+    check("says: a channel nobody speaks for has none", ppc_air_chan_load(&a, 6, &n) == -1 && n == 0);
+    ppc_air_free(&a);
+}
+
+static void test_facts(void)
+{
+    static struct ppc_air a;
+    struct said_log log;
+    struct bcn x = { 1, "one", 1, PPC_AIR_SEC_WPA2, -1, 0, 0, 0 };
+    struct bcn y;
+    unsigned i;
+    uint64_t t = 1000;
+
+#define FRESH()                                                                                                        \
+    do {                                                                                                               \
+        ppc_air_free(&a);                                                                                              \
+        ppc_air_init(&a);                                                                                              \
+        memset(&log, 0, sizeof(log));                                                                                  \
+        ppc_air_listen(&a, on_said, &log);                                                                             \
+    } while (0)
+    memset(&a, 0, sizeof(a));
+    FRESH();
+    y = x;
+    for (i = 0; i < 40; i++, t += 102400) {
+        y.retry = i & 1;
+        snd(&a, &y, t);
+    }
+    y.chan = 6; /* one beacon alone may be another's, or damaged */
+    snd(&a, &y, t += 102400);
+    y.chan = 1;
+    snd(&a, &y, t += 102400);
+    check("facts: ordinary beacons, retries and one stray make none", a.nfacts == 0);
+    send_on(&a, &x, 2417, t += 102400);
+    send_on(&a, &x, 2417, t += 102400);
+    check("facts: nor does the radio's label", a.nfacts == 0);
+    y.chan = 6;
+    snd(&a, &y, t += 102400);
+    snd(&a, &y, t += 102400);
+    check("facts: a changed channel after two beacons, from and to, told as evidence",
+          a.nfacts == 1 && a.fact[0].kind == PPC_AFK_CHANNEL && a.fact[0].from == 1 && a.fact[0].to == 6 &&
+              a.fact[0].count == 1 && log.n[PPC_AIR_EV_FACT] == 1);
+    for (i = 0; i < 5; i++) {
+        snd(&a, &y, t += 102400);
+    }
+    check("facts: and once", a.nfacts == 1 && a.fact[0].count == 1);
+    y.chan = 1;
+    snd(&a, &y, t += 102400);
+    snd(&a, &y, t += 102400);
+    check("facts: again is the same fact, counted", a.nfacts == 1 && a.fact[0].count == 2 && a.fact[0].from == 6);
+
+    FRESH();
+    y = x;
+    snd(&a, &y, t += 102400);
+    snd(&a, &y, t += 102400);
+    y.sec = PPC_AIR_SEC_OPEN;
+    y.cut = 1;
+    for (i = 0; i < 6; i++) {
+        snd(&a, &y, t += 102400);
+    }
+    check("facts: elements cut short say nothing of security", a.nfacts == 0);
+    y.cut = 0;
+    snd(&a, &y, t += 102400);
+    check("facts: one beacon of another security is none", a.nfacts == 0);
+    snd(&a, &y, t += 102400);
+    check("facts: two are: changed security",
+          a.nfacts == 1 && a.fact[0].kind == PPC_AFK_SECURITY && a.fact[0].from == PPC_AIR_SEC_WPA2 &&
+              a.fact[0].to == PPC_AIR_SEC_OPEN);
+
+    FRESH();
+    for (i = 0; i < 4; i++) {
+        x.id = 1;
+        x.sec = PPC_AIR_SEC_WPA2;
+        snd(&a, &x, t += 102400);
+        x.id = 2;
+        x.sec = PPC_AIR_SEC_WPA3;
+        snd(&a, &x, t += 102400);
+        x.id = 4;
+        x.name = "two";
+        x.sec = PPC_AIR_SEC_OPEN;
+        snd(&a, &x, t += 102400);
+        x.name = "one";
+    }
+    check("facts: WPA2 beside WPA3 is one kind, another name is another network", a.nfacts == 0);
+    for (i = 0; i < 8; i++) {
+        x.id = (uint8_t)(10 + i / 2);
+        x.sec = PPC_AIR_SEC_OPEN;
+        snd(&a, &x, t += 102400);
+    }
+    check("facts: one name with and without a password, once a name however many",
+          a.nfacts == 1 && a.fact[0].kind == PPC_AFK_NAME_SEC && a.fact[0].bssid[5] == 10 &&
+              a.fact[0].from == PPC_AIR_SEC_WPA2 + (a.fact[0].other[5] == 2) && a.fact[0].to == PPC_AIR_SEC_OPEN);
+
+    FRESH();
+    x.id = 1;
+    x.sec = PPC_AIR_SEC_WPA2;
+    x.probe = 1;
+    for (i = 0; i < 6; i++) {
+        x.name = i & 1 ? "one" : "two";
+        snd(&a, &x, t += 1000);
+    }
+    check("facts: answering for two names is none", a.nfacts == 0);
+    x.name = "three";
+    snd(&a, &x, t += 1000);
+    x.name = "four";
+    snd(&a, &x, t += 1000);
+    check("facts: for three it is, once", a.nfacts == 1 && a.fact[0].kind == PPC_AFK_NAMES && a.fact[0].count == 1);
+
+    FRESH();
+    x.probe = 0;
+    x.name = "";
+    for (i = 0; i < 200; i++) {
+        x.id = (uint8_t)(i + 1);
+        x.chan = 1;
+        snd(&a, &x, t += 1000);
+        snd(&a, &x, t += 1000);
+        x.chan = 6;
+        snd(&a, &x, t += 1000);
+        snd(&a, &x, t += 1000);
+    }
+    check("facts: a full ring lets the longest quiet go, and counts it",
+          a.nfacts == PPC_AIR_FACTS && a.facts_gone == 200 - PPC_AIR_FACTS && facts_of(&a, PPC_AFK_CHANNEL) == PPC_AIR_FACTS);
+    ppc_air_free(&a);
+#undef FRESH
+}
+
 int main(void)
 {
     test_radiotap();
     test_review_findings();
     test_hop_labels();
+    test_health();
+    test_facts();
     test_inspector_fields();
     test_final_privacy();
     test_pseudonyms();

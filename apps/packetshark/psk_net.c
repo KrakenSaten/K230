@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "psk_net.h"
+#include "psk_air.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -967,6 +968,41 @@ static void finding_event(const struct psk_model *m, struct psk_find_entry *f, c
              f->sev == PSK_SEV_WARN ? "WORTH A LOOK, NOT PROOF OF A FAULT" : "FOR INFORMATION, OFTEN ROUTINE");
 }
 
+/* AIR's facts (ADR-016 amendment 17): notes, never warnings. */
+static unsigned findings_air(const struct psk_model *m, struct psk_find_entry *out, unsigned max)
+{
+    unsigned i;
+    char a[24];
+    char w[80];
+
+    for (i = 0; i < m->airl.nfact && i < max; i++) {
+        const struct ppc_evt_air_fact *x = &m->airl.fact[i];
+        struct psk_find_entry *f = &out[i];
+
+        memset(f, 0, sizeof(*f));
+        f->sev = PSK_SEV_NOTE;
+        f->src = PSK_FS_AIR;
+        f->kind = x->kind;
+        f->count = x->count;
+        f->ev.seq = x->seq;
+        snprintf(f->ev.mac, sizeof(f->ev.mac), "%s", x->bssid);
+        snprintf(f->observed, sizeof(f->observed), "%s", psk_air_fact_title(x->kind));
+        part(f->evidence, sizeof(f->evidence), "%s", psk_air_fact_what(m, x, w, sizeof(w)));
+        f->evd = in_buffer(m, x->seq) ? PSK_EVD_PACKET : PSK_EVD_GONE;
+        if (f->evd == PSK_EVD_PACKET) {
+            part(f->evidence, sizeof(f->evidence), "PACKET #%s", count(x->seq, a, sizeof(a)));
+        }
+        if (x->count > 1) {
+            part(f->evidence, sizeof(f->evidence), "%s TIMES", count(x->count, a, sizeof(a)));
+        }
+        part(f->evidence, sizeof(f->evidence), "%s", at(x->last_us, a, sizeof(a)));
+        snprintf(f->limits, sizeof(f->limits), "%s", m->plan.n > 1 ? "ONE CHANNEL AT A TIME" : "ONE CHANNEL");
+        common_limits(m, f->limits, sizeof(f->limits));
+        snprintf(f->doubt, sizeof(f->doubt), "%s", psk_air_fact_doubt(x->kind));
+    }
+    return m->airl.facts > m->airl.nfact ? m->airl.facts : m->airl.nfact;
+}
+
 unsigned psk_findings_all(const struct psk_model *m, struct psk_find_entry *out, unsigned max)
 {
     static const char *const proto[PSK_DIAG_KINDS] = { "DNS", "TCP" };
@@ -977,7 +1013,7 @@ unsigned psk_findings_all(const struct psk_model *m, struct psk_find_entry *out,
     char a[24];
 
     if (m->air) {
-        return 0; /* AIR draws no conclusions (amendment 4, rule 29) */
+        return findings_air(m, out, max);
     }
     /* Warnings: the events, then the diagnosis. */
     for (i = 0; i < m->net.nevents; i++) {
@@ -1070,9 +1106,11 @@ const char *psk_findings_state(const struct psk_model *m, unsigned total, char *
 {
     buf[0] = '\0';
     if (m->air) {
-        snprintf(buf, buflen,
-                 "AIR draws no findings: what the radio heard is listed below as it was heard, not judged "
-                 "(ADR-016 amendment 4, rule 29).");
+        snprintf(buf, buflen, "%s",
+                 !m->have_air_lists ? "Reading what the radio has heard."
+                 : total            ? "What access points were heard to do. Each can be ordinary; none is judged."
+                                    : "No access point was heard to change, or to share a name with another security. "
+                                      "What was not heard cannot be told.");
         return buf;
     }
     if (!m->have_net_lists && !m->have_diag) {

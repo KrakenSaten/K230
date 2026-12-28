@@ -88,6 +88,11 @@ Then 18 s on CH 1 with the two access points told apart, in the same run:
   is on the air at each one's moment (collisions, a busy channel), or to an
   access point that sends fewer beacons. ASSUMED until a reference receiver
   counts the same beacons.
+- The access points themselves say the channel is busy. 147 of 167 heard in
+  55 s send BSS Load, their own measure of channel use. The medians from a
+  40 s survey: CH 1 73 % (34 access points), CH 6 65 % (24), CH 11 49 % (24),
+  CH 36 7 % (10), CH 149 2 % (3). Reception falls in the same order. This
+  supports the channel as the cause (S2) without proving it.
 - Not run: (c) `wlan0` on 5 GHz, (e) the reference receiver.
 - For W2: on 2.4 GHz a low count says nothing about an access point, not even a
   strong one.
@@ -127,6 +132,25 @@ share, real traffic at line rate, and H-WHEN's counts against controlled traffic
 
 The `rtw_lps_state_chk` warnings did not increase during H-AIR-1 and H-AIR-2
 (16 before and after).
+
+**AIR W2 (ADR-016 amendment 17), Unit B, 2026-12-28.** The built helper ran from a temporary folder beside a second
+counter on the same interface, receive only, counts only; nothing was installed. VERIFIED for that unit, place and hour.
+
+| | Access points compared | HEARD against the counter, same seconds: median, largest | CPU of the hart |
+| --- | --- | --- | --- |
+| CH 1, 60 s | 32 | 0.37, 1.28 points | 0.20 % (the installed helper: 0.17 %, another minute) |
+| CH 6, 60 s | 27 | 0.18, 1.06 points | 0.20 % |
+| CH 36, 60 s | 15 | 0.18, 0.71 points | 0.27 % |
+
+Two points were asked for: passed. Two faults were found on the way and corrected:
+
+- **Hopping read up to 107 %.** The tuner's time leaves out the 16 ms a channel change takes, in which the radio still
+  hears the old channel. A visit now lasts from one change to the next: 102 % at most.
+- **A plan of one channel could miss its channel for the whole capture**, when the tuner's first two lines came in one
+  read. LISTENING ON then said `-`. Older than W2, and tested now (`tests/pos_capture_air_test.py`).
+
+No fact came up in these minutes. Not run: tests 2 to 5 of the amendment (an own access point changing channel, a second
+own network with one name, ten own leaves, an hour in ordinary use).
 
 ## Order and stop rules
 

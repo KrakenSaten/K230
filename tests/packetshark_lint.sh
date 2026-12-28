@@ -88,8 +88,13 @@ check "MIRROR: refused on Wi-Fi before the interface is opened" \
        grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
 hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
 check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
-check "protocol 21 (server names): one command, four fields (20 brought 802.1X)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 21 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 22 (AIR's health): one line, eight fields, a kind of evidence (21 brought server names)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 22 ' $C/ppc_proto.h && echo 1 || echo 0)"
+hits=$(grep -rniE 'evil.?twin|\brogue\b|\bfake (ap|access|network)|\battack' $C/ppc_air.[ch] $A/psk_air.[ch] $A/ui/psk_netview.c)
+check "AIR's facts are never a verdict: no attack, rogue, evil twin or fake (ADR-016 amendment 17, rule 114)" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+check "AIR's facts name no station (rule 116)" \
+    "$(! sed -n '/^struct ppc_air_fact {/,/^};/p' $C/ppc_air.h | grep -qiE 'sta|mac' && echo 1 || echo 0)"
 
 # REFERENCE (ADR-016 amendment 14, rules 99-103): the core is pure and links
 # into the helper alone; the shell asks by a place's name and opens no file.
@@ -375,7 +380,7 @@ hits=$(code $R | grep -nE -- '->ssid\b' | grep -vE 'ppc_air_ssid_pseudonym\(a->k
        grep -vF 'k_str(w, "name", b->ssid);')
 check "a network name is read only for its pseudonym, or written as a FULL record (amendment 5, rule 33)" \
     "$([ -z "$hits" ] && [ "$(code $R | grep -cF 'k_str(w, "name", b->ssid);')" = "1" ] &&
-       sed -n -E '/^static void sec_air\(/,/^}/p' $R | grep -q 'in->keep != PPC_KEEP_FULL' && echo 1 || echo 0)"
+       sed -n -E '/^static void k_ssid\(/,/^}/p' $R | grep -q 'in->keep != PPC_KEEP_FULL' && echo 1 || echo 0)"
 hits=$(code $R | grep -nE '"verdict"|ppc_in_verdict_id|\.verdict\b')
 check "WHEN goes into the record without a verdict (N1.2: observation-only)" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(grep -lE 'ppc_report' $A/*.c $A/*.h $A/ui/*.c ui/shell/*.c ui/shell/CMakeLists.txt 2>/dev/null | tr '\n' ' ')

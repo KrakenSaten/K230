@@ -49,7 +49,9 @@ The folder is synced after a removal. The log says how many were removed and how
 
 **The system call filter is unchanged.** The record is written with the calls SAVE already makes through the folder's descriptor (`openat`, `write`, `fsync`, `close`, `renameat`/`renameat2`, `unlinkat`, `fstatat`); the folder's `fsync` is the same call. The sweep of abandoned parts runs at START before the filter is installed. Sorting uses a small Shell sort of its own, not `qsort()`, which in glibc may call `sysinfo()`.
 
-## 3. The schema (`doors.packetshark.session`, version 4)
+## 3. The schema (`doors.packetshark.session`, version 6)
+
+Version 6 (AIR W2, ADR-016 amendment 17, accepted 2026-12-28): `air` gains `facts`; its access points gain `beacons_heard`, `beacons_due`, `says_busy_255` and `says_stations`; its channels gain `data_retries`, `says_busy_255` and `said_by`; the evidence counts gain `air_fact`. No key of version 5 changed its meaning.
 
 Version 5 (EVIDENCE OUT, [EVIDENCE.md](EVIDENCE.md) §1; ADR-016 amendment 9, accepted 2026-12-16): SAVE writes pcapng by default and classic pcap when asked. `capture` gains `format` (`"pcapng"` or `"pcap"`, its last key); `session.capture_file` names the file with its extension; `session.capture_format` is `"pcapng-ethernet"` or `"pcapng-radiotap"` for a pcapng, as before for a classic file; `frame` is the packet's place in either file. No key of version 4 changed its meaning. A reopen takes a version 5 record only when its `format` is the file name's.
 
@@ -103,7 +105,7 @@ Words, in this order, each present only when it applies: `one_interface` (always
 
 ### 3.7 `findings`
 
-What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-016 amendment 4, rule 29): an AIR record's list is empty.
+What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-016 amendment 4, rule 29): an AIR record's list is empty, and its facts stand under `air.facts` (§3.9).
 
 | `source` | From | Keys |
 | --- | --- | --- |
@@ -118,9 +120,10 @@ What the capture's own analyses thought worth a look. Never an AIR verdict (ADR-
 ### 3.9 `air`
 
 - `totals`: the 22 figures of `struct ppc_air_totals` by name, the tuner's state as a word.
-- `access_points` (`total`, `listed`, `items`: at most 64 by frames then BSSID): `bssid` (as sent), `ssid`: `{hidden, length, pseudonym}`, `security`, `channel`, `freq_mhz`, `ht`, `vht`, `beacon_interval_tu`, `rssi_last_dbm`/`rssi_min_dbm`/`rssi_max_dbm` (`null` not known), `beacons`, `probe_responses`, `frames`, `stations`, `leaves`, `first_ms`, `last_ms`.
+- `access_points` (`total`, `listed`, `items`: at most 64 by frames then BSSID): `bssid` (as sent), `ssid`: `{hidden, length, pseudonym}`, `security`, `channel`, `freq_mhz`, `ht`, `vht`, `beacon_interval_tu`, `rssi_last_dbm`/`rssi_min_dbm`/`rssi_max_dbm` (`null` not known), `beacons`, `probe_responses`, `frames`, `stations`, `leaves`, `first_ms`, `last_ms`; version 6: `beacons_heard` of `beacons_due` while the radio listened there (`0` due: not known), and what the access point says itself, `says_busy_255` (its channel's use, of 255) and `says_stations` (`null` when it says nothing).
 - `stations` (at most 64 by frames then pseudonym): `pseudonym` (`0e:…`), `randomised`, `bssid` (the access point it was seen with, `null` none), `freq_mhz`, the three signal figures, `frames`, `bytes`, `probes`, `joins`, `leaves`, `first_ms`, `last_ms`.
-- `channels` (every channel with frames or listening time, by frequency): `freq_mhz`, `channel`, `frames`, `bytes`, `beacons`, `management`, `data`, `airtime_us`, `dwell_ms`, `rssi_max_dbm`.
+- `channels` (every channel with frames or listening time, by frequency): `freq_mhz`, `channel`, `frames`, `bytes`, `beacons`, `management`, `data`, `airtime_us`, `dwell_ms`, `rssi_max_dbm`; version 6: `data_retries`, `says_busy_255` (the median of what its access points say, `null` none) and `said_by` (how many).
+- `facts` (version 6; `listed`, `not_kept`, `items`: at most 64): what access points did, never a verdict (rule 114): `kind` (`same_name_other_security`, `changed_channel`, `changed_security`, `answers_for_several_names`), `bssid`, `other_bssid`, `ssid` for the first kind alone (as below, a pseudonym under HEADERS), `from` and `to` or `names_at_least`, `count`, `evidence`, `first_ms`, `last_ms`.
 
 **A network's name is in the record as its capture file has it.** `ssid` is `{hidden, length, pseudonym, name}`. Under HEADERS, `pseudonym` is the session's pseudonym of the name, the same letters the HEADERS export writes into the `.pcap` (ADR-016 amendment 4, rule 26), so the record and the file agree on which frames share a network, and `name` is `null`. Under FULL, whose own confirmation keeps names in the `.pcap`, `name` is the name and `pseudonym` is `null` (ADR-016 amendment 5, rule 33, the owner's decision of 2026-12-01). A hidden network has `hidden: true`, `length: 0`, both `null`. A probe request's name is never in the record. (The pseudonym is made from the name as the table holds it, where a byte that is not printable ASCII is a `.`; for such a name the record's pseudonym can differ from the file's. Names of printable ASCII, the common case, match: `tests/pos_capture_record_test.sh` checks it.)
 
@@ -188,7 +191,7 @@ A panel, SESSION SUMMARY, first in LIVE's left column while the capture is stopp
 | DURATION | `04:13 · STOPPED BY YOU` |
 | COVERAGE | `NO LOSS COUNTED · 48 417 PACKETS` (R3; `EVERY FRAME SEEN` before), or `! 312 LOST (0.7%) · 5 COUNTED ONLY · 300 HELD · …` (a loss in the warning colour) |
 | SEEN | `14 DEVICES · 1 DHCP SERVER`; AIR `6 NETWORKS · 12 DEVICES BY PSEUDONYM` |
-| FINDINGS | `! 2 TO CHECK · 1 NOTE · 41 IN PACKETS · TWO MACS CLAIM ONE ADDRESS · …` (the first two named, as the network overview names them; asked of the helper once when the capture stops); AIR `NONE DRAWN IN AIR · 55 JOINS · 19 LEAVES` |
+| FINDINGS | `! 2 TO CHECK · 1 NOTE · 41 IN PACKETS · TWO MACS CLAIM ONE ADDRESS · …` (the first two named, as the network overview names them; asked of the helper once when the capture stops); AIR `2 ABOUT ACCESS POINTS · 55 JOINS · 19 LEAVES` |
 | MARKS | `2 MARKS · THE NEWEST AT 03:10`, or `NONE` |
 | LIMITS | `SWITCH PORT VIEW · LOSS BEFORE CAPTURE NOT COUNTED · HEADERS ONLY · FILTER DNS AND DHCP · 1 204 LEFT THE BUFFER`; AIR `ONE CHANNEL AT A TIME · RADIO AND DRIVER LOSS NOT COUNTED · …`; a replay names no such place |
 | RECORD | before SAVE `ON SAVE: THE CAPTURE (PCAPNG) AND THIS SUMMARY (JSON)` (`(PCAP)` before EVIDENCE OUT); after `capture-20261201-101500.json · 17.2 KB`; `! NOT WRITTEN: NOT ENOUGH FREE STORAGE · THE CAPTURE IS SAVED` |
