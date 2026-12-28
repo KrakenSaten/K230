@@ -926,7 +926,7 @@ static void build_status(struct psk_app *a, lv_obj_t *p)
 }
 
 static const char *const opt_key[PSK_OPTS] = { "Stored bytes", "Stop after", "Capture filter", "Promiscuous mode",
-                                               "Keep running when I leave" };
+                                               "Keep running when I leave", "Server names (TLS)" };
 
 /* The PRIVACY panel's words: Ethernet's (ADR-016 rule 7) and AIR's
  * (amendment 4, rules 24 to 26), set by psk_paint_options for the chosen
@@ -947,6 +947,13 @@ static const char priv_stay_full[] =
     "anywhere. The capture goes on behind other apps and with the screen off, so what you do in "
     "them is in it. FULL keeps the content of what is not encrypted too, passwords among it. "
     "A mark on every screen shows it and stops it.";
+/* With SERVER NAMES (ADR-016 amendment 16, rules 105 and 108), after the words above. */
+static const char priv_names[] =
+    " SERVER NAMES reads which servers devices ask for. That can show what a person does. The names are shown in FLOWS "
+    "while the capture is open; PacketShark writes them to no file.";
+static const char priv_names_full[] =
+    " SERVER NAMES reads which servers devices ask for. That can show what a person does. The names are shown in FLOWS "
+    "while the capture is open. A saved FULL capture holds the packets they were in.";
 static const char priv_air[] =
     "Frames stay in memory on this device and are discarded when you leave, unless you save "
     "them. Nothing is sent anywhere. Nearby devices appear only by pseudonym; networks by the "
@@ -2610,7 +2617,11 @@ void psk_paint_options(struct psk_app *a)
                              : "");
             psk_text(a->priv_text, both);
         } else {
-            psk_text(a->priv_text, !a->stay ? priv_ether : a->keep == PPC_KEEP_FULL ? priv_stay_full : priv_stay);
+            char both[sizeof(priv_stay_full) + sizeof(priv_names) + sizeof(priv_stay)];
+
+            snprintf(both, sizeof(both), "%s%s", !a->stay ? priv_ether : a->keep == PPC_KEEP_FULL ? priv_stay_full : priv_stay,
+                     !a->names || !psk_names_can(a) ? "" : a->keep == PPC_KEEP_FULL ? priv_names_full : priv_names);
+            psk_text(a->priv_text, both);
         }
     }
     psk_recrow_paint(a);
@@ -2633,6 +2644,8 @@ void psk_paint_options(struct psk_app *a)
     }
     psk_text(a->opt_val[PSK_OPT_STAY], a->stay && psk_stay_offered(a) ? "ON" : "OFF");
     tone(a->opt_val[PSK_OPT_STAY], a->stay && psk_stay_offered(a) ? POS_STYLE_ACCENT_TEXT : TONE_NONE);
+    psk_text(a->opt_val[PSK_OPT_NAMES], a->names && psk_names_can(a) ? "ON" : "OFF");
+    tone(a->opt_val[PSK_OPT_NAMES], a->names && psk_names_can(a) ? POS_STYLE_STATUS_WARN_TEXT : TONE_NONE);
 }
 
 static enum psk_view view_of(const struct psk_app *a)

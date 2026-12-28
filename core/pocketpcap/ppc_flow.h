@@ -44,6 +44,7 @@
 #define PPC_FLOW_PROBE 8u       /* hash probes before the oldest idle entry is let go */
 #define PPC_FLOW_HOSTS 512u     /* talkers, a power of two */
 #define PPC_FLOW_NAMES 256u     /* DNS bindings, a power of two */
+#define PPC_FLOW_ASKED 256u     /* server names TLS clients asked for, a power of two */
 #define PPC_FLOW_TRACKED 16u    /* flows with a series */
 /* A flow that is not TCP, or TCP without a FIN or RST, has ended once it has
  * been silent this long; a closed TCP flow is let go first when room is
@@ -57,6 +58,10 @@ struct ppc_flow;
 struct ppc_flow *ppc_flow_new(void);
 void ppc_flow_free(struct ppc_flow *fl);
 
+/* Read the server names TLS clients ask for (ppc_sni.h), from now on: only for
+ * a capture a person chose it for (ADR-016 amendment 16, rule 105). Without
+ * it there is no table for them. 0, or -1 without the memory. */
+int ppc_flow_ask_names(struct ppc_flow *fl);
 /* This device's MAC: a frame from it or to it makes its flow PPC_FF_OWN.
  * NULL: not known (a replay without POCKETOS_CAPTURE_SELF_MAC). */
 void ppc_flow_set_self(struct ppc_flow *fl, const uint8_t *mac);

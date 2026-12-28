@@ -596,8 +596,8 @@ static void test_evidence(void)
     unsigned i;
     int ok;
 
-    check("protocol 20 (802.1X: four PORT events; IPv6 ND brought 19)",
-          PPC_PROTO_VERSION == 20);
+    check("protocol 21 (server names: names, flow, flow.detail; 802.1X brought 20)",
+          PPC_PROTO_VERSION == 21);
     check("mark: the command takes nothing", ppc_cmd_format_mark(line, sizeof(line)) > 0 &&
                                                  ppc_cmd_parse(line, &c) == PPC_CMD_MARK &&
                                                  ppc_cmd_parse("mark 1", &c) == PPC_CMD_BAD);
@@ -1923,10 +1923,10 @@ static void test_flow(void)
             v[i] = i + 1;
         }
         k = ppc_evt_format_flow_totals(good, sizeof(good), &t);
-        check("its fields in order (flows first, blinded last), exactly 23 of them",
-              k > 0 && strncmp(good, "flow\t1\t2\t3\t", 11) == 0 && strstr(good, "\t22\t23\n") &&
+        check("its fields in order (flows first, server names last), exactly 25 of them",
+              k > 0 && strncmp(good, "flow\t1\t2\t3\t", 11) == 0 && strstr(good, "\t24\t25\n") &&
                   ppc_evt_parse(good, &e) == PPC_EVT_FLOW_TOTALS && e.u.flow_totals.flows == 1 &&
-                  e.u.flow_totals.blinded == 23 && e.u.flow_totals.bytes == 15 && exact(good, PPC_EVT_FLOW_TOTALS));
+                  e.u.flow_totals.blinded == 23 && e.u.flow_totals.not_asked == 25 && e.u.flow_totals.bytes == 15 && exact(good, PPC_EVT_FLOW_TOTALS));
         {
             struct damage d[] = { { 1, "-1" }, { 23, "x" }, { 15, "1.5" }, { 5, "" } };
 
@@ -2046,6 +2046,8 @@ static void test_flow(void)
         d.peak_bps = 4294967295u;
         d.active_s = 4294967295u;
         d.init_reason = 3;
+        memset(d.asked, 'a', sizeof(d.asked) - 1);
+        d.asked_seq = 4294967295u;
         k = ppc_evt_format_flow_detail(line, sizeof(line), &d);
         w_detail = (size_t)k;
         check("flow.detail: the widest fits and parses back field for field",
@@ -2062,10 +2064,12 @@ static void test_flow(void)
         d.peak_bps = 2400000;
         d.active_s = 9;
         d.init_reason = 1;
+        snprintf(d.asked, sizeof(d.asked), "example.test");
+        d.asked_seq = 104;
         k = ppc_evt_format_flow_detail(good, sizeof(good), &d);
         ok = k > 0 && strcmp(good, "flow.detail\t12\t6\t0\t37\t7\t3\t192.0.2.10\t198.51.100.80\t50443\t443\t-\t30120\t"
                                    "4380000\t501\t3000\t1200\t9800000\t1600000\t0\t0\t100\t3600\t100\t101\t0\t0\t"
-                                   "1840\t2400000\t9\t1\n") == 0 &&
+                                   "1840\t2400000\t9\t1\texample.test\t104\n") == 0 &&
              ppc_evt_parse(good, &e) == PPC_EVT_FLOW_DETAIL && memcmp(&e.u.flow_detail, &d, sizeof(d)) == 0;
         d.init_reason = 4;
         check("flow.detail: the row, then its evidence and figures; no fifth reason for who began it",

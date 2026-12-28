@@ -47,6 +47,9 @@
  *     pin <seq> <0|1>
  *     marks <req> <buckets>           where the view's findings are (M7): the
  *                                     view cut into at most 64 equal parts
+ *     names                           before `start`, once: the capture reads the
+ *                                     server names TLS clients ask for
+ *                                     (protocol 21, ADR-016 amendment 16)
  *     save                            write the stopped capture to a file (M8)
  *     net <req>                       the devices, DHCP servers, leases and
  *                                     events as they stand (M12.1)
@@ -294,7 +297,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 20 /* 802.1X: four PORT events (19 brought IPv6 ND) */
+#define PPC_PROTO_VERSION 21 /* server names: `names`, two figures on flow, two fields on flow.detail (20 brought 802.1X) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -402,6 +405,7 @@ enum ppc_cmd_kind {
     PPC_CMD_REF_SAVE,
     PPC_CMD_REF_COMPARE,
     PPC_CMD_LIVE,   /* protocol 16: the start that follows is sent live */
+    PPC_CMD_NAMES,  /* protocol 21: the start that follows reads server names (amendment 16) */
     PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
     PPC_CMD_PORT,   /* protocol 11 (PORT): the port's lists, u.req */
     PPC_CMD_FLOWS,  /* protocol 12 (FLOW): a page of flows, req + flowq */
@@ -560,6 +564,7 @@ enum ppc_flow_tcp {
     PPC_FT_COUNT
 };
 
+#define PPC_FLOW_ASK_NAME 254   /* a server name a TLS client asked for, whole */
 #define PPC_FLOW_NAME 40        /* a DNS name a flow's b was given, cut */
 #define PPC_FLOW_WIRE_ROWS 24u  /* rows in one `flows` page */
 #define PPC_FLOW_WIRE_TALKERS 16u
@@ -591,8 +596,10 @@ struct ppc_flow_totals {
     uint64_t non_ip;      /* frames in no flow (ARP, LLDP ...) */
     uint64_t names;       /* addresses a DNS answer named */
     uint64_t blinded;     /* times frames passed unseen (HOLD, shedding) */
+    uint64_t asked;       /* server names read from TLS clients (amendment 16); 0 when not chosen */
+    uint64_t not_asked;   /* TLS connections begun without one: none said, or not seen whole */
 };
-#define PPC_FLOW_FIELDS 23
+#define PPC_FLOW_FIELDS 25
 
 /* A list's question (`flows`, `talkers`). */
 struct ppc_flow_query {
@@ -650,6 +657,8 @@ struct ppc_evt_flow_detail {
     uint32_t handshake_us; /* SYN to the handshake's last segment; 0 not timed */
     uint32_t peak_bps;
     uint32_t active_s;    /* seconds with a packet */
+    char asked[PPC_FLOW_ASK_NAME]; /* the server name its client asked for (SEEN), "" none (protocol 21) */
+    uint32_t asked_seq;   /* the packet that ended it; 0 none */
     uint8_t init_reason;  /* 0 unknown, 1 SYN seen, 2 first packet seen, 3 ephemeral port (INFERRED) */
 };
 
@@ -1135,6 +1144,8 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c);
  * or -1 when an argument cannot be sent or the buffer is too small. */
 int ppc_cmd_format_start(char *buf, size_t n, const char *iface, enum ppc_keep keep, int promisc,
                          enum ppc_cfilter cf, uint32_t limit_s);
+/* Before `start`: read the server names TLS clients ask for (amendment 16). */
+int ppc_cmd_format_names(char *buf, size_t n);
 int ppc_cmd_format_hold(char *buf, size_t n, int on);
 int ppc_cmd_format_window(char *buf, size_t n, uint32_t req, uint32_t seq, uint32_t before,
                           uint32_t after);

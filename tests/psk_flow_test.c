@@ -642,6 +642,19 @@ static void sheet(void)
           s.end[0].tag == PSK_TAG_INFERRED && strstr(s.end[0].why, "MAY HAVE BEGUN BEFORE THE CAPTURE") != NULL);
     check("a name from a DNS answer: INFERRED, and its answer opens",
           strcmp(s.name, "www.example.net") == 0 && strstr(s.name_why, "INFERRED") && s.name_seq == 1190);
+    {
+        struct psk_flow_sheet n;
+
+        snprintf(f.d.asked, sizeof(f.d.asked), "shop.example.test");
+        f.d.asked_seq = 1300;
+        psk_flow_sheet(&M, PPC_CFILTER_ALL, &f, &n);
+        sweep(&n);
+        check("the name its client asked for goes before it: SEEN, whose words they are, and its packet opens",
+              strcmp(n.name, "shop.example.test") == 0 && n.name_tag == PSK_TAG_SEEN && s.name_tag == PSK_TAG_INFERRED &&
+                  strstr(n.name_why, "ASKED FOR BY ") && strstr(n.name_why, "MAY HIDE ANOTHER NAME") && n.name_seq == 1300);
+        f.d.asked[0] = '\0';
+        f.d.asked_seq = 0;
+    }
     check("ended by a reset: SEEN", strcmp(s.state, "ENDED") == 0 && s.state_tag == PSK_TAG_SEEN &&
                                         strcmp(s.state_why, "A RESET WAS SEEN") == 0);
     check("PARTIAL: frames passed unseen, counts are low", strcmp(s.partial, "FRAMES PASSED UNSEEN: COUNTS ARE LOW") == 0);

@@ -599,6 +599,10 @@ const char *psk_flow_limits(const struct psk_model *m, unsigned cfilter, char *b
          "come from DNS answers this capture saw; another name may map to the same address. Which end began a flow "
          "is seen only when its SYN was captured; otherwise it is inferred. A flow silent for 120 s is taken as "
          "ended.");
+    if (m->have_flow && (t->asked || t->not_asked)) {
+        more(buf, buflen, " SERVER NAMES: %s read from TLS connections,", count(t->asked, a, sizeof(a)));
+        more(buf, buflen, " %s without one (none said, or its message was not seen whole).", count(t->not_asked, a, sizeof(a)));
+    }
     if (m->have_flow && t->blinded) {
         more(buf, buflen, " Frames passed unseen %s %s (HOLD, shedding, kernel drops): flows of those moments are "
                           "PARTIAL and their counts are low.",
@@ -965,8 +969,16 @@ void psk_flow_sheet(const struct psk_model *m, unsigned cfilter, const struct ps
         snprintf(s->service_why, sizeof(s->service_why), "THE IP PROTOCOL, AS THE FRAMES SAY");
     }
 
-    /* A name, from a DNS answer this capture saw. */
-    if ((r->flags & PPC_FF_NAMED) && r->name[0]) {
+    /* The name its client asked for (amendment 16, rule 109), else one from
+     * a DNS answer this capture saw. */
+    s->name_tag = PSK_TAG_INFERRED;
+    if (d->asked[0]) {
+        s->name_tag = PSK_TAG_SEEN;
+        snprintf(s->name, sizeof(s->name), "%s", d->asked);
+        snprintf(s->name_why, sizeof(s->name_why),
+                 "ASKED FOR BY %s" DOT "THE CLIENT'S OWN WORDS" DOT "ENCRYPTED CLIENTHELLO MAY HIDE ANOTHER NAME", r->a);
+        s->name_seq = in_buffer(m, d->asked_seq) ? d->asked_seq : 0;
+    } else if ((r->flags & PPC_FF_NAMED) && r->name[0]) {
         snprintf(s->name, sizeof(s->name), "%s", r->name);
         snprintf(s->name_why, sizeof(s->name_why), "NAMED BY A DNS ANSWER" DOT "INFERRED: ANOTHER NAME MAY MAP TO IT");
         s->name_seq = in_buffer(m, d->name_seq) ? d->name_seq : 0;

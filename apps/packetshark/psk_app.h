@@ -718,11 +718,12 @@ struct psk_fieldrow {
     bool selected;
 };
 
-#define PSK_OPTS 5
+#define PSK_OPTS 6
 /* capture.live_status's words */
 enum psk_lv { PSK_LV_NONE = 0, PSK_LV_SHOWN, PSK_LV_RUNNING, PSK_LV_REFUSED, PSK_LV_TIMEOUT, PSK_LV_FAILED };
 #define PSK_OPT_PORT 3 /* PORT VIEW or MIRROR, where MIRROR is offered (psk_promisc.h) */
 #define PSK_OPT_STAY 4 /* KEEP RUNNING WHEN I LEAVE */
+#define PSK_OPT_NAMES 5 /* SERVER NAMES (ADR-016 amendment 16) */
 
 struct psk_app {
     lv_obj_t *frame;
@@ -1316,6 +1317,10 @@ struct psk_app {
      * remembered; run_mirror: this START's, after its sheet was answered */
     bool mirror;
     bool run_mirror;
+    /* SERVER NAMES (ADR-016 amendment 16): chosen on setup for one START,
+     * never remembered; run_names: this capture's */
+    bool names;
+    bool run_names;
     /* LIVE TO WIRESHARK (ADR-016 amendment 13): what a command in an SSH
      * session asked for (capture.request_live), while its sheet is up and for
      * the one START that answers it; and how it went, for
@@ -1439,6 +1444,8 @@ void psk_do(struct psk_app *a, enum psk_action act);
 /* Whether KEEP RUNNING WHEN I LEAVE can be had: not with AIR, nor for a file
  * (ADR-016 amendment 11, rule 73). */
 bool psk_stay_offered(const struct psk_app *a);
+/* SERVER NAMES: not for AIR, nor for a recording (amendment 16, rule 105). */
+bool psk_names_can(const struct psk_app *a);
 /* The chosen interface can be a mirror's port: wired, and this build offers it. */
 bool psk_mirror_can(const struct psk_app *a);
 void psk_stay_toggle(struct psk_app *a);

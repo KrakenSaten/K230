@@ -1,6 +1,7 @@
 # ADR-016 amendment 16: the server name a TLS connection asks for
 
-Status: **Proposed** 2026-12-27. Nothing is built. Amends rule 7 for a capture it is chosen for.
+Status: **Accepted** by the product owner on 2026-12-28, to be built now (choice A). Amends rule 7 for a capture it is chosen for,
+and D2 of NEURAL for the host name alone.
 Deciders: product owner (final), AI engineering partner (author)
 
 ## Why
@@ -41,7 +42,7 @@ behind a mirror port: MIRROR, built and switched off until H-PROMISC and H-SPAN 
 - **107. The stored packet is unchanged.** HEADERS stores the same bytes with and without the choice.
 - **108. On the screen, while the capture lives.** At most 256 names, in the helper's memory, gone with the capture.
   Not in the session record, an export, a comment, a reference, a log or an answer to a companion.
-  A capture opened again has none, unless it is FULL and the person makes the choice again.
+  A capture opened again has none.
 - **109. Said as what it is.** `ASKED FOR example.com`: SEEN, the client's own words. Not that the server is that one,
   nor that the connection succeeded. With Encrypted ClientHello the name seen may be a stand-in for the real one,
   and nothing always tells it apart; the sheet says so.
@@ -74,13 +75,24 @@ companion answer; fuzzing; the three PacketShark targets; the app in both shapes
 
 **On the unit:** its own connections to known servers; behind a mirror port, one other device's; the cost at 8,000 packets a second.
 
-## What the owner decides
+## What the owner decided
 
-1. **When.** Recommended: **B**.
+1. **When: A**, on 2026-12-28. The author had recommended B:
    - A. Build it now. It would show the unit's own connections, and nobody else's.
    - **B. Accept the rules now, and build it once MIRROR is switched on.**
    - C. Reject it. D2 and rule 7 stand as they are, and phase 6 is finished.
-2. **What is kept.** Recommended: names on the screen only, as in rule 108.
+2. **What is kept:** names on the screen only, as rule 108 says. It was recommended, built so, and not spoken of apart.
+
+## Where the build departs from the proposed text
+
+None widens what is read, kept or shown.
+
+| Proposed | Built | Why |
+| --- | --- | --- |
+| A FULL capture opened again can be asked for names | Never | One rule for every file; nothing has to be asked when a file is opened |
+| The name in FLOWS' list | On a flow's sheet, `ASKED FOR` | The list shows no DNS names either |
+| Nothing said of files under FULL | Setup says that a saved FULL capture holds the packets the names were in | It is so, and *written to no file* would mislead |
+| `SERVER NAMES` cannot be asked for from a companion or a remote start | Nor by an SSH session's live capture, for AIR or in a recording | Rules 11, 29 and 59 |
 
 ## A note on numbers
 
@@ -91,4 +103,5 @@ which amendment a rule is from.
 
 | Date | Decision | By |
 | --- | --- | --- |
-| 2026-12-27 | Proposed | AI engineering partner |
+| 2026-12-27 | Proposed, with B recommended | AI engineering partner |
+| 2026-12-28 | **Accepted, choice A**: build it now | Product owner |
