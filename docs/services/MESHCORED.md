@@ -559,6 +559,12 @@ frame unparsable - one hostile advert breaking every client's read of every
 event - and an ESC sequence, which JSON escapes and a client decodes straight
 back out, would land intact in whatever shows it.
 
+A **direct** message whose body is not text (invalid UTF-8, or a control
+character other than tab, newline and carriage return) does not get that far:
+since the pinned core took upstream e4f89eb9 it is refused on receipt, neither
+delivered nor acknowledged. Channel messages and names are not checked by the
+core, so the sanitiser is what covers them.
+
 The bytes are changed **only on the way out**. What MeshCore holds, hashes and
 would put back on the air is untouched. The full rule is in docs/api/mesh.md,
 "Remote text".

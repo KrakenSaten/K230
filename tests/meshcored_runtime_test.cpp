@@ -1430,6 +1430,8 @@ static void test_location(void)
  * The point is that the bytes DO arrive, so the sanitiser at the mesh.*
  * boundary is answering a real question rather than a hypothetical one.
  */
+static int stateOf(mcd_runtime* rt, uint64_t id);
+
 static void test_hostile_remote_text(void)
 {
     Air air;
@@ -1482,11 +1484,13 @@ static void test_hostile_remote_text(void)
 
     /* ---- a message body with bytes that are not text at all ----
      *
-     * Nothing between the sender and onMessageRecv() looks at what a message
-     * body contains: it is a decrypted blob up to its terminator. The IPC
-     * side refuses a client that tries this (mcd_text_acceptable), but a node
-     * on the air answers to nobody, so the bytes arrive. This sends them the
-     * way that node would - past the IPC check, straight into the runtime. */
+     * The IPC side refuses a client that tries this (mcd_text_acceptable),
+     * but a node on the air answers to nobody. This sends the bytes the way
+     * that node would - past the IPC check, straight into the runtime. Since
+     * upstream MeshCore e4f89eb9 (backported to the pinned tree) the core
+     * refuses a direct message whose body is not text, so it neither arrives
+     * nor is acknowledged. The sanitiser stays, for channel messages and
+     * names, which the core does not check. */
     check("the listener adverts back", mcd_runtime_send_advert(b.rt));
     check("and the sender learns it",
           pumpUntil(air, [&] { return mcd_runtime_node_count(a.rt) >= 1; }));
@@ -1499,23 +1503,14 @@ static void test_hostile_remote_text(void)
 
         check("a message of bytes that are not text is sent",
               rc == MCD_SEND_ACCEPTED_FLOOD || rc == MCD_SEND_ACCEPTED_DIRECT);
-        check("and arrives", pumpUntil(air, [&] { return b.message_events >= 1; }));
-        check("with the escape byte intact", strchr(b.last_message, 0x1b) != NULL);
-        {
-            bool has_raw = false;
-
-            for (const char* p = b.last_message; *p; p++) {
-                if ((unsigned char)*p == 0xff || (unsigned char)*p == 0xfe) {
-                    has_raw = true;
-                }
-            }
-            check("and the bytes that are not UTF-8 intact", has_raw);
-        }
+        pump(air, 200);
+        check("and is refused by the receiver's core", b.message_events == 0);
+        check("without being acknowledged", stateOf(a.rt, msg_id) != MCD_MSG_ACKED);
         {
             char safe[MCD_SANITIZED_SIZE(MCD_MAX_TEXT)];
             bool clean = true;
 
-            mcd_text_sanitize(b.last_message, safe, sizeof(safe));
+            mcd_text_sanitize(nasty, safe, sizeof(safe));
             for (const char* p = safe; *p; p++) {
                 unsigned char c = (unsigned char)*p;
 
@@ -3434,6 +3429,15 @@ static void test_ack_deadlines(Node& a, Node& b, Air& air)
               mcd_runtime_rx_pending(a.rt));
         check("so M4 is not called unacknowledged while its ACK is queued",
               stateOf(a.rt, m4) == MCD_MSG_SENT_DIRECT);
+        /* The core re-sends a return path three seconds after a flood ACK
+         * from a node it has a direct path to, and the turn above may have
+         * started that transmission. The radio is half duplex: nothing more
+         * is taken until it is done, so finish it. */
+        for (int q = 0; q < air.qn; q++) {
+            mcd_runtime_tx_done(air.nodes[air.queue[q].from]->rt, air.queue[q].submit_id,
+                                MCD_TX_OK);
+        }
+        air.qn = 0;
         mcd_runtime_tick(a.rt);
         check("the next turn takes the ACK, and M4 is acknowledged",
               stateOf(a.rt, m4) == MCD_MSG_ACKED && mcd_runtime_acks_waiting(a.rt) == 0);

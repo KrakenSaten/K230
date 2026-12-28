@@ -123,11 +123,17 @@ public:
    * real shared secret - around a payload the caller chose. The crypto is
    * genuine; only the plaintext is crafted. */
   mesh::Packet* craftPathPacket(const ContactInfo& to, const uint8_t* inner, size_t inner_len) {
+    return craftPacket(PAYLOAD_TYPE_PATH, to, inner, inner_len);
+  }
+
+  /* The same envelope for any peer-to-peer payload type. */
+  mesh::Packet* craftPacket(uint8_t type, const ContactInfo& to, const uint8_t* inner,
+                            size_t inner_len) {
     const uint8_t* secret = to.getSharedSecret(self_id);
     mesh::Packet* packet = obtainNewPacket();
     if (packet == NULL) return NULL;
 
-    packet->header = (PAYLOAD_TYPE_PATH << PH_TYPE_SHIFT);
+    packet->header = (type << PH_TYPE_SHIFT);
     int len = 0;
     len += to.id.copyHashTo(&packet->payload[len]);
     len += self_id.copyHashTo(&packet->payload[len]);
@@ -1033,6 +1039,71 @@ static void test_direct_still_works_after_channels(World& w) {
         w.b.channel_messages == channels_before);
 }
 
+/* ---- 8. fixes that came with the pinned tree ----------------------------
+ *
+ * Upstream MeshCore fixes backported to the pinned RIFT tree
+ * (KrakenSaten/RIFT#9). The refusals below all failed on the previous pin. */
+static bool send_crafted_text(World& w, const ContactInfo& to, const char* text, size_t text_len) {
+  uint8_t inner[64];
+  uint32_t ts = w.rtc_a.getCurrentTimeUnique();
+  if (5 + text_len > sizeof(inner)) return false;
+  memcpy(inner, &ts, 4);
+  inner[4] = 0;                       /* attempt 0, TXT_TYPE_PLAIN */
+  memcpy(&inner[5], text, text_len);
+  mesh::Packet* pkt = w.a.craftPacket(PAYLOAD_TYPE_TXT_MSG, to, inner, 5 + text_len);
+  if (pkt == NULL) return false;
+  w.a.sendZeroHop(pkt);
+  w.pump(60);
+  return true;
+}
+
+static void test_backported_fixes(World& w) {
+  ContactInfo* b_contact = w.a.contactByName("K230-B");
+  check("node A knows node B before the backport checks", b_contact != NULL);
+  if (b_contact == NULL) return;
+
+  /* e4f89eb9: a direct message whose text is not UTF-8 is not delivered. */
+  int before = w.b.messages_received;
+  check("a crafted non-UTF-8 text is sent",
+        send_crafted_text(w, *b_contact, "bad\xFF\xFEtext", 9));
+  check("a direct message that is not valid UTF-8 is refused", w.b.messages_received == before);
+  check("a crafted control-character text is sent",
+        send_crafted_text(w, *b_contact, "bad\x1B[2J", 7));
+  check("a direct message with control characters is refused", w.b.messages_received == before);
+  static const char good[] = "bl\xC3\xA5" "b\xC3\xA6" "r \xF0\x9F\x98\x80\nline two";
+  check("a crafted UTF-8 text is sent", send_crafted_text(w, *b_contact, good, sizeof(good) - 1));
+  check("letters outside ASCII, an emoji and a newline still arrive",
+        w.b.messages_received == before + 1 && strcmp(w.b.last_text, good) == 0);
+
+  /* 1b2e4404: an advert claiming the reserved type NONE takes no slot. */
+  int contacts = w.b.getNumContacts();
+  int discovered = w.b.contacts_discovered;
+  mesh::LocalIdentity ghost(&w.rng);
+  uint8_t app_data[MAX_ADVERT_DATA_SIZE];
+  AdvertDataBuilder builder(ADV_TYPE_NONE, "GHOST");
+  uint8_t app_len = builder.encodeTo(app_data);
+  mesh::Packet* advert = w.a.createAdvert(ghost, app_data, app_len);
+  check("the type NONE advert is built", advert != NULL);
+  if (advert) {
+    w.a.sendZeroHop(advert);
+    w.pump(60);
+    check("an advert of type NONE adds no contact",
+          w.b.getNumContacts() == contacts && w.b.contacts_discovered == discovered);
+  }
+
+  /* 033dd4e6: a refused sendFlood() gives the packet back to the pool. */
+  int free_before = w.mgr_a.getFreeCount();
+  mesh::Packet* refused = w.a.createSelfAdvert("K230-A");
+  check("a packet to refuse is built", refused != NULL);
+  if (refused) {
+    w.a.sendFlood(refused, (uint32_t) 0, 4);     /* 4 is not a path hash size */
+    check("sendFlood() returns a packet it refuses to the pool",
+          w.mgr_a.getFreeCount() == free_before);
+  }
+  check("both pools are whole after the backport checks",
+        w.mgr_a.getFreeCount() == 32 && w.mgr_b.getFreeCount() == 32);
+}
+
 int main(void) {
   World w;
 
@@ -1054,6 +1125,7 @@ int main(void) {
   test_channels(w);
   test_direct_still_works_after_channels(w);
   test_debt_path_extra_len_underflow(w);
+  test_backported_fixes(w);
 
   printf("meshcore_smoke_test: %d check(s), %d failure(s)\n", checks, failed);
   return failed ? 1 : 0;
