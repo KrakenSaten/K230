@@ -48,6 +48,7 @@
 #include "pocketpcap/ppc_signals.h"
 #include "pocketpcap/ppc_dissect.h"
 #include "pocketpcap/ppc_flow.h"
+#include "pocketpcap/ppc_sni.h"
 #include "pocketpcap/ppc_format.h"
 #include "pocketpcap/ppc_hist.h"
 #include "pocketpcap/ppc_hist_answer.h"
@@ -271,6 +272,9 @@ static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
             abort();
         }
         ppc_flow_set_self(fl, self);
+        if (ppc_flow_ask_names(fl) != 0) { /* server names (amendment 16), over every TCP frame */
+            abort();
+        }
         flow_table = fl;
     }
     x.seq = ++fseq;
@@ -342,6 +346,7 @@ static void flow_one(const uint8_t *data, uint32_t n, const struct ppc_record *r
                     rows[i].tcp >= PPC_FT_COUNT || rows[i].first_us > rows[i].last_us ||
                     (s == PPC_FS_BYTES && i && rows[i].bytes_ab + rows[i].bytes_ba > rows[i - 1].bytes_ab + rows[i - 1].bytes_ba) ||
                     ppc_flow_get(fl, rows[i].id, &d, &ab, &ba) != 0 || d.row.id != rows[i].id ||
+                    (d.asked[0] && !ppc_sni_host_ok(d.asked)) ||
                     ab.n > PPC_FLOW_SERIES_N || ba.n != ab.n || d.init_reason > 3 ||
                     ((rows[i].flags & PPC_FF_TRACKED) != 0) != (ab.n > 0)) {
                     fuzz_fail("a flow row out of range or order");

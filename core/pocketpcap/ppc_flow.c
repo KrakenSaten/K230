@@ -78,6 +78,8 @@
 #include "ppc_flow.h"
 
 #include "ppc_format.h"
+#include "ppc_signals.h"
+#include "ppc_sni.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -175,6 +177,19 @@ struct name {
     char text[PPC_FLOW_NAME];
 };
 
+/* The server name a flow's client asked for (amendment 16), found by the
+ * flow's id. All of it apart, made only when it was chosen. */
+struct asked {
+    uint32_t id;          /* 0 none */
+    uint32_t seq;         /* the packet that ended the name */
+    char text[PPC_SNI_NAME];
+};
+struct server_names {
+    struct ppc_sni sni;
+    struct asked asked[PPC_FLOW_ASKED];
+};
+_Static_assert((PPC_FLOW_ASKED & (PPC_FLOW_ASKED - 1u)) == 0, "a power of two");
+
 struct svc {
     uint64_t bytes;
     uint64_t packets;
@@ -211,6 +226,7 @@ struct ppc_flow {
     uint32_t gone_active; /* how many let go had a packet since then */
     uint8_t self[6];
     uint8_t have_self;
+    struct server_names *sn; /* NULL: not chosen */
 };
 
 /* ---- small helpers ----------------------------------------------------------------------- */
@@ -947,6 +963,62 @@ static void tcp_step(struct ppc_flow *fl, struct flow *f, const struct ppc_recor
     }
 }
 
+/* ---- server names ----------------------------------------------------------------------- */
+
+static struct asked *asked_of(const struct ppc_flow *fl, uint32_t id, struct asked **spare)
+{
+    uint32_t h = mix(id);
+    unsigned i;
+
+    for (i = 0; i < PPC_FLOW_PROBE; i++) {
+        struct asked *e = &fl->sn->asked[(h + i) & (PPC_FLOW_ASKED - 1u)];
+
+        if (e->id == id) {
+            return e;
+        }
+        if (spare && (!*spare || ((*spare)->id && (!e->id || e->seq < (*spare)->seq)))) {
+            *spare = e;
+        }
+    }
+    return NULL;
+}
+
+/* One TCP frame of f, from the end that began it. */
+static void server_name(struct ppc_flow *fl, const struct flow *f, const struct ppc_record *r, const uint8_t *d, uint32_t n,
+                        uint32_t pay, uint32_t seq)
+{
+    uint32_t at = r->a;
+    const char *name;
+    struct asked *e = NULL;
+
+    if (r->tcp_flags & PPC_TCP_RST) {
+        return;
+    }
+    if ((r->tcp_flags & (PPC_TCP_SYN | PPC_TCP_ACK)) == PPC_TCP_SYN) {
+        ppc_sni_begin(&fl->sn->sni, f->id, ++at, r->rel_ns);
+    }
+    name = pay < n ? ppc_sni_segment(&fl->sn->sni, f->id, at, ppc_tcp_payload_len(d, n, pay), d + pay, n - pay, r->rel_ns)
+                   : NULL;
+    if (name) {
+        struct asked *had = asked_of(fl, f->id, &e);
+
+        e = had ? had : e;
+    }
+    if (e) {
+        e->id = f->id; /* of the places it could have, the oldest gives way */
+        e->seq = seq;
+        tcopy(e->text, sizeof(e->text), name);
+    }
+}
+
+int ppc_flow_ask_names(struct ppc_flow *fl)
+{
+    if (fl && !fl->sn) {
+        fl->sn = calloc(1, sizeof(*fl->sn));
+    }
+    return fl && fl->sn ? 0 : -1;
+}
+
 /* ---- the engine -------------------------------------------------------------------------- */
 
 struct ppc_flow *ppc_flow_new(void)
@@ -963,6 +1035,9 @@ struct ppc_flow *ppc_flow_new(void)
 
 void ppc_flow_free(struct ppc_flow *fl)
 {
+    if (fl) {
+        free(fl->sn);
+    }
     free(fl);
 }
 
@@ -1117,6 +1192,9 @@ void ppc_flow_frame(struct ppc_flow *fl, const struct ppc_record *r, const uint8
     /* TCP as seen, and what the findings marked. */
     if (tcp_frame) {
         tcp_step(fl, f, r, dir == 0, seq);
+        if (fl->sn && dir == 0 && n) {
+            server_name(fl, f, r, d, n, pay_off, seq);
+        }
     }
     if (r->signal & PPC_SIG_RETRANS) {
         inc32(&f->retrans);
@@ -1136,6 +1214,9 @@ void ppc_flow_blind(struct ppc_flow *fl)
         return;
     }
     fl->st.blinded++;
+    if (fl->sn) {
+        ppc_sni_blind(&fl->sn->sni);
+    }
     for (i = 0; i < PPC_FLOW_MAX; i++) {
         struct flow *f = &fl->flows[i];
 
@@ -1439,6 +1520,8 @@ void ppc_flow_totals(const struct ppc_flow *fl, struct ppc_flow_totals *t)
     t->ended = fl->ended_now;
     t->hosts = fl->hosts_now;
     t->names = fl->names_now;
+    t->asked = fl->sn ? fl->sn->sni.names : 0;
+    t->not_asked = fl->sn ? fl->sn->sni.missed : 0;
     t->services = 0;
     for (i = 0; i < PPC_SVC_COUNT; i++) {
         t->services += fl->svcs[i].flows > 0;
@@ -1648,6 +1731,14 @@ int ppc_flow_get(const struct ppc_flow *fl, uint32_t id, struct ppc_evt_flow_det
         out->peak_bps = f->peak_bps;
         out->active_s = f->active_s;
         out->init_reason = f->init_reason;
+        if (fl->sn) {
+            const struct asked *e = asked_of(fl, f->id, NULL);
+
+            if (e) {
+                tcopy(out->asked, sizeof(out->asked), e->text);
+                out->asked_seq = e->seq;
+            }
+        }
     }
     for (dir = 0; dir < 2; dir++) {
         struct ppc_evt_flow_series *x = dir ? ba : ab;

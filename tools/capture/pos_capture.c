@@ -362,6 +362,7 @@ struct helper {
     int promisc;
     /* LIVE TO WIRESHARK (ADR-016 amendment 13): the pipe a command in an SSH
      * session reads, opened before the drop; what waits for it (live_q) */
+    int names;                /* server names were asked for (`names`, amendment 16) */
     char live_token[PPC_LIVE_TOKEN];
     char live_not[PPC_LIVE_EXPR]; /* the filter that leaves its connection out */
     int live_fd;
@@ -2457,6 +2458,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "badarg", "a live capture is an ordinary one, of an Ethernet or Wi-Fi interface");
         return;
     }
+    if (h->names && (c->rec || c->air || h->live_token[0] || h->reopen || h->hread)) {
+        say_error(h, "badarg", "server names are read in an ordinary capture only");
+        return;
+    }
     h->lock_fd = take_lock();
     if (h->lock_fd < 0) {
         say_error(h, "busy", h->lock_fd == -1 ? "another capture is running" : "cannot open the lock");
@@ -2519,6 +2524,11 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
      * privilege drop and the system call filter; not for AIR, whose frames
      * carry no IP conversation it may read (rule 29). */
     h->flow = c->air ? NULL : ppc_flow_new();
+    if (h->names && ppc_flow_ask_names(h->flow) != 0) {
+        say_error(h, "nomem", "not enough memory for the server names");
+        start_undo(h);
+        return;
+    }
     h->next_flow_ms = 0;
     h->flow_last_ns = 0;
     h->flow_tick_ns = 0;
@@ -6782,6 +6792,13 @@ static int command(struct helper *h, const char *line)
             say_error(h, "badarg", "the connection is no pair of addresses and ports");
         } else {
             snprintf(h->live_token, sizeof(h->live_token), "%s", c.token);
+        }
+        return 0;
+    case PPC_CMD_NAMES:
+        if (h->used || h->state != PPC_STATE_IDLE || h->names) {
+            say_error(h, "state", "server names are asked for once, before the start");
+        } else {
+            h->names = 1;
         }
         return 0;
     case PPC_CMD_HOLD:

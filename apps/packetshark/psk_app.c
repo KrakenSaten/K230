@@ -1812,6 +1812,10 @@ static void react(struct psk_app *a, uint64_t changed)
          * rows take no tap from START on, psk_option). */
         a->run_full = a->keep == PPC_KEEP_FULL && !a->run_rec;
         a->stay = a->stay && !(f && f->air);
+        a->run_names = a->names && f && !f->air && !a->run_rec && !a->run_live && !a->by_companion;
+        if (a->run_names && psk_session_names(a->session) != 0) {
+            f = NULL;
+        }
         if (f && a->run_mirror) {
             psk_promisc_begin(f->name); /* how the interface is before it (rule 87) */
         }
@@ -2593,6 +2597,11 @@ void psk_select_iface(struct psk_app *a, int index)
     }
 }
 
+bool psk_names_can(const struct psk_app *a)
+{
+    return a->sel >= 0 && a->sel < a->nifs && !a->ifs[a->sel].air && !a->rec.on;
+}
+
 bool psk_mirror_can(const struct psk_app *a)
 {
     return psk_mirror_offered && a->sel >= 0 && a->sel < a->nifs && !a->ifs[a->sel].wifi && !a->ifs[a->sel].air;
@@ -2637,6 +2646,14 @@ void psk_option(struct psk_app *a, int which)
     case PSK_OPT_STAY:
         psk_stay_toggle(a);
         return;
+    case PSK_OPT_NAMES:
+        if (!psk_names_can(a)) {
+            snprintf(a->notice, sizeof(a->notice), "NO SERVER NAMES IN A RECORDING OR AIR");
+            psk_live_paint(a, PSK_CHANGED_STATE);
+        } else {
+            a->names = !a->names;
+        }
+        break;
     case PSK_OPT_PORT:
         if (!psk_mirror_can(a)) {
             return; /* promiscuous mode: not offered in this version, or not of this interface */
@@ -2669,6 +2686,8 @@ static void back_to_setup(struct psk_app *a)
     a->keep = PPC_KEEP_HEADERS;
     a->stay = false; /* never remembered (amendment 11, rule 72) */
     a->mirror = false; /* nor is MIRROR (amendment 12) */
+    a->names = false;  /* nor are SERVER NAMES (amendment 16, rule 105) */
+    a->run_names = false;
     a->run_live = false;
     a->run_mirror = false;
     a->stay_ran = false;
@@ -2870,6 +2889,7 @@ static void request_answer(struct psk_app *a, bool go)
     snprintf(a->chosen, sizeof(a->chosen), "%s", a->ifs[idx].name);
     a->keep = PPC_KEEP_HEADERS;
     a->stay = false;   /* nor asks for a capture that stays (amendment 11, rule 72) */
+    a->names = false;  /* nor for server names (amendment 16, rule 105) */
     a->rec.on = false; /* a companion's request never records (ADR-016 amendment 10, rule 71) */
     a->limit_idx = limit;
     request_over(a, 0); /* nothing of the request is kept past its sheet */
@@ -2959,6 +2979,7 @@ static void live_answer(struct psk_app *a, bool go)
     snprintf(a->chosen, sizeof(a->chosen), "%s", a->ifs[idx].name);
     a->keep = a->lv.full ? PPC_KEEP_FULL : PPC_KEEP_HEADERS;
     a->stay = false;
+    a->names = false;
     a->rec.on = false;
     a->limit_idx = limit;
     start_capture(a);

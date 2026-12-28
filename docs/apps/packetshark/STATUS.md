@@ -1,11 +1,11 @@
 # PacketShark: where it stands
 
-**2026-12-27.** It gathers what the other pages say. Where they differ, they
+**2026-12-28.** It gathers what the other pages say. Where they differ, they
 are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
 it is in no release: stabilisation (§7), a capture behind another screen (§8),
 MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
-DNS over TCP (§12), IPv6 neighbour discovery (§13) and 802.1X (§14). Left of
-phase 6: TLS server names, which need the owner's decision first.
+DNS over TCP (§12), IPv6 neighbour discovery (§13), 802.1X (§14) and TLS server
+names (§15). Phase 6 is built whole.
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
@@ -290,3 +290,23 @@ AUTHENTICATION* once that is seen. **Tested on the host, not on a unit**: that n
   passed unseen, until the switch asks again.
 - Behind a desk switch the frame may come from a neighbour there and not through the port; the event says so.
 - A recording made by this version, opened by an older one, may hold event kinds that one does not know.
+
+## 15. Server names (phase 6, protocol 21, ADR-016 amendment 16)
+
+`Server names (TLS)` on setup, off for every START. A TLS client says in its first message which server it wants; that
+name is shown on the flow's sheet as `ASKED FOR`, SEEN, before a DNS name. FLOWS' last lines count how many were read and
+how many TLS connections gave none. **Tested on the host, not on a unit.**
+
+| Part | Where |
+| --- | --- |
+| The reader: the client's side from its SYN, over segments and records, lengths and the name only | `core/pocketpcap/ppc_sni.[ch]` |
+| 256 names by flow, made only when chosen | `ppc_flow_ask_names`, `ppc_flow.c` |
+| `names` before `start`; two figures on `flow`, two fields on `flow.detail` | `ppc_proto.[ch]` |
+| Tests | `tests/ppc_sni_test.c`, `tests/pos_capture_sni_test.py`, the fuzz target, the `names` part of the app test, lint |
+
+- **Nothing is stored but on the screen.** The packets kept are the same byte for byte; no record, export, log, reference,
+  live stream or companion answer has a name (lint, and a test of the files). A saved FULL capture holds the packets themselves.
+- On a switch port it shows this device's own connections. Other devices' need a mirror port, and MIRROR is off (§9).
+- Encrypted ClientHello may show a stand-in for the real name. QUIC is not read.
+- 64 connections wait at once, 16 KiB and ten seconds each. One out of order, begun before the capture or not seen whole
+  gives no name.

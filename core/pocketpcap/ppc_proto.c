@@ -437,6 +437,8 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
                   : strcmp(f[0], "ref.save") == 0    ? PPC_CMD_REF_SAVE
                   : strcmp(f[0], "ref.compare") == 0 ? PPC_CMD_REF_COMPARE
                                                      : PPC_CMD_BAD;
+    } else if (strcmp(f[0], "names") == 0) {
+        c->kind = n == 1 ? PPC_CMD_NAMES : PPC_CMD_BAD;
     } else if (strcmp(f[0], "live") == 0) {
         /* protocol 16: what an address is, ppc_live_exclude() decides */
         uint32_t cp = 0;
@@ -3434,7 +3436,7 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
  *     flows.end <req>
  *     flow.detail <the twenty fields of flows.row> <first_seq> <last_seq> <syn_seq>
  *                 <synack_seq> <end_seq> <name_seq> <handshake_us> <peak_bps>
- *                 <active_s> <init_reason>
+ *                 <active_s> <init_reason> <asked|-> <asked_seq>
  *     flow.series <id> <dir 0|1> <n> <b1,b2,...|->
  *                                     n bytes a second, oldest first; "-" for none
  *     flow.end <req>
@@ -3451,7 +3453,7 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
 #define FLOW_LIST(X)                                                                                                   \
     X(flows) X(active) X(ended) X(tcp) X(udp) X(icmp) X(other) X(own) X(others) X(group) X(replaced) X(hosts)          \
     X(hosts_replaced) X(services) X(bytes) X(packets) X(rate_bps) X(rate_pps) X(peak_bps) X(fragments) X(non_ip)    \
-    X(names) X(blinded)
+    X(names) X(blinded) X(asked) X(not_asked)
 #define FLOW_ONE(name) +1
 _Static_assert((0 FLOW_LIST(FLOW_ONE)) == PPC_FLOW_FIELDS, "the flow line names every figure of struct ppc_flow_totals");
 _Static_assert(sizeof(struct ppc_flow_totals) == PPC_FLOW_FIELDS * 8, "struct ppc_flow_totals: figures of 64 bits, no padding");
@@ -3703,14 +3705,16 @@ int ppc_evt_format_flows_row(char *buf, size_t n, const struct ppc_evt_flow_row 
 int ppc_evt_format_flow_detail(char *buf, size_t n, const struct ppc_evt_flow_detail *d)
 {
     char f[PPC_LINE_MAX];
+    char asked[PPC_FLOW_ASK_NAME];
 
     if (d->init_reason > FLOW_INIT_REASONS || row_fields(f, sizeof(f), &d->row) < 0) {
         return -1;
     }
-    return fmt(buf, n, "flow.detail\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n", f, (unsigned)d->first_seq,
+    port_text(asked, sizeof(asked), d->asked, sizeof(d->asked));
+    return fmt(buf, n, "flow.detail\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%s\t%u\n", f, (unsigned)d->first_seq,
                (unsigned)d->last_seq, (unsigned)d->syn_seq, (unsigned)d->synack_seq, (unsigned)d->end_seq,
                (unsigned)d->name_seq, (unsigned)d->handshake_us, (unsigned)d->peak_bps, (unsigned)d->active_s,
-               (unsigned)d->init_reason);
+               (unsigned)d->init_reason, asked, (unsigned)d->asked_seq);
 }
 
 int ppc_evt_format_flow_series(char *buf, size_t n, const struct ppc_evt_flow_series *x)
@@ -3879,11 +3883,12 @@ static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e)
         struct ppc_evt_flow_detail *d = &e->u.flow_detail;
         char **x = f + 1 + ROW_FIELDS;
 
-        if (n != 1 + ROW_FIELDS + 10 || row_in(f + 1, &d->row) != 0 || u32(x[0], &d->first_seq) != 0 ||
+        if (n != 1 + ROW_FIELDS + 12 || row_in(f + 1, &d->row) != 0 || u32(x[0], &d->first_seq) != 0 ||
             u32(x[1], &d->last_seq) != 0 || u32(x[2], &d->syn_seq) != 0 || u32(x[3], &d->synack_seq) != 0 ||
             u32(x[4], &d->end_seq) != 0 || u32(x[5], &d->name_seq) != 0 || u32(x[6], &d->handshake_us) != 0 ||
             u32(x[7], &d->peak_bps) != 0 || u32(x[8], &d->active_s) != 0 ||
-            u8in(x[9], &d->init_reason, FLOW_INIT_REASONS) != 0) {
+            u8in(x[9], &d->init_reason, FLOW_INIT_REASONS) != 0 || port_text_in(d->asked, sizeof(d->asked), x[10]) != 0 ||
+            u32(x[11], &d->asked_seq) != 0) {
             return PPC_EVT_BAD;
         }
         return PPC_EVT_FLOW_DETAIL;
@@ -4464,6 +4469,11 @@ uint32_t ppc_rec_seg_of(const char *name, int *part)
         *part = dot;
     }
     return n;
+}
+
+int ppc_cmd_format_names(char *buf, size_t n)
+{
+    return fmt(buf, n, "names");
 }
 
 int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,

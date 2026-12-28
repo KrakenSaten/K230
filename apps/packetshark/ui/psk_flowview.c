@@ -1432,7 +1432,7 @@ void psk_fw_paint(struct psk_app *a)
     psk_text(f->s_svc_text, s->service);
     psk_text(f->s_svc_why, s->service_why);
     psk_set_hidden(f->s_name, !s->name[0]);
-    kind_head(lv_obj_get_child(f->s_name, 0), PSK_TAG_INFERRED, "NAME");
+    kind_head(lv_obj_get_child(f->s_name, 0), s->name_tag, s->name_tag == PSK_TAG_SEEN ? "ASKED FOR" : "NAME");
     psk_text(f->s_name_text, s->name);
     psk_text(f->s_name_why, s->name_why);
     go_slab(f->s_name, f->s_name_chev, s->name_seq != 0);

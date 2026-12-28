@@ -1565,6 +1565,77 @@ static int live_ask(const char *json, char *said, size_t n)
     return rc;
 }
 
+/* SERVER NAMES (ADR-016 amendment 16), app side: off for every START, said
+ * before it, sent with it, and gone after it. Alone with
+ * PACKETSHARK_ONLY=names. */
+static void names_journey(void)
+{
+    struct psk_app *a;
+    struct psk_flow_sheet s;
+    static struct psk_flow_one one;
+    char limits[2048];
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    CHECK("names: off when PacketShark opens, and PRIVACY does not speak of them",
+          !a->names && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "OFF") == 0 &&
+              containing_in(app_body, "which servers devices ask for") == NULL);
+    CHECK("names: its row is a finger's", target_ok(in_view(a->opt_row[PSK_OPT_NAMES]), POCKETUI_TOUCH_MIN, "Server names"));
+    tap_obj(in_view(a->opt_row[PSK_OPT_NAMES]));
+    pump(60);
+    CHECK("names: on, and before START it says what they can show and that no file gets them (rules 105, 108)",
+          a->names && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "ON") == 0 &&
+              containing_in(app_body, "That can show what a person does") != NULL &&
+              containing_in(app_body, "PacketShark writes them to no file") != NULL);
+    shot("names-setup");
+    a->keep = PPC_KEEP_FULL;
+    psk_paint_options(a);
+    CHECK("names: under FULL it says that a saved file holds the packets they were in",
+          containing_in(app_body, "holds the packets they were in") != NULL &&
+              containing_in(app_body, "PacketShark writes them to no file") == NULL);
+    a->keep = PPC_KEEP_HEADERS;
+    a->rec.on = true;
+    psk_paint_options(a);
+    psk_option(a, PSK_OPT_NAMES);
+    CHECK("names: not with a recording, and it says so",
+          strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "OFF") == 0 && strstr(a->notice, "NO SERVER NAMES IN A RECORDING") != NULL);
+    a->rec.on = false;
+    a->notice[0] = '\0';
+    psk_paint_options(a);
+    psk_live_paint(a, PSK_CHANGED_STATE);
+    pump(60);
+    tap("START CAPTURE");
+    CHECK("names: START, capturing, with them", wait_for("CAPTURING", 3500) && a->run_names);
+    pump(400);
+    memset(&one, 0, sizeof(one));
+    one.d.row.id = 1;
+    one.d.row.l4 = 6;
+    one.d.row.service = PPC_SVC_OTHER_TCP;
+    snprintf(one.d.row.a, sizeof(one.d.row.a), "192.0.2.7");
+    snprintf(one.d.row.b, sizeof(one.d.row.b), "192.0.2.44");
+    memset(one.d.asked, 'w', 253);
+    one.d.asked[63] = one.d.asked[127] = one.d.asked[191] = '.';
+    psk_flow_sheet(a->model, a->cfilter, &one, &s);
+    CHECK("names: the longest is whole on its flow's sheet", strlen(s.name) == 253 && s.name_tag == PSK_TAG_SEEN);
+    a->model->have_flow = true;
+    a->model->ft.asked = 12;
+    a->model->ft.not_asked = 3;
+    CHECK("names: FLOWS says how many were read and how many were not",
+          strstr(psk_flow_limits(a->model, a->cfilter, limits, sizeof(limits)), "SERVER NAMES: 12 read from TLS connections, 3 without one") != NULL);
+    tap("STOP");
+    pump(400);
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(200);
+    if (a->sheet_kind == PSK_SHEET_DISCARD) {
+        psk_sheet_answer(a, true);
+    }
+    pump(600);
+    CHECK("names: off again after it", !a->names && !a->run_names && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "OFF") == 0);
+    app_stop();
+}
+
 static void live_journey(void)
 {
     static const char tok[] = "\"request\":\"0123456789abcdef0123456789abcdef\",\"iface\":\"synth0\"";
@@ -12189,6 +12260,18 @@ int main(void)
             printf("packetshark_app_test (live): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
+        if (only && strcmp(only, "names") == 0) {
+            names_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            names_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (names): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "ref") == 0) {
             ref_journey();
             shot_orientation = "landscape";
@@ -12308,6 +12391,7 @@ int main(void)
     stay_journey();
     mirror_journey();
     live_journey();
+    names_journey();
     air_journey();
     remote_control();
     remote_request();
@@ -12336,6 +12420,7 @@ int main(void)
     stay_journey();
     mirror_journey();
     live_journey();
+    names_journey();
     request_shape();
     m4_live(false);
     m5_m6(false);

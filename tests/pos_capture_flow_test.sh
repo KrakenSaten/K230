@@ -78,8 +78,8 @@ check "flow.bytes: what FLOW's tables take, said once at START" \
     "$([ "$(grep -cP '^note\tflow\.bytes\t[1-9][0-9]*$' "$T/a")" = "1" ] && echo 1 || echo 0)"
 nflow=$(grep -cP '^flow\t' "$T/a")
 last=$(grep -P '^flow\t' "$T/a" | tail -1)
-check "the totals once a second while capturing and on STOP, 23 figures each ($nflow lines)" \
-    "$([ "$nflow" -ge 5 ] && [ -z "$(grep -P '^flow\t' "$T/a" | awk -F'\t' 'NF != 24')" ] && echo 1 || echo 0)"
+check "the totals once a second while capturing and on STOP, 25 figures each ($nflow lines)" \
+    "$([ "$nflow" -ge 5 ] && [ -z "$(grep -P '^flow\t' "$T/a" | awk -F'\t' 'NF != 26 || $25 != 0 || $26 != 0')" ] && echo 1 || echo 0)"
 check "the totals: TCP, UDP and ICMP flows, this device's and group ones, hosts, services, names ($(echo "$last" | cut -f2-16))" \
     "$(echo "$last" | awk -F'\t' '{ print ($2 >= 20 && $5 > 0 && $6 > 0 && $7 > 0 && $9 > 0 && $11 > 0 && $13 > 5 &&
                                            $15 >= 5 && $16 > 0 && $17 > 0 && $23 >= 2) ? 1 : 0 }')"
@@ -124,7 +124,7 @@ check "flows: HOLD left the flows it hid PARTIAL" \
 # one flow
 det=$(grep -P '^flow.detail\t' "$T/a" | head -1)
 check "flow: the bulk download's detail (${bulk:-none}): its row, then its evidence" \
-    "$([ -n "$bulk" ] && echo "$det" | awk -F'\t' -v id="$bulk" '{ print ($2 == id && NF == 31 && $22 > 0 && $23 >= $22) ? 1 : 0 }')"
+    "$([ -n "$bulk" ] && echo "$det" | awk -F'\t' -v id="$bulk" '{ print ($2 == id && NF == 33 && $32 == "-" && $33 == 0 && $22 > 0 && $23 >= $22) ? 1 : 0 }')"
 check "flow: tracked, its last seconds both ways, then its end" \
     "$(grep -P '^flow.series\t' "$T/a" | head -2 | awk -F'\t' -v id="$bulk" '$2 == id && $4 > 0 { d[$3] = 1 } END { print (d[0] && d[1]) ? 1 : 0 }')"
 check "flow: answered whole, between the totals and its end" \

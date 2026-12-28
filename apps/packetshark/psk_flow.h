@@ -229,8 +229,9 @@ struct psk_flow_sheet {
     char service[64];     /* "HTTPS" */
     uint8_t service_tag;
     char service_why[96]; /* "INFERRED FROM PORT 443: A PORT SAYS WHAT USUALLY RUNS THERE" */
-    char name[PPC_FLOW_NAME + 8]; /* the DNS name of b, "" none */
-    char name_why[96];    /* "NAMED BY A DNS ANSWER · ANOTHER NAME MAY MAP TO IT TOO" */
+    char name[PPC_FLOW_ASK_NAME]; /* the server name its client asked for, else the DNS name of b, "" none */
+    uint8_t name_tag;     /* PSK_TAG_SEEN for the first, PSK_TAG_INFERRED for the second */
+    char name_why[160];   /* "NAMED BY A DNS ANSWER · ANOTHER NAME MAY MAP TO IT TOO" */
     uint32_t name_seq;    /* the answer, while held */
     char dir[2][PPC_ADDR_TEXT * 2 + 16]; /* "192.0.2.10 → 198.51.100.7" */
     char dir_fig[2][64];  /* "1.2 MB · 840 PKT" */
