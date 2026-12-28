@@ -144,8 +144,9 @@ In this order. Each needs the owner's word first.
    - **MIRROR**: built and off; needs part E, and then the owner turning it on;
    - **AIR W2**, Wi-Fi's health: H-AIR-2 and H-AIR-3 are run
      (2026-12-28, [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz
-     reception is still 39-77 % and H-AIR-1 has not found why, so W2 may not read
-     a missing frame as an event on 2.4 GHz;
+     reception varies from 3 % to 93 % between access points, most likely the
+     channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as
+     an event on 2.4 GHz;
    - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts
      from WHEN; needs an ADR and evidence from the field. The 10-minute report
      on Unit B (2026-12-21) suggested two diagnoses for it:

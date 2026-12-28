@@ -49,8 +49,9 @@ counted beside them and stored nothing. Reception is the owner's access point's
 beacons against its TSF and beacon interval. Only counts were kept. Figures are
 VERIFIED for this unit, place and hour.
 
-**H-AIR-1: not passed; the cause is narrowed, not found.** 30 s a run on CH 1
-(the plan says 60), 25 s on CH 6 and 11.
+**H-AIR-1: not passed; the channel is the likely cause, not proven.** 30 s a
+run on CH 1 (the plan says 60), 25 s on CH 6 and 11. First (a) and (b), the
+adapter in U1:
 
 | Channel | `wlan0` up | `wlan0` off |
 | --- | --- | --- |
@@ -59,10 +60,37 @@ VERIFIED for this unit, place and hour.
 | 11 | 76.9 % | 76.5 % |
 
 - Turning the onboard radio off did not improve reception: it is not the cause.
-- Two runs in the same condition differ by 23 points on CH 1, so a single run
-  says little there.
-- Left: the channel, U1's placement and the driver. Not run: (c) `wlan0` on
-  5 GHz, (d) the extension cable, (e) a reference receiver.
+- **A flaw in the CH 1 row:** the owner has two access points that change
+  channel by themselves, at times both on CH 1. The runs counted the strongest
+  one by network name, so they may not all be of the same one. CH 11 had one.
+
+(d), the adapter on an extension, 09:04Z. It enumerated behind a USB hub (VIA
+Labs, 2109:2817), so this is not the plain cable the plan names.
+
+| Channel | Owner's access point | The best other |
+| --- | --- | --- |
+| 1, three runs | 8.2 %, 9.4 %, 9.0 % at -50 dBm | 49.5 %, 55.6 %, 61.7 % at -55 to -65 dBm |
+| 6 | 68.5 % | 63.9 % |
+| 11, two runs | none there | 92.6 %, 89.3 % |
+| 36 | 97.6 % | 99.7 % |
+
+Then 18 s on CH 1 with the two access points told apart, in the same run:
+
+| Owner's access point | Signal | Beacon rate, length | Reception |
+| --- | --- | --- | --- |
+| one | -49 dBm | 6 Mb/s, 315 bytes | 61.7 % |
+| the other | -50 dBm | 6 Mb/s, 315 bytes | 3.0 % |
+
+- Moving the adapter away from the unit did not bring 2.4 GHz to 5 GHz's level:
+  U1's placement is not the main cause.
+- Two senders alike in signal, rate and length, 62 % and 3 % at the same time:
+  a loss in the USB path or a deaf receiver would hit both. It points to what
+  is on the air at each one's moment (collisions, a busy channel), or to an
+  access point that sends fewer beacons. ASSUMED until a reference receiver
+  counts the same beacons.
+- Not run: (c) `wlan0` on 5 GHz, (e) the reference receiver.
+- For W2: on 2.4 GHz a low count says nothing about an access point, not even a
+  strong one.
 
 **H-AIR-2: passed**, at 60 s a channel (the plan says 120).
 
