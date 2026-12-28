@@ -149,6 +149,10 @@ both the socket opener and the caller, at send time. The proposal:
   On STOP or exit it restores the managed vif.
 - The capture side needs no channel synchronisation: every radiotap header
   carries its frequency.
+  **Corrected 2026-12-28:** the header names the channel the driver is on when
+  it hands the frame up, so up to about 5 ms after a hop it can name the next
+  channel. The tables book such a frame of a known access point to the channel
+  just left (H-AIR-3 in `../../hardware/PACKETSHARK_R2_GATE.md`).
 
 Alternative: give monitor-phy ownership to `netd`, as the owner of Wi-Fi
 under ADR-002. That is rejected for W1. It would put a long-lived process in

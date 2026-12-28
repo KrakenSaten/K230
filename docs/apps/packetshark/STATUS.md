@@ -142,7 +142,11 @@ In this order. Each needs the owner's word first.
 5. **A release with PORT to RECORDER in it**: done, Doors 0.7.0 (2026-12-25).
 6. Then one of these, the owner's choice, none started:
    - **MIRROR**: built and off; needs part E, and then the owner turning it on;
-   - **AIR W2**, Wi-Fi's health: needs H-AIR-1 to H-AIR-3 first;
+   - **AIR W2**, Wi-Fi's health: H-AIR-2 and H-AIR-3 are run
+     (2026-12-28, [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz
+     reception varies from 3 % to 93 % between access points, most likely the
+     channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as
+     an event on 2.4 GHz;
    - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts
      from WHEN; needs an ADR and evidence from the field. The 10-minute report
      on Unit B (2026-12-21) suggested two diagnoses for it:
