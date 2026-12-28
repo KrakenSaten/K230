@@ -693,6 +693,7 @@ struct ies {
     uint8_t ssid_present, ssid_len;
     const uint8_t *ssid;
     uint8_t ds_chan;
+    uint8_t ht_chan; /* HT operation's primary channel: what 5 GHz says instead of a DS set */
     uint8_t rsn, wpa, ht, vht;
     uint8_t akm_psk, akm_sae, akm_8021x, akm_owe;
 };
@@ -775,6 +776,11 @@ static void walk_ies(const uint8_t *p, uint32_t len, struct ies *ie)
             break;
         case 45:
             ie->ht = 1;
+            break;
+        case 61:
+            if (l >= 1) {
+                ie->ht_chan = v[0];
+            }
             break;
         case 191:
             ie->vht = 1;
@@ -1151,10 +1157,11 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
                 if (!ie.ssid_present || ie.ssid_len == 0 || ssid_hidden(ie.ssid, ie.ssid_len)) {
                     r->b |= PPC_AIRF_HIDDEN;
                 }
-                if (ie.ds_chan) {
+                if (ie.ds_chan || ie.ht_chan) {
                     /* the access point's own channel, which a 2.4 GHz
-                     * receiver can hear one channel over */
-                    r->a = (r->a & 0xff00ffffu) | (uint32_t)ie.ds_chan << 16;
+                     * receiver can hear one channel over, and which the
+                     * radio's label misses just after a hop (heard_at) */
+                    r->a = (r->a & 0xff00ffffu) | (uint32_t)(ie.ds_chan ? ie.ds_chan : ie.ht_chan) << 16;
                 }
             }
             break;
@@ -1224,7 +1231,7 @@ static void say(struct ppc_air *a, enum ppc_air_event ev, const struct ppc_recor
     s.group = is_group(r->dst);
     s.subtype = (uint8_t)(r->app & 0x0f);
     s.code = code;
-    s.freq = r->sport;
+    s.freq = a->at_freq;
     s.rssi = (int8_t)(r->a >> 24);
     a->said(a->said_ctx, &s);
 }
@@ -1328,6 +1335,35 @@ void ppc_air_export(const struct ppc_air *a, uint8_t *b, uint32_t n)
     }
 }
 
+/* The frequency a frame was heard on. The driver labels a frame with the
+ * channel it is on when it hands the frame up, so the last frames before a
+ * hop can carry the next channel's label (VERIFIED on Unit B, 2026-12-28).
+ * Within PPC_AIR_SETTLE_US of a new label, a frame of an access point whose
+ * own channel is the one just left is booked there. Any other keeps the
+ * radio's label: nothing says where it was heard. */
+static unsigned heard_at(struct ppc_air *a, const struct ppc_record *r, const uint8_t *bssid, uint64_t us)
+{
+    unsigned sub = (unsigned)r->app & 0x0fu;
+    unsigned chan = 0;
+
+    if (r->sport && r->sport != a->label_freq) {
+        a->prev_freq = a->label_freq;
+        a->label_freq = r->sport;
+        a->label_us = us;
+    }
+    if (!a->prev_freq || !bssid || (r->flags & PPC_F_MALFORMED) || us - a->label_us > PPC_AIR_SETTLE_US) {
+        return r->sport;
+    }
+    if (((unsigned)r->app >> 4) == PPC_AIR_T_MGMT && (sub == PPC_AIR_ST_BEACON || sub == PPC_AIR_ST_PROBE_RESP)) {
+        chan = (r->a >> 16) & 0xffu;
+    } else {
+        const struct ppc_air_bss *e = ppc_air_find_bss(a, bssid);
+
+        chan = e ? e->chan : 0;
+    }
+    return chan && chan == ppc_air_freq_chan(a->prev_freq) ? a->prev_freq : r->sport;
+}
+
 void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct ppc_air_frame *f, uint32_t seq,
                      uint64_t rel_ns)
 {
@@ -1358,7 +1394,8 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
     if (r->b & PPC_AIRF_RT_PARTIAL) {
         a->t.rt_partial++;
     }
-    c = chan_get(a, r->sport);
+    a->at_freq = (uint16_t)heard_at(a, r, bssid, us);
+    c = chan_get(a, a->at_freq);
     if (c) {
         c->frames++;
         c->bytes += r->wire_len;
@@ -1416,7 +1453,7 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
                 e->first_us = us;
             }
             e->last_us = us;
-            e->freq = r->sport;
+            e->freq = a->at_freq;
             if (sub == PPC_AIR_ST_BEACON) {
                 e->beacons++;
             } else {
@@ -1501,7 +1538,7 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
             s->last_us = us;
             s->frames++;
             s->bytes += r->wire_len;
-            s->freq = r->sport;
+            s->freq = a->at_freq;
             if (station_sends) {
                 rssi_note(rssi, &s->rssi_last, &s->rssi_min, &s->rssi_max);
             }

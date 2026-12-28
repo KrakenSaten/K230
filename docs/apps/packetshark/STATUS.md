@@ -145,7 +145,9 @@ three of IPv6 neighbour discovery's events (§13), the live stream for an hour, 
 **After that, the owner's choice; none is started:**
 - **MIRROR on** (§9): needs the switch session, H-PROMISC and H-SPAN
   ([PACKETSHARK_SPAN_GATE.md](../../hardware/PACKETSHARK_SPAN_GATE.md)). Server names and FLOWS gain most from it;
-- **AIR W2**, Wi-Fi's health: needs H-AIR-1 to H-AIR-3 first;
+- **AIR W2**, Wi-Fi's health: H-AIR-2 and H-AIR-3 are run (2026-12-28,
+  [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz reception varies from 3 % to 93 % between access points,
+  most likely the channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as an event on 2.4 GHz;
 - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts from WHEN; needs an ADR and evidence from the
   field. The 10-minute report on Unit B (2026-12-21) suggested two: a station that only asks for one address again and
   again, and STP heard from another bridge than the LLDP neighbour with a root left at the default priority.
