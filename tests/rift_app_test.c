@@ -6500,14 +6500,20 @@ static void emoji_picker_layout_session(void)
         pump(120);
         check("picker: a drag over the emoji scrolls the grid", lv_obj_get_scroll_y(grid) > 0);
         check("picker: and picks nothing", rift_emoji_picker_is_open() && text_is(field, ""));
-        /* A small drag where nothing scrolls sideways is no tap either. */
+        /* A small drag where nothing scrolls sideways is no tap either. From the
+         * top again: how far the drag above went depends on when the pointer was
+         * read, and a cell it scrolled out of sight is the scrim to a finger.
+         * Each place is held for longer than a read period (35 ms here): a
+         * finger first read where it ends is a tap. */
+        lv_obj_scroll_to_y(grid, 0, LV_ANIM_OFF);
+        lv_obj_update_layout(grid);
         lv_obj_get_coords(rift_emoji_picker_cell(1), &a);
         finger_point.x = (a.x1 + a.x2) / 2 - 20;
         finger_point.y = (a.y1 + a.y2) / 2;
         finger_state = LV_INDEV_STATE_PRESSED;
-        pump(30);
+        pump(60);
         finger_point.x += 30;
-        pump(30);
+        pump(60);
         finger_state = LV_INDEV_STATE_RELEASED;
         pump(120);
         check("picker: a finger that slid along an emoji picks nothing",

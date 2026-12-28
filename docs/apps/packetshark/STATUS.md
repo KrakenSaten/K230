@@ -5,7 +5,8 @@ are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
 it is in no release: stabilisation (§7), a capture behind another screen (§8),
 MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
 DNS over TCP (§12), IPv6 neighbour discovery (§13), 802.1X (§14) and TLS server
-names (§15). Phase 6 is built whole. AIR W2 (§16) followed.
+names (§15). The owner's six phases of 2026-12-25 are on master (#249 to #287), and AIR W2 (§16) followed (#288, #290).
+The candidate for Doors 0.8.0, rc1, was made from master before AIR W2 ([notes](../../releases/v0.8.0.md)).
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
@@ -49,6 +50,8 @@ Results and what is left: [PACKETSHARK_ACCEPTANCE.md](../../hardware/PACKETSHARK
 | AIR, R1 to R5 | #198 to #206 (0.6.0) | amendments 4, 5, 6 | tested | Unit B; 2.4 GHz reception at 62 % is not explained |
 | PORT | #229 | amendment 7, DS §59.14 | tested | Unit A (no LLDP there); Unit B with LLDP and STP from an HP 2530. Part D not run |
 | FLOW | #231 | DS §59.15 | tested | Unit A (known HTTP transfers); Unit B (§8; a replay's PEAK fixed, #241) |
+| Behind other apps, live to Wireshark, COMPARE (§8, §10, §11) | #251, #256, #258 | amendments 11, 13, 14 | tested | Unit A 2026-12-26, in part; H-BG-2 open |
+| DNS over TCP, IPv6 ND, 802.1X, server names (§12 to §15) | #259, #260, #285, #287 | amendment 16 for the last | tested | DNS over TCP on Unit A; ND in part; the last two not |
 | MIRROR (a mirror port) | built, **switched off** (§9) | amendments 8 and 12; **not authorized** on hardware | tested, on a virtual interface | **not run** (H-PROMISC, H-SPAN) |
 | EVIDENCE OUT | #233 | amendment 9, DS §59.16, SHOWN as the list itself | tested; tcpdump reads its files | Unit A (Wireshark 4.6.10, H-WSK-1 and -2); Unit B (§8 H2, Wireshark 3.6.2) |
 | RECORDER | #234 | amendment 10 with four clarifications, DS §59.17 | tested; an hour of wall clock | Unit A (H-REC-1 to -4, -7); Unit B (H-REC-4 again after M1; 3 h 13 min of H-REC-5); Unit C (H-REC-6, five power cuts). H-REC-8 not run |
@@ -126,35 +129,29 @@ new image of master.
 
 ## 6. What comes next
 
-In this order. Each needs the owner's word first.
+**Before Doors 0.8.0 can be released:**
+1. **H-BG-2, the owner's part:** the mark of a running capture under a finger, on the panel and on an external display
+   (§8). The rest of it passed with injected taps on 2026-12-26. Until it has passed, KEEP RUNNING WHEN I LEAVE may not
+   be in a release.
+2. **The candidate image booted on a unit.**
 
-1. **The rest of part B on Unit B.** #241 and #242 are merged. The long run
-   went 3 h 13 min and ended in an unplanned power cut, from which the
-   recording was whole. The owner counts it as H-REC-5 (ACCEPTANCE §10.4). Left:
-   - the battery hours, the wakes and the alarm (H-REC-5, H-UI-1);
-   The planned power cuts (H-REC-6) and the cable pulled five times (P2)
-   passed on Unit C, 2026-12-25 (§10.6, §10.7).
-3. **A booted image**: done. The 0.7.0 rc2 image booted on Unit C, 2026-12-25
-   (§10.6).
-4. **The owner's decisions:**
-   - part D: whether PORT needs it before it is called supported;
-   - whether Unit A must run before a release.
-5. **A release with PORT to RECORDER in it**: done, Doors 0.7.0 (2026-12-25).
-6. Then one of these, the owner's choice, none started:
-   - **MIRROR**: built and off; needs part E, and then the owner turning it on;
-   - **AIR W2**, Wi-Fi's health: W2.1 and W2.2 are built (§16), W2.3 (many
-     leaves) waits for its test. H-AIR-2 and H-AIR-3 are run
-     (2026-12-28, [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz
-     reception varies from 3 % to 93 % between access points, most likely the
-     channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as
-     an event on 2.4 GHz;
-   - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts
-     from WHEN; needs an ADR and evidence from the field. The 10-minute report
-     on Unit B (2026-12-21) suggested two diagnoses for it:
-     - a station that only asks for one address, again and again, and sends
-       nothing else;
-     - STP heard from another bridge than the LLDP neighbour, and a root
-       bridge left at the default priority.
+**Not tested on a unit, and said so in the notes:** 802.1X (§14; needs a port that asks for it, P7), server names (§15),
+three of IPv6 neighbour discovery's events (§13), the live stream for an hour, from Linux and with a pulled cable
+(H-LIVE-4, §10), a capture behind heavy apps and for an hour (H-BG-3, H-BG-4), and COMPARE between two days (§11).
+
+**Open since 0.7.0:** the battery hours, wakes and alarm of a recording (H-REC-5, H-UI-1); the Ethernet adapter's own loss
+(H-ETH, H-REC-8); PORT on an authorized test network (part D), before which it is not called supported.
+
+**After that, the owner's choice; only AIR W2 is started:**
+- **MIRROR on** (§9): needs the switch session, H-PROMISC and H-SPAN
+  ([PACKETSHARK_SPAN_GATE.md](../../hardware/PACKETSHARK_SPAN_GATE.md)). Server names and FLOWS gain most from it;
+- **AIR W2**, Wi-Fi's health: W2.1 and W2.2 are built (§16), W2.3 (many leaves) waits for its test. H-AIR-2 and
+  H-AIR-3 are run (2026-12-28,
+  [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz reception varies from 3 % to 93 % between access points,
+  most likely the channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as an event on 2.4 GHz;
+- **CHECK and INSIGHT**: small tests the system makes itself, and verdicts from WHEN; needs an ADR and evidence from the
+  field. The 10-minute report on Unit B (2026-12-21) suggested two: a station that only asks for one address again and
+  again, and STP heard from another bridge than the LLDP neighbour with a root left at the default priority.
 
 ## 7. After 0.7.0: stabilisation
 

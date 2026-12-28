@@ -111,6 +111,7 @@ absent "the timber art carries no Blender sources or studies" -type f -path '*/d
 absent "package carries no platforms tree"      -path '*/platforms/*'
 absent "package carries no vendor tree"         -path '*/vendor/*'
 absent "package carries no android tree"        -path '*/android/*'
+absent "package carries nothing of doors-tailscale, a package of its own (ADR-021)" -path '*/services/tailscale/*'
 absent "package carries no out tree"            -path '*/out/*'
 absent "package carries no repository metadata" -name '.git' -o -name '*.orig' -o -name '*.rej'
 absent "package carries no CMake build tree"    -name 'CMakeCache.txt'
