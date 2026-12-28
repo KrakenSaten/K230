@@ -665,7 +665,7 @@ install -m 0644 "${SNAPSHOT_DIR}/platforms/k230/package/pocketos/pocketos.hash" 
 # What the package is built from (the Android app under android/ is built
 # by Gradle, never by Buildroot). Kept on one line and in this form so
 # tests/package_sync_test.sh can read it and stay in step with this script.
-POCKETOS_PKG_PATHSPEC=". :(exclude)docs :(exclude)platforms :(exclude)android"
+POCKETOS_PKG_PATHSPEC=". :(exclude)docs :(exclude)platforms :(exclude)android :(exclude)services/tailscale"
 # git archive rather than rsync: only tracked files at HEAD, with the modes
 # git records, and no exclude-list to keep in step with the build outputs.
 rm -rf "${PKG_DIR}/src"

@@ -367,3 +367,9 @@ BUILD_ID
 /tests/capture_rec_test
 /tests/psk_xout_test
 /tests/psk_rec_test
+/tests/psk_ref_test
+/tests/ppc_dnstcp_test
+/tests/ppc_live_test
+/tests/ppc_mirror_test
+/tests/ppc_ref_test
+/tests/ppc_sni_test
