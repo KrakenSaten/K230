@@ -98,11 +98,12 @@
 
 #define PANEL_W 568
 #define PANEL_H 1232
-/* The session record SAVE writes beside a capture: schema 5 (EVIDENCE OUT:
+/* The session record SAVE writes beside a capture: schema 6 (AIR W2: what
+ * access points say and the facts about them; schema 5 brought EVIDENCE OUT:
  * the capture's format; schema 4 brought FLOW's flows object,
  * docs/apps/packetshark/FLOW.md §4), read back by R5. */
-#define RECORD_SCHEMA 5
-#define RECORD_SCHEMA_TEXT "5"
+#define RECORD_SCHEMA 6
+#define RECORD_SCHEMA_TEXT "6"
 #define PANEL_CORNER 30
 #define STATUS_H                                                                                  \
     chrome_height(chrome_resolve(app_packetshark.chrome,                                          \
@@ -1214,9 +1215,9 @@ static void air_journey(void)
     l = shown("NEARBY");
     tap_obj(l ? clickable_of(l) : NULL);
     CHECK("AIR: the page is Nearby, on the NETWORK tab (R4)", wait_for("Nearby", 1500) && a->cur == PSK_TAB_NETWORK);
-    CHECK("AIR R4: the findings say AIR draws none, and list none",
+    CHECK("AIR W2: with no fact heard the findings say so, and list none",
           !lv_obj_has_flag(a->nv_finds_panel, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(a->nv_find[0], LV_OBJ_FLAG_HIDDEN) &&
-              a->nv_total == 0 && containing_in(app_body, "AIR draws no findings") != NULL);
+              a->nv_total == 0 && wait_has("No access point was heard to change", 2500));
     CHECK("AIR: access points by name, channel and security", wait_has("DOORS-LAB", 3000) &&
                                                                     containing_in(app_body, "WPA2/3") != NULL);
     CHECK("AIR: stations by pseudonym", wait_has("STA-", 2000));
@@ -1226,6 +1227,35 @@ static void air_journey(void)
     CHECK("AIR: the channels' lines", containing_in(app_body, "CH 1 · 2412 MHZ") != NULL &&
                                           containing_in(app_body, "LISTENED") == NULL /* no tuner here */);
     shot("air-nearby");
+    {
+        /* Two facts (ADR-016 amendment 17), put where the helper's answer
+         * goes: the stand-in's neighbourhood is an ordinary one. */
+        struct psk_model *m = (struct psk_model *)a->model;
+        uint32_t seq = m->c.last_seq;
+
+        m->airl.facts = m->airl.nfact = 2;
+        memset(m->airl.fact, 0, sizeof(m->airl.fact));
+        m->airl.fact[0].kind = 1;
+        m->airl.fact[0].from = 1;
+        m->airl.fact[0].to = 4;
+        m->airl.fact[0].seq = seq;
+        m->airl.fact[0].count = 1;
+        snprintf(m->airl.fact[0].bssid, sizeof(m->airl.fact[0].bssid), "%s", m->airl.bss[0].bssid);
+        m->airl.fact[1] = m->airl.fact[0];
+        m->airl.fact[1].kind = 2;
+        m->airl.fact[1].from = 1;
+        m->airl.fact[1].to = 6;
+        psk_net_paint(a);
+        CHECK("AIR W2: facts are listed, as notes, with what else they can be",
+              a->nv_total == 2 && containing_in(app_body, "SAME NAME, OTHER SECURITY") != NULL &&
+                  containing_in(app_body, "CH 1 TO CH 6") != NULL && containing_in(app_body, "GUEST NETWORK") != NULL &&
+                  containing_in(a->nv_finds_panel, "! CHECK") == NULL);
+        shot("air-facts");
+        tap_obj(a->nv_find[0]);
+        pump(600);
+        CHECK("AIR W2: a fact opens the frame that showed it", psk_inspect_visible(a));
+        CHECK("AIR W2: Back returns to Nearby", app_packetshark.back(app_priv) == 1 && psk_net_shown(a));
+    }
     l = containing_in(app_body, "STA-");
     tap_obj(l ? clickable_of(l) : NULL);
     pump(600);
@@ -1255,7 +1285,7 @@ static void air_journey(void)
     pump(300);
     CHECK("AIR R1.1: the summary: networks and devices by pseudonym, no finding drawn, a mark",
           summary_on() && summary_says(PSK_SUM_SEEN, "NETWORKS") && summary_says(PSK_SUM_SEEN, "BY PSEUDONYM") &&
-              summary_says(PSK_SUM_FINDINGS, "NONE DRAWN IN AIR") && summary_says(PSK_SUM_MARKS, "MARK") &&
+              summary_says(PSK_SUM_FINDINGS, "ABOUT ACCESS POINTS") && summary_says(PSK_SUM_MARKS, "MARK") &&
               summary_says(PSK_SUM_LIMITS, "DEVICES BY PSEUDONYM"));
     shot("air-r1-summary");
     tap("SAVE");
@@ -4216,11 +4246,23 @@ static void m7_m9(bool portrait)
     tap_obj(psk_app_part(app_priv, "diag1"));
     pump(100);
     seq = a->insp_shown;
-    tap_obj(containing_in(a->dsheet, "CONNECTIONS OPENED"));
-    CHECK("the summary opens the slowest handshake, which says how long it took",
-          wait_packet(seq, 1500) && a->model->pkt.head.seq == a->model->d.tcp_hs_max_seq &&
-              containing_in(psk_app_part(app_priv, "inspect"), "HANDSHAKE COMPLETE") &&
-              containing_in(psk_app_part(app_priv, "inspect"), " AFTER SYN #"));
+    {
+        /* The capture runs on: a slower handshake can come between the tap
+         * and the answer, so the one that was the slowest at the tap counts. */
+        uint32_t slowest = a->model->d.tcp_hs_max_seq;
+        bool came;
+
+        tap_obj(containing_in(a->dsheet, "CONNECTIONS OPENED"));
+        came = wait_packet(seq, 1500);
+        ok = came && (a->model->pkt.head.seq == slowest || a->model->pkt.head.seq == a->model->d.tcp_hs_max_seq);
+        if (!ok || slowest != a->model->d.tcp_hs_max_seq) {
+            printf("     slowest handshake: #%u at the tap, #%u now, #%u opened, #%u before, came %d\n", (unsigned)slowest,
+                   (unsigned)a->model->d.tcp_hs_max_seq, (unsigned)a->model->pkt.head.seq, (unsigned)seq, came);
+        }
+        CHECK("the summary opens the slowest handshake, which says how long it took",
+              ok && containing_in(psk_app_part(app_priv, "inspect"), "HANDSHAKE COMPLETE") &&
+                  containing_in(psk_app_part(app_priv, "inspect"), " AFTER SYN #"));
+    }
     shot("m11-inspect-handshake");
     psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
     pump(600);

@@ -179,7 +179,8 @@ static void reopen_summary(const struct psk_model *m, const struct psk_sum_setup
     port_line(m, s, o);
     line(o, PSK_SUM_FINDINGS, "FINDINGS", PSK_SEV_NOTE);
     if (m->air) {
-        snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "NONE DRAWN IN AIR");
+        snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "%u ABOUT ACCESS POINTS",
+                 (unsigned)m->airl.facts);
     } else {
         snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "%s TO CHECK" DOT "READ AGAIN FROM THE FILE",
                  psk_fmt_count(m->nt.events_warn, a, sizeof(a)));
@@ -291,11 +292,12 @@ void psk_summary(const struct psk_model *m, const struct psk_sum_setup *s, struc
     port_line(m, s, o);
 
     /* What is worth a look: counted, then the first two named as the
-     * overview names them. AIR W1 draws no conclusions (ADR-016
-     * amendment 4, rule 29). */
+     * overview names them. AIR has facts about access points, no
+     * verdict (ADR-016 amendment 17, rule 114). */
     if (m->air) {
         line(o, PSK_SUM_FINDINGS, "FINDINGS", PSK_SEV_NOTE);
-        snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "NONE DRAWN IN AIR" DOT "%s JOINS" DOT "%s LEAVES",
+        snprintf(o->text[PSK_SUM_FINDINGS], sizeof(o->text[0]), "%u ABOUT ACCESS POINTS" DOT "%s JOINS" DOT "%s LEAVES",
+                 (unsigned)m->airl.facts,
                  psk_fmt_count(m->at.joins, a, sizeof(a)), psk_fmt_count(m->at.leaves, b, sizeof(b)));
     } else {
         struct psk_find f[2];

@@ -88,7 +88,7 @@ Each entry keeps five things apart. On the row they are three lines:
   - "Nothing to report from what this interface could see." It adds that a finding listed is worth a look, not proof of a fault.
   - Which analyses did not run.
   - That frames counted only or held were not judged.
-  - For AIR, that AIR draws no findings.
+  - For AIR, that what is listed are facts about access points, none judged (ADR-016 amendment 17; AIR drew no findings before it).
 - **The page shows at most eight rows,** then `AND n MORE`.
 - **Nothing is invented.** A finding has no evidence the helper did not name. An expired packet is never offered as one.
 - **LIVE's SIGNALS and diagnosis lines stay** as live monitors. The summary's FINDINGS line leads to the list.

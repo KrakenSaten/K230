@@ -709,9 +709,10 @@ static void test_overview(void)
     /* AIR */
     overview_setup();
     M.air = true;
-    check("R4 overview: AIR draws none (rule 29), and says so",
+    M.have_air_lists = true;
+    check("overview: AIR has none of Ethernet's, and with no fact heard says what that means (rule 111)",
           psk_findings_all(&M, f, 24) == 0 &&
-              strncmp(psk_findings_state(&M, 0, b, sizeof(b)), "AIR draws no findings", 21) == 0);
+              strstr(psk_findings_state(&M, 0, b, sizeof(b)), "What was not heard cannot be told.") != NULL);
 
     /* a device's observations */
     overview_setup();

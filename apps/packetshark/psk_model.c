@@ -847,6 +847,7 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
             return 0;
         }
         memset(&m->air_next, 0, sizeof(m->air_next));
+        m->air_next.facts = e->u.air_head.facts;
         m->air_open = true;
         return 0;
     case PPC_EVT_AIR_BSS:
@@ -862,6 +863,11 @@ uint64_t psk_model_apply(struct psk_model *m, const struct ppc_evt *e, int64_t n
     case PPC_EVT_AIR_CH:
         if (m->air_open && m->air_next.nch < PPC_AIR_WIRE_CHANS) {
             m->air_next.ch[m->air_next.nch++] = e->u.air_ch;
+        }
+        return 0;
+    case PPC_EVT_AIR_FACT:
+        if (m->air_open && m->air_next.nfact < PPC_AIR_WIRE_FACTS) {
+            m->air_next.fact[m->air_next.nfact++] = e->u.air_fact;
         }
         return 0;
     case PPC_EVT_AIR_END:

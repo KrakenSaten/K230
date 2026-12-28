@@ -163,6 +163,9 @@ struct psk_air_lists {
     struct ppc_evt_air_sta sta[PPC_AIR_WIRE_STA];
     uint32_t nch;
     struct ppc_evt_air_ch ch[PPC_AIR_WIRE_CHANS];
+    uint32_t facts; /* how many there are; nfact of them told */
+    uint32_t nfact;
+    struct ppc_evt_air_fact fact[PPC_AIR_WIRE_FACTS];
 };
 
 /* PORT's lists as the helper last told them (protocol 11,

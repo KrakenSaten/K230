@@ -5,7 +5,7 @@ are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
 it is in no release: stabilisation (§7), a capture behind another screen (§8),
 MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
 DNS over TCP (§12), IPv6 neighbour discovery (§13), 802.1X (§14) and TLS server
-names (§15). Phase 6 is built whole.
+names (§15). Phase 6 is built whole. AIR W2 (§16) followed.
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
@@ -142,7 +142,8 @@ In this order. Each needs the owner's word first.
 5. **A release with PORT to RECORDER in it**: done, Doors 0.7.0 (2026-12-25).
 6. Then one of these, the owner's choice, none started:
    - **MIRROR**: built and off; needs part E, and then the owner turning it on;
-   - **AIR W2**, Wi-Fi's health: H-AIR-2 and H-AIR-3 are run
+   - **AIR W2**, Wi-Fi's health: W2.1 and W2.2 are built (§16), W2.3 (many
+     leaves) waits for its test. H-AIR-2 and H-AIR-3 are run
      (2026-12-28, [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz
      reception varies from 3 % to 93 % between access points, most likely the
      channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as
@@ -314,3 +315,22 @@ how many TLS connections gave none. **Tested on the host, not on a unit.**
 - Encrypted ClientHello may show a stand-in for the real name. QUIC is not read.
 - 64 connections wait at once, 16 KiB and ten seconds each. One out of order, begun before the capture or not seen whole
   gives no name.
+
+## 16. AIR W2: health and facts (protocol 22, ADR-016 amendment 17)
+
+NEARBY says how well each access point is heard, what it says itself of its channel and its stations, and what access
+points did that is worth a look. **Tested on the host; HEARD, the channel figures and the cost on Unit B from a temporary
+folder ([the gate](../../hardware/PACKETSHARK_R2_GATE.md)). Not installed, and no fact has been provoked on a unit.**
+
+| Part | Where |
+| --- | --- |
+| HEARD, `SAYS`, retries, the four facts | `core/pocketpcap/ppc_air.[ch]` |
+| `air.fact`; fields on `air.begin`, `air.bss` and `air.ch`; the evidence kind `air_fact` | `ppc_proto.[ch]`, `ppc_evid.c` |
+| The record, schema version 6 | `ppc_report.c`, [SESSION_RECORD.md](SESSION_RECORD.md) §3.9 |
+| The words, and the findings list in AIR | `apps/packetshark/psk_air.c`, `psk_net.c` |
+| Tests | `tests/ppc_air_test.c`, `psk_air_test.c`, `ppc_report_test.c`, the app test's AIR part, lint |
+
+- A fact is a note, with the ordinary explanations beside it. It opens the frame that showed it.
+- No fact names a station, and none rests on something not heard.
+- Under HEADERS a saved record has a network's pseudonym, never its name (rule 117).
+- Not built: many leaves (W2.3), facts in the CSV and HTML exports, NEURAL on AIR.

@@ -175,8 +175,8 @@ int main(void)
     psk_summary(&m, &set, &s);
     check("air: networks and devices by pseudonym",
           strcmp(s.text[PSK_SUM_SEEN], "6 NETWORKS \xc2\xb7 12 DEVICES BY PSEUDONYM") == 0);
-    check("air: no finding is drawn (rule 29)",
-          strcmp(s.text[PSK_SUM_FINDINGS], "NONE DRAWN IN AIR \xc2\xb7 55 JOINS \xc2\xb7 19 LEAVES") == 0);
+    check("air: the facts about access points counted, no verdict (ADR-016 amendment 17)",
+          strcmp(s.text[PSK_SUM_FINDINGS], "0 ABOUT ACCESS POINTS \xc2\xb7 55 JOINS \xc2\xb7 19 LEAVES") == 0);
     check("air: one channel at a time, radio and driver loss not counted, devices by pseudonym, headers only",
           strcmp(s.text[PSK_SUM_LIMITS], "ONE CHANNEL AT A TIME \xc2\xb7 RADIO AND DRIVER LOSS NOT COUNTED \xc2\xb7 DEVICES BY PSEUDONYM \xc2\xb7 HEADERS ONLY") == 0);
 

@@ -787,6 +787,16 @@ void psk_finding_open(struct psk_app *a, const struct psk_find_entry *f)
     case PSK_FS_SIGNAL:
         psk_show_signal(a, f->kind);
         break;
+    case PSK_FS_AIR: { /* the frame that showed it, or once that has left the buffer, the access point's */
+        struct psk_diag_line l;
+
+        memset(&l, 0, sizeof(l));
+        l.go = f->evd == PSK_EVD_PACKET ? PSK_GO_OPEN : PSK_GO_HOST;
+        l.seq = f->ev.seq;
+        snprintf(l.host, sizeof(l.host), "%s", f->ev.mac);
+        psk_diag_go(a, &l);
+        break;
+    }
     default:
         break;
     }
