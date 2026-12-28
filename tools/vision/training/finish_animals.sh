@@ -12,8 +12,10 @@
 #              a16/w8, compiled twice for determinism, simulator vs float on
 #              5 validation pictures. Calibration: 100 TRAINING images,
 #              seeded (never val/test).
-# DOORS' decoder check is not run: the decoder reads the COCO-80 layout only
-# (decoder_check would refuse [1, 11, rows]); that change comes next.
+# DOORS' decoder check is not run here: after the export, run
+# decoder_check/check_release.py on the release files (ONNX and simulator
+# outputs through DOORS' decoder with the model's .labels; it needs a DOORS
+# tree with vision_labels.h's sidecar API as DOORS_ROOT).
 #
 # Usage: bash finish_animals.sh [W]   (W default ~/work/animals)
 #   ONLY_KMODEL=1 runs step 3 only (on RUN/export/model.onnx from step 2).

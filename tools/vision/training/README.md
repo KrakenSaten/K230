@@ -41,7 +41,7 @@ Background:
 | `run_record.py` | writes and finishes `run.json` (versions, commits, settings, dataset and checkpoint hashes) |
 | `export_onnx.py` | checkpoint to ONNX `[1, 84, rows]`; the class convs are widened to 80 so trained classes sit at their COCO indices |
 | `compile_kmodel.py` | nncase 2.11.0: int16 activations, uint8 weights, pinned calibration, determinism and simulator checks |
-| `decoder_check/` | runs DOORS' own `vision_decode`/`vision_nms`/labels/traffic on simulator output |
+| `decoder_check/` | runs DOORS' own `vision_decode`/`vision_nms`/labels/traffic on simulator output; any class count (taken from the tensor's size), named from the model's `.labels` sidecar or, without one, only an 80- or 365-class model. `check_release.py` runs a release's `model.onnx` and `model.kmodel` (nncase simulator) on pictures and feeds both through it (animals7 R1: 10 COCO pictures, all accepted, 0 bad rows) |
 | `convert.sh` | export + compile + decoder check + `hashes.json` in one step |
 | `eval/eval_mixed.py` | scores a checkpoint on val or the held-out test with a custom mixed COCO / Open Images metric (an Open Images class is scored only where its primary label is human-verified), per class and object size, with an error breakdown and the plain-COCOeval figure beside it |
 | `tests/test_eval_mixed.py` | focused tests of `eval_mixed.py`: the folded-label rule (Van/Taxi/Limousine, Man/Woman/Boy/Girl), size buckets, error split |
