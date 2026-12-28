@@ -5,15 +5,21 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 10
+    ignore:
+      # umshnod hands its mutex and channel types to the UMSHNO crates, which
+      # use embassy-sync 0.8: with 0.9 beside it the service does not compile.
+      # Move it together with the UMSHNO pin, when UMSHNO takes 0.9.
+      - dependency-name: "embassy-sync"
+        versions: [">=0.9.0, <0.10.0"]
   - package-ecosystem: "gradle"
     directory: "/android/doors-companion"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 10
-  - package-ecosystem: "gradle"
-    directory: "/android/doors-companion/app"
-    schedule:
-      interval: "weekly"
+    # One pull request: Gradle, the Android plugin, Kotlin, KSP and Compose
+    # only build together. This covers the app module too.
+    groups:
+      companion:
+        patterns: ["*"]
     open-pull-requests-limit: 10
   - package-ecosystem: "github-actions"
     directory: "/"
