@@ -456,10 +456,10 @@ static void air_shape(struct psk_app *a, bool air)
 
 static void air_paint(struct psk_app *a)
 {
+    static char b[4096]; /* every channel, a line or two each */
     const struct psk_model *m = a->model;
-    char b[512];
     char l1[128];
-    char l2[160];
+    char l2[224];
     unsigned i;
 
     psk_text(a->nv_note, psk_air_note(m, b, sizeof(b)));
@@ -547,7 +547,8 @@ static void finds_paint(struct psk_app *a)
     psk_text(a->nv_find_none, b);
     psk_set_hidden(a->nv_find_more, a->nv_total <= PSK_NV_FINDS);
     if (a->nv_total > PSK_NV_FINDS) {
-        snprintf(b, sizeof(b), "AND %u MORE \xc2\xb7 THE DIAGNOSIS BELOW COUNTS THEM", a->nv_total - PSK_NV_FINDS);
+        snprintf(b, sizeof(b), m->air ? "AND %u MORE \xc2\xb7 IN THE SAVED SUMMARY" : "AND %u MORE \xc2\xb7 THE DIAGNOSIS BELOW COUNTS THEM",
+                 a->nv_total - PSK_NV_FINDS);
         psk_text(a->nv_find_more, b);
     }
 }

@@ -95,6 +95,7 @@ enum ppc_air_class {
 #define PPC_AIRF_RT_PARTIAL 0x0080u /* radiotap had a field this walk does not know: read up to it */
 #define PPC_AIRF_RETRY 0x0100u      /* the retry bit */
 #define PPC_AIRF_HIDDEN 0x0200u     /* a beacon with an empty or zeroed SSID */
+#define PPC_AIRF_IES_CUT 0x0400u    /* a beacon or probe response whose elements do not end where it ends */
 #define PPC_AIR_SEC_SHIFT 12u       /* beacons and probe responses: enum ppc_air_sec in bits 12..15 */
 
 /* Record a, low 16 bits: the rate. */
@@ -184,6 +185,10 @@ unsigned ppc_air_chan_freq(unsigned chan);
  * at 5.3 ms, none later (VERIFIED, 2026-12-28; PACKETSHARK_R2_GATE.md). */
 #define PPC_AIR_SETTLE_US 10000u
 
+#define PPC_AIR_NAMES 3u      /* names answered before it is a fact */
+#define PPC_AIR_FACTS 64u     /* facts held; the one longest quiet makes room */
+#define PPC_AIR_RECENT_US 60000000u /* an access point unheard for this long is not counted on */
+
 struct ppc_air_bss {
     uint8_t bssid[6];
     uint8_t used;
@@ -198,6 +203,41 @@ struct ppc_air_bss {
     int8_t rssi_last, rssi_min, rssi_max;
     uint16_t stations;         /* stations seen associated with it */
     uint32_t beacons, probe_resps, frames, leaves;
+    uint64_t first_us, last_us;
+    /* W2 (ADR-016 amendment 17). */
+    uint64_t exp_milli;        /* thousandths of a beacon due while the radio listened on its channel */
+    uint32_t heard;            /* beacons heard in that time (rule 112) */
+    uint32_t visit;            /* and since the radio last came to its channel */
+    uint8_t counting;          /* 0 until the visit it was first heard in is over: that one was chosen by hearing it */
+    uint8_t has_load, load;    /* its last BSS Load: channel use, of 255 (rule 113) */
+    uint16_t load_sta;         /* and the stations it says it has */
+    uint8_t own_chan, next_chan; /* its channel in two beacons running, and one seen once */
+    uint8_t own_sec, next_sec;   /* its security, the same way */
+    uint8_t name_sec;          /* the security its name was last compared with */
+    uint8_t name_said;         /* its name is in a SAME NAME fact */
+    uint8_t nanswers;          /* names it answered probes with, at most PPC_AIR_NAMES */
+    uint64_t name_id;          /* its name, keyed; 0 none heard */
+    uint64_t answers[PPC_AIR_NAMES];
+};
+
+/* What access points did that is worth a look (rule 114): a fact each, never
+ * a verdict. The order is the protocol's (air.fact). */
+enum ppc_air_fact_kind {
+    PPC_AFK_NONE = 0,
+    PPC_AFK_NAME_SEC, /* one name, two kinds of security: from, to (enum ppc_air_sec), other the earlier one */
+    PPC_AFK_CHANNEL,  /* its own channel changed: from, to */
+    PPC_AFK_SECURITY, /* its security changed: from, to (enum ppc_air_sec) */
+    PPC_AFK_NAMES,    /* it answered probes with several names: to how many */
+    PPC_AFK_COUNT
+};
+
+struct ppc_air_fact {
+    uint8_t kind;
+    uint8_t from, to;
+    uint8_t bssid[6];
+    uint8_t other[6];         /* zero none */
+    uint32_t seq;             /* the frame that showed it last */
+    uint32_t count;           /* how often */
     uint64_t first_us, last_us;
 };
 
@@ -218,6 +258,7 @@ struct ppc_air_chan {
     uint8_t used;
     int8_t rssi_max;
     uint32_t frames, bytes, beacons, mgmt, data;
+    uint32_t retries;          /* of data, sent again (the retry bit) */
     uint64_t airtime_us;       /* estimated from length and rate */
     uint64_t dwell_ms;         /* time the radio was told to listen here (the tuner) */
 };
@@ -239,6 +280,7 @@ enum ppc_air_event {
     PPC_AIR_EV_STA_NEW, /* a station heard for the first time */
     PPC_AIR_EV_JOIN,    /* authentication or (re)association */
     PPC_AIR_EV_LEAVE,   /* deauthentication or disassociation */
+    PPC_AIR_EV_FACT,    /* an access point's fact: code is enum ppc_air_fact_kind */
 };
 
 struct ppc_air_said {
@@ -268,6 +310,11 @@ struct ppc_air {
     uint16_t label_freq, prev_freq; /* the radio's label now, and the one before it */
     uint16_t at_freq;             /* where the frame being accounted was heard */
     uint64_t label_us;            /* when the label changed */
+    uint64_t last_us;             /* the last frame's time */
+    struct ppc_air_fact fact[PPC_AIR_FACTS];
+    uint32_t nfacts, facts_gone;  /* held; and let go for newer ones */
+    uint8_t unseen;               /* frames pass unread now (HOLD, shed) */
+    uint8_t visit_unseen;         /* or did since the radio last changed channel: that visit counts for nothing */
     uint8_t blind;                /* frames passed unseen (HOLD, shed): a station's first frame may not be its first */
     uint8_t full;                 /* the session keeps FULL: the copy is not minimised (rule 25) */
     uint8_t frame[PPC_AIR_FRAME_MAX + PPC_AIR_RTAP_MAX]; /* the stored copy being built */
@@ -284,6 +331,19 @@ void ppc_air_listen(struct ppc_air *a, ppc_air_said_fn fn, void *ctx);
 /* The session keeps FULL (1) or HEADERS (0, the default): under HEADERS the
  * decoder minimises management bodies in the copy itself (rule 25). */
 void ppc_air_set_full(struct ppc_air *a, int full);
+
+/* Frames pass unread (HOLD, shed) from here on (1), or no longer (0). */
+void ppc_air_unseen(struct ppc_air *a, int on);
+/* How well an access point is heard (rule 112): beacons heard of those due
+ * while the radio listened on its channel. 0 due: not known. */
+uint32_t ppc_air_due(const struct ppc_air_bss *b);
+/* What the access points on a channel say of its use, the median of 255;
+ * -1 when none said. n: how many said. */
+int ppc_air_chan_load(const struct ppc_air *a, unsigned chan, unsigned *n);
+/* Two securities are of different kinds: no password, WEP, a password, or
+ * enterprise. WPA2 beside WPA3 is one kind. */
+int ppc_air_sec_differ(unsigned a, unsigned b);
+const char *ppc_air_fact_id(unsigned kind);
 
 /* The result of decoding one frame. */
 struct ppc_air_frame {
@@ -326,7 +386,9 @@ uint32_t ppc_air_minimise(uint8_t *b, uint32_t n);
 void ppc_air_ssid_pseudonym(const uint8_t key[PPC_AIR_KEY], const uint8_t *ssid, unsigned n, uint8_t *out);
 /* Frames pass unseen from here (HOLD, shedding). */
 void ppc_air_blind(struct ppc_air *a);
-/* The tuner moved to freq (MHz); dwell_ms is how long it listened where it was. */
+/* The tuner moved to freq (MHz); dwell_ms is how long it listened where it
+ * was. A plan of one channel never moves: its listening time is booked a
+ * second at a time, prev_freq and freq the same. */
 void ppc_air_tuned(struct ppc_air *a, unsigned prev_freq, uint64_t dwell_ms, unsigned freq);
 void ppc_air_totals(const struct ppc_air *a, struct ppc_air_totals *t);
 /* The entry of an access point, NULL when not listed. */

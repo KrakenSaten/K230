@@ -7,7 +7,7 @@
 #
 # What is checked: SAVE writes the capture (.pcapng by default, .pcap when
 # `save pcap` asks; EVIDENCE OUT) and a .json of the same name, both
-# 0600, the record announced before the capture's `saved done`, schema 5
+# 0600, the record announced before the capture's `saved done`, schema 6
 # naming the capture's format; the record
 # is JSON of the schema, names its capture, its packet count and size; every
 # evidence reference is consistent with the file (a packet in the file has a
@@ -191,7 +191,7 @@ check "SAVE: the record's size is what the line says" \
     "$([ "$(grep -P '^record\tdone\t' "$T/e1" | head -1 | cut -f3)" = "$(stat -c %s "$SV/$rec" 2> /dev/null)" ] && echo 1 || echo 0)"
 python3 -I "$T/read.py" "$SV/$rec" "$SV/$pcap" eth > "$T/r1" 2>&1
 check "ethernet: the record is JSON of the schema" \
-    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/5" ] && echo 1 || echo 0)"
+    "$([ "$(field schema "$T/r1")" = "doors.packetshark.session/6" ] && echo 1 || echo 0)"
 check "ethernet: schema 5 names the capture's format: pcapng" \
     "$([ "$(field format "$T/r1")" = "pcapng" ] && [ "$(field capture_format "$T/r1")" = "pcapng-ethernet" ] && echo 1 || echo 0)"
 check "ethernet: FLOW's object: the top flows, each service inferred, talkers, services ($(field flows "$T/r1") flows)" \

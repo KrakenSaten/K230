@@ -785,6 +785,10 @@ int ppc_evid_from_air(const struct ppc_air_said *s, uint32_t lead_ms, struct ppc
         o->kind = PPC_EV_AIR_LEAVE;
         memcpy(o->mac, s->mac, 6); /* zero for a leave sent to every station */
         break;
+    case PPC_AIR_EV_FACT:
+        o->kind = PPC_EV_AIR_FACT;
+        memcpy(o->mac, s->bssid, 6);
+        break;
     default:
         return 0;
     }

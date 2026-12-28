@@ -5,8 +5,8 @@ are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
 it is in no release: stabilisation (§7), a capture behind another screen (§8),
 MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
 DNS over TCP (§12), IPv6 neighbour discovery (§13), 802.1X (§14) and TLS server
-names (§15). The owner's six phases of 2026-12-25 are on master (#249 to #287); the candidate for
-Doors 0.8.0 is made from it ([notes](../../releases/v0.8.0.md)).
+names (§15). The owner's six phases of 2026-12-25 are on master (#249 to #287), and AIR W2 (§16) followed (#288, #290).
+The candidate for Doors 0.8.0, rc1, was made from master before AIR W2 ([notes](../../releases/v0.8.0.md)).
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
@@ -142,10 +142,11 @@ three of IPv6 neighbour discovery's events (§13), the live stream for an hour, 
 **Open since 0.7.0:** the battery hours, wakes and alarm of a recording (H-REC-5, H-UI-1); the Ethernet adapter's own loss
 (H-ETH, H-REC-8); PORT on an authorized test network (part D), before which it is not called supported.
 
-**After that, the owner's choice; none is started:**
+**After that, the owner's choice; only AIR W2 is started:**
 - **MIRROR on** (§9): needs the switch session, H-PROMISC and H-SPAN
   ([PACKETSHARK_SPAN_GATE.md](../../hardware/PACKETSHARK_SPAN_GATE.md)). Server names and FLOWS gain most from it;
-- **AIR W2**, Wi-Fi's health: H-AIR-2 and H-AIR-3 are run (2026-12-28,
+- **AIR W2**, Wi-Fi's health: W2.1 and W2.2 are built (§16), W2.3 (many leaves) waits for its test. H-AIR-2 and
+  H-AIR-3 are run (2026-12-28,
   [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz reception varies from 3 % to 93 % between access points,
   most likely the channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as an event on 2.4 GHz;
 - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts from WHEN; needs an ADR and evidence from the
@@ -311,3 +312,22 @@ how many TLS connections gave none. **Tested on the host, not on a unit.**
 - Encrypted ClientHello may show a stand-in for the real name. QUIC is not read.
 - 64 connections wait at once, 16 KiB and ten seconds each. One out of order, begun before the capture or not seen whole
   gives no name.
+
+## 16. AIR W2: health and facts (protocol 22, ADR-016 amendment 17)
+
+NEARBY says how well each access point is heard, what it says itself of its channel and its stations, and what access
+points did that is worth a look. **Tested on the host; HEARD, the channel figures and the cost on Unit B from a temporary
+folder ([the gate](../../hardware/PACKETSHARK_R2_GATE.md)). Not installed, and no fact has been provoked on a unit.**
+
+| Part | Where |
+| --- | --- |
+| HEARD, `SAYS`, retries, the four facts | `core/pocketpcap/ppc_air.[ch]` |
+| `air.fact`; fields on `air.begin`, `air.bss` and `air.ch`; the evidence kind `air_fact` | `ppc_proto.[ch]`, `ppc_evid.c` |
+| The record, schema version 6 | `ppc_report.c`, [SESSION_RECORD.md](SESSION_RECORD.md) §3.9 |
+| The words, and the findings list in AIR | `apps/packetshark/psk_air.c`, `psk_net.c` |
+| Tests | `tests/ppc_air_test.c`, `psk_air_test.c`, `ppc_report_test.c`, the app test's AIR part, lint |
+
+- A fact is a note, with the ordinary explanations beside it. It opens the frame that showed it.
+- No fact names a station, and none rests on something not heard.
+- Under HEADERS a saved record has a network's pseudonym, never its name (rule 117).
+- Not built: many leaves (W2.3), facts in the CSV and HTML exports, NEURAL on AIR.
