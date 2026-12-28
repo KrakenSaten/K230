@@ -203,6 +203,18 @@ int sx_receive(struct radio_backend *b, struct radio_rx_packet *pkt)
         return enter_rx(p) == RADIOLIB_ERR_NONE ? 0 : -EIO;
     }
     st = p->radio->readData(pkt->data, len);
+    /* A LoRa header that says "no CRC" makes the chip check nothing and
+     * report a good packet, so a damaged header lets a damaged payload in.
+     * With CRC on in the profile such a packet is treated as a CRC error
+     * (upstream meshcore-dev/MeshCore#3739). Read before enter_rx(), while
+     * the register still describes this packet. */
+    if (st == RADIOLIB_ERR_NONE && b->profile.crc) {
+        bool has_crc = true;
+
+        if (p->radio->getLoRaRxHeaderInfo(NULL, &has_crc) == RADIOLIB_ERR_NONE && !has_crc) {
+            st = RADIOLIB_ERR_CRC_MISMATCH;
+        }
+    }
     pkt->len = len;
     pkt->rssi_dbm = p->radio->getRSSI();
     pkt->snr_db = p->radio->getSNR();

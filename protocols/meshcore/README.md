@@ -137,7 +137,7 @@ Left out of the boundary on purpose, all present in the upstream tree:
 
 | | |
 | --- | --- |
-| MeshCore protocol | `KrakenSaten/RIFT`, branch `rift-tdeck`, commit `a0670733b20edccb869af39b30a3bfb47c88da23` |
+| MeshCore protocol | `KrakenSaten/RIFT`, branch `rift-tdeck`, commit `c9263175c199272e796c33156219bf0519013236` |
 | Crypto | `rweather/arduinolibs`, commit `37a76b8f7516568e1c575b6dc9268da1ccaac6b6` |
 
 Both are recorded in `vendor_rift_commit.txt` and `vendor_crypto_commit.txt`,
@@ -185,7 +185,7 @@ ignored clones, as `vendor/RadioLib` and `vendor/ggwave` are:
 
 ```sh
 git clone https://github.com/KrakenSaten/RIFT.git vendor/RIFT
-git -C vendor/RIFT checkout a0670733b20edccb869af39b30a3bfb47c88da23
+git -C vendor/RIFT checkout c9263175c199272e796c33156219bf0519013236
 git clone https://github.com/rweather/arduinolibs.git vendor/Crypto
 git -C vendor/Crypto checkout 37a76b8f7516568e1c575b6dc9268da1ccaac6b6
 ```
