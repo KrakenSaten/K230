@@ -575,6 +575,70 @@ static void test_inspector_fields(void)
     ppc_air_free(&a);
 }
 
+/* One frame at a channel label and a time, accounted. */
+static void at(struct ppc_air *a, unsigned freq, uint64_t us, const uint8_t *frame, uint32_t n)
+{
+    uint8_t b[160] = { 0x00, 0x00, 0x0c, 0x00, 0x08, 0x00, 0x00, 0x00, (uint8_t)freq, (uint8_t)(freq >> 8), 0x00, 0x00 };
+    struct ppc_record r;
+    struct ppc_air_frame f;
+
+    memcpy(b + 12, frame, n);
+    ppc_air_decode(a, b, 12 + n, 12 + n, &r, &f);
+    ppc_air_account(a, &r, &f, 1, us * 1000u);
+}
+
+static uint32_t chan_frames(const struct ppc_air *a, unsigned freq)
+{
+    unsigned i;
+
+    for (i = 0; i < PPC_AIR_CHANS; i++) {
+        if (a->chans[i].used && a->chans[i].freq == freq) {
+            return a->chans[i].frames;
+        }
+    }
+    return 0;
+}
+
+/* The driver's label is late: the last frames before a hop carry the next
+ * channel's (R2 suspicion S3, seen on Unit B 2026-12-28). */
+static void test_hop_labels(void)
+{
+    static struct ppc_air a;
+    static const uint8_t ap36[6] = { 0x02, 0x36, 0, 0, 0, 1 };
+    uint8_t beacon[24 + 12 + 3 + 24] = { 0x80 };
+    uint8_t data[24 + 8] = { 0x08, 0x02 }; /* from the access point */
+    const struct ppc_air_bss *e;
+
+    memset(beacon + 4, 0xff, 6);
+    memcpy(beacon + 10, ap36, 6);
+    memcpy(beacon + 16, ap36, 6);
+    beacon[32] = 100;
+    beacon[36] = 0; /* SSID "x" */
+    beacon[37] = 1;
+    beacon[38] = 'x';
+    beacon[39] = 61; /* HT operation, primary channel 36: no DS set on 5 GHz */
+    beacon[40] = 22;
+    beacon[41] = 36;
+    memset(data + 4, 0xff, 6);
+    memcpy(data + 10, ap36, 6);
+    memcpy(data + 16, ap36, 6);
+
+    ppc_air_init(&a);
+    at(&a, 5180, 1000, beacon, sizeof(beacon));
+    e = ppc_air_find_bss(&a, ap36);
+    check("hop: a 5 GHz access point's channel is its HT operation's", e && e->chan == 36 && e->freq == 5180);
+    at(&a, 5200, 250000, beacon, sizeof(beacon));
+    check("hop: its beacon under the next channel's label stays on 36",
+          e && e->chan == 36 && e->freq == 5180 && chan_frames(&a, 5180) == 2 && chan_frames(&a, 5200) == 0);
+    at(&a, 5200, 252000, data, sizeof(data));
+    check("hop: and so does its data", chan_frames(&a, 5180) == 3 && chan_frames(&a, 5200) == 0);
+    at(&a, 5200, 250000 + PPC_AIR_SETTLE_US + 1, beacon, sizeof(beacon));
+    check("hop: later than that the radio's label is believed", chan_frames(&a, 5200) == 1 && e && e->freq == 5200);
+    at(&a, 5745, 500000, beacon, sizeof(beacon));
+    check("hop: a channel that is not the one just left is not guessed", chan_frames(&a, 5745) == 1);
+    ppc_air_free(&a);
+}
+
 static void test_review_findings(void)
 {
     static struct ppc_air a;
@@ -891,6 +955,7 @@ int main(void)
 {
     test_radiotap();
     test_review_findings();
+    test_hop_labels();
     test_inspector_fields();
     test_final_privacy();
     test_pseudonyms();

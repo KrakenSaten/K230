@@ -179,6 +179,11 @@ unsigned ppc_air_chan_freq(unsigned chan);
  * bytes) makes the frame malformed and nothing of it is stored. */
 #define PPC_AIR_RTAP_MAX 512u
 
+/* How long after a new channel label a frame may still be the last channel's
+ * (heard_at). On Unit B 119 of 120 such beacons came within 5 ms and the last
+ * at 5.3 ms, none later (VERIFIED, 2026-12-28; PACKETSHARK_R2_GATE.md). */
+#define PPC_AIR_SETTLE_US 10000u
+
 struct ppc_air_bss {
     uint8_t bssid[6];
     uint8_t used;
@@ -186,7 +191,7 @@ struct ppc_air_bss {
     char ssid[PPC_AIR_SSID + 1]; /* printable ASCII, others '.'; NUL-terminated */
     uint8_t hidden;
     uint8_t sec;               /* enum ppc_air_sec */
-    uint8_t chan;              /* from its DS parameter set, else the radio's */
+    uint8_t chan;              /* from its DS set or HT operation, else the radio's */
     uint8_t ht, vht;           /* it advertised HT / VHT capabilities */
     uint16_t freq;             /* where it was heard last */
     uint16_t bint;             /* beacon interval in TU */
@@ -260,6 +265,9 @@ struct ppc_air {
     uint32_t nbss, nsta;
     struct ppc_air_chan chans[PPC_AIR_CHANS];
     struct ppc_air_totals t;
+    uint16_t label_freq, prev_freq; /* the radio's label now, and the one before it */
+    uint16_t at_freq;             /* where the frame being accounted was heard */
+    uint64_t label_us;            /* when the label changed */
     uint8_t blind;                /* frames passed unseen (HOLD, shed): a station's first frame may not be its first */
     uint8_t full;                 /* the session keeps FULL: the copy is not minimised (rule 25) */
     uint8_t frame[PPC_AIR_FRAME_MAX + PPC_AIR_RTAP_MAX]; /* the stored copy being built */
