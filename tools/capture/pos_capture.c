@@ -362,6 +362,7 @@ struct helper {
     int promisc;
     /* LIVE TO WIRESHARK (ADR-016 amendment 13): the pipe a command in an SSH
      * session reads, opened before the drop; what waits for it (live_q) */
+    int names;                /* server names were asked for (`names`, amendment 16) */
     char live_token[PPC_LIVE_TOKEN];
     char live_not[PPC_LIVE_EXPR]; /* the filter that leaves its connection out */
     int live_fd;
@@ -379,6 +380,7 @@ struct helper {
     enum ppc_keep keep;
     uint32_t limit_s;
     uint64_t start_ms;        /* monotonic, at start */
+    uint64_t air_since_ms;    /* monotonic: a plan of one channel has its listening time booked up to here */
     uint64_t frozen_ms;       /* elapsed when it stopped */
     /* RECORDER (protocol 14, docs/apps/packetshark/RECORDER.md): what a
      * `start ... rec` keeps beside the capture. rcd NULL: no recording */
@@ -652,6 +654,27 @@ static void say_reopened(struct helper *h);
 static void rcd_note(struct helper *h, enum ppc_rj_note note, int64_t value);
 static int rec_line(struct helper *h, char *line, size_t n);
 
+/* Whether AIR's frames are read now: on HOLD and while the helper sheds they
+ * are not, and what was not read is not held against an access point. */
+static void air_unseen(struct helper *h)
+{
+    if (h->air_ready) {
+        ppc_air_unseen(&h->airt, h->shed || h->state == PPC_STATE_HOLD);
+    }
+}
+
+/* A plan of one channel never moves, so its tuner never says how long it has
+ * listened: its time is booked here, once a second. */
+static void air_stays(struct helper *h)
+{
+    uint64_t now = mono_ms();
+
+    if (h->plan.n == 1 && h->air_since_ms && h->airt.t.tuner == PPC_AIR_TUNER_READY && now > h->air_since_ms) {
+        ppc_air_tuned(&h->airt, h->airt.t.cur_freq, now - h->air_since_ms, h->airt.t.cur_freq);
+        h->air_since_ms = now;
+    }
+}
+
 /* One status line from the tuner. Its lines carry no address or name, and
  * none is logged (ADR-016 amendment 4, rule 30). */
 static void tuner_line(struct helper *h, char *line)
@@ -663,8 +686,18 @@ static void tuner_line(struct helper *h, char *line)
 
     if (sscanf(line, "ch %u %u %u %llu", &f, &w, &prev, &dwell) == 4) {
         if (h->air_ready) {
+            uint64_t now = mono_ms();
+
+            /* The tuner's time ends when it asks for the next channel, and
+             * the radio hears the old one while that is done: about 16 ms
+             * of 267 on Unit B (2026-12-28), which made HEARD read up to
+             * 107 %. So a visit lasts from one line to the next. */
+            if (prev && h->air_since_ms && now > h->air_since_ms && now - h->air_since_ms > dwell) {
+                dwell = now - h->air_since_ms;
+            }
             ppc_air_tuned(&h->airt, prev, dwell, f);
             h->airt.t.tuner = PPC_AIR_TUNER_READY;
+            h->air_since_ms = now;
         }
     } else if (strncmp(line, "err ", 4) == 0) {
         char code[16] = "";
@@ -683,13 +716,28 @@ static void tuner_line(struct helper *h, char *line)
     }
 }
 
+/* Every whole line read from the tuner so far. */
+static void tuner_lines(struct helper *h)
+{
+    char *nl;
+
+    while ((nl = strchr(h->tune_buf, '\n')) != NULL) {
+        size_t used = (size_t)(nl - h->tune_buf) + 1;
+
+        *nl = '\0';
+        tuner_line(h, h->tune_buf);
+        memmove(h->tune_buf, nl + 1, h->tune_len - used);
+        h->tune_len -= used;
+        h->tune_buf[h->tune_len] = '\0';
+    }
+}
+
 /* Read what the tuner said, after poll() said there is something. At its
  * end of output the tuner is gone: a capture still running ends. */
 static void tuner_read(struct helper *h)
 {
     for (;;) {
         ssize_t n;
-        char *nl;
 
         if (h->tune_r < 0) {
             return;
@@ -717,15 +765,7 @@ static void tuner_read(struct helper *h)
         }
         h->tune_len += (size_t)n;
         h->tune_buf[h->tune_len] = '\0';
-        while ((nl = strchr(h->tune_buf, '\n')) != NULL) {
-            size_t used = (size_t)(nl - h->tune_buf) + 1;
-
-            *nl = '\0';
-            tuner_line(h, h->tune_buf);
-            memmove(h->tune_buf, nl + 1, h->tune_len - used);
-            h->tune_len -= used;
-            h->tune_buf[h->tune_len] = '\0';
-        }
+        tuner_lines(h);
     }
 }
 
@@ -1195,6 +1235,7 @@ static int say_figures(struct helper *h)
     if (h->air_ready && len == 0) {
         struct ppc_air_totals at;
 
+        air_stays(h);
         ppc_air_totals(&h->airt, &at);
         k = ppc_evt_format_air(line, PPC_LINE_MAX, &at);
         len = k > 0 ? k : 0;
@@ -2209,6 +2250,7 @@ static void ingest(struct helper *h)
                 ev_tick(h); /* up to here the capture only counted */
                 h->shed = 0;
                 ev_tick(h); /* and from here it watches again */
+                air_unseen(h);
                 rcd_note(h, PPC_RJN_SHED_OFF, 0);
                 LOG_INFO("capture: storing again after shedding %llu", (unsigned long long)h->st.shed);
                 say_note(h, "shed", "0");
@@ -2240,6 +2282,7 @@ static void ingest(struct helper *h)
             if (h->air_ready) {
                 ppc_air_blind(&h->airt);
             }
+            air_unseen(h);
             LOG_WARN("capture: falling behind, counting without storing");
             say_note(h, "shed", "1");
         }
@@ -2457,6 +2500,10 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
         say_error(h, "badarg", "a live capture is an ordinary one, of an Ethernet or Wi-Fi interface");
         return;
     }
+    if (h->names && (c->rec || c->air || h->live_token[0] || h->reopen || h->hread)) {
+        say_error(h, "badarg", "server names are read in an ordinary capture only");
+        return;
+    }
     h->lock_fd = take_lock();
     if (h->lock_fd < 0) {
         say_error(h, "busy", h->lock_fd == -1 ? "another capture is running" : "cannot open the lock");
@@ -2519,6 +2566,11 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
      * privilege drop and the system call filter; not for AIR, whose frames
      * carry no IP conversation it may read (rule 29). */
     h->flow = c->air ? NULL : ppc_flow_new();
+    if (h->names && ppc_flow_ask_names(h->flow) != 0) {
+        say_error(h, "nomem", "not enough memory for the server names");
+        start_undo(h);
+        return;
+    }
     h->next_flow_ms = 0;
     h->flow_last_ns = 0;
     h->flow_tick_ns = 0;
@@ -2817,6 +2869,13 @@ static void cmd_start(struct helper *h, const struct ppc_cmd *c)
     LOG_INFO("capture: start %s source=%s keep=%s promisc=%d filter=%s limit=%us%s", c->iface,
              h->src.ops->name, h->keep == PPC_KEEP_FULL ? "full" : "headers", c->promisc ? 1 : 0,
              ppc_cfilter_id((enum ppc_cfilter)c->cfilter), (unsigned)c->limit_s, h->air ? " medium=air" : "");
+    if (h->tune_r >= 0) {
+        /* The first channel can come in the same read as "ready"
+         * (tuner_start). On a plan of one channel no line follows to have it
+         * read, and the capture never knew where it listened (found on
+         * Unit B, 2026-12-28). */
+        tuner_lines(h);
+    }
     if (h->air) {
         LOG_INFO("capture: air plan of %u channel(s), dwell %u ms", (unsigned)h->plan.n, (unsigned)h->plan.dwell_ms);
     }
@@ -2896,6 +2955,7 @@ static void cmd_hold(struct helper *h, int on)
         say_error(h, "state", "nothing to hold or resume");
         return;
     }
+    air_unseen(h);
     ev_tick(h); /* and from here on it is what it now is */
     rcd_note(h, h->state == PPC_STATE_HOLD ? PPC_RJN_HOLD_ON : PPC_RJN_HOLD_OFF, 0);
     say_state(h);
@@ -6339,10 +6399,11 @@ static void cmd_net(struct helper *h, const struct ppc_cmd *c)
  * Stations go by pseudonym only (rule 24). */
 static void cmd_air(struct helper *h, const struct ppc_cmd *c)
 {
-    static char buf[24 * 1024];
+    static char buf[32 * 1024];
     static const struct ppc_air_bss *bss[PPC_AIR_BSS];
     static const struct ppc_air_sta *sta[PPC_AIR_STA];
     const struct ppc_air_chan *ch[PPC_AIR_CHANS];
+    const struct ppc_air_fact *fact[PPC_AIR_FACTS];
     struct ppc_evt_air_head hd;
     char line[PPC_LINE_MAX];
     size_t len = 0;
@@ -6406,6 +6467,7 @@ static void cmd_air(struct helper *h, const struct ppc_cmd *c)
     hd.bss = nb < PPC_AIR_WIRE_BSS ? nb : PPC_AIR_WIRE_BSS;
     hd.sta = ns < PPC_AIR_WIRE_STA ? ns : PPC_AIR_WIRE_STA;
     hd.chans = nc;
+    hd.facts = h->airt.nfacts;
     AIR_ADD(ppc_evt_format_air_begin(line, sizeof(line), &hd));
     for (i = 0; i < hd.bss; i++) {
         struct ppc_evt_air_bss e;
@@ -6428,6 +6490,10 @@ static void cmd_air(struct helper *h, const struct ppc_cmd *c)
         e.last_us = bss[i]->last_us;
         e.flags = (uint8_t)((bss[i]->hidden || !bss[i]->ssid_len ? PPC_AB_HIDDEN : 0u) | (bss[i]->ht ? PPC_AB_HT : 0u) |
                             (bss[i]->vht ? PPC_AB_VHT : 0u));
+        e.heard = bss[i]->heard;
+        e.due = ppc_air_due(bss[i]);
+        e.load = bss[i]->has_load ? (int16_t)bss[i]->load : (int16_t)-1;
+        e.load_sta = bss[i]->load_sta;
         snprintf(e.ssid, sizeof(e.ssid), "%s", bss[i]->ssid);
         AIR_ADD(ppc_evt_format_air_bss(line, sizeof(line), &e));
     }
@@ -6465,7 +6531,36 @@ static void cmd_air(struct helper *h, const struct ppc_cmd *c)
         e.airtime_us = ch[i]->airtime_us;
         e.dwell_ms = ch[i]->dwell_ms;
         e.rssi_max = ch[i]->rssi_max > -128 ? ch[i]->rssi_max : 0;
+        e.retries = ch[i]->retries;
+        e.says = (int16_t)ppc_air_chan_load(&h->airt, e.chan, &j);
+        e.said_by = j;
         AIR_ADD(ppc_evt_format_air_ch(line, sizeof(line), &e));
+    }
+    for (i = 0, nb = 0; i < h->airt.nfacts; i++) { /* the newest first */
+        const struct ppc_air_fact *x = &h->airt.fact[i];
+
+        for (j = nb; j > 0 && fact[j - 1]->last_us < x->last_us; j--) {
+            fact[j] = fact[j - 1];
+        }
+        fact[j] = x;
+        nb++;
+    }
+    for (i = 0; i < nb && i < PPC_AIR_WIRE_FACTS; i++) {
+        struct ppc_evt_air_fact e;
+
+        memset(&e, 0, sizeof(e));
+        e.kind = fact[i]->kind;
+        e.from = fact[i]->from;
+        e.to = fact[i]->to;
+        mac_text(fact[i]->bssid, e.bssid, sizeof(e.bssid));
+        if (e.kind == PPC_AFK_NAME_SEC) {
+            mac_text(fact[i]->other, e.other, sizeof(e.other));
+        }
+        e.seq = fact[i]->seq;
+        e.count = fact[i]->count;
+        e.first_us = fact[i]->first_us;
+        e.last_us = fact[i]->last_us;
+        AIR_ADD(ppc_evt_format_air_fact(line, sizeof(line), &e));
     }
     AIR_ADD(ppc_evt_format_air_end(line, sizeof(line), c->req));
 #undef AIR_ADD
@@ -6782,6 +6877,13 @@ static int command(struct helper *h, const char *line)
             say_error(h, "badarg", "the connection is no pair of addresses and ports");
         } else {
             snprintf(h->live_token, sizeof(h->live_token), "%s", c.token);
+        }
+        return 0;
+    case PPC_CMD_NAMES:
+        if (h->used || h->state != PPC_STATE_IDLE || h->names) {
+            say_error(h, "state", "server names are asked for once, before the start");
+        } else {
+            h->names = 1;
         }
         return 0;
     case PPC_CMD_HOLD:

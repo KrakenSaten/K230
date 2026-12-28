@@ -178,6 +178,10 @@ struct ppc_stp {
 #define PPC_EAPOL_LOGOFF 2u
 #define PPC_EAPOL_KEY 3u
 #define PPC_EAPOL_ASF 4u
+#define PPC_EAPOL_MKA 5u           /* MACsec key agreement */
+#define PPC_EAPOL_ANN 6u           /* announcement, generic */
+#define PPC_EAPOL_ANN_SPECIFIC 7u
+#define PPC_EAPOL_ANN_REQ 8u
 /* EAP codes (RFC 3748). */
 #define PPC_EAP_REQUEST 1u
 #define PPC_EAP_RESPONSE 2u
@@ -213,6 +217,8 @@ int ppc_cdp_parse(const uint8_t *p, uint32_t n, struct ppc_cdp *out);
 #define PPC_STP_PVST_TLV 36u
 /* pvst: the frame came in Cisco's PVST+ SNAP encapsulation. */
 int ppc_stp_parse(const uint8_t *p, uint32_t n, int pvst, struct ppc_stp *out);
+/* A packet type's word ("Start", "MKA" ...); "" for one not known. */
+const char *ppc_eapol_type_word(uint8_t type);
 int ppc_eapol_parse(const uint8_t *p, uint32_t n, struct ppc_eapol *out);
 
 /* HEADERS (ADR-016 rule 7, amendment 7): how many of the frame's bytes are

@@ -98,11 +98,12 @@
 
 #define PANEL_W 568
 #define PANEL_H 1232
-/* The session record SAVE writes beside a capture: schema 5 (EVIDENCE OUT:
+/* The session record SAVE writes beside a capture: schema 6 (AIR W2: what
+ * access points say and the facts about them; schema 5 brought EVIDENCE OUT:
  * the capture's format; schema 4 brought FLOW's flows object,
  * docs/apps/packetshark/FLOW.md §4), read back by R5. */
-#define RECORD_SCHEMA 5
-#define RECORD_SCHEMA_TEXT "5"
+#define RECORD_SCHEMA 6
+#define RECORD_SCHEMA_TEXT "6"
 #define PANEL_CORNER 30
 #define STATUS_H                                                                                  \
     chrome_height(chrome_resolve(app_packetshark.chrome,                                          \
@@ -1214,9 +1215,9 @@ static void air_journey(void)
     l = shown("NEARBY");
     tap_obj(l ? clickable_of(l) : NULL);
     CHECK("AIR: the page is Nearby, on the NETWORK tab (R4)", wait_for("Nearby", 1500) && a->cur == PSK_TAB_NETWORK);
-    CHECK("AIR R4: the findings say AIR draws none, and list none",
+    CHECK("AIR W2: with no fact heard the findings say so, and list none",
           !lv_obj_has_flag(a->nv_finds_panel, LV_OBJ_FLAG_HIDDEN) && lv_obj_has_flag(a->nv_find[0], LV_OBJ_FLAG_HIDDEN) &&
-              a->nv_total == 0 && containing_in(app_body, "AIR draws no findings") != NULL);
+              a->nv_total == 0 && wait_has("No access point was heard to change", 2500));
     CHECK("AIR: access points by name, channel and security", wait_has("DOORS-LAB", 3000) &&
                                                                     containing_in(app_body, "WPA2/3") != NULL);
     CHECK("AIR: stations by pseudonym", wait_has("STA-", 2000));
@@ -1226,6 +1227,35 @@ static void air_journey(void)
     CHECK("AIR: the channels' lines", containing_in(app_body, "CH 1 · 2412 MHZ") != NULL &&
                                           containing_in(app_body, "LISTENED") == NULL /* no tuner here */);
     shot("air-nearby");
+    {
+        /* Two facts (ADR-016 amendment 17), put where the helper's answer
+         * goes: the stand-in's neighbourhood is an ordinary one. */
+        struct psk_model *m = (struct psk_model *)a->model;
+        uint32_t seq = m->c.last_seq;
+
+        m->airl.facts = m->airl.nfact = 2;
+        memset(m->airl.fact, 0, sizeof(m->airl.fact));
+        m->airl.fact[0].kind = 1;
+        m->airl.fact[0].from = 1;
+        m->airl.fact[0].to = 4;
+        m->airl.fact[0].seq = seq;
+        m->airl.fact[0].count = 1;
+        snprintf(m->airl.fact[0].bssid, sizeof(m->airl.fact[0].bssid), "%s", m->airl.bss[0].bssid);
+        m->airl.fact[1] = m->airl.fact[0];
+        m->airl.fact[1].kind = 2;
+        m->airl.fact[1].from = 1;
+        m->airl.fact[1].to = 6;
+        psk_net_paint(a);
+        CHECK("AIR W2: facts are listed, as notes, with what else they can be",
+              a->nv_total == 2 && containing_in(app_body, "SAME NAME, OTHER SECURITY") != NULL &&
+                  containing_in(app_body, "CH 1 TO CH 6") != NULL && containing_in(app_body, "GUEST NETWORK") != NULL &&
+                  containing_in(a->nv_finds_panel, "! CHECK") == NULL);
+        shot("air-facts");
+        tap_obj(a->nv_find[0]);
+        pump(600);
+        CHECK("AIR W2: a fact opens the frame that showed it", psk_inspect_visible(a));
+        CHECK("AIR W2: Back returns to Nearby", app_packetshark.back(app_priv) == 1 && psk_net_shown(a));
+    }
     l = containing_in(app_body, "STA-");
     tap_obj(l ? clickable_of(l) : NULL);
     pump(600);
@@ -1255,7 +1285,7 @@ static void air_journey(void)
     pump(300);
     CHECK("AIR R1.1: the summary: networks and devices by pseudonym, no finding drawn, a mark",
           summary_on() && summary_says(PSK_SUM_SEEN, "NETWORKS") && summary_says(PSK_SUM_SEEN, "BY PSEUDONYM") &&
-              summary_says(PSK_SUM_FINDINGS, "NONE DRAWN IN AIR") && summary_says(PSK_SUM_MARKS, "MARK") &&
+              summary_says(PSK_SUM_FINDINGS, "ABOUT ACCESS POINTS") && summary_says(PSK_SUM_MARKS, "MARK") &&
               summary_says(PSK_SUM_LIMITS, "DEVICES BY PSEUDONYM"));
     shot("air-r1-summary");
     tap("SAVE");
@@ -1563,6 +1593,77 @@ static int live_ask(const char *json, char *said, size_t n)
     cJSON_Delete(r);
     cJSON_Delete(p);
     return rc;
+}
+
+/* SERVER NAMES (ADR-016 amendment 16), app side: off for every START, said
+ * before it, sent with it, and gone after it. Alone with
+ * PACKETSHARK_ONLY=names. */
+static void names_journey(void)
+{
+    struct psk_app *a;
+    struct psk_flow_sheet s;
+    static struct psk_flow_one one;
+    char limits[2048];
+
+    setenv("POCKETOS_CAPTURE_SOURCE", "synth:300:1", 1);
+    app_start();
+    a = app_priv;
+    pump(200);
+    CHECK("names: off when PacketShark opens, and PRIVACY does not speak of them",
+          !a->names && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "OFF") == 0 &&
+              containing_in(app_body, "which servers devices ask for") == NULL);
+    CHECK("names: its row is a finger's", target_ok(in_view(a->opt_row[PSK_OPT_NAMES]), POCKETUI_TOUCH_MIN, "Server names"));
+    tap_obj(in_view(a->opt_row[PSK_OPT_NAMES]));
+    pump(60);
+    CHECK("names: on, and before START it says what they can show and that no file gets them (rules 105, 108)",
+          a->names && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "ON") == 0 &&
+              containing_in(app_body, "That can show what a person does") != NULL &&
+              containing_in(app_body, "PacketShark writes them to no file") != NULL);
+    shot("names-setup");
+    a->keep = PPC_KEEP_FULL;
+    psk_paint_options(a);
+    CHECK("names: under FULL it says that a saved file holds the packets they were in",
+          containing_in(app_body, "holds the packets they were in") != NULL &&
+              containing_in(app_body, "PacketShark writes them to no file") == NULL);
+    a->keep = PPC_KEEP_HEADERS;
+    a->rec.on = true;
+    psk_paint_options(a);
+    psk_option(a, PSK_OPT_NAMES);
+    CHECK("names: not with a recording, and it says so",
+          strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "OFF") == 0 && strstr(a->notice, "NO SERVER NAMES IN A RECORDING") != NULL);
+    a->rec.on = false;
+    a->notice[0] = '\0';
+    psk_paint_options(a);
+    psk_live_paint(a, PSK_CHANGED_STATE);
+    pump(60);
+    tap("START CAPTURE");
+    CHECK("names: START, capturing, with them", wait_for("CAPTURING", 3500) && a->run_names);
+    pump(400);
+    memset(&one, 0, sizeof(one));
+    one.d.row.id = 1;
+    one.d.row.l4 = 6;
+    one.d.row.service = PPC_SVC_OTHER_TCP;
+    snprintf(one.d.row.a, sizeof(one.d.row.a), "192.0.2.7");
+    snprintf(one.d.row.b, sizeof(one.d.row.b), "192.0.2.44");
+    memset(one.d.asked, 'w', 253);
+    one.d.asked[63] = one.d.asked[127] = one.d.asked[191] = '.';
+    psk_flow_sheet(a->model, a->cfilter, &one, &s);
+    CHECK("names: the longest is whole on its flow's sheet", strlen(s.name) == 253 && s.name_tag == PSK_TAG_SEEN);
+    a->model->have_flow = true;
+    a->model->ft.asked = 12;
+    a->model->ft.not_asked = 3;
+    CHECK("names: FLOWS says how many were read and how many were not",
+          strstr(psk_flow_limits(a->model, a->cfilter, limits, sizeof(limits)), "SERVER NAMES: 12 read from TLS connections, 3 without one") != NULL);
+    tap("STOP");
+    pump(400);
+    psk_do(a, PSK_ACT_DISCARD);
+    pump(200);
+    if (a->sheet_kind == PSK_SHEET_DISCARD) {
+        psk_sheet_answer(a, true);
+    }
+    pump(600);
+    CHECK("names: off again after it", !a->names && !a->run_names && strcmp(lv_label_get_text(a->opt_val[PSK_OPT_NAMES]), "OFF") == 0);
+    app_stop();
 }
 
 static void live_journey(void)
@@ -4145,11 +4246,23 @@ static void m7_m9(bool portrait)
     tap_obj(psk_app_part(app_priv, "diag1"));
     pump(100);
     seq = a->insp_shown;
-    tap_obj(containing_in(a->dsheet, "CONNECTIONS OPENED"));
-    CHECK("the summary opens the slowest handshake, which says how long it took",
-          wait_packet(seq, 1500) && a->model->pkt.head.seq == a->model->d.tcp_hs_max_seq &&
-              containing_in(psk_app_part(app_priv, "inspect"), "HANDSHAKE COMPLETE") &&
-              containing_in(psk_app_part(app_priv, "inspect"), " AFTER SYN #"));
+    {
+        /* The capture runs on: a slower handshake can come between the tap
+         * and the answer, so the one that was the slowest at the tap counts. */
+        uint32_t slowest = a->model->d.tcp_hs_max_seq;
+        bool came;
+
+        tap_obj(containing_in(a->dsheet, "CONNECTIONS OPENED"));
+        came = wait_packet(seq, 1500);
+        ok = came && (a->model->pkt.head.seq == slowest || a->model->pkt.head.seq == a->model->d.tcp_hs_max_seq);
+        if (!ok || slowest != a->model->d.tcp_hs_max_seq) {
+            printf("     slowest handshake: #%u at the tap, #%u now, #%u opened, #%u before, came %d\n", (unsigned)slowest,
+                   (unsigned)a->model->d.tcp_hs_max_seq, (unsigned)a->model->pkt.head.seq, (unsigned)seq, came);
+        }
+        CHECK("the summary opens the slowest handshake, which says how long it took",
+              ok && containing_in(psk_app_part(app_priv, "inspect"), "HANDSHAKE COMPLETE") &&
+                  containing_in(psk_app_part(app_priv, "inspect"), " AFTER SYN #"));
+    }
     shot("m11-inspect-handshake");
     psk_set_view(a, PPC_CLASSES_ALL, "", 0, false);
     pump(600);
@@ -12189,6 +12302,18 @@ int main(void)
             printf("packetshark_app_test (live): %d checks, %d failed\n", checks, failed);
             return failed ? 1 : 0;
         }
+        if (only && strcmp(only, "names") == 0) {
+            names_journey();
+            shot_orientation = "landscape";
+            use_display(POS_ROTATION_90);
+            names_journey();
+            snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", root, captures_dir);
+            if (system(cmd) != 0) {
+                printf("note: could not remove %s\n", root);
+            }
+            printf("packetshark_app_test (names): %d checks, %d failed\n", checks, failed);
+            return failed ? 1 : 0;
+        }
         if (only && strcmp(only, "ref") == 0) {
             ref_journey();
             shot_orientation = "landscape";
@@ -12308,6 +12433,7 @@ int main(void)
     stay_journey();
     mirror_journey();
     live_journey();
+    names_journey();
     air_journey();
     remote_control();
     remote_request();
@@ -12336,6 +12462,7 @@ int main(void)
     stay_journey();
     mirror_journey();
     live_journey();
+    names_journey();
     request_shape();
     m4_live(false);
     m5_m6(false);

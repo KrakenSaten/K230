@@ -437,6 +437,8 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c)
                   : strcmp(f[0], "ref.save") == 0    ? PPC_CMD_REF_SAVE
                   : strcmp(f[0], "ref.compare") == 0 ? PPC_CMD_REF_COMPARE
                                                      : PPC_CMD_BAD;
+    } else if (strcmp(f[0], "names") == 0) {
+        c->kind = n == 1 ? PPC_CMD_NAMES : PPC_CMD_BAD;
     } else if (strcmp(f[0], "live") == 0) {
         /* protocol 16: what an address is, ppc_live_exclude() decides */
         uint32_t cp = 0;
@@ -1052,7 +1054,7 @@ int ppc_evt_format_net_evt(char *buf, size_t n, const struct ppc_evt_net_event *
 
 /* ---- marks and their evidence (N1.0) -------------------------------------------------- */
 
-_Static_assert(PPC_EV_KINDS == 23, "the ev.win line carries twenty-two counts (protocol 8): a new kind is a new protocol");
+_Static_assert(PPC_EV_KINDS == 24, "the ev.win line carries twenty-three counts (protocol 22): a new kind is a new protocol");
 
 /* ---- AIR (protocol 8) ---------------------------------------------------------------------- */
 
@@ -1108,8 +1110,8 @@ int ppc_evt_format_air(char *buf, size_t n, const struct ppc_air_totals *t)
 
 int ppc_evt_format_air_begin(char *buf, size_t n, const struct ppc_evt_air_head *h)
 {
-    return fmt(buf, n, "air.begin\t%u\t%u\t%u\t%u\n", (unsigned)h->req, (unsigned)h->bss, (unsigned)h->sta,
-               (unsigned)h->chans);
+    return fmt(buf, n, "air.begin\t%u\t%u\t%u\t%u\t%u\n", (unsigned)h->req, (unsigned)h->bss, (unsigned)h->sta,
+               (unsigned)h->chans, (unsigned)h->facts);
 }
 
 int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req)
@@ -1117,18 +1119,49 @@ int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req)
     return fmt(buf, n, "air.end\t%u\n", (unsigned)req);
 }
 
+/* A channel's use of 255, a dash when nobody said. */
+static void load_text(char *buf, size_t n, int load)
+{
+    if (load < 0) {
+        snprintf(buf, n, "-");
+    } else {
+        snprintf(buf, n, "%d", load);
+    }
+}
+
+static int load_in(const char *s, int16_t *load)
+{
+    uint32_t v;
+
+    if (strcmp(s, "-") == 0) {
+        *load = -1;
+        return 0;
+    }
+    if (u32(s, &v) != 0 || v > 255) {
+        return -1;
+    }
+    *load = (int16_t)v;
+    return 0;
+}
+
 int ppc_evt_format_air_bss(char *buf, size_t n, const struct ppc_evt_air_bss *b)
 {
     char ssid[PPC_AIR_SSID_TEXT];
+    char load[8];
 
+    if (b->load < -1 || b->load > 255) {
+        return -1;
+    }
+    load_text(load, sizeof(load), b->load);
     if (!b->bssid[0] || !addr_ok(b->bssid, PPC_MAC_TEXT, 1) || (b->flags & ~PPC_AB_ALL) || b->sec > 15) {
         return -1;
     }
     field_text(ssid, sizeof(ssid), b->ssid);
-    return fmt(buf, n, "air.bss\t%s\t%u\t%u\t%u\t%d\t%d\t%u\t%u\t%u\t%u\t%llu\t%llu\t%u\t%s\n", b->bssid,
+    return fmt(buf, n, "air.bss\t%s\t%u\t%u\t%u\t%d\t%d\t%u\t%u\t%u\t%u\t%llu\t%llu\t%u\t%u\t%s\t%u\t%u\t%s\n", b->bssid,
                (unsigned)b->freq, (unsigned)b->chan, (unsigned)b->sec, (int)b->rssi, (int)b->rssi_max,
                (unsigned)b->beacons, (unsigned)b->frames, (unsigned)b->stations, (unsigned)b->leaves,
-               (unsigned long long)b->first_us, (unsigned long long)b->last_us, (unsigned)b->flags, ssid);
+               (unsigned long long)b->first_us, (unsigned long long)b->last_us, (unsigned)b->heard, (unsigned)b->due,
+               load, (unsigned)b->load_sta, (unsigned)b->flags, ssid);
 }
 
 int ppc_evt_format_air_sta(char *buf, size_t n, const struct ppc_evt_air_sta *s)
@@ -1144,10 +1177,27 @@ int ppc_evt_format_air_sta(char *buf, size_t n, const struct ppc_evt_air_sta *s)
 
 int ppc_evt_format_air_ch(char *buf, size_t n, const struct ppc_evt_air_ch *c)
 {
-    return fmt(buf, n, "air.ch\t%u\t%u\t%u\t%llu\t%u\t%u\t%u\t%llu\t%llu\t%d\n", (unsigned)c->freq,
+    char says[8];
+
+    if (c->says < -1 || c->says > 255) {
+        return -1;
+    }
+    load_text(says, sizeof(says), c->says);
+    return fmt(buf, n, "air.ch\t%u\t%u\t%u\t%llu\t%u\t%u\t%u\t%llu\t%llu\t%d\t%u\t%s\t%u\n", (unsigned)c->freq,
                (unsigned)c->chan, (unsigned)c->frames, (unsigned long long)c->bytes, (unsigned)c->beacons,
                (unsigned)c->mgmt, (unsigned)c->data, (unsigned long long)c->airtime_us, (unsigned long long)c->dwell_ms,
-               (int)c->rssi_max);
+               (int)c->rssi_max, (unsigned)c->retries, says, (unsigned)c->said_by);
+}
+
+int ppc_evt_format_air_fact(char *buf, size_t n, const struct ppc_evt_air_fact *f)
+{
+    if (!f->kind || f->kind >= PPC_AIR_FACT_KINDS || !f->bssid[0] || !addr_ok(f->bssid, PPC_MAC_TEXT, 1) ||
+        !addr_ok(f->other, PPC_MAC_TEXT, 1)) {
+        return -1;
+    }
+    return fmt(buf, n, "air.fact\t%u\t%u\t%u\t%s\t%s\t%u\t%u\t%llu\t%llu\n", (unsigned)f->kind, (unsigned)f->from,
+               (unsigned)f->to, f->bssid, dash(f->other), (unsigned)f->seq, (unsigned)f->count,
+               (unsigned long long)f->first_us, (unsigned long long)f->last_us);
 }
 
 int ppc_evt_format_mark(char *buf, size_t n, const struct ppc_evt_mark *m)
@@ -2898,8 +2948,8 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
     } else if (strcmp(f[0], "air.begin") == 0) {
         struct ppc_evt_air_head *h = &e->u.air_head;
 
-        if (n != 5 || u32(f[1], &h->req) != 0 || u32(f[2], &h->bss) != 0 || u32(f[3], &h->sta) != 0 ||
-            u32(f[4], &h->chans) != 0) {
+        if (n != 6 || u32(f[1], &h->req) != 0 || u32(f[2], &h->bss) != 0 || u32(f[3], &h->sta) != 0 ||
+            u32(f[4], &h->chans) != 0 || u32(f[5], &h->facts) != 0) {
             return e->kind;
         }
         e->kind = PPC_EVT_AIR_BEGIN;
@@ -2912,23 +2962,26 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         struct ppc_evt_air_bss *b = &e->u.air_bss;
         uint32_t sec;
         uint32_t flags;
+        uint32_t said;
         int32_t r1;
         int32_t r2;
 
-        if (n != 15) {
+        if (n != 19) {
             return e->kind;
         }
-        none_dash(f[14]);
+        none_dash(f[18]);
         if (!f[1][0] || !addr_ok(f[1], PPC_MAC_TEXT, 1) || u32(f[2], &b->freq) != 0 || u32(f[3], &b->chan) != 0 ||
             u32(f[4], &sec) != 0 || sec > 15 || i32(f[5], &r1) != 0 || i32(f[6], &r2) != 0 || r1 < -128 || r1 > 127 ||
             r2 < -128 || r2 > 127 || u32(f[7], &b->beacons) != 0 || u32(f[8], &b->frames) != 0 ||
             u32(f[9], &b->stations) != 0 || u32(f[10], &b->leaves) != 0 || u64(f[11], &b->first_us) != 0 ||
-            u64(f[12], &b->last_us) != 0 || u32(f[13], &flags) != 0 || (flags & ~PPC_AB_ALL) ||
-            copy(b->ssid, sizeof(b->ssid), f[14]) != 0) {
+            u64(f[12], &b->last_us) != 0 || u32(f[13], &b->heard) != 0 || u32(f[14], &b->due) != 0 ||
+            load_in(f[15], &b->load) != 0 || u32(f[16], &said) != 0 || said > 0xffffu || u32(f[17], &flags) != 0 ||
+            (flags & ~PPC_AB_ALL) || copy(b->ssid, sizeof(b->ssid), f[18]) != 0) {
             return e->kind;
         }
         copy(b->bssid, sizeof(b->bssid), f[1]);
         b->sec = (uint8_t)sec;
+        b->load_sta = (uint16_t)said;
         b->rssi = (int8_t)r1;
         b->rssi_max = (int8_t)r2;
         b->flags = (uint8_t)flags;
@@ -2959,14 +3012,37 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
         struct ppc_evt_air_ch *ch = &e->u.air_ch;
         int32_t r1;
 
-        if (n != 11 || u32(f[1], &ch->freq) != 0 || u32(f[2], &ch->chan) != 0 || u32(f[3], &ch->frames) != 0 ||
+        if (n != 14 || u32(f[1], &ch->freq) != 0 || u32(f[2], &ch->chan) != 0 || u32(f[3], &ch->frames) != 0 ||
             u64(f[4], &ch->bytes) != 0 || u32(f[5], &ch->beacons) != 0 || u32(f[6], &ch->mgmt) != 0 ||
             u32(f[7], &ch->data) != 0 || u64(f[8], &ch->airtime_us) != 0 || u64(f[9], &ch->dwell_ms) != 0 ||
-            i32(f[10], &r1) != 0 || r1 < -128 || r1 > 127) {
+            i32(f[10], &r1) != 0 || r1 < -128 || r1 > 127 || u32(f[11], &ch->retries) != 0 ||
+            load_in(f[12], &ch->says) != 0 || u32(f[13], &ch->said_by) != 0) {
             return e->kind;
         }
         ch->rssi_max = (int8_t)r1;
         e->kind = PPC_EVT_AIR_CH;
+    } else if (strcmp(f[0], "air.fact") == 0) {
+        struct ppc_evt_air_fact *x = &e->u.air_fact;
+        uint32_t kind;
+        uint32_t from;
+        uint32_t to;
+
+        if (n != 10) {
+            return e->kind;
+        }
+        none_dash(f[5]);
+        if (u32(f[1], &kind) != 0 || !kind || kind >= PPC_AIR_FACT_KINDS || u32(f[2], &from) != 0 || from > 255 ||
+            u32(f[3], &to) != 0 || to > 255 || !f[4][0] || !addr_ok(f[4], PPC_MAC_TEXT, 1) ||
+            !addr_ok(f[5], PPC_MAC_TEXT, 1) || u32(f[6], &x->seq) != 0 || u32(f[7], &x->count) != 0 ||
+            u64(f[8], &x->first_us) != 0 || u64(f[9], &x->last_us) != 0) {
+            return e->kind;
+        }
+        copy(x->bssid, sizeof(x->bssid), f[4]);
+        copy(x->other, sizeof(x->other), f[5]);
+        x->kind = (uint8_t)kind;
+        x->from = (uint8_t)from;
+        x->to = (uint8_t)to;
+        e->kind = PPC_EVT_AIR_FACT;
     } else if (strcmp(f[0], "net") == 0) {
         struct ppc_net_totals *t = &e->u.net;
         int k = 1;
@@ -3434,7 +3510,7 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
  *     flows.end <req>
  *     flow.detail <the twenty fields of flows.row> <first_seq> <last_seq> <syn_seq>
  *                 <synack_seq> <end_seq> <name_seq> <handshake_us> <peak_bps>
- *                 <active_s> <init_reason>
+ *                 <active_s> <init_reason> <asked|-> <asked_seq>
  *     flow.series <id> <dir 0|1> <n> <b1,b2,...|->
  *                                     n bytes a second, oldest first; "-" for none
  *     flow.end <req>
@@ -3451,7 +3527,7 @@ enum ppc_evt_kind ppc_evt_parse(const char *line, struct ppc_evt *e)
 #define FLOW_LIST(X)                                                                                                   \
     X(flows) X(active) X(ended) X(tcp) X(udp) X(icmp) X(other) X(own) X(others) X(group) X(replaced) X(hosts)          \
     X(hosts_replaced) X(services) X(bytes) X(packets) X(rate_bps) X(rate_pps) X(peak_bps) X(fragments) X(non_ip)    \
-    X(names) X(blinded)
+    X(names) X(blinded) X(asked) X(not_asked)
 #define FLOW_ONE(name) +1
 _Static_assert((0 FLOW_LIST(FLOW_ONE)) == PPC_FLOW_FIELDS, "the flow line names every figure of struct ppc_flow_totals");
 _Static_assert(sizeof(struct ppc_flow_totals) == PPC_FLOW_FIELDS * 8, "struct ppc_flow_totals: figures of 64 bits, no padding");
@@ -3703,14 +3779,16 @@ int ppc_evt_format_flows_row(char *buf, size_t n, const struct ppc_evt_flow_row 
 int ppc_evt_format_flow_detail(char *buf, size_t n, const struct ppc_evt_flow_detail *d)
 {
     char f[PPC_LINE_MAX];
+    char asked[PPC_FLOW_ASK_NAME];
 
     if (d->init_reason > FLOW_INIT_REASONS || row_fields(f, sizeof(f), &d->row) < 0) {
         return -1;
     }
-    return fmt(buf, n, "flow.detail\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\n", f, (unsigned)d->first_seq,
+    port_text(asked, sizeof(asked), d->asked, sizeof(d->asked));
+    return fmt(buf, n, "flow.detail\t%s\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%u\t%s\t%u\n", f, (unsigned)d->first_seq,
                (unsigned)d->last_seq, (unsigned)d->syn_seq, (unsigned)d->synack_seq, (unsigned)d->end_seq,
                (unsigned)d->name_seq, (unsigned)d->handshake_us, (unsigned)d->peak_bps, (unsigned)d->active_s,
-               (unsigned)d->init_reason);
+               (unsigned)d->init_reason, asked, (unsigned)d->asked_seq);
 }
 
 int ppc_evt_format_flow_series(char *buf, size_t n, const struct ppc_evt_flow_series *x)
@@ -3879,11 +3957,12 @@ static enum ppc_evt_kind flow_evt_parse(char **f, int n, struct ppc_evt *e)
         struct ppc_evt_flow_detail *d = &e->u.flow_detail;
         char **x = f + 1 + ROW_FIELDS;
 
-        if (n != 1 + ROW_FIELDS + 10 || row_in(f + 1, &d->row) != 0 || u32(x[0], &d->first_seq) != 0 ||
+        if (n != 1 + ROW_FIELDS + 12 || row_in(f + 1, &d->row) != 0 || u32(x[0], &d->first_seq) != 0 ||
             u32(x[1], &d->last_seq) != 0 || u32(x[2], &d->syn_seq) != 0 || u32(x[3], &d->synack_seq) != 0 ||
             u32(x[4], &d->end_seq) != 0 || u32(x[5], &d->name_seq) != 0 || u32(x[6], &d->handshake_us) != 0 ||
             u32(x[7], &d->peak_bps) != 0 || u32(x[8], &d->active_s) != 0 ||
-            u8in(x[9], &d->init_reason, FLOW_INIT_REASONS) != 0) {
+            u8in(x[9], &d->init_reason, FLOW_INIT_REASONS) != 0 || port_text_in(d->asked, sizeof(d->asked), x[10]) != 0 ||
+            u32(x[11], &d->asked_seq) != 0) {
             return PPC_EVT_BAD;
         }
         return PPC_EVT_FLOW_DETAIL;
@@ -4464,6 +4543,11 @@ uint32_t ppc_rec_seg_of(const char *name, int *part)
         *part = dot;
     }
     return n;
+}
+
+int ppc_cmd_format_names(char *buf, size_t n)
+{
+    return fmt(buf, n, "names");
 }
 
 int ppc_cmd_format_start_rec(char *buf, size_t n, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,

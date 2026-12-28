@@ -176,7 +176,7 @@ static const char *kind_name(unsigned k)
                                                  "NAK",      "DECLINE",  "RELEASE", "INFORM",   "ARP-REQ",
                                                  "ARP-REPLY", "ARP-PROBE", "ARP-ANN", "ARP-CHANGED", "ARP-TWO-MACS",
                                                  "DNS-QUERY", "DNS-RETRY", "DNS-ANSWER", "DNS-FAILURE",
-                                                 "AIR-AP",   "AIR-STA",  "AIR-JOIN", "AIR-LEAVE" };
+                                                 "AIR-AP",   "AIR-STA",  "AIR-JOIN", "AIR-LEAVE", "AIR-FACT" };
 
     return k < PPC_EV_KINDS ? n[k] : "?";
 }

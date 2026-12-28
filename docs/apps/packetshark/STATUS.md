@@ -1,9 +1,11 @@
 # PacketShark: where it stands
 
-**2026-12-25, after Doors 0.7.0.** Brought up to date with the stabilisation
-that followed the release (§7). It gathers what the other pages say.
-Where they differ, they are right and this page is old. No new phase has been
-started.
+**2026-12-28.** It gathers what the other pages say. Where they differ, they
+are right and this page is old. §1 to §6 describe Doors 0.7.0; what came after
+it is in no release: stabilisation (§7), a capture behind another screen (§8),
+MIRROR, switched off (§9), live to Wireshark (§10), COMPARE (§11), and phase 6:
+DNS over TCP (§12), IPv6 neighbour discovery (§13), 802.1X (§14) and TLS server
+names (§15). Phase 6 is built whole. AIR W2 (§16) followed.
 
 - **2026-12-16:** Unit A ran most of parts A and B of the acceptance plan
   (synthetic traffic, and the owner's LAN).
@@ -140,7 +142,12 @@ In this order. Each needs the owner's word first.
 5. **A release with PORT to RECORDER in it**: done, Doors 0.7.0 (2026-12-25).
 6. Then one of these, the owner's choice, none started:
    - **MIRROR**: built and off; needs part E, and then the owner turning it on;
-   - **AIR W2**, Wi-Fi's health: needs H-AIR-1 to H-AIR-3 first;
+   - **AIR W2**, Wi-Fi's health: W2.1 and W2.2 are built (§16), W2.3 (many
+     leaves) waits for its test. H-AIR-2 and H-AIR-3 are run
+     (2026-12-28, [the gate](../../hardware/PACKETSHARK_R2_GATE.md)); 2.4 GHz
+     reception varies from 3 % to 93 % between access points, most likely the
+     channel itself (H-AIR-1, not proven), so W2 may not read a missing frame as
+     an event on 2.4 GHz;
    - **CHECK and INSIGHT**: small tests the system makes itself, and verdicts
      from WHEN; needs an ADR and evidence from the field. The 10-minute report
      on Unit B (2026-12-21) suggested two diagnoses for it:
@@ -243,7 +250,8 @@ findings and no marks; a record of such a capture says `live_connection` among w
 ## 11. Compared with a reference (ADR-016 amendment 14)
 
 A stopped or reopened capture can be kept as a named place's reference, and a later one held against
-it: [REFERENCE.md](REFERENCE.md). Protocol 17. **Tested on the host, not on a unit.**
+it: [REFERENCE.md](REFERENCE.md). Protocol 17. Passed on Unit A 2026-12-26 but for two captures on different days
+([results](../../hardware/PACKETSHARK_ACCEPTANCE.md)).
 
 Limits: one capture against one, so an unusual hour shows as a difference; not for AIR, MIRROR or a stretch of
 a recording; the gateway is IPv4 only; a reference keeps 128 devices, and says when there were more.
@@ -273,3 +281,56 @@ the other three events are tested on the host only.
 - Only this device's own questions are judged. The answers to others are unicast and do not pass a switch port.
 - Most DAD probes go to groups this capture does not join (PORT.md): *in use* is seldom seen for other devices.
 - A recording made by this version, opened by an older one, may hold event kinds that one does not know.
+
+## 14. 802.1X (phase 6, protocol 20)
+
+PORT had the requests, their methods, the failures and the counts since protocol 11. Added: four events ([PORT.md](PORT.md)):
+traffic that arrives although this device did not answer, an EAP-Success, a second authenticator, and MACsec key agreement
+(MKA). The ACCESS sheet says *TRAFFIC ARRIVES ALL THE SAME* in place of *THE PORT MAY ADMIT TRAFFIC ONLY AFTER
+AUTHENTICATION* once that is seen. **Tested on the host, not on a unit**: that needs a switch port with 802.1X (P7).
+
+- **Nothing new is kept.** HEADERS keeps EAPOL's header and the EAP header, as before; never an identity, a method's data or a key.
+- Doors has no 802.1X client. PacketShark answers nothing and tries no login.
+- *Traffic arrives* is not judged when this device sent EAPOL itself, when its MAC is not known, or across frames that
+  passed unseen, until the switch asks again.
+- Behind a desk switch the frame may come from a neighbour there and not through the port; the event says so.
+- A recording made by this version, opened by an older one, may hold event kinds that one does not know.
+
+## 15. Server names (phase 6, protocol 21, ADR-016 amendment 16)
+
+`Server names (TLS)` on setup, off for every START. A TLS client says in its first message which server it wants; that
+name is shown on the flow's sheet as `ASKED FOR`, SEEN, before a DNS name. FLOWS' last lines count how many were read and
+how many TLS connections gave none. **Tested on the host, not on a unit.**
+
+| Part | Where |
+| --- | --- |
+| The reader: the client's side from its SYN, over segments and records, lengths and the name only | `core/pocketpcap/ppc_sni.[ch]` |
+| 256 names by flow, made only when chosen | `ppc_flow_ask_names`, `ppc_flow.c` |
+| `names` before `start`; two figures on `flow`, two fields on `flow.detail` | `ppc_proto.[ch]` |
+| Tests | `tests/ppc_sni_test.c`, `tests/pos_capture_sni_test.py`, the fuzz target, the `names` part of the app test, lint |
+
+- **Nothing is stored but on the screen.** The packets kept are the same byte for byte; no record, export, log, reference,
+  live stream or companion answer has a name (lint, and a test of the files). A saved FULL capture holds the packets themselves.
+- On a switch port it shows this device's own connections. Other devices' need a mirror port, and MIRROR is off (§9).
+- Encrypted ClientHello may show a stand-in for the real name. QUIC is not read.
+- 64 connections wait at once, 16 KiB and ten seconds each. One out of order, begun before the capture or not seen whole
+  gives no name.
+
+## 16. AIR W2: health and facts (protocol 22, ADR-016 amendment 17)
+
+NEARBY says how well each access point is heard, what it says itself of its channel and its stations, and what access
+points did that is worth a look. **Tested on the host; HEARD, the channel figures and the cost on Unit B from a temporary
+folder ([the gate](../../hardware/PACKETSHARK_R2_GATE.md)). Not installed, and no fact has been provoked on a unit.**
+
+| Part | Where |
+| --- | --- |
+| HEARD, `SAYS`, retries, the four facts | `core/pocketpcap/ppc_air.[ch]` |
+| `air.fact`; fields on `air.begin`, `air.bss` and `air.ch`; the evidence kind `air_fact` | `ppc_proto.[ch]`, `ppc_evid.c` |
+| The record, schema version 6 | `ppc_report.c`, [SESSION_RECORD.md](SESSION_RECORD.md) §3.9 |
+| The words, and the findings list in AIR | `apps/packetshark/psk_air.c`, `psk_net.c` |
+| Tests | `tests/ppc_air_test.c`, `psk_air_test.c`, `ppc_report_test.c`, the app test's AIR part, lint |
+
+- A fact is a note, with the ordinary explanations beside it. It opens the frame that showed it.
+- No fact names a station, and none rests on something not heard.
+- Under HEADERS a saved record has a network's pseudonym, never its name (rule 117).
+- Not built: many leaves (W2.3), facts in the CSV and HTML exports, NEURAL on AIR.

@@ -508,9 +508,29 @@ static struct ppc_air_chan *chan_get(struct ppc_air *a, unsigned freq)
 void ppc_air_tuned(struct ppc_air *a, unsigned prev_freq, uint64_t dwell_ms, unsigned freq)
 {
     struct ppc_air_chan *c = chan_get(a, prev_freq);
+    unsigned i;
 
     if (c) {
         c->dwell_ms += dwell_ms;
+        /* HEARD, by whole visits (rule 112): an access point is counted from
+         * the visit after the one it was first heard in, since that one was
+         * chosen by hearing it; not while frames pass unread, nor once it
+         * has been silent for a while (silence is no finding, rule 111). */
+        for (i = 0; i < a->nbss; i++) {
+            struct ppc_air_bss *b = &a->bss[i];
+
+            if (!b->own_chan || b->own_chan != ppc_air_freq_chan(prev_freq)) {
+                continue;
+            }
+            if (b->counting && b->bint && !a->unseen && !a->visit_unseen &&
+                a->last_us - b->last_us < PPC_AIR_RECENT_US) {
+                b->heard += b->visit;
+                b->exp_milli += dwell_ms * 1000000u / (b->bint * 1024u);
+            }
+            b->counting = 1;
+            b->visit = 0;
+        }
+        a->visit_unseen = a->unseen;
     }
     if (freq != a->t.cur_freq && a->t.cur_freq) {
         a->t.hops++;
@@ -530,6 +550,78 @@ void ppc_air_totals(const struct ppc_air *a, struct ppc_air_totals *t)
     for (i = 0; i < PPC_AIR_CHANS; i++) {
         t->chans += a->chans[i].used;
     }
+}
+
+void ppc_air_unseen(struct ppc_air *a, int on)
+{
+    a->unseen = on ? 1u : 0u;
+    a->visit_unseen = 1;
+}
+
+uint32_t ppc_air_due(const struct ppc_air_bss *b)
+{
+    uint64_t due = (b->exp_milli + 500u) / 1000u;
+
+    return due > UINT32_MAX ? UINT32_MAX : (uint32_t)due;
+}
+
+int ppc_air_chan_load(const struct ppc_air *a, unsigned chan, unsigned *n)
+{
+    uint32_t have[256];
+    unsigned total = 0;
+    unsigned upto = 0;
+    unsigned i;
+
+    memset(have, 0, sizeof(have));
+    for (i = 0; i < a->nbss; i++) {
+        const struct ppc_air_bss *b = &a->bss[i];
+
+        if (b->has_load && b->chan == chan && a->last_us - b->last_us < PPC_AIR_RECENT_US) {
+            have[b->load]++;
+            total++;
+        }
+    }
+    *n = total;
+    for (i = 0; i < 256 && total; i++) {
+        upto += have[i];
+        if (2u * upto >= total) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static unsigned sec_group(unsigned s)
+{
+    switch (s) {
+    case PPC_AIR_SEC_OPEN:
+    case PPC_AIR_SEC_OWE:
+        return 1;
+    case PPC_AIR_SEC_WEP:
+        return 2;
+    case PPC_AIR_SEC_WPA:
+    case PPC_AIR_SEC_WPA2:
+    case PPC_AIR_SEC_WPA3:
+    case PPC_AIR_SEC_WPA23:
+        return 3;
+    case PPC_AIR_SEC_ENT:
+        return 4;
+    default:
+        return 0;
+    }
+}
+
+int ppc_air_sec_differ(unsigned a, unsigned b)
+{
+    return sec_group(a) && sec_group(b) && sec_group(a) != sec_group(b);
+}
+
+const char *ppc_air_fact_id(unsigned kind)
+{
+    static const char *const n[PPC_AFK_COUNT] = { "none", "same_name_other_security", "changed_channel",
+                                                  "changed_security", "answers_for_several_names" };
+
+    return kind < PPC_AFK_COUNT ? n[kind] : "unknown";
 }
 
 /* ---- the decoder --------------------------------------------------------------------- */
@@ -693,7 +785,11 @@ struct ies {
     uint8_t ssid_present, ssid_len;
     const uint8_t *ssid;
     uint8_t ds_chan;
+    uint8_t ht_chan; /* HT operation's primary channel: what 5 GHz says instead of a DS set */
     uint8_t rsn, wpa, ht, vht;
+    uint8_t cut;     /* the elements do not end where the frame ends */
+    uint8_t has_load, load; /* BSS load: channel use, of 255 */
+    uint16_t load_sta;
     uint8_t akm_psk, akm_sae, akm_8021x, akm_owe;
 };
 
@@ -773,8 +869,20 @@ static void walk_ies(const uint8_t *p, uint32_t len, struct ies *ie)
                 ie->ds_chan = v[0];
             }
             break;
+        case 11:
+            if (l >= 3) {
+                ie->has_load = 1;
+                ie->load_sta = (uint16_t)le16(v);
+                ie->load = v[2];
+            }
+            break;
         case 45:
             ie->ht = 1;
+            break;
+        case 61:
+            if (l >= 1) {
+                ie->ht_chan = v[0];
+            }
             break;
         case 191:
             ie->vht = 1;
@@ -793,6 +901,7 @@ static void walk_ies(const uint8_t *p, uint32_t len, struct ies *ie)
         }
         o += 2u + l;
     }
+    ie->cut = o != len;
 }
 
 static unsigned security_of(const struct ies *ie, unsigned capability)
@@ -1151,10 +1260,14 @@ void ppc_air_decode(struct ppc_air *a, const uint8_t *data, uint32_t cap_len, ui
                 if (!ie.ssid_present || ie.ssid_len == 0 || ssid_hidden(ie.ssid, ie.ssid_len)) {
                     r->b |= PPC_AIRF_HIDDEN;
                 }
-                if (ie.ds_chan) {
+                if (ie.cut) {
+                    r->b |= PPC_AIRF_IES_CUT;
+                }
+                if (ie.ds_chan || ie.ht_chan) {
                     /* the access point's own channel, which a 2.4 GHz
-                     * receiver can hear one channel over */
-                    r->a = (r->a & 0xff00ffffu) | (uint32_t)ie.ds_chan << 16;
+                     * receiver can hear one channel over, and which the
+                     * radio's label misses just after a hop (heard_at) */
+                    r->a = (r->a & 0xff00ffffu) | (uint32_t)(ie.ds_chan ? ie.ds_chan : ie.ht_chan) << 16;
                 }
             }
             break;
@@ -1224,7 +1337,7 @@ static void say(struct ppc_air *a, enum ppc_air_event ev, const struct ppc_recor
     s.group = is_group(r->dst);
     s.subtype = (uint8_t)(r->app & 0x0f);
     s.code = code;
-    s.freq = r->sport;
+    s.freq = a->at_freq;
     s.rssi = (int8_t)(r->a >> 24);
     a->said(a->said_ctx, &s);
 }
@@ -1328,6 +1441,176 @@ void ppc_air_export(const struct ppc_air *a, uint8_t *b, uint32_t n)
     }
 }
 
+/* The frequency a frame was heard on. The driver labels a frame with the
+ * channel it is on when it hands the frame up, so the last frames before a
+ * hop can carry the next channel's label (VERIFIED on Unit B, 2026-12-28).
+ * Within PPC_AIR_SETTLE_US of a new label, a frame of an access point whose
+ * own channel is the one just left is booked there. Any other keeps the
+ * radio's label: nothing says where it was heard. */
+static unsigned heard_at(struct ppc_air *a, const struct ppc_record *r, const uint8_t *bssid, uint64_t us)
+{
+    unsigned sub = (unsigned)r->app & 0x0fu;
+    unsigned chan = 0;
+
+    if (r->sport && r->sport != a->label_freq) {
+        a->prev_freq = a->label_freq;
+        a->label_freq = r->sport;
+        a->label_us = us;
+    }
+    if (!a->prev_freq || !bssid || (r->flags & PPC_F_MALFORMED) || us - a->label_us > PPC_AIR_SETTLE_US) {
+        return r->sport;
+    }
+    if (((unsigned)r->app >> 4) == PPC_AIR_T_MGMT && (sub == PPC_AIR_ST_BEACON || sub == PPC_AIR_ST_PROBE_RESP)) {
+        chan = (r->a >> 16) & 0xffu;
+    } else {
+        const struct ppc_air_bss *e = ppc_air_find_bss(a, bssid);
+
+        chan = e ? e->chan : 0;
+    }
+    return chan && chan == ppc_air_freq_chan(a->prev_freq) ? a->prev_freq : r->sport;
+}
+
+/* A fact of an access point: one entry a kind and access point, counted when
+ * it happens again. */
+static void fact(struct ppc_air *a, unsigned kind, const struct ppc_air_bss *b, const uint8_t *other, unsigned from,
+                 unsigned to, const struct ppc_record *r, uint32_t seq, uint64_t rel_ns)
+{
+    struct ppc_air_fact *f = NULL;
+    uint64_t us = rel_ns / 1000u;
+    unsigned i;
+
+    for (i = 0; i < a->nfacts; i++) {
+        if (a->fact[i].kind == kind && memcmp(a->fact[i].bssid, b->bssid, 6) == 0) {
+            f = &a->fact[i];
+        }
+    }
+    if (!f && a->nfacts < PPC_AIR_FACTS) {
+        f = &a->fact[a->nfacts++];
+        memset(f, 0, sizeof(*f));
+    } else if (!f) {
+        f = &a->fact[0];
+        for (i = 1; i < PPC_AIR_FACTS; i++) {
+            if (a->fact[i].last_us < f->last_us) {
+                f = &a->fact[i];
+            }
+        }
+        memset(f, 0, sizeof(*f));
+        a->facts_gone++;
+    }
+    if (!f->count) {
+        f->kind = (uint8_t)kind;
+        memcpy(f->bssid, b->bssid, 6);
+        f->first_us = us;
+    }
+    if (other) {
+        memcpy(f->other, other, 6);
+    }
+    f->from = (uint8_t)from;
+    f->to = (uint8_t)to;
+    f->seq = seq;
+    f->count++;
+    f->last_us = us;
+    say(a, PPC_AIR_EV_FACT, r, seq, rel_ns, b->bssid, b->bssid, (uint16_t)kind);
+}
+
+/* A value believed when two beacons running say it: 1 it changed (*from the
+ * one before), 0 not. */
+static int settled(uint8_t *own, uint8_t *next, uint8_t v, uint8_t *from)
+{
+    if (v == *own) {
+        *next = 0;
+        return 0;
+    }
+    if (v != *next) {
+        *next = v;
+        return 0;
+    }
+    *from = *own;
+    *own = v;
+    *next = 0;
+    return *from != 0;
+}
+
+/* What an access point's own beacon or probe response says of it (W2). A
+ * frame cut short, or whose elements do not add up, supports no fact: a
+ * missing element would read as another security. */
+static void bss_says(struct ppc_air *a, struct ppc_air_bss *e, const struct ies *ie, int beacon,
+                     const struct ppc_record *r, uint32_t seq, uint64_t rel_ns)
+{
+    uint8_t chan = ie->ds_chan ? ie->ds_chan : ie->ht_chan;
+    uint8_t from = 0;
+    uint64_t id = 0;
+    unsigned i;
+
+    if (ie->has_load) {
+        e->has_load = 1;
+        e->load = ie->load;
+        e->load_sta = ie->load_sta;
+    }
+    if ((r->flags & PPC_F_TRUNCATED) || (r->b & PPC_AIRF_IES_CUT)) {
+        return;
+    }
+    if (ie->ssid_present && ie->ssid_len && !ssid_hidden(ie->ssid, ie->ssid_len)) {
+        id = ppc_siphash24(a->key, ie->ssid, ie->ssid_len);
+        id += id == 0;
+    }
+    if (!beacon) {
+        for (i = 0; i < e->nanswers && e->answers[i] != id; i++) {
+        }
+        if (id && i == e->nanswers && i < PPC_AIR_NAMES) {
+            e->answers[e->nanswers++] = id;
+            if (e->nanswers == PPC_AIR_NAMES) {
+                fact(a, PPC_AFK_NAMES, e, NULL, 0, PPC_AIR_NAMES, r, seq, rel_ns);
+            }
+        }
+        return;
+    }
+    if (chan) {
+        uint8_t was = e->own_chan;
+
+        if (settled(&e->own_chan, &e->next_chan, chan, &from)) {
+            fact(a, PPC_AFK_CHANNEL, e, NULL, from, chan, r, seq, rel_ns);
+        }
+        if (e->own_chan != was) { /* how well it is heard is per channel */
+            e->exp_milli = 0;
+            e->heard = e->visit = 0;
+            e->counting = 0;
+        }
+        if (chan == e->own_chan && chan == ppc_air_freq_chan(a->at_freq)) {
+            e->visit++;
+        }
+    }
+    if (settled(&e->own_sec, &e->next_sec, e->sec, &from)) {
+        fact(a, PPC_AFK_SECURITY, e, NULL, from, e->sec, r, seq, rel_ns);
+    }
+    if (id && id != e->name_id) {
+        e->name_id = id;
+        e->name_sec = 0;
+        e->name_said = 0;
+    }
+    if (e->name_id && e->own_sec && e->name_sec != e->own_sec) {
+        const struct ppc_air_bss *o = NULL;
+        int said = 0;
+
+        e->name_sec = e->own_sec;
+        for (i = 0; i < a->nbss; i++) {
+            const struct ppc_air_bss *x = &a->bss[i];
+
+            if (x == e || x->name_id != e->name_id) {
+                continue;
+            }
+            said |= x->name_said;
+            if (!o && ppc_air_sec_differ(x->own_sec, e->own_sec)) {
+                o = x;
+            }
+        }
+        if (o && !said && !e->name_said) { /* once a name */
+            e->name_said = 1;
+            fact(a, PPC_AFK_NAME_SEC, e, o->bssid, o->own_sec, e->own_sec, r, seq, rel_ns);
+        }
+    }
+}
+
 void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct ppc_air_frame *f, uint32_t seq,
                      uint64_t rel_ns)
 {
@@ -1345,6 +1628,9 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
         return;
     }
     a->t.frames++;
+    if (us > a->last_us) {
+        a->last_us = us;
+    }
     if (r->b & PPC_AIRF_BAD_FCS) {
         a->t.bad_fcs++;
         return; /* the radio says the bytes are wrong: counted, not believed */
@@ -1358,7 +1644,8 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
     if (r->b & PPC_AIRF_RT_PARTIAL) {
         a->t.rt_partial++;
     }
-    c = chan_get(a, r->sport);
+    a->at_freq = (uint16_t)heard_at(a, r, bssid, us);
+    c = chan_get(a, a->at_freq);
     if (c) {
         c->frames++;
         c->bytes += r->wire_len;
@@ -1390,6 +1677,7 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
             }
             if (c) {
                 c->data++;
+                c->retries += (r->b & PPC_AIRF_RETRY) != 0;
             }
         }
         break;
@@ -1416,7 +1704,7 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
                 e->first_us = us;
             }
             e->last_us = us;
-            e->freq = r->sport;
+            e->freq = a->at_freq;
             if (sub == PPC_AIR_ST_BEACON) {
                 e->beacons++;
             } else {
@@ -1452,6 +1740,9 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
             }
             if (created) {
                 say(a, PPC_AIR_EV_BSS_NEW, r, seq, rel_ns, bssid, bssid, 0);
+            }
+            if (stored_ies(f->bytes, f->len, &ie)) {
+                bss_says(a, e, &ie, sub == PPC_AIR_ST_BEACON, r, seq, rel_ns);
             }
         }
         return;
@@ -1501,7 +1792,7 @@ void ppc_air_account(struct ppc_air *a, const struct ppc_record *r, const struct
             s->last_us = us;
             s->frames++;
             s->bytes += r->wire_len;
-            s->freq = r->sport;
+            s->freq = a->at_freq;
             if (station_sends) {
                 rssi_note(rssi, &s->rssi_last, &s->rssi_min, &s->rssi_max);
             }

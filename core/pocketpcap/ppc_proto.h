@@ -47,6 +47,9 @@
  *     pin <seq> <0|1>
  *     marks <req> <buckets>           where the view's findings are (M7): the
  *                                     view cut into at most 64 equal parts
+ *     names                           before `start`, once: the capture reads the
+ *                                     server names TLS clients ask for
+ *                                     (protocol 21, ADR-016 amendment 16)
  *     save                            write the stopped capture to a file (M8)
  *     net <req>                       the devices, DHCP servers, leases and
  *                                     events as they stand (M12.1)
@@ -174,13 +177,26 @@
  *                                     an AIR capture's totals, once a second
  *                                     while capturing, on stop, and before
  *                                     each answer below
- *     air.begin <req> <bss> <sta> <chans>
+ *     air.begin <req> <bss> <sta> <chans> <facts>
  *     air.bss <bssid> <freq> <chan> <sec> <rssi> <rssi_max> <beacons> <frames>
- *             <stations> <leaves> <first_us> <last_us> <flags> <ssid|->
+ *             <stations> <leaves> <first_us> <last_us> <heard> <due>
+ *             <load|-> <load_sta> <flags> <ssid|->
+ *                                     heard of due: beacons, while the radio
+ *                                     listened there; load (of 255) and
+ *                                     load_sta: what it says itself
  *     air.sta <pseudonym> <bssid|-> <freq> <rssi> <frames> <bytes> <probes>
  *             <joins> <leaves> <first_us> <last_us> <flags>
  *     air.ch <freq> <chan> <frames> <bytes> <beacons> <mgmt> <data>
- *            <airtime_us> <dwell_ms> <rssi_max>
+ *            <airtime_us> <dwell_ms> <rssi_max> <retries> <says|-> <said_by>
+ *                                     retries: of data; says: the median
+ *                                     (of 255) of what said_by access points
+ *                                     say of the channel's use
+ *     air.fact <kind> <from> <to> <bssid> <bssid|-> <seq> <count>
+ *              <first_us> <last_us>   what an access point did that is worth
+ *                                     a look (protocol 22; ADR-016 amendment
+ *                                     17, rule 114), the newest first, at
+ *                                     most PPC_AIR_WIRE_FACTS; air.begin's
+ *                                     <facts> is how many there are
  *     air.end <req>                   the answer to `air`, queued whole: at
  *                                     most PPC_AIR_WIRE_BSS access points
  *                                     (strongest first), PPC_AIR_WIRE_STA
@@ -294,7 +310,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PPC_PROTO_VERSION 19 /* IPv6 ND: a device's IPv6 addresses on net.host, four PORT events (18 brought DNS over TCP) */
+#define PPC_PROTO_VERSION 22 /* AIR's health: air.fact, four fields on air.bss, three on air.ch, one on air.begin, a kind of evidence (21 brought server names) */
 
 /* MIRROR (ADR-016 amendment 12, rule 85): a capture on a switch's mirror
  * port, the one that asks for promiscuous mode. 0, as every shipped build
@@ -402,6 +418,7 @@ enum ppc_cmd_kind {
     PPC_CMD_REF_SAVE,
     PPC_CMD_REF_COMPARE,
     PPC_CMD_LIVE,   /* protocol 16: the start that follows is sent live */
+    PPC_CMD_NAMES,  /* protocol 21: the start that follows reads server names (amendment 16) */
     PPC_CMD_REOPEN, /* protocol 10 (R5): a saved capture, by name */
     PPC_CMD_PORT,   /* protocol 11 (PORT): the port's lists, u.req */
     PPC_CMD_FLOWS,  /* protocol 12 (FLOW): a page of flows, req + flowq */
@@ -560,6 +577,7 @@ enum ppc_flow_tcp {
     PPC_FT_COUNT
 };
 
+#define PPC_FLOW_ASK_NAME 254   /* a server name a TLS client asked for, whole */
 #define PPC_FLOW_NAME 40        /* a DNS name a flow's b was given, cut */
 #define PPC_FLOW_WIRE_ROWS 24u  /* rows in one `flows` page */
 #define PPC_FLOW_WIRE_TALKERS 16u
@@ -591,8 +609,10 @@ struct ppc_flow_totals {
     uint64_t non_ip;      /* frames in no flow (ARP, LLDP ...) */
     uint64_t names;       /* addresses a DNS answer named */
     uint64_t blinded;     /* times frames passed unseen (HOLD, shedding) */
+    uint64_t asked;       /* server names read from TLS clients (amendment 16); 0 when not chosen */
+    uint64_t not_asked;   /* TLS connections begun without one: none said, or not seen whole */
 };
-#define PPC_FLOW_FIELDS 23
+#define PPC_FLOW_FIELDS 25
 
 /* A list's question (`flows`, `talkers`). */
 struct ppc_flow_query {
@@ -650,6 +670,8 @@ struct ppc_evt_flow_detail {
     uint32_t handshake_us; /* SYN to the handshake's last segment; 0 not timed */
     uint32_t peak_bps;
     uint32_t active_s;    /* seconds with a packet */
+    char asked[PPC_FLOW_ASK_NAME]; /* the server name its client asked for (SEEN), "" none (protocol 21) */
+    uint32_t asked_seq;   /* the packet that ended it; 0 none */
     uint8_t init_reason;  /* 0 unknown, 1 SYN seen, 2 first packet seen, 3 ephemeral port (INFERRED) */
 };
 
@@ -1135,6 +1157,8 @@ enum ppc_cmd_kind ppc_cmd_parse(const char *line, struct ppc_cmd *c);
  * or -1 when an argument cannot be sent or the buffer is too small. */
 int ppc_cmd_format_start(char *buf, size_t n, const char *iface, enum ppc_keep keep, int promisc,
                          enum ppc_cfilter cf, uint32_t limit_s);
+/* Before `start`: read the server names TLS clients ask for (amendment 16). */
+int ppc_cmd_format_names(char *buf, size_t n);
 int ppc_cmd_format_hold(char *buf, size_t n, int on);
 int ppc_cmd_format_window(char *buf, size_t n, uint32_t req, uint32_t seq, uint32_t before,
                           uint32_t after);
@@ -1217,6 +1241,7 @@ enum ppc_evt_kind {
     PPC_EVT_AIR_BSS,
     PPC_EVT_AIR_STA,
     PPC_EVT_AIR_CH,
+    PPC_EVT_AIR_FACT,
     PPC_EVT_AIR_END,   /* u.air_head (req only) */
     PPC_EVT_RECORD,    /* protocol 9: u.saved (phase PPC_SAVE_DONE or PPC_SAVE_FAIL, bytes, name) */
     PPC_EVT_REOPENED,  /* protocol 10: u.reopened */
@@ -1530,6 +1555,7 @@ enum ppc_ev_kind {
     PPC_EV_AIR_STA_NEW,  /* a station heard for the first time */
     PPC_EV_AIR_JOIN,     /* authentication or (re)association, either way */
     PPC_EV_AIR_LEAVE,    /* deauthentication or disassociation */
+    PPC_EV_AIR_FACT,     /* an access point's fact (protocol 22): mac is its BSSID, b enum ppc_air_fact_kind */
     PPC_EV_KINDS
 };
 
@@ -1679,6 +1705,8 @@ struct ppc_air_totals {
 #define PPC_AIR_WIRE_BSS 48u
 #define PPC_AIR_WIRE_STA 48u
 #define PPC_AIR_WIRE_CHANS 48u
+#define PPC_AIR_WIRE_FACTS 24u
+#define PPC_AIR_FACT_KINDS 5u /* enum ppc_air_fact_kind (ppc_air.h), its none counted */
 #define PPC_AIR_SSID_TEXT 33
 
 /* air.bss's flags */
@@ -1692,7 +1720,7 @@ struct ppc_air_totals {
 
 struct ppc_evt_air_head {
     uint32_t req;
-    uint32_t bss, sta, chans;
+    uint32_t bss, sta, chans, facts;
 };
 
 struct ppc_evt_air_bss {
@@ -1703,6 +1731,9 @@ struct ppc_evt_air_bss {
     int8_t rssi, rssi_max; /* dBm, 0 unknown */
     uint32_t beacons, frames, stations, leaves;
     uint64_t first_us, last_us;
+    uint32_t heard, due;   /* beacons, while the radio listened there; due 0: not known */
+    int16_t load;          /* the channel's use, of 255, as it says; -1 it says nothing */
+    uint16_t load_sta;     /* the stations it says it has */
     uint8_t flags;         /* PPC_AB_* */
     char ssid[PPC_AIR_SSID_TEXT]; /* "" when hidden or not heard */
 };
@@ -1726,6 +1757,18 @@ struct ppc_evt_air_ch {
     uint32_t beacons, mgmt, data;
     uint64_t airtime_us, dwell_ms;
     int8_t rssi_max;
+    uint32_t retries;      /* of data */
+    int16_t says;          /* the median of what its access points say, of 255; -1 none did */
+    uint32_t said_by;
+};
+
+struct ppc_evt_air_fact {
+    uint8_t kind;          /* enum ppc_air_fact_kind (ppc_air.h) */
+    uint8_t from, to;
+    char bssid[PPC_MAC_TEXT];
+    char other[PPC_MAC_TEXT]; /* "" none */
+    uint32_t seq, count;
+    uint64_t first_us, last_us;
 };
 
 struct ppc_evt_row {
@@ -1806,6 +1849,11 @@ enum ppc_port_kind {
     PPC_PK_ND_NO_REPLY,   /* this device's neighbour solicitations unanswered: a the address; v1 1 a router's */
     PPC_PK_RS_NO_RA,      /* this device's router solicitation, and no advertisement seen */
     PPC_PK_ND_REDIRECT,   /* a router says there is a better first hop: a the destination, b the hop, mac the router */
+    PPC_PK_DOT1X_AUTHS,   /* two authenticators ask: mac, mac2, the lower first */
+    PPC_PK_DOT1X_SUCCESS, /* an EAP-Success: mac the authenticator; v1 1 this device sent EAPOL itself */
+    PPC_PK_DOT1X_OPEN,    /* 802.1X asked and not answered by this device, and a frame came to it all the same: mac
+                           * the authenticator, mac2 the frame's sender, seq2 the request */
+    PPC_PK_DOT1X_MKA,     /* MACsec key agreement on the link: mac its sender */
     PPC_PK_COUNT
 };
 /* Severities: enum ppc_net_sev (PPC_NS_NOTE, PPC_NS_WARN). */
@@ -2163,6 +2211,7 @@ struct ppc_evt {
         struct ppc_evt_air_bss air_bss;
         struct ppc_evt_air_sta air_sta;
         struct ppc_evt_air_ch air_ch;
+        struct ppc_evt_air_fact air_fact;
         struct ppc_port_totals port;
         struct ppc_evt_port_id port_id;
         struct ppc_evt_port_head port_head;
@@ -2265,6 +2314,7 @@ int ppc_evt_format_air_begin(char *buf, size_t n, const struct ppc_evt_air_head 
 int ppc_evt_format_air_bss(char *buf, size_t n, const struct ppc_evt_air_bss *b);
 int ppc_evt_format_air_sta(char *buf, size_t n, const struct ppc_evt_air_sta *s);
 int ppc_evt_format_air_ch(char *buf, size_t n, const struct ppc_evt_air_ch *c);
+int ppc_evt_format_air_fact(char *buf, size_t n, const struct ppc_evt_air_fact *f);
 int ppc_evt_format_air_end(char *buf, size_t n, uint32_t req);
 int ppc_evt_format_saved(char *buf, size_t n, enum ppc_save_phase phase, uint32_t packets, uint32_t total,
                          uint64_t bytes, const char *name);

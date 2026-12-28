@@ -88,8 +88,13 @@ check "MIRROR: refused on Wi-Fi before the interface is opened" \
        grep -q 'if (o->promisc && iface_wireless(o->iface)) {.*pcap_create(o->iface' && echo 1 || echo 0)"
 hits=$(code $C/ppc_mirror.c | grep -nE '\b(malloc|calloc|realloc|printf|snprintf|sprintf|time|clock_gettime)\(')
 check "MIRROR: the copies' table is fixed: no allocation, text or clock" "$([ -f $C/ppc_mirror.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
-check "protocol 19 (IPv6 ND): a device's addresses, four PORT events (18 brought DNS over TCP)" \
-    "$(grep -qE '^#define PPC_PROTO_VERSION 19 ' $C/ppc_proto.h && echo 1 || echo 0)"
+check "protocol 22 (AIR's health): one line, eight fields, a kind of evidence (21 brought server names)" \
+    "$(grep -qE '^#define PPC_PROTO_VERSION 22 ' $C/ppc_proto.h && echo 1 || echo 0)"
+hits=$(grep -rniE 'evil.?twin|\brogue\b|\bfake (ap|access|network)|\battack' $C/ppc_air.[ch] $A/psk_air.[ch] $A/ui/psk_netview.c)
+check "AIR's facts are never a verdict: no attack, rogue, evil twin or fake (ADR-016 amendment 17, rule 114)" \
+    "$([ -z "$hits" ] && echo 1 || echo 0)"
+check "AIR's facts name no station (rule 116)" \
+    "$(! sed -n '/^struct ppc_air_fact {/,/^};/p' $C/ppc_air.h | grep -qiE 'sta|mac' && echo 1 || echo 0)"
 
 # REFERENCE (ADR-016 amendment 14, rules 99-103): the core is pure and links
 # into the helper alone; the shell asks by a place's name and opens no file.
@@ -104,6 +109,21 @@ check "REFERENCE: generated or replayed packets are kept as one by the test buil
 # DNS over TCP (phase 6): fixed tables, and only lengths and headers are read.
 hits=$(code $C/ppc_dnstcp.c | grep -nE '\b(malloc|calloc|realloc|free|printf|snprintf|sprintf|time|clock_gettime|open|read|write)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto')
 check "DNS over TCP: its table is fixed: no allocation, text, file or clock" "$([ -f $C/ppc_dnstcp.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
+
+# Server names (ADR-016 amendment 16, rules 105 to 108).
+hits=$(code $C/ppc_sni.c | grep -nE '\b(malloc|calloc|realloc|free|printf|snprintf|sprintf|time|clock_gettime|open|read|write)\(|\bwhile *\(1\)|\bfor *\(;;\)|goto')
+check "server names: the reader's table is fixed: no allocation, text, file or clock" "$([ -f $C/ppc_sni.c ] && [ -z "$hits" ] && echo 1 || echo 0)"
+hits=$(for f in ppc_report ppc_reread ppc_export ppc_rec ppc_hist ppc_rjournal ppc_evid ppc_intel ppc_ref ppc_pcapng ppc_live; do
+    [ -f $C/$f.c ] && code $C/$f.c | grep -nE 'ppc_sni|(->|\.)(asked|not_asked|asked_seq)\b' | sed "s/^/$f: /"; done
+    code $A/psk_remote.c $A/psk_bg.c $A/psk_ref.c $A/psk_xout.c | grep -nE '(->|\.)(asked|not_asked|asked_seq)\b')
+check "server names: none reaches a record, an export, a recording, a reference, the live stream or a companion" "$([ -z "$hits" ] && echo 1 || echo 0)"
+[ -n "$hits" ] && echo "$hits" | head -5
+check "server names: read only when \`names\` came before the start, and never in a recording, AIR, live or a reopened capture" \
+    "$([ "$(code $H | grep -c 'ppc_flow_ask_names(')" = "1" ] && code $H | grep -q 'if (h->names && ppc_flow_ask_names(h->flow) != 0)' &&
+       code $H | grep -qF 'if (h->names && (c->rec || c->air || h->live_token[0] || h->reopen || h->hread))' && echo 1 || echo 0)"
+check "server names: off after every capture, and never a companion's or an SSH session's to ask for" \
+    "$([ "$(code $A/psk_app.c | grep -cE '^ *a->names = false;')" = "3" ] &&
+       code $A/psk_app.c | grep -qF '!a->run_live && !a->by_companion;' && echo 1 || echo 0)"
 
 # ---- the hot path ---------------------------------------------------------------
 hits=$(code $C/ppc_decode.c $C/ppc_stats.c | grep -nE '\b(s?n?printf|fprintf|puts|malloc|calloc|realloc|free)\(')
@@ -312,8 +332,9 @@ check "INSPECT shows EAP's header and the size of what follows, never its bytes 
 # libpcap, a socket or stdio; and only the helper runs it: the app and the
 # shell read protocol 12.
 hits=$(code $C/ppc_flow.c | grep -nE '\b(malloc|calloc|realloc|v?s?n?printf|fprintf|puts)\(')
-check "FLOW's tables allocate once, in ppc_flow_new, and call no printf" \
-    "$([ "$(echo "$hits" | grep -c .)" = "1" ] &&
+check "FLOW's tables allocate once, in ppc_flow_new, and the server names' where they are chosen; and call no printf" \
+    "$([ "$(echo "$hits" | grep -c .)" = "2" ] &&
+       sed -n -E '/^int ppc_flow_ask_names\(/,/^}/p' $C/ppc_flow.c | grep -q 'fl->sn = calloc(1, sizeof(\*fl->sn));' &&
        sed -n -E '/^struct ppc_flow \*ppc_flow_new\(/,/^}/p' $C/ppc_flow.c | grep -q 'fl = calloc(1, sizeof(struct ppc_flow));' &&
        echo 1 || echo 0)"
 hits=$(code $C/ppc_flow.c |
@@ -359,7 +380,7 @@ hits=$(code $R | grep -nE -- '->ssid\b' | grep -vE 'ppc_air_ssid_pseudonym\(a->k
        grep -vF 'k_str(w, "name", b->ssid);')
 check "a network name is read only for its pseudonym, or written as a FULL record (amendment 5, rule 33)" \
     "$([ -z "$hits" ] && [ "$(code $R | grep -cF 'k_str(w, "name", b->ssid);')" = "1" ] &&
-       sed -n -E '/^static void sec_air\(/,/^}/p' $R | grep -q 'in->keep != PPC_KEEP_FULL' && echo 1 || echo 0)"
+       sed -n -E '/^static void k_ssid\(/,/^}/p' $R | grep -q 'in->keep != PPC_KEEP_FULL' && echo 1 || echo 0)"
 hits=$(code $R | grep -nE '"verdict"|ppc_in_verdict_id|\.verdict\b')
 check "WHEN goes into the record without a verdict (N1.2: observation-only)" "$([ -z "$hits" ] && echo 1 || echo 0)"
 hits=$(grep -lE 'ppc_report' $A/*.c $A/*.h $A/ui/*.c ui/shell/*.c ui/shell/CMakeLists.txt 2>/dev/null | tr '\n' ' ')
@@ -671,7 +692,7 @@ hits=$(code $A/psk_flow.c | grep -oE '"[^"]*"' |
 check "FLOW's words name no fault, failure or missing thing, and no score or percentage" "$([ -z "$hits" ] && echo 1 || echo 0)"
 [ -n "$hits" ] && echo "$hits" | head -5
 hits=$(code $A/ui/psk_flowview.c $A/ui/psk_flowmap.c | grep -oE '"[^"]*"' | grep -iE '[a-z]{3,}' |
-       grep -vxE '"(psk_app\.h|psk_flow\.h|TRAFFIC MAP|Traffic map|EXPAND|ACTIVE FLOWS|NOW|CONVERSATIONS|TALKERS|SERVICES|SORT|SHOW|BYTES OUT AND IN|INFERRED FROM PORTS|WHAT THIS CAN AND CANNOT TELL|EACH WAY|THE LAST MINUTE|TCP TIMELINE|EVIDENCE|FIRST PACKET|LAST PACKET|ALL ITS PACKETS|SERVICE|NAME|RETRANSMISSIONS AND RESETS|CLOSE)"' |
+       grep -vxE '"(psk_app\.h|psk_flow\.h|TRAFFIC MAP|Traffic map|EXPAND|ACTIVE FLOWS|NOW|CONVERSATIONS|TALKERS|SERVICES|SORT|SHOW|BYTES OUT AND IN|INFERRED FROM PORTS|WHAT THIS CAN AND CANNOT TELL|EACH WAY|THE LAST MINUTE|TCP TIMELINE|EVIDENCE|FIRST PACKET|LAST PACKET|ALL ITS PACKETS|SERVICE|NAME|ASKED FOR|RETRANSMISSIONS AND RESETS|CLOSE)"' |
        grep -vxF '"No capture. Start one on LIVE: who talks to whom, how much and over what appear here."')
 check "the FLOWS page and its sheet add headings and no sentence of their own: their words are psk_flow.c's" \
     "$([ -z "$hits" ] && echo 1 || echo 0)"

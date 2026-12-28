@@ -177,6 +177,8 @@ int psk_session_pin(struct psk_session *s, uint32_t seq, bool on);
  * recording to find again, 0 none. */
 /* Before the start it belongs to: that capture is sent live (ADR-016
  * amendment 13). client NULL or "": no connection is known. */
+/* Before psk_session_capture: that capture reads server names (amendment 16). */
+int psk_session_names(struct psk_session *s);
 int psk_session_live(struct psk_session *s, const char *token, const char *client, uint16_t cport, const char *server,
                      uint16_t sport);
 int psk_session_record(struct psk_session *s, const char *iface, int promisc, enum ppc_cfilter cf, uint32_t limit_s,

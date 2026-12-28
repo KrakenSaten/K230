@@ -66,8 +66,10 @@ unsigned psk_findings(const struct psk_model *m, struct psk_find *out, unsigned 
  * Warnings first, then the per-packet findings, then the notes. Each entry
  * keeps apart what was observed, how much it matters, what it rests on
  * (and whether the buffer still holds it), what the capture could not see,
- * and what else it could be. AIR draws none (ADR-016 amendment 4, rule 29). */
-enum psk_fsrc { PSK_FS_EVENT = 0, PSK_FS_DIAG, PSK_FS_SIGNAL };
+ * and what else it could be. In AIR they are
+ * the facts about access points alone, always notes (ADR-016 amendment 17,
+ * rule 114). */
+enum psk_fsrc { PSK_FS_EVENT = 0, PSK_FS_DIAG, PSK_FS_SIGNAL, PSK_FS_AIR };
 /* What a finding's evidence is now. */
 enum psk_fevd {
     PSK_EVD_NONE = 0, /* nothing to show: counted, no packet named */
@@ -81,7 +83,7 @@ struct psk_find_entry {
     uint8_t evd;        /* enum psk_fevd */
     uint8_t kind;       /* EVENT: PSK_DIAG_FINDING; DIAG: PSK_DIAG_DNS or PSK_DIAG_TCP; SIGNAL: its index */
     uint32_t count;     /* how often, or how many packets */
-    struct ppc_evt_net_event ev; /* EVENT */
+    struct ppc_evt_net_event ev; /* EVENT; AIR: seq, and mac the access point */
     char observed[72];  /* "TWO MACS CLAIM ONE ADDRESS" */
     char evidence[96];  /* "PACKET #812 · 3 TIMES · LAST AT 00:42" / "41 PACKETS · LISTED IN PACKETS" */
     char limits[96];    /* "FROM ONE SWITCH PORT · 12 FRAMES LOST" */

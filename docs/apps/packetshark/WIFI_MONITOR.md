@@ -149,6 +149,10 @@ both the socket opener and the caller, at send time. The proposal:
   On STOP or exit it restores the managed vif.
 - The capture side needs no channel synchronisation: every radiotap header
   carries its frequency.
+  **Corrected 2026-12-28:** the header names the channel the driver is on when
+  it hands the frame up, so up to about 5 ms after a hop it can name the next
+  channel. The tables book such a frame of a known access point to the channel
+  just left (H-AIR-3 in `../../hardware/PACKETSHARK_R2_GATE.md`).
 
 Alternative: give monitor-phy ownership to `netd`, as the owner of Wi-Fi
 under ADR-002. That is rejected for W1. It would put a long-lived process in
@@ -175,7 +179,7 @@ cycle. Revisit this if background survey is ever wanted.
 | Passive device discovery | station table from TA/SA of data and management frames. Pseudonymous ids. Randomised MACs flagged and counted, not de-randomised | W1 |
 | Channel utilisation | frames, bytes, estimated airtime per channel per second; a survey view with hopping | W1 |
 | Probe-request analysis | counted per channel and per pseudonymous station. Requested SSIDs **not shown** by default (§5) | W1 (counts), later (SSIDs, behind confirmation) |
-| Suspicious behaviour | deauth/disassoc rate per BSSID; the same SSID from a new BSSID with different security or channel (evil-twin heuristic); an AP answering probes for many SSIDs (karma-like); beacon-rate anomalies. All receive-only detection; the app never acts | W2 |
+| Suspicious behaviour | deauth/disassoc rate per BSSID; the same SSID from a new BSSID with different security or channel (evil-twin heuristic); an AP answering probes for many SSIDs (karma-like); beacon-rate anomalies. All receive-only detection; the app never acts | W2, as facts and not verdicts: [ADR-016 amendment 17](../../decisions/ADR-016-amendment-17-air-health.md). Name, channel and security are built; leaves wait for a test; beacon rates are left out |
 | Incident Timeline / NEURAL | the AIR observers feed the engine's per-second series and ledger as observations with numerator, denominator and coverage (dwell-limited coverage made explicit: "saw 250 ms of every 2 s on ch 36"). MARK and WHEN work unchanged on those series | W2 |
 | KPU-assisted anomaly detection | not before NEURAL's G4-N gate passes. The tables above are small and fit CPU. A KPU model would only be considered for RSSI-trace or traffic-rhythm shapes, behind the same review that governs the DNA encoder | not planned |
 | Injection, deauth, active probing, cracking | **never**. Rule 2 of ADR-016 extends to the tuner: no transmit path (lint) | excluded |

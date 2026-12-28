@@ -22,6 +22,7 @@ FLOW answers the questions a technician asks once the port is known:
 | A flow's end that began it without a SYN (the first packet's sender, or the side on an ephemeral port) | **INFERRED** | the conversation may have begun before the capture |
 | The service (HTTPS, DNS, …) | **INFERRED** | a port says what usually runs there, not what this flow carries |
 | A name for an address | **INFERRED** | from a DNS answer this capture saw; another name may map to it too |
+| The server name a TLS client asked for | **SEEN** | the client's own words, only when `Server names (TLS)` was chosen for the capture (ADR-016 amendment 16); Encrypted ClientHello may show a stand-in |
 | Ended | **SEEN** for TCP FIN both ways or RST; **INFERRED** for idle flows (silent for 120 s) | |
 | Counts are complete | **never claimed** | frames passed unseen (HOLD, shedding, kernel drops) mark a flow PARTIAL |
 
@@ -77,7 +78,7 @@ SAVE writes a `flows` object:
 - the 16 top talkers;
 - the services.
 
-Addresses are written as the record already writes them. Names from DNS answers are **not** written: no text from a packet (amendment 5). A reopened capture reads schemas 1 to 4.
+Addresses are written as the record already writes them. Names from DNS answers, and server names, are **not** written: no text from a packet (amendment 5). A reopened capture reads schemas 1 to 4.
 
 ## 5. The FLOWS tab (DS §59.15, proposed)
 

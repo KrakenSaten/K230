@@ -7,6 +7,7 @@
 #define _POSIX_C_SOURCE 200809L /* localtime_r */
 
 #include "psk_ev.h"
+#include "psk_air.h"
 
 #include "psk_net.h"
 
@@ -447,9 +448,10 @@ static const struct {
     [PPC_EV_AIR_STA_NEW] = { 2, 1, "NEW STATION" },
     [PPC_EV_AIR_JOIN] = { 2, 1, "JOIN" },
     [PPC_EV_AIR_LEAVE] = { 6, 1, "LEAVE" },
+    [PPC_EV_AIR_FACT] = { 0, 0, "ACCESS POINT FACT" },
 };
 
-/* A kind of this evidence's medium: AIR's four for an AIR capture, the
+/* A kind of this evidence's medium: AIR's five for an AIR capture, the
  * others for an Ethernet one. */
 static int kind_of_medium(const struct psk_evidence *ev, unsigned k)
 {
@@ -598,7 +600,8 @@ static void row_of(const struct psk_evidence *ev, const struct ppc_evt_ev_obs *o
     case PPC_EV_AIR_BSS_NEW:
     case PPC_EV_AIR_STA_NEW:
     case PPC_EV_AIR_JOIN:
-    case PPC_EV_AIR_LEAVE: {
+    case PPC_EV_AIR_LEAVE:
+    case PPC_EV_AIR_FACT: {
         unsigned freq = o->a >> 16;
         int rssi = (int8_t)((o->a >> 8) & 0xffu);
         unsigned code = o->b & 0xffffu;
@@ -630,6 +633,8 @@ static void row_of(const struct psk_evidence *ev, const struct ppc_evt_ev_obs *o
             more(r->sub, sizeof(r->sub), "Its first frame in this capture. ");
         } else if (o->kind == PPC_EV_AIR_BSS_NEW) {
             more(r->sub, sizeof(r->sub), "Its first beacon or probe response in this capture. ");
+        } else if (o->kind == PPC_EV_AIR_FACT) {
+            part(r->what, sizeof(r->what), "%s", psk_air_fact_title(code));
         }
         if (freq) {
             more(r->sub, sizeof(r->sub), "%u MHz", freq);

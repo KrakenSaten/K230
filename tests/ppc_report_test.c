@@ -286,7 +286,7 @@ static void test_empty(void)
     check("empty: a record is written", n > 0 && (size_t)n == strlen(buf));
     check("empty: it is JSON", json_ok(buf));
     check("empty: schema and version first",
-          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":5,", 57) == 0);
+          strncmp(buf, "{\"schema\":\"doors.packetshark.session\",\"schema_version\":6,", 57) == 0);
     check("empty: the session's id and both file names, the capture pcapng (schema 5)",
           strstr(buf, "\"id\":\"capture-20261201-101500\"") &&
               strstr(buf, "\"capture_file\":\"capture-20261201-101500.pcapng\"") &&
@@ -908,6 +908,11 @@ static void test_bounds(void)
         b->stations = 65535;
         b->beacons = b->probe_resps = b->frames = b->leaves = UINT32_MAX;
         b->first_us = b->last_us = UINT64_MAX / 2;
+        b->heard = UINT32_MAX;
+        b->exp_milli = UINT64_MAX / 2;
+        b->has_load = 1;
+        b->load = 255;
+        b->load_sta = 65535;
     }
     a.nbss = PPC_AIR_BSS;
     for (i = 0; i < PPC_AIR_STA; i++) {
@@ -934,6 +939,18 @@ static void test_bounds(void)
         c->freq = (uint16_t)(5000 + i * 5);
         c->rssi_max = -128;
     }
+    for (i = 0; i < PPC_AIR_FACTS; i++) {
+        struct ppc_air_fact *f = &a.fact[i];
+
+        memset(f, 0xff, sizeof(*f));
+        f->kind = PPC_AFK_NAME_SEC;
+        f->from = PPC_AIR_SEC_WPA23;
+        f->to = PPC_AIR_SEC_ENT;
+        memcpy(f->bssid, a.bss[i].bssid, 6);
+        f->first_us = f->last_us = UINT64_MAX / 2;
+    }
+    a.nfacts = PPC_AIR_FACTS;
+    a.facts_gone = UINT32_MAX;
     memset(&a.t, 0xff, sizeof(a.t));
     a.t.tuner = PPC_AIR_TUNER_READY;
     ppc_evid_free(&ev);
@@ -950,8 +967,15 @@ static void test_bounds(void)
     n = ppc_report_write(&in, buf, sizeof(buf));
     check("bounds: AIR with every table full fits PPC_REPORT_MAX", n > 0 && json_ok(buf));
     printf("     %d of %u bytes\n", n, PPC_REPORT_MAX);
+    in.keep = PPC_KEEP_FULL;
+    ppc_report_write(&in, buf, sizeof(buf));
+    check("facts: under FULL a name is in the record", strstr(buf, "SSSSSSSS") != NULL);
+    in.keep = PPC_KEEP_HEADERS;
+    n = ppc_report_write(&in, buf, sizeof(buf));
+    check("facts: under HEADERS none is, a fact of a name carries its pseudonym (rule 117)",
+          strstr(buf, "SSSSSSSS") == NULL && strstr(buf, "\"kind\":\"same_name_other_security\"") != NULL);
     check("bounds: 64 access points of 256 and 64 stations of 1024 listed",
-          strstr(buf, "\"access_points\":{\"total\":256,\"listed\":64") &&
+          strstr(buf, "\"facts\":{\"listed\":64") && strstr(buf, "\"access_points\":{\"total\":256,\"listed\":64") &&
               strstr(buf, "\"stations\":{\"total\":1024,\"listed\":64"));
     ppc_net_free(&net);
     ppc_signals_free(&sig);
@@ -1056,7 +1080,7 @@ static void test_port(void)
     base_in(&in, &st);
     in.port = p;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("port: a record, JSON, schema 5", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":5,") != NULL);
+    check("port: a record, JSON, schema 6", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":6,") != NULL);
     check("port: the object and its groups", strstr(buf, "\"port\":{\"memberships_tried\":false,\"groups_joined\":[]") != NULL);
     check("port: an infrastructure neighbour is named (rule 44)",
           strstr(buf, "\"system_name\":\"sw-access-12.example.net\"") && strstr(buf, "\"port_id\":\"Gi1/0/14\"") &&
@@ -1309,7 +1333,7 @@ static void test_flow(void)
     in.locate = locate;
     in.ctx = &l;
     n = ppc_report_write(&in, buf, sizeof(buf));
-    check("flows: a record, JSON, schema 5", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":5,") != NULL);
+    check("flows: a record, JSON, schema 6", n > 0 && json_ok(buf) && strstr(buf, "\"schema_version\":6,") != NULL);
     printf("     %d bytes\n", n);
     n2 = ppc_report_write(&in, buf2, sizeof(buf2));
     check("flows: the same tables give the same bytes", n == n2 && memcmp(buf, buf2, (size_t)n) == 0);

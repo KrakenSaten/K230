@@ -25,7 +25,7 @@
 | # | Decision | Recommendation | Accepted (27 November 2026) |
 | --- | --- | --- | --- |
 | **D1** | Replace the brief's "never turn endpoint names or addresses into model inputs" with a narrower rule. Raw identifiers never enter training data, learned weights or embeddings. They may be joined and shown session-locally (DNS name binding). A name-shape scorer may read a name string and emit only a score. | Accept the narrower rule. Defer the name-shape scorer itself until G3 and G4. | The narrower rule is the rule. The name-shape scorer stays deferred, and the review rates it NO-GO. |
-| **D2** | Features computed from payload the HEADERS rule does not keep (TLS ClientHello fields, JA4) | **No.** At this vantage it would fingerprint mostly the unit itself. JA4+ (all but JA4) is under a non-commercial, patent-pending licence that conflicts with Apache-2.0 (R3). ADR-016 rule 7 stays as it is. | **No.** ADR-016 rule 7 is unchanged. |
+| **D2** | Features computed from payload the HEADERS rule does not keep (TLS ClientHello fields, JA4) | **No.** At this vantage it would fingerprint mostly the unit itself. JA4+ (all but JA4) is under a non-commercial, patent-pending licence that conflicts with Apache-2.0 (R3). ADR-016 rule 7 stays as it is. | **No.** ADR-016 rule 7 is unchanged. *(2026-12-28: ADR-016 amendment 16 lets a person choose to see the host name, on the screen only. For features, JA4 and everything else of the ClientHello the answer is still no.)* |
 | **D3** | Opening a saved capture on the unit for replay through the helper's file source | Not yet. Host-only virtual-clock replay for fixtures needs no decision (N1). Revisit after G5. It changes ADR-016 rule 10 and `tests/packetshark_lint.sh`. | Not yet; revisit after G5. ADR-016 rule 10 is unchanged. |
 | **D4** | Let `pos-capture` start one scorer child (`pos-infer`: no capabilities, no files but its model, numeric tensors only), and a KPU lock that Vision's helper takes too | Defer until K1 passes G4. Then write an ADR-016 amendment and a Vision ADR note. If G4 fails, never. **Status 25 Nov:** five of seven G4 criteria pass on Unit A; P6 is inconclusive and P7 is open. The independent review rates K2 NO-GO as specified and proposes a CPU backend first (its §5). | Deferred. G4 has not passed and K2 is NO-GO. The adopted architecture replaces the child-process shape: a KPU backend, if ever admitted under G4-N, would be a supervised single-owner service (INDEPENDENT-REVIEW §5). No ADR-016 amendment is written. |
 | **D5** | Retention beyond the session (per-network baselines, saved evidence cards) | No for v1. Everything is session-local. Revisit after G2, with a separate retention decision. | No for v1. N1.0's marks are session-local too. |
@@ -73,7 +73,9 @@ The owner adopted the review's order on 27 November 2026 (INDEPENDENT-REVIEW §9
    - the engine linked into `pos-capture`, protocol 7, and WHEN on a mark's page, observation-only, with automatic verdicts off;
    - replay parity 40 of 40.
 
-   Next: G1 and live WHEN on a unit; E2's return-path check and E1's reason fix in a new engine freeze; field evidence (G3/G6) before any verdict.
+   **G1 in part, Unit B, 2026-12-28:** the engine adds 35-46 ns a frame; the helper at 2,000 synthetic frames a second takes 1.9 % of the hart and 14.6 MB, the same with eight marks as with none ([gate results](../../../hardware/PACKETSHARK_R2_GATE.md#results-unit-b-2026-12-28)).
+
+   Next: the rest of G1 (the shell's share, line rate) and live WHEN on a unit; E2's return-path check and E1's reason fix in a new engine freeze; field evidence (G3/G6) before any verdict.
 7. Add the CPU scorer backend and its contract.
 8. Revisit the KPU only under G4-N. K2 as specified stays NO-GO.
 

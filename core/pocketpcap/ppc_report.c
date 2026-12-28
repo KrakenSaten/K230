@@ -205,6 +205,7 @@ const char *ppc_report_kind_id(unsigned k)
         "dhcp_decline",  "dhcp_release",  "dhcp_inform", "arp_request",  "arp_reply",    "arp_probe",
         "arp_announce",  "arp_changed",   "arp_two_macs", "dns_query",   "dns_retry",    "dns_answer",
         "dns_failure",   "air_ap_new",    "air_station_new", "air_join", "air_leave",
+        "air_fact",
     };
 
     return k < PPC_EV_KINDS ? n[k] : "unknown";
@@ -1063,6 +1064,73 @@ static int sta_before(const struct ppc_air_sta *a, const struct ppc_air_sta *b)
     return memcmp(a->mac, b->mac, 6) < 0;
 }
 
+/* A network's name as its capture file has it (rules 26, 33 and 117). */
+static void k_ssid(struct jw *w, const struct ppc_report_in *in, const struct ppc_air *a, const struct ppc_air_bss *b)
+{
+    k_obj(w, "ssid");
+    k_bool(w, "hidden", b->hidden || b->ssid_len == 0);
+    k_u64(w, "length", b->ssid_len);
+    if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID && in->keep != PPC_KEEP_FULL) {
+        uint8_t ps[PPC_AIR_SSID + 1];
+
+        ppc_air_ssid_pseudonym(a->key, (const uint8_t *)b->ssid, b->ssid_len, ps);
+        ps[b->ssid_len] = '\0';
+        k_str(w, "pseudonym", (const char *)ps);
+        k_null(w, "name");
+    } else if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID) {
+        k_null(w, "pseudonym");
+        k_str(w, "name", b->ssid);
+    } else {
+        k_null(w, "pseudonym");
+        k_null(w, "name");
+    }
+    close_(w, '}');
+}
+
+/* What access points did (version 6; rule 114): facts, by BSSID. */
+static void sec_air_facts(struct jw *w, const struct ppc_report_in *in, const struct ppc_air *a)
+{
+    unsigned i;
+    unsigned j;
+
+    k_obj(w, "facts");
+    k_u64(w, "listed", a->nfacts);
+    k_u64(w, "not_kept", a->facts_gone);
+    k_arr(w, "items");
+    for (i = 0; i < a->nfacts && i < PPC_AIR_FACTS; i++) {
+        const struct ppc_air_fact *f = &a->fact[i];
+        int sec = f->kind == PPC_AFK_NAME_SEC || f->kind == PPC_AFK_SECURITY;
+
+        open_(w, '{');
+        k_str(w, "kind", ppc_air_fact_id(f->kind));
+        k_mac(w, "bssid", f->bssid);
+        k_mac(w, "other_bssid", f->other);
+        if (f->kind == PPC_AFK_NAME_SEC) {
+            for (j = 0; j < a->nbss && memcmp(a->bss[j].bssid, f->bssid, 6) != 0; j++) {
+            }
+            if (j < a->nbss) {
+                k_ssid(w, in, a, &a->bss[j]);
+            }
+        }
+        if (sec) {
+            k_str(w, "from", ppc_air_sec_name(f->from));
+            k_str(w, "to", ppc_air_sec_name(f->to));
+        } else if (f->kind == PPC_AFK_CHANNEL) {
+            k_u64(w, "from", f->from);
+            k_u64(w, "to", f->to);
+        } else {
+            k_u64(w, "names_at_least", f->to);
+        }
+        k_u64(w, "count", f->count);
+        k_ref(w, in, "evidence", f->seq);
+        k_u64(w, "first_ms", ms_of_us(in, f->first_us));
+        k_u64(w, "last_ms", ms_of_us(in, f->last_us));
+        close_(w, '}');
+    }
+    close_(w, ']');
+    close_(w, '}');
+}
+
 static void sec_air(struct jw *w, const struct ppc_report_in *in, unsigned *withheld)
 {
     static const char *const tuner[4] = { "none", "ready", "failed", "gone" };
@@ -1140,24 +1208,7 @@ static void sec_air(struct jw *w, const struct ppc_report_in *in, unsigned *with
          * (rule 26); under FULL, whose own confirmation keeps names, the
          * name as the table holds it (printable ASCII, others '.'). Its
          * length, and whether the network hid it. */
-        k_obj(w, "ssid");
-        k_bool(w, "hidden", b->hidden || b->ssid_len == 0);
-        k_u64(w, "length", b->ssid_len);
-        if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID && in->keep != PPC_KEEP_FULL) {
-            uint8_t ps[PPC_AIR_SSID + 1];
-
-            ppc_air_ssid_pseudonym(a->key, (const uint8_t *)b->ssid, b->ssid_len, ps);
-            ps[b->ssid_len] = '\0';
-            k_str(w, "pseudonym", (const char *)ps);
-            k_null(w, "name");
-        } else if (!b->hidden && b->ssid_len > 0 && b->ssid_len <= PPC_AIR_SSID) {
-            k_null(w, "pseudonym");
-            k_str(w, "name", b->ssid);
-        } else {
-            k_null(w, "pseudonym");
-            k_null(w, "name");
-        }
-        close_(w, '}');
+        k_ssid(w, in, a, b);
         k_str(w, "security", ppc_air_sec_name(b->sec));
         k_u64(w, "channel", b->chan);
         k_u64(w, "freq_mhz", b->freq);
@@ -1174,6 +1225,15 @@ static void sec_air(struct jw *w, const struct ppc_report_in *in, unsigned *with
         k_u64(w, "leaves", b->leaves);
         k_u64(w, "first_ms", ms_of_us(in, b->first_us));
         k_u64(w, "last_ms", ms_of_us(in, b->last_us));
+        k_u64(w, "beacons_heard", b->heard);
+        k_u64(w, "beacons_due", ppc_air_due(b)); /* 0: not known */
+        if (b->has_load) {
+            k_u64(w, "says_busy_255", b->load);
+            k_u64(w, "says_stations", b->load_sta);
+        } else {
+            k_null(w, "says_busy_255");
+            k_null(w, "says_stations");
+        }
         close_(w, '}');
     }
     close_(w, ']');
@@ -1252,9 +1312,22 @@ static void sec_air(struct jw *w, const struct ppc_report_in *in, unsigned *with
         k_u64(w, "airtime_us", ch[i]->airtime_us);
         k_u64(w, "dwell_ms", ch[i]->dwell_ms);
         k_rssi(w, "rssi_max_dbm", ch[i]->rssi_max);
+        k_u64(w, "data_retries", ch[i]->retries);
+        {
+            unsigned said = 0;
+            int says = ppc_air_chan_load(a, ppc_air_freq_chan(ch[i]->freq), &said);
+
+            if (says >= 0) {
+                k_u64(w, "says_busy_255", (unsigned)says);
+            } else {
+                k_null(w, "says_busy_255");
+            }
+            k_u64(w, "said_by", said);
+        }
         close_(w, '}');
     }
     close_(w, ']');
+    sec_air_facts(w, in, a);
     close_(w, '}');
 }
 
@@ -1310,12 +1383,15 @@ static void obs_row(struct jw *w, const struct ppc_report_in *in, const struct p
             v_null(w);
         }
         close_(w, '}');
-    } else if (o->kind >= PPC_EV_AIR_BSS_NEW && o->kind <= PPC_EV_AIR_LEAVE) {
+    } else if (o->kind >= PPC_EV_AIR_BSS_NEW && o->kind <= PPC_EV_AIR_FACT) {
         k_obj(w, "air");
         k_u64(w, "freq_mhz", o->a >> 16);
         k_rssi(w, "rssi_dbm", (int8_t)(uint8_t)(o->a >> 8));
         k_u64(w, "subtype", o->a & 0xffu);
-        k_u64(w, "code", o->b);
+        k_u64(w, "code", o->kind == PPC_EV_AIR_FACT ? 0 : o->b);
+        if (o->kind == PPC_EV_AIR_FACT) {
+            k_str(w, "fact", ppc_air_fact_id(o->b));
+        }
         close_(w, '}');
     }
     close_(w, '}');
@@ -1325,7 +1401,7 @@ static void window(struct jw *w, const struct ppc_report_in *in, const struct pp
 {
     static const char *const wf[5] = { "cut_start", "cut_stop", "open", "history_gone", "losses_record_incomplete" };
     unsigned lo = in->air ? PPC_EV_AIR_BSS_NEW : PPC_EV_DHCP_DISCOVER;
-    unsigned hi = in->air ? PPC_EV_AIR_LEAVE : PPC_EV_DNS_FAILURE;
+    unsigned hi = in->air ? PPC_EV_AIR_FACT : PPC_EV_DNS_FAILURE;
     unsigned i;
 
     open_(w, '{');
@@ -1532,7 +1608,7 @@ static const char *const port_kind_id[PPC_PK_COUNT] = {
     "stp_root_changed", "stp_topology_change", "stp_more_than_one_bridge", "neighbour_changed",
     "more_than_one_switch", "neighbour_left", "vlan_advertisements_disagree", "tagged_frames_seen",
     "dot1x_asked", "dot1x_failure", "ipv6_probed_address_in_use", "ipv6_neighbour_not_heard", "ipv6_router_not_heard",
-    "ipv6_redirect",
+    "ipv6_redirect", "dot1x_two_authenticators", "dot1x_success", "dot1x_traffic_without_answer", "macsec_key_agreement",
 };
 
 static void cap_words(struct jw *w, const char *k, uint16_t caps)
