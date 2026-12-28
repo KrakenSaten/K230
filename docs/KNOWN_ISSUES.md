@@ -18,8 +18,8 @@ history when resolved.
   Vision, DeskBuddy and Wave.
 - **PacketShark's exports can name neighbours** (0.7.0, H1): a CSV or HTML report
   made from a *reopened* HEADERS capture can hold the names of other devices on
-  the network. Look through such a file before passing it on. Fixed on
-  2026-12-25, after the release; no image has the fix yet.
+  the network. Look through such a file before passing it on. Fixed
+  in 0.8.0 (#249).
 - **PacketShark's PORT is not called supported** (0.7.0): it was seen with one
   real switch's LLDP and STP, not run on an authorized test network.
 - **PacketShark can name a phone or a computer that advertises a bridge**: its
@@ -31,7 +31,11 @@ history when resolved.
   buffer filling, which takes about 7 hours at 5 packets a second, not a leak
   (docs/apps/packetshark/RECORDER.md §7). Eight hours, battery hours, wakes and
   the alarm during a recording are not run.
-- **UMSHNO is not in the image** (0.7.0): RIFT says it is not installed; its
+- **PacketShark's 802.1X events and server names have not run on a unit** (0.8.0), nor three of its IPv6 neighbour
+  discovery events (docs/releases/v0.8.0.md, "Not tested").
+- **PacketShark's mark over other apps** (0.8.0) covers a little of the top edge's middle, and parts of some titles at Large
+  text. The capture is lost if the shell crashes; a recording is on the card.
+- **UMSHNO is not in the image** (0.7.0, 0.8.0): RIFT says it is not installed; its
   third-party notices come first (docs/services/UMSHNOD.md, F-10).
 - **The 0.6.0 and 0.5.0 images were not booted on hardware as a whole**
   (docs/releases/v0.6.0.md and v0.5.0.md, "Validation"): no unit was flashed
